@@ -22,6 +22,7 @@ const trial={trial_id:'a'.repeat(64),state:'ready',expires_in_seconds:30,wifi_on
 const turn=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 class Element{
+ setAttribute(name,value){this[name]=String(value);}
  constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;this.focused=false;}
  set innerHTML(_){throw Error('Network names must not be parsed as HTML');}
  append(...values){this.children.push(...values);}replaceChildren(...values){this.children=values;this.textContent='';}addEventListener(){}focus(){this.focused=true;}

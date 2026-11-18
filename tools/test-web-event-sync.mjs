@@ -89,6 +89,7 @@ for(const malformed of [
 // unrelated browser/media services stubbed. EventSync remains the shipped class.
 const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url),'utf8');
 class Element {
+ setAttribute(name,value){this[name]=String(value);}
  constructor(tag=''){this.tag=tag;this._value='';this.textContent='';this.children=[];this.disabled=false;}
  get value(){return this._value||(this.tag==='select'?this.children[0]?.value||'':'');}set value(v){this._value=v;}
  replaceChildren(...v){this.children=v;this.textContent='';if(this.tag==='select')this._value='';}append(...v){this.children.push(...v);}addEventListener(){}

@@ -15,6 +15,7 @@ const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-0
 const turn=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 class Element {
+ setAttribute(name,value){this[name]=String(value);}
  constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;}
  set innerHTML(_){throw Error('Message data must never be parsed as HTML');}
  append(...values){this.children.push(...values);}replaceChildren(...values){this.children=values;this.textContent='';}addEventListener(){}

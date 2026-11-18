@@ -19,6 +19,7 @@ const callId=uuid(1),line=2;
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 class Element{
+ setAttribute(name,value){this[name]=String(value);}
  constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.checked=false;}
  set innerHTML(_){throw Error('Call data must not be parsed as HTML');}
  append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}
