@@ -248,6 +248,15 @@ async fn audio_leg(
 
 pub async fn run(address: &str) -> Result<(), Box<dyn std::error::Error>> {
     let peer = peer_path(address).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    timeout(BUS_TIMEOUT, async {
+        tokio::try_join!(
+            connect_local(LOCAL_CONTROL),
+            connect_local(LOCAL_PAIRING),
+            connect_local(LOCAL_PCM),
+        )
+    })
+    .await?
+    .map_err(|err| io::Error::new(err.kind(), "NAS Bluetooth Edge endpoint unavailable"))?;
     let bus = timeout(BUS_TIMEOUT, Connection::system()).await??;
     let dbus = DBusProxy::new(&bus).await?;
     let owner = timeout(

@@ -75,6 +75,13 @@ ab_verify_size RSH_AUDIO 64
 # preserve the established on-device paths and cannot hide legacy directory data.
 safe_directory "$root" 0
 safe_directory "$root/system" 0
+if ab_partition RSH_APPS >/dev/null; then
+    ab_verify_size RSH_APPS 256
+    partition_mount RSH_APPS "$root/system/app" 0
+    safe_directory "$root/system/app/versions" 0
+else
+    [ "$?" = 1 ]
+fi
 safe_directory "$root/system/app" 0
 partition_bind "$root/system/app/versions" /opt/rustsimhub/versions 0 exec
 safe_directory "$root/core" 986

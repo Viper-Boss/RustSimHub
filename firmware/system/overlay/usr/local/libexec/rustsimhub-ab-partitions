@@ -4,7 +4,7 @@ ab_partition() {
     result=
     for entry in /sys/class/block/mmcblk0/mmcblk0p*; do
         if [ -r "$entry/uevent" ] && grep -Fxq "PARTNAME=$1" "$entry/uevent"; then
-            [ -z "$result" ] || return 1
+            [ -z "$result" ] || return 2
             result=$entry
         fi
     done
