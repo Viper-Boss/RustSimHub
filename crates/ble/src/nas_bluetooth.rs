@@ -26,6 +26,7 @@ const AUDIO_UUID: &str = "0beeef82-8c73-4fc4-a420-28ae354ccee3";
 const CONTROL_PATH: &str = "/org/rustsimhub/nas/control";
 const AUDIO_PATH: &str = "/org/rustsimhub/nas/audio";
 const BUS_TIMEOUT: Duration = Duration::from_secs(4);
+const BTPROTO_RFCOMM: i32 = 3;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Link {
@@ -250,6 +251,15 @@ async fn audio_leg(
 
 pub async fn run(address: &str) -> Result<(), Box<dyn std::error::Error>> {
     let peer = peer_path(address).ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    // BlueZ can report successful registration even if its RFCOMM listen fails.
+    drop(
+        socket2::Socket::new(
+            socket2::Domain::from(libc::AF_BLUETOOTH),
+            socket2::Type::STREAM,
+            Some(socket2::Protocol::from(BTPROTO_RFCOMM)),
+        )
+        .map_err(|err| io::Error::new(err.kind(), format!("RFCOMM socket unavailable: {err}")))?,
+    );
     timeout(BUS_TIMEOUT, async {
         tokio::try_join!(
             connect_local(LOCAL_CONTROL),
