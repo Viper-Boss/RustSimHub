@@ -59,8 +59,22 @@ partition_bind() (
     fi
 )
 
+apps=256
 case "$(ab_profile)" in
-    4) records=64 config=64 abuse=32 keys=32 ;;
+    4)
+        if ab_verify_size RSH_A 1024; then
+            ab_verify_size RSH_B 1024
+            apps=320
+            ab_verify_size RSH_APPS "$apps"
+            records=256 config=128 abuse=64 keys=64
+            audio_node=$(ab_partition RSH_AUDIO)
+            [ "$(cat "$audio_node/size")" = 1048576 ]
+        else
+            ab_verify_size RSH_A 608
+            ab_verify_size RSH_B 608
+            records=64 config=64 abuse=32 keys=32
+        fi
+        ;;
     8) records=256 config=128 abuse=128 keys=64 ;;
     *) exit 1 ;;
 esac
@@ -76,7 +90,7 @@ ab_verify_size RSH_AUDIO 64
 safe_directory "$root" 0
 safe_directory "$root/system" 0
 if ab_partition RSH_APPS >/dev/null; then
-    ab_verify_size RSH_APPS 256
+    ab_verify_size RSH_APPS "$apps"
     partition_mount RSH_APPS "$root/system/app" 0
     safe_directory "$root/system/app/versions" 0
 else

@@ -17,10 +17,11 @@ STORAGE_LABELS = (
     'RSH_A', 'RSH_B', 'RSH_RECORDS', 'RSH_CONFIG', 'RSH_ABUSE', 'RSH_KEYS',
     'RSH_BOOTCTL', 'RSH_AUDIO',
 )
+EXPANDED_SIZES = (1024, 1024, 256, 128, 64, 64, 8, 512, 320)
 ENTRY = re.compile(r'([^\s]+)\s+: start=\s*(\d+), size=\s*(\d+), .*?name="([^"]+)"')
 
 
-def plan(dump: str, application_uuid: uuid.UUID) -> str:
+def read_dump(dump: str):
     lines = dump.splitlines()
     header = dict(row.split(': ', 1) for row in lines if re.match(r'^[a-z-]+: ', row))
     if (header.get('label'), header.get('unit'), header.get('sector-size')) != ('gpt', 'sectors', '512'):
@@ -28,9 +29,6 @@ def plan(dump: str, application_uuid: uuid.UUID) -> str:
     entries = [(i, ENTRY.match(row)) for i, row in enumerate(lines) if row.startswith('/')]
     if not entries or any(match is None for _, match in entries):
         raise ValueError('unrecognized partition entry')
-    names = [match[4] for _, match in entries]
-    if len(names) != len(set(names)) or tuple(names[-8:]) != STORAGE_LABELS or 'RSH_APPS' in names:
-        raise ValueError('expected existing A/B layout ending with one RSH_AUDIO')
     first = int(header['first-lba'])
     last = int(header['last-lba'])
     for _, match in entries:
@@ -38,6 +36,16 @@ def plan(dump: str, application_uuid: uuid.UUID) -> str:
         if not (size > 0 and first <= start <= start + size - 1 <= last):
             raise ValueError('overlapping or out-of-range GPT entry')
         first = start + size
+    names = tuple(match[4] for _, match in entries)
+    if len(names) != len(set(names)):
+        raise ValueError('duplicate GPT label')
+    return lines, header, entries, names
+
+
+def plan(dump: str, application_uuid: uuid.UUID) -> str:
+    lines, header, entries, names = read_dump(dump)
+    if names[-8:] != STORAGE_LABELS or 'RSH_APPS' in names:
+        raise ValueError('expected existing A/B layout ending with one RSH_AUDIO')
 
     index, audio = entries[-1]
     start, size = int(audio[2]), int(audio[3])
@@ -59,12 +67,37 @@ def plan(dump: str, application_uuid: uuid.UUID) -> str:
     return '\n'.join(lines) + '\n'
 
 
+def plan_expanded(dump: str) -> str:
+    """Keep existing names, partition identities and protected extents for offline migration."""
+    lines, header, entries, names = read_dump(dump)
+    if not 6_835_938 <= int(header['last-lba']) + 34 <= 8_388_608:
+        raise ValueError('the expanded layout applies to the 4 GB profile only')
+    expanded_labels = STORAGE_LABELS + ('RSH_APPS',)
+    if names[-len(expanded_labels):] != expanded_labels:
+        raise ValueError('expected a layout with a dedicated application partition')
+    tail = entries[-len(expanded_labels):]
+    cursor = int(tail[0][1][2])
+    previous_end = int(tail[-1][1][2]) + int(tail[-1][1][3])
+    start = cursor
+    expected = tuple(size * SECTORS_PER_MIB for size in EXPANDED_SIZES)
+    if start % SECTORS_PER_MIB or start + sum(expected) > previous_end:
+        raise ValueError('the existing aligned A/B area cannot hold the expanded layout')
+    for (index, match), sectors in zip(tail, expected):
+        row = lines[index]
+        lines[index] = f'{row[:match.start(2)]}{cursor}, size={sectors}{row[match.end(3):]}'
+        cursor += sectors
+    return '\n'.join(lines) + '\n'
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
     parser.add_argument('output', type=Path)
+    parser.add_argument('--expand-system-slots', action='store_true',
+                        help='plan 1 GiB A/B slots and 512 MiB recordings for an offline migration')
     args = parser.parse_args()
-    rendered = plan(args.input.read_text(encoding='utf-8'), uuid.uuid4())
+    original = args.input.read_text(encoding='utf-8')
+    rendered = plan_expanded(original) if args.expand_system_slots else plan(original, uuid.uuid4())
     with args.output.open('x', encoding='utf-8', newline='\n') as output:
         output.write(rendered)
 
