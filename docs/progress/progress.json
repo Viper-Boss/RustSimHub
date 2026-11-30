@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-11-30T17:20:01.893295+00:00",
+  "updated_at": "2026-11-30T22:39:45+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6480,6 +6480,16 @@
       "type": "state",
       "title": "应用 132 · 独立应用分区与 Wi-Fi 回连实测",
       "detail": "256 MiB 应用区已挂载，签名应用 132 已确认。两轮 Wi-Fi 自动回连通过，N1 经典蓝牙绑定及 1 GiB 双槽实机迁移待验收。整体 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"
+      ]
+    },
+    {
+      "at": "2026-11-30T22:39:45+00:00",
+      "type": "state",
+      "title": "N1 蓝牙 · 系统绑定与加密传输已验证",
+      "detail": "一根测试棒已完成系统绑定。临时 RFCOMM 模块加载后，N1 经加密链路收到 503。应用绑定、多棒并发与通话等待实测。整体 81.5%。",
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"

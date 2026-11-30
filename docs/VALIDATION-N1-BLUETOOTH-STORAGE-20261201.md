@@ -13,6 +13,21 @@
 - 两端均安装 BlueZ，经典蓝牙控制器可互相触达。蓝牙侧车启动会先检查三个本机 Edge 端点。Rust BLE 78 项通过，ARM64 Edge 和 RFCOMM 侧车构建通过。
 - NasSimHub 原生 ARM64 构建通过。`rustsimhub-bluetooth status` 复用签名传输，检查私有文件权限，单次限时 10 秒。Go 竞态测试通过，`cmd/modemdeck`、AirSIM 网关和 Compose 环境回归通过。NasSimHub GitHub 源码 `50a048ba74b7207507e830770c443a72c7e2f8c4` 已回读。
 - 真机两侧均接受同一个数字，控制器确认命令均成功，但经典蓝牙认证结束事件返回 `0x05`，未产生绑定。N1 限时比较了保持 SSP 数字确认时的兼容设置，结果相同，原有 Secure Connections 设置已恢复。原有 N1 API、Agent 和网页可用，测试发现窗口已关闭，本轮下载缓存已清理约 1.8 MiB。应用层配对、短信读取和双向语音仍待实机验证。
+- 同一个 Windows Intel 控制器使用 Windows Device Enumeration API、同一数字确认和加密认证要求做对照。N1 返回 `PAIRED`，BlueZ 回读配对成功。167 返回 `AUTHENTICATION_FAILURE`，BlueZ 无配对记录。167 暂时关闭 Secure Connections、仍要求 SSP 数字确认的对照也失败，原设置已回读恢复。临时配对与发现窗口均已清理。下一步集中在 167 的控制器或固件认证路径。
+
+## N1 同时连接多根棒子的容量边界
+
+- 这台 N1 只枚举出一个经典蓝牙控制器。实读 LMP 子版本 `0x6119`，Linux 的 UART 驱动表将它识别为 BCM4345C0。作为一个 BR/EDR 微微网的中央设备时，规格上限为 7 个活跃外设。RustSimHub 的控制和 PCM 两条 RFCOMM 通道共享同一根棒子的 ACL 链路。见 [Bluetooth SIG 基带规范](https://www.bluetooth.com/wp-content/uploads/Files/Specification/HTML/Core_v7.0/out/en/br-edr-controller/baseband--bb--specification.html)。
+- NasSimHub 的已配置生产网关仍为单个 Bluetooth peer、单条选定线路。新增 `rustsimhub-bluetooth status-all` 可对最多 7 根已完成应用绑定的不同棒子并发发起签名状态查询，限定 10 秒，逐条报告成功与失败。并发隔离测试、已有 Bluetooth 及 AirSIM 网关回归、N1 ARM64 可执行文件构建通过。NasSimHub GitHub 源码 `9e1996b1e2520039fb5287a8d53f716fe9432f61` 已回读。
+- 已有一根棒子通过加密 RFCOMM 链路返回应用层响应。应用授权和真机并发容量仍待验证。需要分别测量 2、4、7 根的实际活跃链接重叠、业务返回和重连，以及有语音流时的延迟。单路语音与多路语音容量分别验收。
+
+## 系统配对和加密传输实测
+
+- N1 与 167 使用低功耗蓝牙发现和数字比较完成系统绑定。两端 BlueZ 回读均为 `Paired: yes`、`Bonded: yes`，同时生成供经典蓝牙使用的链路密钥。连接测试后关闭了临时发现、配对及可连接窗口。
+- 原内核的蓝牙本体已加载为模块，配置将 RFCOMM 选为内建。实际镜像没有可用的 RFCOMM 套接字，BlueZ 注册配置成功后仍报告 `Protocol not supported (93)`。侧车增加了 RFCOMM 套接字启动检查，并在 systemd 沙箱放行这一地址族。已批准对端仍须满足 BlueZ 服务身份、指定设备路径及已配对和绑定的检查。
+- 从锁定的 6.12.49 内核原始归档提取 `net/bluetooth/rfcomm/` 三个源文件，以同版本发布头和 `Module.symvers` 进行标准 Kbuild 外部模块编译。AArch64 模块 vermagic 匹配。临时加载后内核确认初始化 RFCOMM TTY 和套接字层。编译器为 GCC 15.2，原内核为 GCC 14.2。后续正式固件应使用锁定工具链，把 RFCOMM 构建为模块并随内核构建产物安装。此处只加载到当前运行内核。
+- 临时启动受限 RFCOMM 侧车，N1 建立加密 BR/EDR 连接，通过控制通道收到棒子 HTTP 503。试验使用合成凭据，尚未完成应用配对。管理 API 查询返回 HTTP 200 和 `owner_setup_available=true`。配对窗口须由首次设置后的所有者打开。测试侧车已停止，N1 上临时可执行文件和配置已删除并回读。
+- 侧车启动检查的源码通过格式检查、78 项 BLE 测试和 ARM64 发布构建。正式启用、重启后的模块加载、应用配对及通话仍待验证。
 
 ## 目标布局
 
