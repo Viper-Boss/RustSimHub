@@ -2,6 +2,8 @@
 
 当前实机基线是 **UFI001C 4 GB、整机固件 131、工厂应用 130**。在同一根棒子上已经分别启动并确认两个完整系统槽。仓库也支持 UFI003 和 8 GB 的镜像构建与分区规划，UFI003 本次只到 Fastboot 接收内存测试镜像，8 GB 尚无双槽实机验收。[UFI001C 验证](VALIDATION-UFI001C-USB-BOOT-20261126.md) · [UFI003 排查](VALIDATION-UFI003-BOOT-20261128.md)
 
+[2026-11-30 后续实测](FLASHING-FIELD-NOTES-20261130.md)记录了新增的 UFI003 8 GB 单机双槽结果、UFI001C MB V01 的恢复，以及引导诊断工具。以下原始基线保留供复现。
+
 ## 1. 固定源码和构建材料
 
 在有 Linux 文件系统的 Linux 或 WSL 工作区构建。需要 Root、Debian 归档密钥、mmdebstrap、ARM64 QEMU/binfmt、ARM64 GCC、Rust 交叉工具链、e2fsprogs、cpio、zstd、设备树工具和 Python 3 及 cryptography。根镜像核验需要 loop 设备及独立挂载命名空间。先提交源码，再用同一提交的文件构建。构建空间预留至少可同时容纳基础系统、组合树及两个完整未压缩的根槽。
