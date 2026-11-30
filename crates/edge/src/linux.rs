@@ -47,6 +47,7 @@ mod media;
 mod network_test;
 mod update_preview;
 mod usage_count;
+mod usb_setup;
 
 #[derive(Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -833,6 +834,9 @@ fn tls(dir: &Path) -> Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args == ["--check-setup-http"] {
+        return Ok(());
+    }
     if let [command, directory] = args.as_slice() {
         if command == "--prepare-setup-local" {
             // The fixed device name is optional: older installations keep the IP origin only.
@@ -921,9 +925,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
     }
     let [command, path] = args.as_slice() else {
-        return Err("usage: --init-tls NEW_DIR DNS_NAME | --serve PRIVATE_CONFIG");
+        return Err("usage: --init-tls NEW_DIR DNS_NAME | --serve PRIVATE_CONFIG | --serve-setup-http PRIVATE_CONFIG");
     };
-    if command != "--serve" {
+    if command != "--serve" && command != "--serve-setup-http" {
         return Err("invalid mode");
     }
     let config: Config = serde_json::from_slice(
@@ -936,6 +940,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         .into_iter()
         .map(|(o, a)| (o.into_boxed_str(), a.into_boxed_str()))
         .collect();
+    if command == "--serve-setup-http" {
+        return usb_setup::run(config, origins);
+    }
     let _media_owner = if config.media_worker_socket.is_some() {
         Some(
             rustsimhub_auth::lock_private_directory(&config.tls_directory)

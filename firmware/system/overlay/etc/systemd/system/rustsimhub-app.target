@@ -1,6 +1,7 @@
 [Unit]
 Description=RustSimHub verified application group
 Requires=rustsimhub-app-select.service rustsimhub-core.service rustsimhub-edge.service
+Wants=rustsimhub-setup-http.service
 BindsTo=rustsimhub-app-select.service rustsimhub-core.service rustsimhub-edge.service
 After=rustsimhub-app-select.service rustsimhub-core.service rustsimhub-edge.service
 

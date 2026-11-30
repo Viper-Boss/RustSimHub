@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RustSimHub 首次设置</title>
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/usb-first-owner.js"></script>
+</head>
+<body>
+  <main>
+    <h1>RustSimHub 首次设置</h1>
+    <p id="setup-status" role="status">正在读取设备状态…</p>
+    <form id="owner-setup" hidden>
+      <label for="setup-username">用户名</label>
+      <input id="setup-username" autocomplete="username" required>
+      <label for="setup-password">密码</label>
+      <input id="setup-password" type="password" autocomplete="new-password" required>
+      <label for="setup-confirm">确认密码</label>
+      <input id="setup-confirm" type="password" autocomplete="new-password" required>
+      <label for="setup-code">一次性设置码</label>
+      <input id="setup-code" type="password" autocomplete="off" pattern="[A-Fa-f0-9]{64}" maxlength="64" required>
+      <button id="setup-submit" type="submit">创建管理员</button>
+    </form>
+    <p><a href="/manage">打开管理后台</a></p>
+  </main>
+</body>
+</html>

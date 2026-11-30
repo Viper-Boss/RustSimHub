@@ -58,10 +58,11 @@ async fn console_stylesheet_is_served_with_the_existing_host_and_cache_boundary(
                 response.headers()[header::CONTENT_TYPE],
                 "text/css; charset=utf-8"
             );
-            let bytes = axum::body::to_bytes(response.into_body(), MAX_FRAME)
+            let expected = include_bytes!("../web/console.css");
+            let bytes = axum::body::to_bytes(response.into_body(), expected.len())
                 .await
                 .unwrap();
-            assert_eq!(&bytes[..], include_bytes!("../web/console.css").as_slice());
+            assert_eq!(&bytes[..], expected.as_slice());
         }
     }
 }

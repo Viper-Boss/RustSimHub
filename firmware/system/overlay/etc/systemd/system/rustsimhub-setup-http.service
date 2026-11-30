@@ -1,0 +1,30 @@
+[Unit]
+Description=RustSimHub USB setup and HTTP management entry
+ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/installation.complete
+After=rustsimhub-edge.service
+Requires=rustsimhub-app-select.service
+PartOf=rustsimhub-app.target
+
+[Service]
+Type=exec
+User=rustsimhub-edge
+Group=rustsimhub-edge
+SupplementaryGroups=rustsimhub-ipc
+ExecCondition=/opt/rustsimhub/selected/rustsimhub-edge --check-setup-http
+ExecStart=/opt/rustsimhub/selected/rustsimhub-edge --serve-setup-http /var/lib/rustsimhub-edge/installation/config.json
+BindReadOnlyPaths=/run/rustsimhub-app/selected:/opt/rustsimhub/selected /var/lib/rustsimhub/rustsimhub-v1/edge:/var/lib/rustsimhub-edge /run/rustsimhub/core
+InaccessiblePaths=/run/dbus /var/lib/rustsimhub /var/lib/rustsimhub-core
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+RestrictAddressFamilies=AF_UNIX AF_INET
+Restart=on-failure
+RestartSec=5
+UMask=0077
+MemoryMax=32M
+TasksMax=8
+LimitCORE=0
