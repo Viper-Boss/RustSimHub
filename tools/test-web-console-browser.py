@@ -23,7 +23,22 @@ with sync_playwright() as p:
             page=context.new_page();page.set_default_timeout(8000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.add_init_script("window.cspErrors=[];addEventListener('securitypolicyviolation',e=>cspErrors.push(e.effectiveDirective))")
             page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
-            page.goto(origin);page.wait_for_function("()=>document.querySelector('#test-state').textContent.includes('可以检查状态')")
+            page.goto(origin);page.wait_for_function("()=>document.documentElement.dataset.page==='login'")
+            assert page.locator('#password-login').is_visible()
+            assert page.locator('#first-setup').is_hidden()
+            assert page.locator('#login-usage-slot #side-usage').is_visible()
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),f'login overflow {width}'
+            page.locator('#show-owner-password').click()
+            assert page.locator('#owner-password').get_attribute('type')=='text'
+            page.locator('#show-owner-password').click()
+            if os.getenv('RSH_LOGIN_ONLY')=='1':
+                out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
+                page.screenshot(path=str(out/f'login-{width}.png'),full_page=True)
+                assert not errors,errors
+                assert page.evaluate('cspErrors')==[]
+                print(f'PASS pre-login layout {width}px')
+                context.close()
+                continue
             login(page,bytes(fixture()['device']).hex());wait_rows(page,16)
             # Real owner page: a paired phone arrives outside this browser.
             fixture('ready',airsimData=dict(enabled=True,pcm_rate=8000,pairings=[],window_seconds=None))
@@ -87,7 +102,7 @@ with sync_playwright() as p:
             page.evaluate("document.getElementById('c-legacy').hidden=false;document.getElementById('c-legacy').classList.add('debug');for(const n of document.getElementById('c-legacy').children)n.classList.remove('page-off')")
             page.locator('#account-panel').evaluate('e=>e.open=true');page.locator('#owner-username').fill('fixture-admin');page.locator('#owner-password').fill('fixture-wrong-password')
             click(page,'password-login')
-            page.wait_for_function("()=>document.querySelector('#notice').textContent.includes('请求被拒绝或服务暂不可用')")
+            page.wait_for_function("()=>document.querySelector('#notice').textContent.includes('登录未通过')")
             assert page.locator('#client-key').text_content()==old_key,'failed password replaced paired key'
             assert page.locator('#owner-password').input_value()==''
             fixture('ready');login(page,bytes(fixture()['device']).hex());wait_rows(page,9)
@@ -101,4 +116,42 @@ with sync_playwright() as p:
             page.screenshot(path=str(out/f'console-{width}.png'),full_page=True)
             print(f'PASS actual HTML/ESM {width}px: signed Owner/reused IDB key, 65 receipt pages, timestamps, terminal/unknown calls, counts, delete/restore, late refresh/line/db generation, denied read, logout, CSP and no writes')
             context.close()
+        fixture('setup-required',reset=True,consoleData=dict(head=9,deleted=[],visibility='0',realm='setup',line=7))
+        context=browser.new_context(viewport=dict(width=390,height=900))
+        page=context.new_page()
+        page.goto(origin)
+        page.locator('#first-setup').wait_for(state='visible')
+        assert page.locator('#owner-login-alt').is_hidden()
+        assert page.locator('#password-login').text_content()=='创建管理员并登录'
+        page.locator('#owner-username').fill('fixture-admin')
+        page.locator('#owner-password').fill('fixture-valid-password')
+        page.locator('#owner-password-confirm').fill('different-password')
+        page.locator('#setup-code').fill('1'*64)
+        page.locator('#password-login').click()
+        page.wait_for_function("()=>document.getElementById('owner-login-message').textContent.includes('两次密码输入不同')")
+        assert not any(c['op']=='setup_challenge' for c in fixture()['calls'])
+        page.locator('#owner-password-confirm').fill('fixture-valid-password')
+        page.locator('#setup-code').fill('2'*64)
+        page.locator('#password-login').click()
+        page.wait_for_function("()=>document.getElementById('owner-login-message').textContent.includes('请求被拒绝')")
+        assert not any(c['op']=='setup_finish' for c in fixture()['calls'])
+        page.locator('#owner-password').fill('fixture-valid-password')
+        page.locator('#owner-password-confirm').fill('fixture-valid-password')
+        page.locator('#setup-code').fill('1'*64)
+        page.locator('#setup-code').press('Enter')
+        wait_rows(page,9)
+        assert sum(c['op']=='setup_finish' for c in fixture()['calls'])==1
+        context.close()
+        context=browser.new_context(viewport=dict(width=1280,height=900))
+        page=context.new_page()
+        page.goto(origin)
+        page.locator('#password-login').wait_for(state='visible')
+        assert page.locator('#first-setup').is_hidden()
+        page.locator('#owner-username').fill('fixture-admin')
+        page.locator('#owner-password').fill('fixture-valid-password')
+        page.locator('#owner-password').press('Enter')
+        wait_rows(page,9)
+        assert not fixture()['failures'],fixture()['failures']
+        context.close()
+        print('PASS first owner: wrong confirmation/code blocked, real signed proof, new-browser password login')
     finally:browser.close()

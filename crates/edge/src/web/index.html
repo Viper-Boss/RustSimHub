@@ -351,7 +351,45 @@
 <section><h2>NKN 引擎与远程连接</h2><p>使用所有者管理登录后手动核对。默认关闭，不会因打开页面而启动；结果不明时保留原回执。</p><div id="support-nkn"></div></section>
 <section><h2>近期活跃安装估计</h2><p>统计读取暂不可用；不是人数或在线人数，也不会由此启动统计、续订或网络服务。</p><div id="support-usage"></div></section>
 </details>
-<details id="account-panel"><summary>登录与账户</summary><section id="login-section" class="login-card"><h2>登录</h2><p>使用首次设置时创建的管理员账号。密码只在本页用来生成身份，不会发给设备。</p><label>用户名<input id="owner-username" autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="32"></label><label>密码<input id="owner-password" type="password" autocomplete="current-password" maxlength="64"></label><div class="actions"><button id="password-login" class="primary">用户名密码登录</button></div><div class="login-alt"><p>没有设置过账号密码？如果这个浏览器已获授权，可以直接登录。</p><button id="browser-login" type="button">这个浏览器已获授权，直接登录</button></div></section><section id="session-section"><h2>当前会话</h2><p>已批准的浏览器可以直接登录。结束配置会关闭设备上的配置提示。</p><div class="actions"><button id="daily-login">登录已批准的浏览器</button><button id="daily-logout">退出</button><button id="configuration-done">结束配置</button></div></section></details><p id="notice" role="status" aria-live="polite">未登录</p>
+<details id="account-panel"><summary>登录与账户</summary><section id="login-section" class="login-layout" aria-labelledby="login-title">
+ <div class="login-welcome">
+  <div class="login-brand"><span><svg class="i" aria-hidden="true"><use href="#i-chip"/></svg></span>RustSimHub</div>
+  <div class="login-intro-copy"><h2>短信、通话<br><em>与设备管理</em></h2></div>
+  <div class="login-connection" aria-hidden="true">
+   <span class="login-node"><svg class="i"><use href="#i-mob"/></svg></span>
+   <i></i><span class="login-node login-chip"><svg class="i"><use href="#i-sim"/></svg></span><i></i>
+   <span class="login-node"><svg class="i"><use href="#i-wifi"/></svg></span>
+  </div>
+  <div id="login-usage-slot"></div>
+ </div>
+ <div class="login-card">
+  <div class="login-card-top"><span>设备管理</span><button type="button" data-go="dashboard" class="login-overview">设备概览</button></div>
+  <h2 id="login-title">登录管理后台</h2>
+  <p id="login-description">请输入这台棒子的管理员账号。</p>
+  <form id="owner-login-form" autocomplete="on">
+   <label for="owner-username">用户名</label>
+   <input id="owner-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required placeholder="输入用户名">
+   <label for="owner-password">密码</label>
+   <div class="login-password">
+    <input id="owner-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="64" required placeholder="输入密码">
+    <button id="show-owner-password" type="button" aria-pressed="false">显示</button>
+   </div>
+   <div id="first-setup" hidden>
+    <label for="owner-password-confirm">再次输入密码</label>
+    <input id="owner-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="64" disabled>
+    <label for="setup-code">一次性设置码</label>
+    <input id="setup-code" type="password" autocomplete="off" pattern="[0-9a-fA-F]{64}" maxlength="64" disabled aria-describedby="setup-code-help">
+    <p id="setup-code-help">设置码由设备的可信 USB 或 SSH 维护入口提供。</p>
+   </div>
+   <p id="owner-login-message" role="status" aria-live="polite"></p>
+   <button id="password-login" class="login-submit" type="submit" disabled>登录管理后台</button>
+  </form>
+  <details class="login-alt" id="owner-login-alt" hidden>
+   <summary>使用已授权的浏览器钥匙</summary>
+   <button id="browser-login" type="button">使用浏览器钥匙登录</button>
+  </details>
+ </div>
+</section><section id="session-section"><h2>当前会话</h2><p>已批准的浏览器可以直接登录。结束配置会关闭设备上的配置提示。</p><div class="actions"><button id="daily-login">登录已批准的浏览器</button><button id="daily-logout">退出</button><button id="configuration-done">结束配置</button></div></section></details><p id="notice" role="status" aria-live="polite">未登录</p>
 <details id="phone-panel"><summary>电话 · 日常使用</summary><section id="phone-section"><h2>电话</h2><p id="phone-state" role="status" aria-live="polite">登录后在这里接听和拨号。</p><div id="phone-live"></div><div class="ph-grid"><div class="ph-dial"><label>拨出号码<input id="phone-number" type="tel" inputmode="tel" maxlength="32" autocomplete="tel"></label><div class="actions"><button id="phone-dial" class="primary" disabled>拨号</button><button id="phone-hangup" class="danger" disabled>挂断 / 停止准备</button></div></div><div class="ph-side"><div class="actions"><button id="phone-refresh">刷新电话</button><button id="phone-missed-ack">确认未接来电</button></div><div class="actions"><button id="phone-connect" disabled>连接声音</button><button id="phone-play">播放声音</button></div><label><input id="phone-muted" type="checkbox">麦克风静音</label><label>通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button id="phone-tone-send" disabled>发送按键</button><details><summary>操作回执</summary><p>结果不确定时先查询；确认电话结束后可保留回执并关闭操作。</p><div class="actions"><button id="phone-query" disabled>查询电话操作</button><button id="phone-close" disabled>关闭已结束操作</button></div></details></div></div></section>
 </details>
 <details id="sms-panel"><summary>短信 · 日常使用</summary><section id="sms-section"><h2>短信</h2><div id="sms-inbox"><div class="actions"><button id="sms-refresh">刷新收件箱</button><button id="sms-read-all">全部标为已读</button></div><p id="sms-read-state" role="status" aria-live="polite"></p><div class="sms-split"><div class="sms-list"><div id="inbox"></div><button id="more-inbox">下一页</button></div><div class="sms-read"><pre id="sms-detail" class="message-body">选择一条短信查看完整正文。</pre><div id="sms-comparison" hidden><h3>可能相同的短信</h3><p id="sms-comparison-state" role="status" aria-live="polite"></p><div class="actions"><button id="sms-compare" disabled>读取候选旧记录</button><button id="sms-compare-trash" hidden disabled>从所有者回收站读取</button></div><div class="sms-comparison-grid"><div><h4>当前记录（下方回收站按钮作用于此记录）</h4><pre id="sms-comparison-current"></pre></div><div><h4>候选旧记录（仅查看）</h4><pre id="sms-comparison-prior"></pre></div></div></div><button id="delete-sms" disabled>移到回收站</button><button id="sms-login">重新登录管理短信</button><p id="sms-management-state" role="status">删除和恢复需要所有者最近5分钟内登录</p></div></div><details id="trash-section" hidden><summary>本地短信回收站</summary><p>删除标记保存在棒子上，不清理 SIM 存储。回收站保留原文供所有者恢复，不是安全擦除。</p><button id="trash-refresh">刷新回收站</button><div id="trash-list"></div><button id="more-trash" disabled>下一页</button><pre id="trash-detail"></pre></details></div><details open id="sms-compose"><summary>写短信</summary><label>接收号码<input id="recipient" inputmode="tel" maxlength="32"></label><label>短信内容<textarea id="text" maxlength="4096" rows="4"></textarea></label><button id="test-restore-draft" hidden>恢复测试前的草稿</button><p id="sms-length">最多4096个UTF-8字节。</p><button id="send-sms" class="primary" disabled>发送短信</button><p id="sms-send-state" role="status" aria-live="polite">请先登录。</p><div class="actions"><button id="sms-query" disabled>查询发送结果</button><button id="sms-close" disabled>完成并清空草稿</button></div><details><summary>手动发送调试</summary><button id="prepare-sms">仅准备操作</button><p>准备后可在手动调试中核对并提交。</p></details></details></section>
@@ -434,7 +472,7 @@
 <section id="clients-section"><h2>配对审批（所有者）</h2><p>给 USB 工具或其他浏览器授权前，先允许配对；对方提交后，逐字核对公钥和权限再批准。撤销立即生效。需要所有者在最近5分钟内登录。</p><div class="actions"><button id="clients-open-pairing">允许新设备配对（5 分钟）</button><button id="clients-refresh">刷新列表</button></div><p id="clients-state" role="status" aria-live="polite"></p><h3>待批准的申请</h3><div id="clients-pending"></div><h3>已授权的客户端</h3><div id="clients-list"></div></section>
 <details id="nas-bridge-panel"><summary>NAS 只读接入（可选）</summary><section><h2>连接 NAS</h2><p>棒子可独立运行。这里只给已批准的 NAS 绑定状态、短信和通话记录读取权限，不发送短信或控制电话。</p><p>需要所有者最近5分钟内登录。NAS须使用独立密钥，先在上方配对审批中核对并批准。</p><div class="actions"><button id="nas-refresh">读取 NAS 与绑定</button></div><label>已批准的 NAS<select id="nas-client" aria-describedby="nas-key"></select></label><p id="nas-key" class="mono"></p><label>NAS 别名<input id="nas-alias" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="英文字母、数字、点、下划线或连字符"></label><div class="actions"><button id="nas-query">核对当前绑定</button><button id="nas-bind" class="primary" disabled>保存只读绑定</button><button id="nas-revoke" class="danger" disabled>撤销绑定</button></div><p id="nas-state" role="status" aria-live="polite"></p><button id="nas-acknowledge" hidden disabled>确认本次核对结果</button><details><summary>绑定参数与当前授权</summary><pre id="nas-binding" class="mono">尚未读取</pre><p>绑定版本用于NAS客户端配置，不是登录令牌。结果不明时先核对，不要重复保存或撤销。</p></details><details><summary>本机回执留存</summary><p>只导出当前设备的NAS操作记录，保留“原回复”和“仅核对当前状态”的区别。JSON含公开标识，请妥善保管；不含私钥、令牌或短信正文。</p><div class="actions"><button id="nas-export">准备导出本机记录</button><a id="nas-download" hidden download="rustsimhub-nas-records.json">下载 JSON 文件</a><button id="nas-clear-exported" disabled>已保存文件，清理已导出回执</button></div><p>下载不会自动删除记录。确认文件已保存后才能清理；待确认操作及其关联回执、其他设备和新增回执保留。</p></details></section></details>
 
-<section id="first-setup" hidden><h2>首次设置</h2><p>首次设置码通过可信维护入口领取。请核对设备公钥后，将此浏览器设为所有者。</p><label>临时设置码<input id="setup-code" type="password" autocomplete="off" maxlength="64"></label><button id="initialize-owner">初始化第一个所有者</button></section>
+
 </details><details id="debug-panel" data-configuration><summary>手动调试与设备管理</summary>
 <section><h2>设备状态</h2><div class="actions"><button id="refresh">刷新状态</button><button id="sync">补同步事件</button></div><pre id="status">等待登录</pre><p id="events"></p></section>
 <section><h2>电话</h2><p>呼叫接通后，可在支持音频的设备配置中连接浏览器声音。</p><div id="calls"></div><button id="more-calls">下一页</button><label>拨出号码<input id="number" inputmode="tel" maxlength="32"></label><button id="prepare-dial">准备拨号</button><label>选择呼叫<select id="call-id"></select></label><div class="actions"><button id="prepare-accept">准备接听</button><button id="prepare-hangup">准备挂断</button></div><label>DTMF 按键<input id="dtmf" maxlength="32" placeholder="0–9、*、#、A–D"></label><button id="prepare-dtmf">准备发送按键</button><p id="lease">没有控制租约</p></section>
