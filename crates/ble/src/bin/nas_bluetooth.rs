@@ -12,6 +12,15 @@ async fn main() -> std::process::ExitCode {
             }
         };
     }
+    if args.as_slice() == ["discover-unbound"] {
+        return match rustsimhub_ble::nas_discovery::run().await {
+            Ok(()) => std::process::ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("NasSimHub discovery: {err}");
+                std::process::ExitCode::FAILURE
+            }
+        };
+    }
     let [peer] = args.as_slice() else {
         eprintln!("usage: rustsimhub-nas-bluetooth PAIRED_NAS_MAC");
         return std::process::ExitCode::FAILURE;
