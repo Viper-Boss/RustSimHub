@@ -255,6 +255,12 @@ fn settings_cannot_become_apn_or_access_point_or_expose_secret_in_view() {
     let c = credentials();
     let unconfirmed = settings(&c, &"a".repeat(64), false).unwrap();
     assert!(!bool::try_from(unconfirmed["connection"].get("autoconnect").unwrap()).unwrap());
+    let saved = settings(&c, &"a".repeat(64), true).unwrap();
+    assert!(bool::try_from(&saved["connection"]["autoconnect"]).unwrap());
+    assert_eq!(
+        i32::try_from(&saved["connection"]["autoconnect-retries"]).unwrap(),
+        0
+    );
     assert_eq!(
         <&str>::try_from(&unconfirmed["connection"]["type"]).unwrap(),
         "802-11-wireless"

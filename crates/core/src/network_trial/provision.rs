@@ -493,6 +493,7 @@ fn settings(c: &Credentials, id: &str, confirmed: bool) -> Result<Settings> {
                 ("interface-name".into(), string("wlan0")),
                 ("autoconnect".into(), OwnedValue::from(confirmed)),
                 ("autoconnect-priority".into(), OwnedValue::from(50i32)),
+                ("autoconnect-retries".into(), OwnedValue::from(0i32)),
             ]),
         ),
         (
