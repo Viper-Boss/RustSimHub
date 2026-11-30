@@ -89,7 +89,9 @@ impl Profile {
         let bonded = timeout(BUS_TIMEOUT, async {
             let proxy =
                 Proxy::new(&self.bus, self.bluez.as_str(), device, "org.bluez.Device1").await?;
-            proxy.get_property::<bool>("Paired").await
+            let paired = proxy.get_property::<bool>("Paired").await?;
+            let bonded = proxy.get_property::<bool>("Bonded").await?;
+            Ok::<bool, zbus::Error>(paired && bonded)
         })
         .await;
         if !matches!(bonded, Ok(Ok(true))) {
@@ -300,6 +302,10 @@ pub async fn run(address: &str) -> Result<(), Box<dyn std::error::Error>> {
             ("Role", Value::from("server")),
             ("Channel", Value::from(channel)),
             ("RequireAuthentication", Value::from(true)),
+            // This profile authorizes its pinned bonded peer in NewConnection.
+            // Requiring a desktop agent would reject the connection before that check
+            // on a headless stick, unless the peer were trusted for all BlueZ profiles.
+            ("RequireAuthorization", Value::from(false)),
         ]);
         timeout(
             BUS_TIMEOUT,
