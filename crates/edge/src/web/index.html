@@ -199,6 +199,15 @@
 <button type="button" id="bt-mode-nassimhub" class="bt-mode-card" aria-pressed="false" disabled><svg class="i" aria-hidden="true"><use href="#i-chip"/></svg><span><strong>NasSimHub 蓝牙</strong><small>向 N1 传输短信、通话记录和实时语音</small></span><span id="bt-nas-state" class="bt-mode-badge">待查询</span></button>
 </div>
 <div class="bt-panel-foot"><p id="bt-mode-status" role="status">进入页面后读取设备状态。</p><div class="bt-panel-actions"><button type="button" id="bt-mode-login" hidden>所有者登录</button><button type="button" id="bt-mode-apply" disabled>切换模式</button></div></div>
+<div id="bt-nas-binding" hidden>
+ <h3>NasSimHub 绑定</h3>
+ <p id="bt-nas-binding-status" role="status">请读取绑定状态。</p>
+ <div class="bt-panel-actions">
+  <button type="button" id="bt-nas-binding-read">读取绑定</button>
+  <button type="button" id="bt-nas-binding-code" disabled>显示一次性配对码</button>
+  <button type="button" id="bt-nas-binding-revoke" hidden>解除绑定</button>
+ </div>
+</div>
 <p class="pg-note">NasSimHub 蓝牙不共享蜂窝网络或其他上网流量。</p>
 </section>
 <div class="w12 bt-wifi-heading"><h2>Wi-Fi 首次配网</h2></div>
