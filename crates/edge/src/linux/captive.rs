@@ -286,6 +286,7 @@ mod tests {
             })),
             legacy_limit: Arc::new(Semaphore::new(1)),
             media: None,
+            nas_bluetooth: false,
         };
         router(app).oneshot(req).await.unwrap()
     }

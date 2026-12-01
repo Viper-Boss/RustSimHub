@@ -96,7 +96,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | AirsimControl { .. }
         | AirsimPoll { .. }
         | AirsimPcmOpen { .. }
-        | AirsimPcmPulse { .. } => return Err(rustsimhub_auth::Error::Forbidden),
+        | AirsimPcmPulse { .. }
+        | NasBluetooth { .. } => return Err(rustsimhub_auth::Error::Forbidden),
         WifiTrial { .. }
         | WifiBegin { .. }
         | WifiStatus { .. }
@@ -270,6 +271,7 @@ pub(crate) struct Providers {
     pub history: Option<Arc<Mutex<rustsimhub_compat::history::HistoryService>>>,
     pub compat: Option<Arc<Mutex<rustsimhub_compat::session::Authority>>>,
     pub airsim: Option<crate::airsim::Controller>,
+    pub nas_bluetooth: Option<crate::airsim::Controller>,
 }
 pub(crate) async fn handle(
     stream: &mut UnixStream,
@@ -286,9 +288,16 @@ pub(crate) async fn handle(
         history,
         compat,
         airsim,
+        nas_bluetooth,
     } = providers;
     let body = timeout(Duration::from_secs(5), read_frame(stream)).await??;
-    let request = parse_auth_request(&body)?;
+    let mut request = parse_auth_request(&body)?;
+    let airsim = if let AuthCommand::NasBluetooth { request: command } = request.command {
+        request.command = *command;
+        nas_bluetooth
+    } else {
+        airsim
+    };
     let identity_request = matches!(request.command, AuthCommand::Identity {});
     let setup_metadata = setup.clone();
     let calling_enabled = calls.as_ref().is_some_and(|c| c.controls());
@@ -1027,14 +1036,15 @@ async fn serve_inner_media(
     });
     let (controller, worker) = crate::sender::channel(auth.clone(), store.handle(), bindings);
     let sender = messaging.then_some(controller);
+    let gateway_calls = calls
+        .clone()
+        .map(|c| Arc::new(c) as Arc<dyn crate::airsim::CallPort>);
     // The AirSIM gateway stays disabled until a recent owner enables it. A
     // damaged state file leaves it unavailable instead of being overwritten.
     let airsim = match crate::airsim::Controller::open(
         &forwarding_state,
         sender.clone(),
-        calls
-            .clone()
-            .map(|c| std::sync::Arc::new(c) as std::sync::Arc<dyn crate::airsim::CallPort>),
+        gateway_calls.clone(),
     ) {
         Ok(controller) => Some(controller),
         Err(_) => {
@@ -1042,6 +1052,15 @@ async fn serve_inner_media(
             None
         }
     };
+    let nas_bluetooth =
+        match crate::airsim::Controller::open_nas(&forwarding_state, sender.clone(), gateway_calls)
+        {
+            Ok(controller) => Some(controller),
+            Err(_) => {
+                eprintln!("NasSimHub Bluetooth unavailable: private state could not be loaded");
+                None
+            }
+        };
     let mut sending = Box::pin(async move {
         if messaging {
             worker.run().await
@@ -1078,6 +1097,7 @@ async fn serve_inner_media(
         history: history.clone(),
         compat: compat.clone(),
         airsim: None,
+        nas_bluetooth: None,
     };
     let mut nkn_worker = Box::pin(crate::nkn_product::run(
         nkn.clone(),
@@ -1157,6 +1177,7 @@ async fn serve_inner_media(
             history,
             compat: compat.clone(),
             airsim: airsim.clone(),
+            nas_bluetooth: nas_bluetooth.clone(),
         };
         tasks.spawn(async move {
             if route == crate::forwarding::ipc::Route::Browser {

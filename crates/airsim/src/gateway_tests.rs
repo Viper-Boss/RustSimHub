@@ -263,6 +263,51 @@ fn paired() -> (Gateway, App) {
 }
 
 #[test]
+fn single_nas_binding_survives_restart_and_only_revoke_reopens_pairing() {
+    let mut g = gateway();
+    g.require_single_pairing().unwrap();
+    let (code, _) = g.open_window(NOW).unwrap();
+    let first_key = [23; 32];
+    assert_eq!(pair_with(&mut g, &code, first_key).status, 200);
+    let state = serde_json::to_vec(g.take_dirty().unwrap()).unwrap();
+    let mut g = Gateway::new(serde_json::from_slice(&state).unwrap(), 7592, 7593).unwrap();
+    g.require_single_pairing().unwrap();
+    g.set_enabled(true);
+    assert!(g.open_window(NOW).is_err());
+    let mut old = App {
+        secret: first_key,
+        counter: 0,
+    };
+    let mut backend = Fake {
+        forbidden: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        old.status(&mut g, &mut backend, "GET", "/api/health", "").0,
+        401
+    );
+    assert_eq!(g.pairings().len(), 1);
+    let id = g.pairings()[0].id.clone();
+    assert!(g.revoke(&id));
+    assert_eq!(
+        g.pairing(&plain("GET", "/pair/v1/info", b"", PEER), NOW_MS)
+            .status,
+        410
+    );
+    let (first_rebind_code, _) = g.open_window(NOW).unwrap();
+    let (new_code, _) = g.open_window(NOW).unwrap();
+    assert_ne!(first_rebind_code, new_code);
+    assert_eq!(pair_with(&mut g, &first_rebind_code, [42; 32]).status, 401);
+    assert_eq!(pair_with(&mut g, &new_code, [42; 32]).status, 200);
+    backend.forbidden = false;
+    assert_eq!(
+        old.status(&mut g, &mut backend, "GET", "/api/health", "").0,
+        401
+    );
+    assert_eq!(g.pairings().len(), 1);
+}
+
+#[test]
 fn pairing_needs_an_open_window_the_right_code_and_a_private_peer() {
     let mut g = gateway();
     assert_eq!(

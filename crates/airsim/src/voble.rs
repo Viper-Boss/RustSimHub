@@ -16,6 +16,9 @@ pub mod call;
 pub const LOCAL_CONTROL: &[u8] = b"rustsimhub-voble-control-v1";
 pub const LOCAL_PAIRING: &[u8] = b"rustsimhub-voble-pairing-v1";
 pub const LOCAL_PCM: &[u8] = b"rustsimhub-voble-pcm-v1";
+pub const NAS_CONTROL: &[u8] = b"rustsimhub-nas-control-v1";
+pub const NAS_PAIRING: &[u8] = b"rustsimhub-nas-pairing-v1";
+pub const NAS_PCM: &[u8] = b"rustsimhub-nas-pcm-v1";
 pub const EDGE_UID: u32 = 985;
 
 pub const PAIRING_WINDOW: Duration = Duration::from_secs(120);
