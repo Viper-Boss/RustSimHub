@@ -67,6 +67,12 @@
 
 ## 目标布局
 
-4 GB 目标为 A/B 各 1,024 MiB、通信记录 256 MiB、设置 128 MiB、限流 64 MiB、密钥 64 MiB、启动账本 8 MiB、录音 512 MiB、应用 320 MiB。前 13 个引导和校准分区及现有分区标识保持，原可分配区域尾部留 5 MiB。
+历史对照方案曾为 4 GB 预留 512 MiB 录音与 320 MiB 签名固件空间。当前 [4 GB 存储分支](https://github.com/Viper-Boss/RustSimHub/commit/ad92c7d21dea8d398787fe2a4841f5861f2cdb6c)沿用 A/B 各 1,024 MiB、通信记录 256 MiB、设置 128 MiB、限流 64 MiB、密钥 64 MiB、启动账本 8 MiB，取消专用录音分区，签名固件区为 832 MiB。8 GB 保留录音分区。
 
 存储联调分支上的 `tools/system/plan_ab_app_storage.py BEFORE.sfdisk AFTER.sfdisk --expand-system-slots` 能离线生成 GPT。稀疏磁盘上的 `sfdisk` 写入和校验及 JSON 逐项对照通过。该分区工具与对应启动挂载改动留在存储联调分支。扩大系统槽会移动共享分区起点，需先在离线维护入口复制并验证待迁移分区，再写入实机。当前实机仍是 608/608 MiB。
+
+## 配对失败回执复验
+
+- [NasSimHub 5a9ae88](https://github.com/Viper-Boss/NasSimHub/commit/5a9ae8843949889522b2ce123592809f175e9b2d)识别棒子明确拒绝的过期窗口、错码及已有绑定。断流、截断和未知写入结果仍要求核对两边记录，页面不自动重新提交。
+- Go 竞态复验覆盖蓝牙客户端、HTTP API、AirSIM 网关和蓝牙命令。网页契约 774 项全部通过，生产网页、ARM64 API 与本机传输包校验通过。安装候选没有上传到 N1。
+- 167 的 USB 直连身份 API 返回 200 且允许首次创建管理员，A 槽状态为 stable，Core、Edge 和 BlueZ 正在运行，RFCOMM 尚未加载。安装授权、个人管理员设置和正向绑定／解绑复验仍待完成。整体验收 81.5%。
