@@ -54,6 +54,11 @@
 - NasSimHub 的 `go test -race ./internal/rustsimbt ./cmd/rustsimhub-bluetooth ./internal/airsimgw ./internal/httpapi ./cmd/modemdeck` 和原生 ARM64 构建通过。Unix 套接字夹具使用真实配对凭据格式，正向证明成功，错误证明及成员调用被拒绝。扫描和配对使用真实无线适配器的路径尚未运行。
 - 本轮没有更改 N1 或棒子的服务。真机首次绑定、解绑后重绑和多棒通信仍需分别验收。
 
+## N1 管理员配对页
+
+- NasSimHub `ba3872c` 新增独立的管理员设置入口。管理员先核对五项设备信息，再选择已授权的线路并输入六位码。保存回执与真实蓝牙复核分别展示。页面离开会清除配对码并取消在途网页请求，结果不明确时需要先读取已保存的绑定。
+- 锁定依赖的 `npm run test:contracts` 通过 774 项，`npm run build` 通过类型、生产构建和体积预算。Chrome 用真实组件和合成 API 在 360、1280 像素宽度分别核对完整配对与结果不明分支。记录未进入真实设备，N1 当前网页仍是原部署。
+
 ## 目标布局
 
 4 GB 目标为 A/B 各 1,024 MiB、通信记录 256 MiB、设置 128 MiB、限流 64 MiB、密钥 64 MiB、启动账本 8 MiB、录音 512 MiB、应用 320 MiB。前 13 个引导和校准分区及现有分区标识保持，原可分配区域尾部留 5 MiB。
