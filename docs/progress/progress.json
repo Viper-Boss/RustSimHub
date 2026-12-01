@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-01T11:01:26.615552+00:00",
+  "updated_at": "2026-12-01T11:05:46.381075+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
     "state": "正在推进",
-    "description": "N1 最新重绑候选已打包验校，N1 原服务运行中。167 从 A 槽稳定启动，现有签名版本及模块兼容性已确认。实机安装等待授权。"
+    "description": "N1 的 API 和网页共用发行切换指针，167 的六件载荷已通过 ARM 更新器本机密钥演练和拒绝路径。实机安装等待授权。"
   },
   "facts": [
     {
@@ -6086,6 +6086,18 @@
       "type": "state",
       "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
       "detail": "N1 最新重绑候选已打包验校，N1 原服务运行中。167 从 A 槽稳定启动，现有签名版本及模块兼容性已确认。实机安装等待授权。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"
+      ]
+    },
+    {
+      "at": "2026-12-01T11:05:46.381075+00:00",
+      "type": "state",
+      "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
+      "detail": "N1 的 API 和网页共用发行切换指针，167 的六件载荷已通过 ARM 更新器本机密钥演练和拒绝路径。实机安装等待授权。",
       "task_ids": [
         "NAS-01"
       ],
