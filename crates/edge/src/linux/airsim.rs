@@ -162,6 +162,13 @@ async fn ask(app: &App, command: AuthCommand) -> Option<Value> {
     let mut raw = [0u8; 12];
     getrandom::fill(&mut raw).ok()?;
     let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();
+    let command = if app.nas_bluetooth {
+        AuthCommand::NasBluetooth {
+            request: Box::new(command),
+        }
+    } else {
+        command
+    };
     let body = serde_json::to_vec(&AuthRequest {
         protocol: AUTH_PROTOCOL,
         id: id.clone(),
@@ -371,15 +378,20 @@ pub(super) async fn serve(app: App, local: impl Fn() -> Vec<IpAddr> + Send + 'st
 // Linux-local endpoint for the optional Bluetooth sidecar. Abstract sockets
 // stay available with Wi-Fi down; the accepted UID is verified before any RPC.
 pub(super) fn serve_voble(app: &App) -> Result<(), &'static str> {
-    use rustsimhub_airsim::voble::{LOCAL_CONTROL, LOCAL_PAIRING, LOCAL_PCM};
+    use rustsimhub_airsim::voble::{
+        LOCAL_CONTROL, LOCAL_PAIRING, LOCAL_PCM, NAS_CONTROL, NAS_PAIRING, NAS_PCM,
+    };
     use std::os::linux::net::SocketAddrExt;
     use std::os::unix::net::{SocketAddr, UnixListener};
 
     let mut listeners = Vec::new();
-    for (name, control, pcm) in [
-        (LOCAL_CONTROL, true, false),
-        (LOCAL_PAIRING, false, false),
-        (LOCAL_PCM, false, true),
+    for (name, control, pcm, nas) in [
+        (LOCAL_CONTROL, true, false, false),
+        (LOCAL_PAIRING, false, false, false),
+        (LOCAL_PCM, false, true, false),
+        (NAS_CONTROL, true, false, true),
+        (NAS_PAIRING, false, false, true),
+        (NAS_PCM, false, true, true),
     ] {
         let address = SocketAddr::from_abstract_name(name).map_err(|_| "invalid VoBLE listener")?;
         let listener =
@@ -389,11 +401,14 @@ pub(super) fn serve_voble(app: &App) -> Result<(), &'static str> {
             .map_err(|_| "VoBLE listener unavailable")?;
         let listener = tokio::net::UnixListener::from_std(listener)
             .map_err(|_| "VoBLE listener unavailable")?;
-        listeners.push((listener, control, pcm));
+        listeners.push((listener, control, pcm, nas));
     }
     let limit = Arc::new(Semaphore::new(4));
-    for (listener, control, pcm) in listeners {
-        let app = app.clone();
+    for (listener, control, pcm, nas_bluetooth) in listeners {
+        let app = App {
+            nas_bluetooth,
+            ..app.clone()
+        };
         let limit = limit.clone();
         tokio::spawn(async move {
             let mut tasks = tokio::task::JoinSet::new();
@@ -554,6 +569,7 @@ mod tests {
             legacy_rate: rate(),
             legacy_limit: Arc::new(Semaphore::new(2)),
             media: None,
+            nas_bluetooth: false,
         }
     }
 

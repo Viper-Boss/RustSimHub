@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Two Classic Bluetooth application streams to fixed root-only Edge endpoints.
 use crate::bluez_control::{Adapter, BluezControl, CallbackScope};
-use rustsimhub_airsim::voble::{LOCAL_CONTROL, LOCAL_PAIRING, LOCAL_PCM};
+use rustsimhub_airsim::voble::{
+    NAS_CONTROL as LOCAL_CONTROL, NAS_PAIRING as LOCAL_PAIRING, NAS_PCM as LOCAL_PCM,
+};
 use std::{
     collections::HashMap, io, os::fd::OwnedFd as StdFd, os::linux::net::SocketAddrExt, sync::Arc,
     time::Duration,

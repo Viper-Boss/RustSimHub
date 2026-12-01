@@ -205,6 +205,7 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
         })),
         legacy_limit: Arc::new(Semaphore::new(0)),
         media: None,
+        nas_bluetooth: false,
     };
     let credential = std::env::var_os("CREDENTIALS_DIRECTORY")
         .and_then(|dir| std::fs::read_to_string(PathBuf::from(dir).join("owner-setup")).ok())

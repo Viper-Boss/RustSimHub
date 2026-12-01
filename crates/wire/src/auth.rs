@@ -759,6 +759,10 @@ pub enum AuthCommand {
         ticket: String,
         close: bool,
     },
+    /// Selects the independent NasSimHub Bluetooth credentials and sessions.
+    NasBluetooth {
+        request: Box<AuthCommand>,
+    },
     PendingPairings {
         token: String,
     },
@@ -810,7 +814,28 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
     if req.protocol != AUTH_PROTOCOL || req.id.is_empty() || req.id.len() > 128 {
         return Err(invalid());
     }
-    match &req.command {
+    let command = match &req.command {
+        AuthCommand::NasBluetooth { request }
+            if matches!(
+                request.as_ref(),
+                AuthCommand::AirsimStatus { .. }
+                    | AuthCommand::AirsimConfigure { .. }
+                    | AuthCommand::AirsimOpenPairing { .. }
+                    | AuthCommand::AirsimClosePairing { .. }
+                    | AuthCommand::AirsimRevoke { .. }
+                    | AuthCommand::AirsimPairing { .. }
+                    | AuthCommand::AirsimControl { .. }
+                    | AuthCommand::AirsimPoll { .. }
+                    | AuthCommand::AirsimPcmOpen { .. }
+                    | AuthCommand::AirsimPcmPulse { .. }
+            ) =>
+        {
+            request.as_ref()
+        }
+        AuthCommand::NasBluetooth { .. } => return Err(invalid()),
+        command => command,
+    };
+    match command {
         AuthCommand::SubmitUpdateUpload { token, upload }
             if !source_valid(token) || !upload.valid() =>
         {

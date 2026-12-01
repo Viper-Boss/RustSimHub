@@ -40,6 +40,7 @@ pub(crate) const CONTROL_PORT: u16 = 7592;
 pub(crate) const PCM_PORT: u16 = 7593;
 pub(crate) const PAIRING_PORT: u16 = 7594;
 const FILE: &str = "airsim.json";
+const NAS_FILE: &str = "nassimhub-bluetooth.json";
 const MAX_FILE: u64 = 256 * 1024;
 const MAX_POLLS: usize = 16;
 const SCOPES: [Scope; 6] = [
@@ -121,6 +122,7 @@ struct Inner {
     baselines: HashMap<String, InboxCursor>,
     session: Option<Zeroizing<String>>,
     polls: HashMap<String, (Poll, i64)>,
+    storage_failed: bool,
 }
 
 #[derive(Clone)]
@@ -129,6 +131,7 @@ pub(crate) struct Controller {
     path: PathBuf,
     sender: Option<crate::sender::Controller>,
     calls: Option<Arc<dyn CallPort>>,
+    single_peer: bool,
 }
 
 fn now_ms() -> i64 {
@@ -727,7 +730,23 @@ impl Controller {
         sender: Option<crate::sender::Controller>,
         calls: Option<Arc<dyn CallPort>>,
     ) -> Result<Self, Error> {
-        let path = state.join(FILE);
+        Self::open_gateway(state.join(FILE), sender, calls, false)
+    }
+
+    pub(crate) fn open_nas(
+        state: &Path,
+        sender: Option<crate::sender::Controller>,
+        calls: Option<Arc<dyn CallPort>>,
+    ) -> Result<Self, Error> {
+        Self::open_gateway(state.join(NAS_FILE), sender, calls, true)
+    }
+
+    fn open_gateway(
+        path: PathBuf,
+        sender: Option<crate::sender::Controller>,
+        calls: Option<Arc<dyn CallPort>>,
+        single_peer: bool,
+    ) -> Result<Self, Error> {
         let stored = match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored {
                 format: 1,
@@ -762,6 +781,11 @@ impl Controller {
         }
         let mut gateway =
             Gateway::new(stored.gateway, CONTROL_PORT, PCM_PORT).map_err(|_| Error::Storage)?;
+        if single_peer {
+            gateway
+                .require_single_pairing()
+                .map_err(|_| Error::Storage)?;
+        }
         gateway.set_enabled(stored.enabled);
         Ok(Self {
             inner: Arc::new(Mutex::new(Inner {
@@ -774,10 +798,12 @@ impl Controller {
                 baselines: stored.baselines,
                 session: None,
                 polls: HashMap::new(),
+                storage_failed: false,
             })),
             path,
             sender,
             calls,
+            single_peer,
         })
     }
 
@@ -804,7 +830,14 @@ impl Controller {
             "gateway": state, "baselines": inner.baselines,
         });
         let bytes = Zeroizing::new(serde_json::to_vec(&stored).map_err(|_| Error::Storage)?);
-        write_private(&self.path, &bytes).map_err(|_| Error::Io)
+        if write_private(&self.path, &bytes).is_err() {
+            if self.single_peer {
+                inner.storage_failed = true;
+                inner.gateway.set_enabled(false);
+            }
+            return Err(Error::Io);
+        }
+        Ok(())
     }
     fn save_all(&self, inner: &mut Inner) -> Result<(), Error> {
         // Nothing in the gateway changed; rewrite with its current state.
@@ -831,6 +864,9 @@ impl Controller {
     ) -> Result<Value, Error> {
         let mut guard = self.inner.lock().map_err(|_| Error::Busy)?;
         let inner = &mut *guard;
+        if inner.storage_failed {
+            return Err(Error::Storage);
+        }
         let owner = |token: &str, recent: bool| -> Result<(), Error> {
             let mut auth = auth.try_lock().map_err(|_| Error::Busy)?;
             if recent {
@@ -907,6 +943,9 @@ impl Controller {
             AuthCommand::AirsimRevoke { token, pairing_id } => {
                 owner(&token, true)?;
                 let removed = inner.gateway.revoke(&pairing_id);
+                if self.single_peer && !removed {
+                    return Ok(json!({"revoked": false}));
+                }
                 inner.baselines.remove(&pairing_id);
                 inner
                     .polls

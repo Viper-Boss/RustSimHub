@@ -357,6 +357,8 @@ pub struct Gateway {
     control_port: u16,
     pcm_port: u16,
     window: Option<PairingSession>,
+    pairing_limit: usize,
+    previous_pairing_code: Option<Zeroizing<String>>,
     replay: ReplayCache,
     watches: HashMap<String, Watch>,
     muted: HashMap<String, bool>,
@@ -520,10 +522,20 @@ impl Gateway {
             control_port,
             pcm_port,
             window: None,
+            pairing_limit: MAX_PAIRINGS,
+            previous_pairing_code: None,
             replay: ReplayCache::default(),
             watches: HashMap::new(),
             muted: HashMap::new(),
         })
+    }
+    /// NasSimHub has one durable peer. Reopening the code window cannot replace it.
+    pub fn require_single_pairing(&mut self) -> Result<(), Error> {
+        if self.state.pairings.len() > 1 {
+            return Err(Error::Invalid);
+        }
+        self.pairing_limit = 1;
+        Ok(())
     }
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
@@ -556,10 +568,27 @@ impl Gateway {
     /// Opens a fresh pairing window and returns `(code, expires_at)` for the
     /// owner's page. Any earlier window is replaced.
     pub fn open_window(&mut self, now: i64) -> Result<(String, i64), Error> {
-        if !self.enabled {
+        if !self.enabled || (self.pairing_limit == 1 && !self.state.pairings.is_empty()) {
             return Err(Error::Invalid);
         }
-        let session = PairingSession::new(now)?;
+        let mut session = PairingSession::new(now)?;
+        if self.pairing_limit == 1 {
+            if self
+                .previous_pairing_code
+                .as_deref()
+                .is_some_and(|code| code == session.code())
+            {
+                session = PairingSession::new(now)?;
+                if self
+                    .previous_pairing_code
+                    .as_deref()
+                    .is_some_and(|code| code == session.code())
+                {
+                    return Err(Error::Random);
+                }
+            }
+            self.previous_pairing_code = Some(Zeroizing::new(session.code().to_owned()));
+        }
         let shown = (session.code().to_owned(), session.expires_at());
         self.window = Some(session);
         Ok(shown)
@@ -581,6 +610,9 @@ impl Gateway {
         self.watches.remove(pairing_id);
         self.muted.remove(pairing_id);
         let removed = self.state.pairings.len() != before;
+        if removed && self.pairing_limit == 1 {
+            self.close_window();
+        }
         self.dirty |= removed;
         removed
     }
@@ -654,7 +686,7 @@ impl Gateway {
         if secret.len() < MIN_SECRET_BYTES {
             return fail(400, "vowlan_secret_required");
         }
-        if self.state.pairings.len() >= MAX_PAIRINGS {
+        if self.state.pairings.len() >= self.pairing_limit {
             return fail(409, "too_many_paired_devices");
         }
         let Ok(id) = random_hex(12) else {
@@ -788,8 +820,10 @@ impl Gateway {
         match backend.authorize(&id) {
             Ok(()) => {}
             Err(BackendError::Forbidden) => {
-                // The authority behind this pairing is gone: it is dead, not merely refused.
-                self.revoke(&id);
+                // A disabled or missing backend must not release the NAS binding.
+                if self.pairing_limit != 1 {
+                    self.revoke(&id);
+                }
                 return done(fail(401, "authentication_failed"));
             }
             Err(BackendError::Message(_, message)) => return done(fail(503, &message)),

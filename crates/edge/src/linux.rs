@@ -177,6 +177,7 @@ struct App {
     legacy_rate: Arc<Mutex<Rate>>,
     legacy_limit: Arc<Semaphore>,
     media: Option<Arc<media::Bridge>>,
+    nas_bluetooth: bool,
 }
 fn socket_safe(path: &Path, uid: u32) -> Result<()> {
     let m = std::fs::symlink_metadata(path).map_err(|_| "core unavailable")?;
@@ -272,6 +273,18 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
             | AuthCommand::AirsimPcmPulse { .. }
     ) {
         return denied(StatusCode::FORBIDDEN);
+    }
+    if let AuthCommand::NasBluetooth { request } = &request.command {
+        if !matches!(
+            request.as_ref(),
+            AuthCommand::AirsimStatus { .. }
+                | AuthCommand::AirsimConfigure { .. }
+                | AuthCommand::AirsimOpenPairing { .. }
+                | AuthCommand::AirsimClosePairing { .. }
+                | AuthCommand::AirsimRevoke { .. }
+        ) {
+            return denied(StatusCode::FORBIDDEN);
+        }
     }
     let result = forward(&app, &body, &request.id).await;
     drop(permit);
@@ -999,6 +1012,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         })),
         legacy_limit: Arc::new(Semaphore::new(2)),
         media,
+        nas_bluetooth: false,
     };
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
