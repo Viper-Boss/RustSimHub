@@ -493,12 +493,13 @@ const bluetoothErrors={
 let bluetoothState=null,bluetoothTarget=null,bluetoothMessage='';
 let bluetoothRead=null,bluetoothChange=null,bluetoothNeedsLogin=false,bluetoothVerified=false;
 let nasBinding=null,nasCodeTimer=null;
+function nasModeReady(){return !!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;}
 function clearNasCode(){
  clearTimeout(nasCodeTimer);nasCodeTimer=null;
  $('bt-nas-binding-status').textContent=nasBinding?.pairings?.length?'已绑定一台 NasSimHub。':nasBinding?'尚未绑定。':'请读取绑定状态。';
 }
 function drawNasBinding(){
- const ready=!!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;
+ const ready=nasModeReady();
  $('bt-nas-binding').hidden=!ready;
  if(!ready&&nasCodeTimer)clearNasCode();
  $('bt-nas-binding-read').disabled=!ready;
@@ -506,7 +507,7 @@ function drawNasBinding(){
  $('bt-nas-binding-revoke').hidden=!ready||nasBinding?.pairings?.length!==1;
 }
 function nasBindingCommand(op,fields={}){
- if(!token||bluetoothState?.effective!=='nassimhub'||bluetoothState.pending)throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
+ if(!nasModeReady())throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
  return api({op:'nas_bluetooth',request:{...fields,token,op}});
 }
 async function readNasBinding(){
@@ -520,6 +521,7 @@ async function showNasCode(){
  if(nasBinding.pairings.length)throw Error('已绑定。更换 NasSimHub 前需先解除绑定。');
  if(!nasBinding.enabled)await nasBindingCommand('airsim_configure',{enabled:true,pcm_rate:8000});
  const result=await nasBindingCommand('airsim_open_pairing');
+ if(!nasModeReady())return;
  if(!/^[0-9]{6}$/.test(result?.code)||!Number.isSafeInteger(result?.expires_at))throw Error('配对码结果无效。');
  $('bt-nas-binding-status').textContent='一次性配对码 '+result.code+'。在 N1 输入，2 分钟内有效。';
  nasCodeTimer=setTimeout(clearNasCode,120000);

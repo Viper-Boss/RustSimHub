@@ -19,11 +19,12 @@ function harness(initialToken, server, confirmation = true) {
  const state = {
   token: initialToken, viewEpoch: 0, $,
   confirm: () => confirmation,
-  setTimeout: callback => queueMicrotask(callback),
+  setTimeout: (callback,delay) => { if(delay<120000)queueMicrotask(callback); return 1; },
   clearTimeout: () => {},
   auth: command => { requests.push(command); return server(command); },
+  api: command => { requests.push(command); return server(command); },
  };
- runInNewContext(source.slice(startAt, endAt) + '\nObject.assign(globalThis,{readBluetoothMode,applyBluetoothMode,resetBluetoothMode});', state);
+ runInNewContext(source.slice(startAt, endAt) + '\nObject.assign(globalThis,{readBluetoothMode,applyBluetoothMode,resetBluetoothMode,readNasBinding,showNasCode,revokeNasBinding});', state);
  return {state,$,requests,read:()=>state.readBluetoothMode(),apply:()=>state.applyBluetoothMode()};
 }
 
@@ -88,5 +89,30 @@ const healthy = {mode:'airsim',effective:'airsim',healthy:true,can_switch:true,n
  done(healthy);await first;
  assert.equal(h.$('bt-mode-airsim').disabled,true);
  assert.equal(h.$('bt-mode-login').hidden,false);
+}
+{
+ const id='a'.repeat(24);
+ let bound=true;
+ const h=harness('owner',command=>{
+  if(command.op==='bluetooth_mode_status')return {...healthy,mode:'nassimhub',effective:'nassimhub',nas_configured:true};
+  assert.equal(command.op,'nas_bluetooth');
+  const request=command.request;
+  assert.equal(request.token,'owner');
+  if(request.op==='airsim_status')return {enabled:true,pairings:bound?[{id}]:[]};
+  if(request.op==='airsim_revoke'){assert.equal(request.pairing_id,id);bound=false;return {revoked:true};}
+  assert.equal(request.op,'airsim_open_pairing');
+  assert.equal(bound,false);
+  return {code:'000042',expires_at:200};
+ });
+ await h.read();await h.state.readNasBinding();
+ assert.equal(h.$('bt-nas-binding-code').disabled,true);
+ await assert.rejects(h.state.showNasCode(),/需先解除绑定/);
+ await h.state.revokeNasBinding();
+ assert.equal(h.$('bt-nas-binding-code').disabled,false);
+ await h.state.showNasCode();
+ assert.match(h.$('bt-nas-binding-status').textContent,/000042/);
+ h.state.token=null;h.state.resetBluetoothMode();
+ assert.equal(h.$('bt-nas-binding').hidden,true);
+ assert.doesNotMatch(h.$('bt-nas-binding-status').textContent,/000042/);
 }
 console.log('Bluetooth mode UI passed: current session, busy retry, pending read, unconfigured NAS, single confirmed switch, recent-owner requirement and logout fencing.');

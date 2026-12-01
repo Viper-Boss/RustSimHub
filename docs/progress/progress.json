@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-11-03T08:21:58.017633+00:00",
+  "updated_at": "2026-12-01T06:04:52.555375+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,10 +67,10 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "UPD-09",
-    "title": "PR192后完整同源交付材料已重建",
-    "state": "13程序同源构建通过 · 未签名 · 未部署",
-    "description": "固定主线7c33324/完整归档06f5c57e，正式1485 Rust通过、9项既有忽略、12 ARM程序与同源音频39 ARM/QEMU通过。实际音频release在私有loopback两侧各收发50帧，撤权/超时通过、未打开PCM。13程序与6应用载荷22901521字节回读；没有混旧06cb或dd10制品。只读现场仍confirmed71/无候选、七服务正常、数据断开/转发PID0。签名调用被自动审批拒绝并未执行，已请求仅本机现有信任签名/验签、不上传安装的单独授权；当前unsigned、无epoch、不可安装。Core恢复竞争仍待原D修复，不能以本次1485通过抹去已复现机制。 验收81.5%、20/169、加权10.6%和主线代码约90%粗估保持，人工最后。"
+    "task_id": "NAS-01",
+    "title": "冻结兼容API与状态含义",
+    "state": "正在推进",
+    "description": "棒子端独立 NasSimHub 配对、管理员解绑和设备发现已完成主线候选验证。下一步补齐 N1 网页绑定入口和生产多线路，再验收真机双端通信。"
   },
   "facts": [
     {
@@ -6031,6 +6031,18 @@
         "docs/team/TRANSFER-C25-C30-TO-WNFHSJ88-20261103.md",
         "docs/deliveries/member-b-c25-c30-20261103.md",
         "docs/release/c25-c30-validation.json"
+      ]
+    },
+    {
+      "at": "2026-12-01T06:04:52.555375+00:00",
+      "type": "state",
+      "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
+      "detail": "棒子端独立 NasSimHub 配对、管理员解绑和设备发现已完成主线候选验证。下一步补齐 N1 网页绑定入口和生产多线路，再验收真机双端通信。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"
       ]
     }
   ],
