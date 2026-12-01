@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import unittest
+import uuid
 
 from boot_slot_policy import BootState
+from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, read_dump
 from storage_layout import ALIGN, MIB, LayoutError, format_plan, plan_layout
 
 
@@ -66,6 +68,52 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(plan["profile_gb"], 8)
         self.assertEqual(plan["slot_bytes"], 1792 * MIB)
         self.assertFalse(plan["image_size_checked"])
+        self.assertGreaterEqual(next(row["bytes"] for row in plan["new_partitions"] if row["name"] == "RSH_AUDIO"), 64 * MIB)
+
+    @staticmethod
+    def app_storage_dump():
+        base = layout_legacy()
+        tail = [
+            ("RSH_A", 608), ("RSH_B", 608), ("RSH_RECORDS", 64),
+            ("RSH_CONFIG", 64), ("RSH_ABUSE", 32), ("RSH_KEYS", 32),
+            ("RSH_BOOTCTL", 8), ("RSH_AUDIO", 1733), ("RSH_APPS", 256),
+        ]
+        rows = [
+            (row["name"], row["first_sector"], row["last_sector"] - row["first_sector"] + 1)
+            for row in base["partitions"][:-2]
+        ]
+        cursor = 659456
+        for name, mib in tail:
+            rows.append((name, cursor, mib * ALIGN))
+            cursor += mib * ALIGN
+        return (
+            "label: gpt\ndevice: /dev/mmcblk0\nunit: sectors\nsector-size: 512\n"
+            "first-lba: 34\nlast-lba: 7634910\n\n"
+            + "".join(f'/dev/mmcblk0p{i} : start={start}, size={size}, '
+                      f'type={LINUX_FILESYSTEM}, uuid={uuid.UUID(int=i)}, name="{name}"\n'
+                      for i, (name, start, size) in enumerate(rows, 1))
+        )
+
+    def test_4gb_migration_reallocates_audio_without_changing_retained_identities(self):
+        source = self.app_storage_dump()
+        output = plan_expanded(source)
+        old, _, old_entries, _ = read_dump(source)
+        new, _, new_entries, names = read_dump(output)
+        self.assertEqual(old[:old_entries[13][0]], new[:new_entries[13][0]])
+        self.assertNotIn("RSH_AUDIO", names)
+        self.assertEqual([int(row[3]) // ALIGN for _, row in new_entries[13:]],
+                         [1024, 1024, 256, 128, 64, 64, 8, 832])
+        self.assertEqual(new_entries[-1][1][1], "/dev/mmcblk0p22")
+        self.assertEqual(old_entries[-1][1][0].split(", type=")[1],
+                         new_entries[-1][1][0].split(", type=")[1])
+        self.assertEqual(plan_expanded(output), output)
+
+    def test_4gb_migration_rejects_8gb_and_discontinuous_managed_extent(self):
+        source = self.app_storage_dump()
+        with self.assertRaisesRegex(ValueError, "4 GB profile"):
+            plan_expanded(source.replace("7634910", "15269886"))
+        with self.assertRaisesRegex(ValueError, "not contiguous"):
+            plan_expanded(source.replace("size=3549184", "size=3547136"))
 
     def test_reject_unknown_geometry_and_oversized_image(self):
         layout = layout_legacy()

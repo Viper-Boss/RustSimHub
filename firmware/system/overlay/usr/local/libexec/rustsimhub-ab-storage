@@ -60,15 +60,21 @@ partition_bind() (
 )
 
 apps=256
+recordings=1
 case "$(ab_profile)" in
     4)
         if ab_verify_size RSH_A 1024; then
             ab_verify_size RSH_B 1024
-            apps=320
-            ab_verify_size RSH_APPS "$apps"
             records=256 config=128 abuse=64 keys=64
-            audio_node=$(ab_partition RSH_AUDIO)
-            [ "$(cat "$audio_node/size")" = 1048576 ]
+            if audio_node=$(ab_partition RSH_AUDIO); then
+                apps=320
+                [ "$(cat "$audio_node/size")" = 1048576 ]
+            else
+                [ "$?" = 1 ]
+                apps=832
+                recordings=0
+            fi
+            ab_verify_size RSH_APPS "$apps"
         else
             ab_verify_size RSH_A 608
             ab_verify_size RSH_B 608
@@ -83,7 +89,9 @@ ab_verify_size RSH_CONFIG "$config"
 ab_verify_size RSH_RECORDS "$records"
 ab_verify_size RSH_ABUSE "$abuse"
 ab_verify_size RSH_KEYS "$keys"
-ab_verify_size RSH_AUDIO 64
+if [ "$recordings" = 1 ]; then
+    ab_verify_size RSH_AUDIO 64
+fi
 
 # Firstboot and applications are ordered after this service. These mountpoints
 # preserve the established on-device paths and cannot hide legacy directory data.
@@ -101,9 +109,22 @@ partition_bind "$root/system/app/versions" /opt/rustsimhub/versions 0 exec
 safe_directory "$root/core" 986
 partition_mount RSH_RECORDS "$root/core/state" 986
 partition_mount RSH_KEYS "$root/keys" 0
-partition_mount RSH_AUDIO "$root/recordings" 984
-audio_node=$(ab_partition RSH_AUDIO)
-resize2fs "/dev/${audio_node##*/}"
+if [ "$recordings" = 1 ]; then
+    partition_mount RSH_AUDIO "$root/recordings" 984
+    audio_node=$(ab_partition RSH_AUDIO)
+    resize2fs "/dev/${audio_node##*/}"
+else
+    # Reject stray data and prevent a local recording from filling the settings volume.
+    ! mountpoint -q "$root/recordings"
+    if [ -d "$root/recordings" ] && [ ! -L "$root/recordings" ]; then
+        empty_directory "$root/recordings"
+        if [ "$(stat -c '%u:%g:%a' "$root/recordings")" = 984:984:700 ]; then
+            chown 0:0 -- "$root/recordings"
+        fi
+    fi
+    safe_directory "$root/recordings" 0
+    empty_directory "$root/recordings"
+fi
 partition_mount RSH_ABUSE "$root/abuse" 0
 partition_bind "$root/keys/core" "$root/core/identity" 986
 partition_bind "$root/keys/edge" "$root/edge" 985

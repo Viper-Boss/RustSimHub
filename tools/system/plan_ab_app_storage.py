@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Plan a 256 MiB signed application store at the end of existing A/B audio.
+"""Plan changes to the signed application store on an existing A/B GPT.
 
 Input and output are sfdisk dump files. This tool does not open block devices.
 """
@@ -17,7 +17,10 @@ STORAGE_LABELS = (
     'RSH_A', 'RSH_B', 'RSH_RECORDS', 'RSH_CONFIG', 'RSH_ABUSE', 'RSH_KEYS',
     'RSH_BOOTCTL', 'RSH_AUDIO',
 )
-EXPANDED_SIZES = (1024, 1024, 256, 128, 64, 64, 8, 512, 320)
+EXPANDED_4GB = dict(zip(
+    STORAGE_LABELS[:-1] + ('RSH_APPS',),
+    (1024, 1024, 256, 128, 64, 64, 8, 832),
+))
 ENTRY = re.compile(r'([^\s]+)\s+: start=\s*(\d+), size=\s*(\d+), .*?name="([^"]+)"')
 
 
@@ -68,25 +71,35 @@ def plan(dump: str, application_uuid: uuid.UUID) -> str:
 
 
 def plan_expanded(dump: str) -> str:
-    """Keep existing names, partition identities and protected extents for offline migration."""
+    """Plan the 4 GB migration, preserving the identities of all retained partitions."""
     lines, header, entries, names = read_dump(dump)
     if not 6_835_938 <= int(header['last-lba']) + 34 <= 8_388_608:
         raise ValueError('the expanded layout applies to the 4 GB profile only')
-    expanded_labels = STORAGE_LABELS + ('RSH_APPS',)
-    if names[-len(expanded_labels):] != expanded_labels:
+    for labels in (STORAGE_LABELS + ('RSH_APPS',), tuple(EXPANDED_4GB)):
+        if names[-len(labels):] == labels:
+            break
+    else:
         raise ValueError('expected a layout with a dedicated application partition')
-    tail = entries[-len(expanded_labels):]
+    tail = entries[-len(labels):]
     cursor = int(tail[0][1][2])
     previous_end = int(tail[-1][1][2]) + int(tail[-1][1][3])
-    start = cursor
-    expected = tuple(size * SECTORS_PER_MIB for size in EXPANDED_SIZES)
-    if start % SECTORS_PER_MIB or start + sum(expected) > previous_end:
+    if cursor % SECTORS_PER_MIB or cursor + sum(EXPANDED_4GB.values()) * SECTORS_PER_MIB > previous_end:
         raise ValueError('the existing aligned A/B area cannot hold the expanded layout')
-    for (index, match), sectors in zip(tail, expected):
+    # The migration must stay inside a contiguous existing managed extent.
+    for (_, prev), (_, next_entry) in zip(tail, tail[1:]):
+        if int(prev[2]) + int(prev[3]) != int(next_entry[2]):
+            raise ValueError('the managed A/B extent is not contiguous')
+    for index, match in tail:
         row = lines[index]
+        if f'type={LINUX_FILESYSTEM}' not in row:
+            raise ValueError('expected a Linux filesystem type in the managed A/B extent')
+        if match[4] == 'RSH_AUDIO':
+            lines[index] = None
+            continue
+        sectors = EXPANDED_4GB[match[4]] * SECTORS_PER_MIB
         lines[index] = f'{row[:match.start(2)]}{cursor}, size={sectors}{row[match.end(3):]}'
         cursor += sectors
-    return '\n'.join(lines) + '\n'
+    return '\n'.join(row for row in lines if row is not None) + '\n'
 
 
 def main() -> None:
@@ -94,7 +107,7 @@ def main() -> None:
     parser.add_argument('input', type=Path)
     parser.add_argument('output', type=Path)
     parser.add_argument('--expand-system-slots', action='store_true',
-                        help='plan 1 GiB A/B slots and 512 MiB recordings for an offline migration')
+                        help='plan 4 GB offline migration to 1 GiB A/B and 832 MiB apps without local recordings')
     args = parser.parse_args()
     original = args.input.read_text(encoding='utf-8')
     rendered = plan_expanded(original) if args.expand_system_slots else plan(original, uuid.uuid4())

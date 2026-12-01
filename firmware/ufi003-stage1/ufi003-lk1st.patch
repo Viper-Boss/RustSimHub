@@ -36,13 +36,13 @@ index 432b61b..72c3937 100644
 +#ifdef RUSTSIMHUB_UFI003
 +#include <partition_parser.h>
 +#endif
-@@ -20,0 +24,21 @@
+@@ -20,0 +24,24 @@
 +#ifdef RUSTSIMHUB_UFI003
 +static const char *rustsimhub_storage_layout(void)
 +{
 +	static const char * const names[] = {
 +		"RSH_A", "RSH_B", "RSH_BOOTCTL", "RSH_RECORDS",
-+		"RSH_AUDIO", "RSH_CONFIG", "RSH_KEYS", "RSH_ABUSE",
++		"RSH_CONFIG", "RSH_KEYS", "RSH_ABUSE",
 +	};
 +	unsigned int i, found = 0;
 +
@@ -50,22 +50,25 @@ index 432b61b..72c3937 100644
 +		if (partition_get_index(names[i]) != INVALID_PTN)
 +			found++;
 +	}
-+	if (found == sizeof(names) / sizeof(names[0]))
++	if (found == sizeof(names) / sizeof(names[0]) &&
++	    (partition_get_index("RSH_AUDIO") != INVALID_PTN ||
++	     partition_get_index("RSH_APPS") != INVALID_PTN))
 +		return "ab-v1";
-+	if (found)
++	if (found || partition_get_index("RSH_AUDIO") != INVALID_PTN ||
++	    partition_get_index("RSH_APPS") != INVALID_PTN)
 +		return "incomplete-ab";
 +	return "legacy";
 +}
 +#endif
 +
-@@ -39,0 +64,6 @@ static int lk2nd_version_dt_update(void *dtb, const char *cmdline,
+@@ -39,0 +67,6 @@ static int lk2nd_version_dt_update(void *dtb, const char *cmdline,
 +#ifdef RUSTSIMHUB_UFI003
 +	ret = fdt_setprop_string(dtb, offset, "rustsimhub,bootloader", LK2ND_VERSION);
 +	if (ret < 0)
 +		return 0;
 +	fdt_setprop_string(dtb, offset, "rustsimhub,storage-layout", rustsimhub_storage_layout());
 +#endif
-@@ -47,0 +78,4 @@ static void lk2nd_version_publish(void)
+@@ -47,0 +81,4 @@ static void lk2nd_version_publish(void)
 +#ifdef RUSTSIMHUB_UFI003
 +	fastboot_publish("rustsimhub:bootloader", LK2ND_VERSION);
 +	fastboot_publish("rustsimhub:storage-layout", rustsimhub_storage_layout());
