@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-01
 
+2026-12-01 NasSimHub 支持同棒、同线路重新绑定。棒子管理员解除 NasSimHub 后生成新码，N1 仅在棒子接受新码后替换本地凭据，其他线路继续使用原有会话。Go 竞态、ARM64 构建、774 项网页契约和 Chrome 重绑验证通过，尚未安装到实机。167 当天只读核对仍为 A/B 各 608 MiB、录音 1,733 MiB、签名应用 256 MiB，目标 GPT 未迁移。原 P0–P7 整体验收 81.5%。见 [NasSimHub 重绑提交](https://github.com/Viper-Boss/NasSimHub/commit/18acf5e74df5e96af90a137ed2685c1128dc9333)。
+
 2026-12-01 N1 管理网页新增「设置 → RustSimHub 蓝牙」。管理员可扫描棒子、查看 Wi‑Fi IP、容量、启动槽、MAC 和固件版本，选择线路后输入六位配对码，保存后单独验证连接。774 项网页契约测试、生产构建和两种宽度的合成 Chrome 测试通过。N1 和棒子尚未安装这组候选，整体验收保持 81.5%。见 [NasSimHub 网页源码](https://github.com/Viper-Boss/NasSimHub/commit/ba3872ca1df38e2a25ab870ebdc0ae39d642563e)。
 
 2026-12-01 N1 蓝牙配对接口接线：NasSimHub 管理员可扫描候选、核对广播字段、提交六位配对码及复核持久凭据。网关按不同线路加载最多七份私有绑定配置，每根棒子隔离凭据和通话控制。尚未安装到 N1，管理员网页接线、多棒真机并发和实际通信仍待验收。原 P0–P7 整体验收保持 81.5%。见[接口说明](https://github.com/Viper-Boss/NasSimHub/blob/main/docs/RUSTSIMHUB-BLUETOOTH.md#native-pairing-api)。

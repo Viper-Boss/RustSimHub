@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-01T10:42:19.566113+00:00",
+  "updated_at": "2026-12-01T10:58:13.101551+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
     "state": "正在推进",
-    "description": "N1 管理员已有扫描、手动输入六位码与验证连接页面。两边源码均已同步。下一步准备实机安装和验收，单棒绑定后再测多棒。"
+    "description": "N1 已实现首绑、核验和同棒同线路重绑。两边源码同步，下一步签名并安装测试棒子和 N1，再做端到端验收。"
   },
   "facts": [
     {
@@ -6067,6 +6067,18 @@
       ],
       "evidence": [
         "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"
+      ]
+    },
+    {
+      "at": "2026-12-01T10:58:13.101551+00:00",
+      "type": "state",
+      "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
+      "detail": "N1 已实现首绑、核验和同棒同线路重绑。两边源码同步，下一步签名并安装测试棒子和 N1，再做端到端验收。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/PROGRESS.md"
       ]
     }
   ],
