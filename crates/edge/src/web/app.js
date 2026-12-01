@@ -492,14 +492,56 @@ const bluetoothErrors={
 };
 let bluetoothState=null,bluetoothTarget=null,bluetoothMessage='';
 let bluetoothRead=null,bluetoothChange=null,bluetoothNeedsLogin=false,bluetoothVerified=false;
+let nasBinding=null,nasCodeTimer=null;
+function clearNasCode(){
+ clearTimeout(nasCodeTimer);nasCodeTimer=null;
+ $('bt-nas-binding-status').textContent=nasBinding?.pairings?.length?'已绑定一台 NasSimHub。':nasBinding?'尚未绑定。':'请读取绑定状态。';
+}
+function drawNasBinding(){
+ const ready=!!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;
+ $('bt-nas-binding').hidden=!ready;
+ if(!ready&&nasCodeTimer)clearNasCode();
+ $('bt-nas-binding-read').disabled=!ready;
+ $('bt-nas-binding-code').disabled=!ready||!nasBinding||nasBinding.pairings.length!==0;
+ $('bt-nas-binding-revoke').hidden=!ready||nasBinding?.pairings?.length!==1;
+}
+function nasBindingCommand(op,fields={}){
+ if(!token||bluetoothState?.effective!=='nassimhub'||bluetoothState.pending)throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
+ return api({op:'nas_bluetooth',request:{...fields,token,op}});
+}
+async function readNasBinding(){
+ const status=await nasBindingCommand('airsim_status');
+ if(!status||typeof status.enabled!=='boolean'||!Array.isArray(status.pairings)||
+  status.pairings.length>1||status.pairings.some(item=>!/^[a-f0-9]{24}$/.test(item?.id)))throw Error('绑定状态无效。');
+ nasBinding=status;clearNasCode();drawNasBinding();
+}
+async function showNasCode(){
+ await readNasBinding();
+ if(nasBinding.pairings.length)throw Error('已绑定。更换 NasSimHub 前需先解除绑定。');
+ if(!nasBinding.enabled)await nasBindingCommand('airsim_configure',{enabled:true,pcm_rate:8000});
+ const result=await nasBindingCommand('airsim_open_pairing');
+ if(!/^[0-9]{6}$/.test(result?.code)||!Number.isSafeInteger(result?.expires_at))throw Error('配对码结果无效。');
+ $('bt-nas-binding-status').textContent='一次性配对码 '+result.code+'。在 N1 输入，2 分钟内有效。';
+ nasCodeTimer=setTimeout(clearNasCode,120000);
+}
+async function revokeNasBinding(){
+ await readNasBinding();
+ const pairing=nasBinding.pairings[0];
+ if(!pairing||!confirm('解除当前 NasSimHub 绑定？原连接将失效。'))return;
+ const result=await nasBindingCommand('airsim_revoke',{pairing_id:pairing.id});
+ if(result?.revoked!==true)throw Error('未确认解除绑定，请刷新核对。');
+ await readNasBinding();
+}
 function resetBluetoothMode(){
  bluetoothState=null;bluetoothTarget=null;bluetoothMessage='';
  bluetoothRead=null;bluetoothChange=null;bluetoothNeedsLogin=false;bluetoothVerified=false;
+ nasBinding=null;clearNasCode();
  drawBluetoothMode();
 }
 function drawBluetoothMode(){
  const state=bluetoothState;
  const waiting=!!(bluetoothRead||bluetoothChange||state?.pending);
+ drawNasBinding();
  const locked=!token||!bluetoothVerified||waiting||bluetoothNeedsLogin||state?.can_switch!==true;
  for(const name of Object.keys(bluetoothLabels)){
   const button=$('bt-mode-'+name);
@@ -609,6 +651,9 @@ bind('bt-mode-login',async()=>{
  catch(error){drawBluetoothMode();throw error;}
 });
 bind('bt-mode-apply',applyBluetoothMode);
+bind('bt-nas-binding-read',readNasBinding);
+bind('bt-nas-binding-code',showNasCode);
+bind('bt-nas-binding-revoke',revokeNasBinding);
 bind('initialize-owner',initializeOwner);bind('password-login',passwordLogin);bind('browser-login',browserLogin);bind('pair',pair);bind('login',login);$('logout').onclick=()=>{viewEpoch++;actionGeneration++;busy=false;dashboard.reset();for(const controller of requests)controller.abort();requests.clear();token=null;lease=null;resetBluetoothMode();clearHistory();historySources=[];$('history-source').replaceChildren();$('history-entity').replaceChildren();$('history-section').hidden=true;for(const id of ['sms-detail','recipient','text','number','dtmf','events','setup-code']){const element=$(id);if('value' in element)element.value='';else element.textContent='';}$('inbox').replaceChildren();$('calls').replaceChildren();$('call-id').replaceChildren();$('status').textContent='未登录';$('lease').textContent='没有控制租约';notice('已退出；设备租约到期后清理呼叫');showPending();};bind('refresh',refresh);bind('sync',sync);
 bind('sms-login',async()=>{await login();$('sms-management-state').textContent=smsManager.available?'已重新登录，请重新选择短信后管理。':'当前浏览器没有所有者管理权限，请使用已认领的所有者浏览器。';});
 bind('daily-login',login);$('daily-logout').onclick=()=>$('logout').onclick();bind('sms-refresh',()=>inboxPage(true));bind('send-sms',dailySendSms);bind('sms-query',query);bind('sms-close',closeSms);

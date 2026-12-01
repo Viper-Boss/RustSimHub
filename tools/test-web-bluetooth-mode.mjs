@@ -20,6 +20,7 @@ function harness(initialToken, server, confirmation = true) {
   token: initialToken, viewEpoch: 0, $,
   confirm: () => confirmation,
   setTimeout: callback => queueMicrotask(callback),
+  clearTimeout: () => {},
   auth: command => { requests.push(command); return server(command); },
  };
  runInNewContext(source.slice(startAt, endAt) + '\nObject.assign(globalThis,{readBluetoothMode,applyBluetoothMode,resetBluetoothMode});', state);

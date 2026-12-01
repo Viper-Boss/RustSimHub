@@ -886,6 +886,55 @@ async fn disabling_revoking_and_owner_revocation_cut_the_phone_off() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nas_binding_is_independent_of_airsim_and_needs_an_owner_to_unlink() {
+    let mut f = fixture();
+    assert_eq!(f.pair().await["status"], 200);
+    let airsim_key = f.secret;
+    let airsim = f.controller.clone();
+    f.controller = Controller::open_nas(&f.state, None, None).unwrap();
+    f.secret = [0x17; 32];
+    assert_eq!(f.pair().await["status"], 200);
+    assert!(f.state.join(NAS_FILE).is_file());
+    f.controller = Controller::open_nas(&f.state, None, None).unwrap();
+    assert_eq!(f.control("GET", "/v1/health", "").await["status"], 200);
+    assert!(matches!(
+        f.ask(AuthCommand::AirsimOpenPairing {
+            token: f.owner.clone()
+        })
+        .await,
+        Err(Error::Forbidden)
+    ));
+    let status = f
+        .ask(AuthCommand::AirsimStatus {
+            token: f.owner.clone(),
+        })
+        .await
+        .unwrap();
+    let id = status["pairings"][0]["id"].as_str().unwrap().to_owned();
+    assert!(f
+        .ask(AuthCommand::AirsimRevoke {
+            token: "0".repeat(64),
+            pairing_id: id.clone()
+        })
+        .await
+        .is_err());
+    assert_eq!(f.control("GET", "/v1/health", "").await["status"], 200);
+    assert_eq!(
+        f.ask(AuthCommand::AirsimRevoke {
+            token: f.owner.clone(),
+            pairing_id: id
+        })
+        .await
+        .unwrap()["revoked"],
+        true
+    );
+    assert_eq!(f.control("GET", "/v1/health", "").await["status"], 401);
+    f.controller = airsim;
+    f.secret = airsim_key;
+    assert_eq!(f.control("GET", "/v1/health", "").await["status"], 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pairings_survive_a_restart_and_damaged_state_is_left_alone() {
     let mut f = fixture();
     assert_eq!(f.pair().await["status"], 200);
