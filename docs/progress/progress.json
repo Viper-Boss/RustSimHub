@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-01T06:04:52.555375+00:00",
+  "updated_at": "2026-12-01T10:31:17.982633+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
     "state": "正在推进",
-    "description": "棒子端独立 NasSimHub 配对、管理员解绑和设备发现已完成主线候选验证。下一步补齐 N1 网页绑定入口和生产多线路，再验收真机双端通信。"
+    "description": "NAS 管理员配对接口已接入扫描、六位码确认和绑定后身份验证，网关可分别加载多个棒子配置。下一步接入 N1 网页，再验收实机绑定与多棒通信。"
   },
   "facts": [
     {
@@ -6038,6 +6038,18 @@
       "type": "state",
       "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
       "detail": "棒子端独立 NasSimHub 配对、管理员解绑和设备发现已完成主线候选验证。下一步补齐 N1 网页绑定入口和生产多线路，再验收真机双端通信。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-N1-BLUETOOTH-STORAGE-20261201.md"
+      ]
+    },
+    {
+      "at": "2026-12-01T10:31:17.982633+00:00",
+      "type": "state",
+      "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
+      "detail": "NAS 管理员配对接口已接入扫描、六位码确认和绑定后身份验证，网关可分别加载多个棒子配置。下一步接入 N1 网页，再验收实机绑定与多棒通信。",
       "task_ids": [
         "NAS-01"
       ],

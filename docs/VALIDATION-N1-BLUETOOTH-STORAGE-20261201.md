@@ -47,6 +47,13 @@
 - `cargo test --offline --locked -p rustsimhub-wire -p rustsimhub-auth -p rustsimhub-core -p rustsimhub-airsim -p rustsimhub-ble -p rustsimhub-edge --features rustsimhub-ble/nas-bluetooth,rustsimhub-edge/airsim-voble` 通过 602 项，2 项硬件测试忽略。格式检查和 Core、Edge、NAS 蓝牙侧车 ARM64 发布构建通过。蓝牙控件、通信、登录和网络回执等 14 组 Node 回归通过。真实 Chrome 在 320、390 和 1280 像素宽度验证首页签名登录、权限控制和回执恢复，缺模块对照按预期失败。
 - 此次主线整合未写设备。N1 只读复核确认已知联调临时文件均不存在，NasSimHub 服务正常，约有 1.6 GiB 可用。部署后还要清理新增的中转文件。
 
+## N1 配对验证 API
+
+- NasSimHub 主线支持私有多棒配置目录。网关按线路隔离凭据和通话所有权，拒绝重复 MAC、线路或套接字目录。七份配置是软件上限，真实无线并发容量待测。
+- API 使用现有管理员会话。扫描返回 MAC、Wi-Fi IP、容量、启动槽和固件版本。提交时重新核对候选信息，用设备后台的六位一次性配对码完成绑定。绑定后验证使用新挑战核对棒子的身份，不把保存了配置等同于已连通。见 [NasSimHub 配对接口契约](https://github.com/Viper-Boss/NasSimHub/blob/a528e609b0f135c787292a251c3899cc5a280f6d/docs/RUSTSIMHUB-BLUETOOTH.md#native-pairing-api)。
+- NasSimHub 的 `go test -race ./internal/rustsimbt ./cmd/rustsimhub-bluetooth ./internal/airsimgw ./internal/httpapi ./cmd/modemdeck` 和原生 ARM64 构建通过。Unix 套接字夹具使用真实配对凭据格式，正向证明成功，错误证明及成员调用被拒绝。扫描和配对使用真实无线适配器的路径尚未运行。
+- 本轮没有更改 N1 或棒子的服务。真机首次绑定、解绑后重绑和多棒通信仍需分别验收。
+
 ## 目标布局
 
 4 GB 目标为 A/B 各 1,024 MiB、通信记录 256 MiB、设置 128 MiB、限流 64 MiB、密钥 64 MiB、启动账本 8 MiB、录音 512 MiB、应用 320 MiB。前 13 个引导和校准分区及现有分区标识保持，原可分配区域尾部留 5 MiB。
