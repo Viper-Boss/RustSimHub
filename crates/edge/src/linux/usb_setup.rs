@@ -16,20 +16,48 @@ fn setup_command(command: &AuthCommand) -> bool {
     )
 }
 
-async fn setup_api(State(app): State<App>, body: Bytes) -> Response {
-    let Ok(request) = parse_auth_request(&body) else {
+#[derive(Clone)]
+struct UsbSetup {
+    app: App,
+    credential: Option<Arc<str>>,
+}
+
+async fn setup_api(State(setup): State<UsbSetup>, body: Bytes) -> Response {
+    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return denied(StatusCode::BAD_REQUEST);
+    };
+    let Some(command) = value["command"].as_object_mut() else {
+        return denied(StatusCode::BAD_REQUEST);
+    };
+    match command.get("op").and_then(serde_json::Value::as_str) {
+        Some("identity") => {}
+        Some("setup_challenge" | "setup_finish") => {
+            if command.contains_key("setup_code") {
+                return denied(StatusCode::BAD_REQUEST);
+            }
+            let Some(credential) = &setup.credential else {
+                return denied(StatusCode::SERVICE_UNAVAILABLE);
+            };
+            command.insert("setup_code".into(), credential.as_ref().into());
+        }
+        _ => return denied(StatusCode::NOT_FOUND),
+    }
+    let Ok(forwarded) = serde_json::to_vec(&value) else {
+        return denied(StatusCode::BAD_REQUEST);
+    };
+    let Ok(request) = parse_auth_request(&forwarded) else {
         return denied(StatusCode::BAD_REQUEST);
     };
     if !setup_command(&request.command) {
         return denied(StatusCode::NOT_FOUND);
     }
-    let Ok(_permit) = app.limit.try_acquire() else {
+    let Ok(_permit) = setup.app.limit.try_acquire() else {
         return denied(StatusCode::SERVICE_UNAVAILABLE);
     };
-    if !app.rate.lock().is_ok_and(|mut rate| rate.take()) {
+    if !setup.app.rate.lock().is_ok_and(|mut rate| rate.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    match forward(&app, &body, &request.id).await {
+    match forward(&setup.app, &forwarded, &request.id).await {
         Ok(reply) => ([(header::CONTENT_TYPE, "application/json")], reply).into_response(),
         Err(_) => denied(StatusCode::SERVICE_UNAVAILABLE),
     }
@@ -77,7 +105,7 @@ fn redirect(location: HeaderValue) -> Response {
         .into_response()
 }
 
-fn usb_router(app: App, manage: HeaderValue) -> Router {
+fn usb_router(app: App, manage: HeaderValue, credential: Option<Arc<str>>) -> Router {
     Router::new()
         .route(
             "/",
@@ -114,7 +142,7 @@ fn usb_router(app: App, manage: HeaderValue) -> Router {
         .route("/api/v2", post(setup_api))
         .layer(DefaultBodyLimit::max(8 * 1024))
         .layer(middleware::from_fn(usb_boundary))
-        .with_state(app)
+        .with_state(UsbSetup { app, credential })
 }
 
 fn bind(address: Ipv4Addr, interface: &[u8]) -> std::io::Result<TcpListener> {
@@ -178,7 +206,14 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
         legacy_limit: Arc::new(Semaphore::new(0)),
         media: None,
     };
-    let usb = usb_router(app, usb_location);
+    let credential = std::env::var_os("CREDENTIALS_DIRECTORY")
+        .and_then(|dir| std::fs::read_to_string(PathBuf::from(dir).join("owner-setup")).ok())
+        .and_then(|data| {
+            let code = data.trim();
+            (code.len() == 64 && code.bytes().all(|v| v.is_ascii_hexdigit()))
+                .then(|| Arc::from(code))
+        });
+    let usb = usb_router(app, usb_location, credential);
     let lan = Router::new().route("/", get(move || async { redirect(daily) }));
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -237,6 +272,7 @@ mod tests {
         let routes = usb_router(
             super::super::tests::app(dir.path().join("absent.sock")),
             HeaderValue::from_static("https://10.55.0.2:8443/"),
+            None,
         );
         for (host, origin, command, expected) in [
             (
@@ -281,6 +317,7 @@ mod tests {
         let routes = usb_router(
             super::super::tests::app(dir.path().join("absent.sock")),
             HeaderValue::from_static("https://10.55.0.2:8443/"),
+            None,
         );
         for (path, expected) in [
             ("/", StatusCode::OK),
@@ -298,5 +335,51 @@ mod tests {
                 assert_eq!(reply.headers()[header::LOCATION], "https://10.55.0.2:8443/");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn usb_setup_supplies_the_private_credential_without_accepting_one_from_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("core.sock");
+        let listener = tokio::net::UnixListener::bind(&path).unwrap();
+        let secret = "1".repeat(64);
+        let routes = usb_router(
+            super::super::tests::app(path),
+            HeaderValue::from_static("https://10.55.0.2:8443/"),
+            Some(Arc::from(secret.as_str())),
+        );
+        let mut body = serde_json::json!({"protocol":2,"id":"usb-test","command":{
+            "op":"setup_challenge","public_key":vec![7;32],"setup_code":"2".repeat(64),
+        }});
+        let request =
+            super::super::tests::request(USB_ORIGIN, USB_HOST, serde_json::to_vec(&body).unwrap());
+        assert_eq!(
+            routes.clone().oneshot(request).await.unwrap().status(),
+            StatusCode::BAD_REQUEST
+        );
+        let worker = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let length = stream.read_u32().await.unwrap() as usize;
+            let mut bytes = vec![0; length];
+            stream.read_exact(&mut bytes).await.unwrap();
+            let sent: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(sent["command"]["setup_code"], secret);
+            let reply = br#"{"protocol":2,"id":"usb-test","result":{"issued":true}}"#;
+            stream.write_u32(reply.len() as u32).await.unwrap();
+            stream.write_all(reply).await.unwrap();
+        });
+        body["command"]
+            .as_object_mut()
+            .unwrap()
+            .remove("setup_code");
+        let request =
+            super::super::tests::request(USB_ORIGIN, USB_HOST, serde_json::to_vec(&body).unwrap());
+        let reply = routes.oneshot(request).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::OK);
+        let response = axum::body::to_bytes(reply.into_body(), 1024).await.unwrap();
+        assert!(!std::str::from_utf8(&response)
+            .unwrap()
+            .contains(&"1".repeat(64)));
+        worker.await.unwrap();
     }
 }

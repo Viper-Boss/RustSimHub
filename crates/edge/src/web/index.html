@@ -366,6 +366,7 @@
   <div class="login-card-top"><span>设备管理</span><button type="button" data-go="dashboard" class="login-overview">设备概览</button></div>
   <h2 id="login-title">登录管理后台</h2>
   <p id="login-description">请输入这台棒子的管理员账号。</p>
+  <p id="first-setup" hidden>请把棒子插到电脑，在刷机工具的「USB 首次设置 / Wi-Fi」页创建管理员并连接 Wi-Fi。也可<a href="http://10.55.0.2/">打开 USB 设置页</a>。</p>
   <form id="owner-login-form" autocomplete="on">
    <label for="owner-username">用户名</label>
    <input id="owner-username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required placeholder="输入用户名">
@@ -373,13 +374,6 @@
    <div class="login-password">
     <input id="owner-password" name="password" type="password" autocomplete="current-password" minlength="8" maxlength="64" required placeholder="输入密码">
     <button id="show-owner-password" type="button" aria-pressed="false">显示</button>
-   </div>
-   <div id="first-setup" hidden>
-    <label for="owner-password-confirm">再次输入密码</label>
-    <input id="owner-password-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="64" disabled>
-    <label for="setup-code">一次性设置码</label>
-    <input id="setup-code" type="password" autocomplete="off" pattern="[0-9a-fA-F]{64}" maxlength="64" disabled aria-describedby="setup-code-help">
-    <p id="setup-code-help">设置码由设备的可信 USB 或 SSH 维护入口提供。</p>
    </div>
    <p id="owner-login-message" role="status" aria-live="polite"></p>
    <button id="password-login" class="login-submit" type="submit" disabled>登录管理后台</button>

@@ -135,14 +135,10 @@ let refreshUsageCounts,placeUsagePanel,ownerSetup=null;
 function showOwnerSetup(setup){
  ownerSetup=setup;
  $('first-setup').hidden=!setup;
+ $('owner-login-form').hidden=setup;
  $('owner-login-alt').hidden=setup;
- for(const id of ['owner-password-confirm','setup-code']){
-  $(id).disabled=!setup;$(id).required=setup;
- }
- $('owner-password').autocomplete=setup?'new-password':'current-password';
- $('login-title').textContent=setup?'创建管理员':'登录管理后台';
- $('login-description').textContent=setup?'首次使用这台棒子。设置专用账号后，即可从其他浏览器登录。':'请输入这台棒子的管理员账号。';
- $('password-login').textContent=setup?'创建管理员并登录':'登录管理后台';
+ $('login-title').textContent=setup?'首次设置':'登录管理后台';
+ $('login-description').hidden=setup;
  $('password-login').disabled=busy||!!lease;
 }
 const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
@@ -262,40 +258,6 @@ async function passwordLogin(){
 async function browserLogin(){
  if(!/^[a-fA-F0-9]{64}$/.test($('pin').value.trim()))throw Error('请使用管理员账号登录，或先由所有者授权这个浏览器。');
  await login();
-}
-async function initializeOwner(){
- const epoch=viewEpoch;
- const setup_code=$('setup-code').value.trim().toLowerCase();
- if(!/^[a-f0-9]{64}$/.test(setup_code))throw Error('请填写可信维护入口提供的临时设置码');
- const confirmation=$('owner-password-confirm').value;
- $('owner-password-confirm').value='';
- if($('owner-password').value!==confirmation)throw Error('两次密码输入不同');
- const fresh=await api({op:'identity'},epoch);
- current(epoch);
- if(fresh.owner_setup_available!==true){
-  $('setup-code').value='';showOwnerSetup(false);
-  throw Error('管理员已创建，请重新输入账号密码登录。');
- }
- const identity=await passwordIdentity(epoch);
- await usePasswordIdentity(identity,async()=>{
-  const c=await api({op:'setup_challenge',setup_code,public_key:Array.from(publicKey)},epoch);
-  const signature=await proof(c,'bootstrap',undefined,epoch);
-  current(epoch);
-  $('setup-code').value='';
-  let result;
-  try{result=await api({op:'setup_finish',setup_code,challenge_id:c.id,signature},epoch);}
-  catch(error){
-   const state=await api({op:'identity'},epoch).catch(()=>null);
-   if(state?.owner_setup_available===false){
-    showOwnerSetup(false);
-    throw Error('设置回执未能确认。设备已有管理员，请尝试用刚设置的账号登录。');
-   }
-   throw error;
-  }
-  if(result.owner_initialized!==true)throw Error('首次设置结果未确认，请刷新后查看设备状态。');
-  showOwnerSetup(false);
-  await login();
- });
 }
 async function pair(){
  const epoch=viewEpoch;const desired=$('write-scope').checked?[...scopes,'sms.send','calls.control','media.use']:scopes;
@@ -852,7 +814,7 @@ function clearConsoleSession(message){
  requests.clear();token=null;authenticatedDevicePin=null;lease=null;updatePackage.reset();
  dashboard.reset();resetBluetoothMode();resetDataRoaming();clearHistory();
  historySources=[];$('history-source').replaceChildren();$('history-entity').replaceChildren();$('history-section').hidden=true;
- for(const id of ['sms-detail','call-detail','recipient','text','number','dtmf','events','setup-code']){
+ for(const id of ['sms-detail','call-detail','recipient','text','number','dtmf','events']){
   const element=$(id);if('value' in element)element.value='';else element.textContent='';
  }
  for(const id of ['inbox','calls','call-id'])$(id).replaceChildren();
@@ -860,7 +822,7 @@ function clearConsoleSession(message){
 }
 $('owner-login-form').onsubmit=event=>{
  event.preventDefault();
- if(ownerSetup!==null)void act(ownerSetup?initializeOwner:passwordLogin);
+ if(ownerSetup===false)void act(passwordLogin);
 };
 $('show-owner-password').onclick=()=>{
  const input=$('owner-password'),show=input.type==='password',button=$('show-owner-password');

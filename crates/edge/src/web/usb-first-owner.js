@@ -20,7 +20,7 @@ async function api(command) {
   if (!response.ok) throw Error('设置服务暂不可用，请刷新页面。');
   const reply = await response.json();
   if (reply?.protocol !== 2 || reply.id !== id || !reply.result || 'error' in reply.result) {
-    throw Error('设备拒绝了请求，请核对一次性设置码和设备状态。');
+    throw Error('设备拒绝了请求，请核对设备状态。');
   }
   return reply.result;
 }
@@ -50,7 +50,7 @@ async function readSetup() {
   }
   form.hidden = !state.owner_setup_available;
   status.textContent = state.owner_setup_available ?
-    '请通过 USB 连接，用一次性设置码创建管理员。' :
+    '通过 USB 连接创建管理员。设置完后，用这个账号登录管理后台。' :
     '管理员已设置，请打开管理后台登录。';
   return state;
 }
@@ -64,9 +64,7 @@ form.addEventListener('submit', async event => {
     const username = normalizeUsername($('setup-username').value);
     const password = normalizePassword($('setup-password').value);
     if (password !== $('setup-confirm').value.normalize('NFC')) throw Error('两次密码输入不同。');
-    const setupCode = $('setup-code').value.trim().toLowerCase();
-    if (!/^[a-f0-9]{64}$/.test(setupCode)) throw Error('请填写一次性设置码。');
-    $('setup-password').value = $('setup-confirm').value = $('setup-code').value = '';
+    $('setup-password').value = $('setup-confirm').value = '';
     const state = await readSetup();
     if (!state.owner_setup_available) return;
     status.textContent = '正在生成管理员身份…';
@@ -74,11 +72,11 @@ form.addEventListener('submit', async event => {
     const device = Uint8Array.from(state.public_key);
     seed = deriveSeed(device, username, password);
     const key = publicKey(seed);
-    const challenge = await api({op: 'setup_challenge', setup_code: setupCode, public_key: Array.from(key)});
+    const challenge = await api({op: 'setup_challenge', public_key: Array.from(key)});
     const signature = Array.from(sign(seed, bootstrapTranscript(challenge, device, key)));
     let result;
     try {
-      result = await api({op: 'setup_finish', setup_code: setupCode, challenge_id: challenge.id, signature});
+      result = await api({op: 'setup_finish', challenge_id: challenge.id, signature});
     } catch (error) {
       const after = await readSetup().catch(() => null);
       if (after?.owner_setup_available === false) return;
