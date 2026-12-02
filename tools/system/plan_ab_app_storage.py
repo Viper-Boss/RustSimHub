@@ -21,7 +21,7 @@ EXPANDED_4GB = dict(zip(
     STORAGE_LABELS[:-1] + ('RSH_APPS',),
     (1024, 1024, 256, 128, 64, 64, 8, 832),
 ))
-UFI001C_EXPANDED_4GB = {**EXPANDED_4GB, 'RSH_APPS': 637}
+UFI001C_MIN_APPS_MIB = 637
 ENTRY = re.compile(r'([^\s]+)\s+: start=\s*(\d+), size=\s*(\d+), .*?name="([^"]+)"')
 
 
@@ -110,8 +110,9 @@ def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
     if not 6_835_938 <= end + 33 <= 8_388_608:
         raise ValueError('the UFI001C layout applies to the 4 GB profile only')
     managed = set(STORAGE_LABELS)
-    board_markers = {'modem', 'sbl1bak', 'abootbak', 'DDR', 'persist', 'devinfo'}
-    if not managed.union(board_markers) <= set(names) or 'RSH_APPS' in names:
+    board_markers = {'modem', 'sbl1bak', 'abootbak', 'DDR', 'persist'}
+    if (not managed.union(board_markers) <= set(names)
+            or not {'devinfo', 'cdt'}.intersection(names) or 'RSH_APPS' in names):
         raise ValueError('expected the UFI001C A/B layout with a recordings partition')
     if application_uuid.int == 0 or str(application_uuid).casefold() in dump.casefold():
         raise ValueError('invalid application partition UUID')
@@ -127,18 +128,22 @@ def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
         cursor = stop
     cursor = -(-cursor // SECTORS_PER_MIB) * SECTORS_PER_MIB
     regions = {}
+    slot_space = EXPANDED_4GB['RSH_A'] + EXPANDED_4GB['RSH_B']
+    apps = min(EXPANDED_4GB['RSH_APPS'], (end - cursor) // SECTORS_PER_MIB - slot_space)
+    if apps < UFI001C_MIN_APPS_MIB:
+        raise ValueError('not enough contiguous storage after the factory partitions')
+    sizes = {**EXPANDED_4GB, 'RSH_APPS': apps}
 
     def allocate(start, labels):
         for label in labels:
-            sectors = UFI001C_EXPANDED_4GB[label] * SECTORS_PER_MIB
+            sectors = sizes[label] * SECTORS_PER_MIB
             regions[label] = start, sectors
             start += sectors
         return start
 
-    if allocate(cursor, ('RSH_A', 'RSH_B', 'RSH_APPS')) > end:
-        raise ValueError('not enough contiguous storage after the factory partitions')
+    allocate(cursor, ('RSH_A', 'RSH_B', 'RSH_APPS'))
     for labels in (('RSH_RECORDS', 'RSH_BOOTCTL'), ('RSH_CONFIG',), ('RSH_ABUSE', 'RSH_KEYS')):
-        required = sum(UFI001C_EXPANDED_4GB[label] for label in labels) * SECTORS_PER_MIB
+        required = sum(sizes[label] for label in labels) * SECTORS_PER_MIB
         fits = [(stop - start, start, stop) for start, stop in holes if stop - start >= required]
         if not fits:
             raise ValueError('not enough storage between the factory partitions')
@@ -218,7 +223,7 @@ def main() -> None:
     layout.add_argument('--expand-system-slots', action='store_true',
                         help='plan 4 GB offline migration to 1 GiB A/B and 832 MiB apps without local recordings')
     layout.add_argument('--expand-ufi001c-4gb', action='store_true',
-                        help='plan UFI001C 4 GB migration to 1 GiB A/B and 637 MiB apps without local recordings')
+                        help='plan UFI001C 4 GB migration to 1 GiB A/B and up to 832 MiB apps without local recordings')
     layout.add_argument('--expand-8gb', action='store_true',
                         help='plan 8 GB migration to 1 GiB A/B and 2 GiB recordings')
     args = parser.parse_args()

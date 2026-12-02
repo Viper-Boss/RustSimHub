@@ -141,6 +141,10 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(int(parts[matched_name][3]), size * ALIGN)
         for factory in ("modem", "sbl1bak", "abootbak", "boot", "DDR", "persist", "devinfo"):
             self.assertIn(parts[factory][0], source)
+        larger_source = source.replace("7634910", "7733214").replace('name="devinfo"', 'name="cdt"')
+        larger = plan_ufi001c_4gb(larger_source, application_id)
+        expanded = next(match for _, match in read_dump(larger)[2] if match[4] == "RSH_APPS")
+        self.assertEqual(int(expanded[3]), 685 * ALIGN)
         with self.assertRaisesRegex(ValueError, "UFI001C A/B layout"):
             plan_ufi001c_4gb(source.replace('name="DDR"', 'name="unrelated"'), application_id)
 

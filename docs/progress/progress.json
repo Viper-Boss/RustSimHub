@@ -6534,6 +6534,16 @@
       "evidence": [
         "docs/VALIDATION-UFI003-8GB-RECORDING-20261202.md"
       ]
+    },
+    {
+      "at": "2026-12-02T10:20:56+00:00",
+      "type": "state",
+      "title": "UFI001C 4 GB · 685 MiB 固件区实测",
+      "detail": "另一根 UFI001C 完成 A/B 各 1 GiB 和 685 MiB 固件区，已回读并确认专用 133。原厂分区校验一致。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+      ]
     }
   ],
   "team": {

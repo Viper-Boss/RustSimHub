@@ -62,6 +62,11 @@ partition_bind() (
 apps=256
 grow_apps=0
 recordings=1
+aligned_mib() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(($1 % 2048))" = 0 ] || return 1
+    printf '%s\n' "$(($1 / 2048))"
+}
 case "$(ab_profile)" in
     4)
         if ab_verify_size RSH_A 1024; then
@@ -74,7 +79,10 @@ case "$(ab_profile)" in
                 [ "$?" = 1 ]
                 apps=832
                 if tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq thwc,ufi001c; then
-                    apps=637
+                    app_node=$(ab_partition RSH_APPS)
+                    apps=$(aligned_mib "$(cat "$app_node/size")")
+                    [ "$apps" -ge 637 ]
+                    [ "$apps" -le 832 ]
                 fi
                 recordings=0
             fi
@@ -93,10 +101,7 @@ case "$(ab_profile)" in
             audio_node=$(ab_partition RSH_AUDIO)
             [ "$(cat "$audio_node/size")" = 4194304 ]
             app_node=$(ab_partition RSH_APPS)
-            app_sectors=$(cat "$app_node/size")
-            case "$app_sectors" in ''|*[!0-9]*) exit 1 ;; esac
-            [ "$((app_sectors % 2048))" = 0 ]
-            apps=$((app_sectors / 2048))
+            apps=$(aligned_mib "$(cat "$app_node/size")")
             [ "$apps" -ge 832 ]
             [ "$apps" -le 6144 ]
             grow_apps=1
