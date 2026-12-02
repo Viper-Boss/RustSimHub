@@ -6575,6 +6575,16 @@
         "docs/VALIDATION-LOGIN-ENTRY-20261201.md",
         "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
       ]
+    },
+    {
+      "at": "2026-12-02T16:35:14+00:00",
+      "type": "state",
+      "title": "六根实机 · 局域网 IP 直连管理员登录",
+      "detail": "逐台启用精确 Wi-Fi IPv4 来源，六台 IP 登录页和密码认证通过。原主机名、端口 80 和现有证书指纹保留，错误 Host 和 Origin 继续拒绝。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-LOGIN-ENTRY-20261201.md"
+      ]
     }
   ],
   "team": {
