@@ -6564,6 +6564,17 @@
       "evidence": [
         "docs/VALIDATION-UFI003-4GB-832-20261202.md"
       ]
+    },
+    {
+      "at": "2026-12-02T16:16:33+00:00",
+      "type": "state",
+      "title": "六根实机 · 固件 133、Wi-Fi 与管理员登录验收",
+      "detail": "第六根 UFI001C 的两个 1 GiB 系统槽和 637 MiB 签名固件区回读通过，固件 133 双槽启动。六台 Wi-Fi 在线，管理员密码均实测通过，80 跳转至各自 8443，登录页 HTTP 200。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-LOGIN-ENTRY-20261201.md",
+        "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+      ]
     }
   ],
   "team": {
