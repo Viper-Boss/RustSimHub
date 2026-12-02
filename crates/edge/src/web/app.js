@@ -207,7 +207,7 @@ async function initialize(){
  await resumeBrowserSession(identity);
  if(!token&&globalThis.location?.hostname!=='192.168.100.1'&&globalThis.location?.hash!=='#ap-wifi-panel')dashboard.go('login');
 }
-async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=null){
+async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=null,devicePin=$('pin').value.trim()){
  let expectedKind=purpose==='bootstrap'?'owner':'client';
  if(['login','session_renew'].includes(purpose)){
   if(!Array.isArray(challenge.transcript)||challenge.transcript.length>4096)throw Error('挑战格式无效');
@@ -216,32 +216,36 @@ async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=n
   const claimed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(challenge.transcript))).kind;
   if(!['client','owner'].includes(claimed))throw Error('浏览器登录身份不支持');expectedKind=claimed;
  }
- const pin=unhex($('pin').value.trim());const signature=await prove(challenge,pin,publicKey,key.privateKey,purpose,pairScopes,expectedKind,sessionToken);current(epoch);
- if(purpose!=='session_renew')await save('pin',hex(pin));current(epoch);return signature;
+ const pin=unhex(devicePin);const signature=await prove(challenge,pin,publicKey,key.privateKey,purpose,pairScopes,expectedKind,sessionToken);current(epoch);
+ if(purpose==='pair')await save('pin',hex(pin));current(epoch);return signature;
 }
 // Username + password Owner login: the key is derived here (never sent), imported as a
 // non-extractable WebCrypto key and kept as this browser's key only after it signs in;
 // then a previously paired key is archived. A failed attempt changes nothing.
 async function passwordIdentity(epoch){
- if(!/^[a-fA-F0-9]{64}$/.test($('pin').value.trim())){
-  const v=await api({op:'identity'},epoch);
-  current(epoch);
-  if(!Array.isArray(v.public_key)||v.public_key.length!==32||v.public_key.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('设备身份无效');
-  $('pin').value=hex(v.public_key);
- }
- notice('正在核对设备身份…');
+ const identity=await api({op:'identity'},epoch);
+ current(epoch);
+ if(!Array.isArray(identity.public_key)||identity.public_key.length!==32||identity.public_key.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('设备身份无效');
+ const devicePin=hex(identity.public_key);
+ const previousPin=$('pin').value.trim().toLowerCase();
  const password=$('owner-password').value;
  $('owner-password').value='';
- const seed=deriveSeed(unhex($('pin').value.trim()),$('owner-username').value,password);
+ if(/^[a-f0-9]{64}$/.test(previousPin)&&previousPin!==devicePin){
+  if(!confirm('这个地址上的设备身份已变化。确认它是你刚刷机或更换的棒子后，才继续登录。'))throw Error('已取消登录，浏览器保留原设备身份。');
+  current(epoch);
+ }
+ notice('正在核对设备身份…');
+ const seed=deriveSeed(unhex(devicePin),$('owner-username').value,password);
  try{
   const pair=await importKeyPair(seed);
   current(epoch);
-  return {pair,derived:seedPublicKey(seed)};
+  return {pair,derived:seedPublicKey(seed),devicePin};
  }finally{seed.fill(0);}
 }
-async function usePasswordIdentity({pair,derived},authenticate=login){
+async function usePasswordIdentity({pair,derived,devicePin}){
+ const authenticate=()=>login({devicePin});
  const previous={key,publicKey},show=()=>{$('client-key').textContent='浏览器公钥：'+hex(publicKey);};
- if(authenticate===login&&hex(derived)===hex(publicKey)){await login();return;}
+ if(hex(derived)===hex(publicKey)){await authenticate();return;}
  await tryIdentity({login:authenticate,loggedIn:()=>!!token,
   use:()=>{key=pair;publicKey=derived;show();},
   commit:async()=>{if(!await stored('key-before-password'))await save('key-before-password',previous.key);await save('key',pair);},
@@ -308,16 +312,17 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
   }
  }
 }
-async function login({destination='dashboard',keepUpdate=false}={}){
+async function login({destination='dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  if(!keepUpdate){token=null;updatePackage.reset();}
  lease=null;resetBluetoothMode();resetDataRoaming();
  nknProductPanel.reset();nasBridgePanel?.reset();authenticatedDevicePin=null;
  forwardingPanel.reset();forwardingHistory.reset();
  clearWifiNetworks();
- sessionKeeper.reset();void audioLink.stop();const epoch=viewEpoch;showAudio();const c=await api({op:'challenge',public_key:Array.from(publicKey)},epoch);const signature=await proof(c,'login',undefined,epoch);current(epoch);
+ sessionKeeper.reset();void audioLink.stop();const epoch=viewEpoch;showAudio();const c=await api({op:'challenge',public_key:Array.from(publicKey)},epoch);const signature=await proof(c,'login',undefined,epoch,null,devicePin);current(epoch);
  const verifiedDevicePin=hex(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(c.transcript))).device_public_key);
  const r=await api({op:'authenticate',challenge_id:c.id,signature},epoch);current(epoch);if(!/^[a-f0-9]{64}$/.test(r.token))throw Error('登录响应无效');
+ await save('pin',verifiedDevicePin);current(epoch);$('pin').value=verifiedDevicePin;
  sessionKeeper.start(r.token,r.expires_in_seconds);
  saveTabSession({token:r.token,pin:verifiedDevicePin,clientKey:hex(publicKey),remaining:sessionKeeper.remaining()});
  await enterConsole(r.token,verifiedDevicePin,destination,'已登录，通话期间可自动续期',undefined,keepUpdate);
