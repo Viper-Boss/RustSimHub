@@ -3,7 +3,7 @@ import unittest
 import uuid
 
 from boot_slot_policy import BootState
-from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, plan_ufi001c_4gb, read_dump
+from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, plan_expanded_8gb, plan_ufi001c_4gb, read_dump
 from storage_layout import ALIGN, MIB, LayoutError, format_plan, plan_layout
 
 
@@ -143,6 +143,33 @@ class LayoutTests(unittest.TestCase):
             self.assertIn(parts[factory][0], source)
         with self.assertRaisesRegex(ValueError, "UFI001C A/B layout"):
             plan_ufi001c_4gb(source.replace('name="DDR"', 'name="unrelated"'), application_id)
+
+    def test_eight_gb_migration_retains_audio_and_shared_positions(self):
+        regions = (
+            ("boot", 194, 64), ("RSH_A", 1042, 1792), ("persist", 1010, 32),
+            ("RSH_B", 2834, 1792), ("RSH_RECORDS", 258, 256),
+            ("RSH_CONFIG", 514, 256), ("RSH_ABUSE", 770, 128),
+            ("RSH_KEYS", 898, 64), ("RSH_BOOTCTL", 962, 8),
+            ("RSH_AUDIO", 4626, 2669),
+        )
+        source = (
+            "label: gpt\ndevice: /dev/mmcblk0\nunit: sectors\nsector-size: 512\n"
+            "first-lba: 34\nlast-lba: 14942174\n\n"
+            + "".join(f'/dev/mmcblk0p{i} : start={start * ALIGN}, size={size * ALIGN}, '
+                      f'type={LINUX_FILESYSTEM}, uuid={uuid.UUID(int=i)}, name="{name}"\n'
+                      for i, (name, start, size) in enumerate(regions, 1))
+        )
+        uid = uuid.UUID(int=32)
+        result = plan_expanded_8gb(source, uid)
+        _, _, entries, _ = read_dump(result)
+        parts = {match[4]: match for _, match in entries}
+        for name, size in (("RSH_A", 1024), ("RSH_B", 1024), ("RSH_AUDIO", 2048), ("RSH_APPS", 2157)):
+            self.assertEqual(int(parts[name][3]), size * ALIGN)
+        for label in ("boot", "persist", "RSH_CONFIG", "RSH_RECORDS", "RSH_ABUSE", "RSH_KEYS", "RSH_BOOTCTL"):
+            self.assertIn(parts[label][0], source)
+        with self.assertRaisesRegex(ValueError, "must be contiguous"):
+            plan_expanded_8gb(source.replace("size=5466112", "size=5464064")
+                                        .replace("start=9474048", "start=9476096"), uid)
 
     def test_reject_unknown_geometry_and_oversized_image(self):
         layout = layout_legacy()

@@ -60,6 +60,7 @@ partition_bind() (
 )
 
 apps=256
+grow_apps=0
 recordings=1
 case "$(ab_profile)" in
     4)
@@ -84,7 +85,23 @@ case "$(ab_profile)" in
             records=64 config=64 abuse=32 keys=32
         fi
         ;;
-    8) records=256 config=128 abuse=128 keys=64 ;;
+    8)
+        records=256 config=128 abuse=128 keys=64
+        if ab_verify_size RSH_CONFIG 256; then config=256; fi
+        if ab_verify_size RSH_A 1024; then
+            ab_verify_size RSH_B 1024
+            audio_node=$(ab_partition RSH_AUDIO)
+            [ "$(cat "$audio_node/size")" = 4194304 ]
+            app_node=$(ab_partition RSH_APPS)
+            app_sectors=$(cat "$app_node/size")
+            case "$app_sectors" in ''|*[!0-9]*) exit 1 ;; esac
+            [ "$((app_sectors % 2048))" = 0 ]
+            apps=$((app_sectors / 2048))
+            [ "$apps" -ge 832 ]
+            [ "$apps" -le 6144 ]
+            grow_apps=1
+        fi
+        ;;
     *) exit 1 ;;
 esac
 ab_verify_mount "$base" RSH_CONFIG
@@ -103,6 +120,9 @@ safe_directory "$root/system" 0
 if ab_partition RSH_APPS >/dev/null; then
     ab_verify_size RSH_APPS "$apps"
     partition_mount RSH_APPS "$root/system/app" 0
+    if [ "$grow_apps" = 1 ]; then
+        resize2fs "/dev/${app_node##*/}"
+    fi
     safe_directory "$root/system/app/versions" 0
 else
     [ "$?" = 1 ]

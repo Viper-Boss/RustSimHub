@@ -167,6 +167,49 @@ def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
     return result
 
 
+def plan_expanded_8gb(dump: str, application_uuid: uuid.UUID) -> str:
+    """Use the contiguous A/B/audio extent for 1 GiB slots, 2 GiB audio and firmware."""
+    lines, header, entries, names = read_dump(dump)
+    if not 13_671_875 <= int(header['last-lba']) + 34 <= 16_777_216:
+        raise ValueError('the expanded recording layout applies to the 8 GB profile only')
+    if not set(STORAGE_LABELS) <= set(names) or 'RSH_APPS' in names:
+        raise ValueError('expected an existing 8 GB A/B layout with recordings')
+    if application_uuid.int == 0 or str(application_uuid).casefold() in dump.casefold():
+        raise ValueError('invalid application partition UUID')
+    by_name = {match[4]: (index, match) for index, match in entries}
+    resized = (('RSH_A', 1024), ('RSH_B', 1024), ('RSH_AUDIO', 2048))
+    cursor = int(by_name['RSH_A'][1][2])
+    if cursor % SECTORS_PER_MIB:
+        raise ValueError('system slots are not MiB aligned')
+    end = cursor
+    for label, _ in resized:
+        index, match = by_name[label]
+        if end != int(match[2]) or f'type={LINUX_FILESYSTEM}' not in lines[index]:
+            raise ValueError('system slots and recordings must be contiguous Linux partitions')
+        end += int(match[3])
+    for label, size in resized:
+        index, match = by_name[label]
+        sectors = size * SECTORS_PER_MIB
+        row = lines[index]
+        lines[index] = f'{row[:match.start(2)]}{cursor}, size={sectors}{row[match.end(3):]}'
+        cursor += sectors
+    apps = end - cursor
+    if apps % SECTORS_PER_MIB or not 832 * SECTORS_PER_MIB <= apps <= 6144 * SECTORS_PER_MIB:
+        raise ValueError('incompatible remaining firmware storage')
+    nodes = [re.fullmatch(re.escape(header['device']) + r'(p?)(\d+)', row[1]) for _, row in entries]
+    if any(node is None for node in nodes) or len({node[1] for node in nodes}) != 1:
+        raise ValueError('invalid GPT node names')
+    highest = max(int(node[2]) for node in nodes)
+    if highest >= 128:
+        raise ValueError('no room for another GPT entry')
+    path = f"{header['device']}{nodes[0][1]}{highest + 1}"
+    lines.append(f'{path} : start={cursor}, size={apps}, '
+                 f'type={LINUX_FILESYSTEM}, uuid={str(application_uuid).upper()}, name="RSH_APPS"')
+    result = '\n'.join(lines) + '\n'
+    read_dump(result)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
@@ -176,10 +219,14 @@ def main() -> None:
                         help='plan 4 GB offline migration to 1 GiB A/B and 832 MiB apps without local recordings')
     layout.add_argument('--expand-ufi001c-4gb', action='store_true',
                         help='plan UFI001C 4 GB migration to 1 GiB A/B and 637 MiB apps without local recordings')
+    layout.add_argument('--expand-8gb', action='store_true',
+                        help='plan 8 GB migration to 1 GiB A/B and 2 GiB recordings')
     args = parser.parse_args()
     original = args.input.read_text(encoding='utf-8')
     if args.expand_ufi001c_4gb:
         rendered = plan_ufi001c_4gb(original, uuid.uuid4())
+    elif args.expand_8gb:
+        rendered = plan_expanded_8gb(original, uuid.uuid4())
     elif args.expand_system_slots:
         rendered = plan_expanded(original)
     else:

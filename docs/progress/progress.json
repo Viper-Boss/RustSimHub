@@ -6524,6 +6524,16 @@
       "evidence": [
         "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
       ]
+    },
+    {
+      "at": "2026-12-02T09:50:32+00:00",
+      "type": "state",
+      "title": "UFI003 8 GB · 2 GiB 录音区与双槽 133",
+      "detail": "一根 UFI003 完成 A/B 各 1 GiB、2 GiB 录音区和 2157 MiB 签名固件区，已回读并实测文件系统扩展、挂载和 133 双槽启动。录音链路待验证。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-UFI003-8GB-RECORDING-20261202.md"
+      ]
     }
   ],
   "team": {
