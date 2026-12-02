@@ -3,7 +3,7 @@ import unittest
 import uuid
 
 from boot_slot_policy import BootState
-from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, read_dump
+from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, plan_ufi001c_4gb, read_dump
 from storage_layout import ALIGN, MIB, LayoutError, format_plan, plan_layout
 
 
@@ -114,6 +114,35 @@ class LayoutTests(unittest.TestCase):
             plan_expanded(source.replace("7634910", "15269886"))
         with self.assertRaisesRegex(ValueError, "not contiguous"):
             plan_expanded(source.replace("size=3549184", "size=3547136"))
+
+    def test_ufi001c_migration_preserves_out_of_order_factory_entries(self):
+        rows = (
+            ("modem", 64, 64), ("sbl1bak", 128, 1), ("abootbak", 131, 2),
+            ("boot", 545, 64), ("RSH_A", 1042, 608), ("RSH_B", 1650, 608),
+            ("DDR", 192, 1), ("persist", 1010, 32), ("devinfo", 738, 1),
+            ("RSH_RECORDS", 610, 64), ("RSH_CONFIG", 674, 64),
+            ("RSH_ABUSE", 2258, 32), ("RSH_KEYS", 2290, 32),
+            ("RSH_BOOTCTL", 2322, 8), ("RSH_AUDIO", 2330, 1397),
+        )
+        source = (
+            "label: gpt\ndevice: /dev/mmcblk0\nunit: sectors\nsector-size: 512\n"
+            "first-lba: 34\nlast-lba: 7634910\n\n"
+            + "".join(f'/dev/mmcblk0p{i} : start={start * ALIGN}, size={size * ALIGN}, '
+                      f'type={LINUX_FILESYSTEM}, uuid={uuid.UUID(int=i)}, name="{name}"\n'
+                      for i, (name, start, size) in enumerate(rows, 1))
+        )
+        application_id = uuid.UUID(int=32)
+        result = plan_ufi001c_4gb(source, application_id)
+        _, _, entries, names = read_dump(result)
+        parts = {match[4]: match for _, match in entries}
+        self.assertNotIn("RSH_AUDIO", names)
+        self.assertIn(str(application_id), parts["RSH_APPS"][0])
+        for matched_name, size in (("RSH_A", 1024), ("RSH_B", 1024), ("RSH_APPS", 637)):
+            self.assertEqual(int(parts[matched_name][3]), size * ALIGN)
+        for factory in ("modem", "sbl1bak", "abootbak", "boot", "DDR", "persist", "devinfo"):
+            self.assertIn(parts[factory][0], source)
+        with self.assertRaisesRegex(ValueError, "UFI001C A/B layout"):
+            plan_ufi001c_4gb(source.replace('name="DDR"', 'name="unrelated"'), application_id)
 
     def test_reject_unknown_geometry_and_oversized_image(self):
         layout = layout_legacy()

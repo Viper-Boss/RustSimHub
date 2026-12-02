@@ -72,6 +72,9 @@ case "$(ab_profile)" in
             else
                 [ "$?" = 1 ]
                 apps=832
+                if tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq thwc,ufi001c; then
+                    apps=637
+                fi
                 recordings=0
             fi
             ab_verify_size RSH_APPS "$apps"

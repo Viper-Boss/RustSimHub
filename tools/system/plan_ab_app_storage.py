@@ -21,6 +21,7 @@ EXPANDED_4GB = dict(zip(
     STORAGE_LABELS[:-1] + ('RSH_APPS',),
     (1024, 1024, 256, 128, 64, 64, 8, 832),
 ))
+UFI001C_EXPANDED_4GB = {**EXPANDED_4GB, 'RSH_APPS': 637}
 ENTRY = re.compile(r'([^\s]+)\s+: start=\s*(\d+), size=\s*(\d+), .*?name="([^"]+)"')
 
 
@@ -34,7 +35,7 @@ def read_dump(dump: str):
         raise ValueError('unrecognized partition entry')
     first = int(header['first-lba'])
     last = int(header['last-lba'])
-    for _, match in entries:
+    for _, match in sorted(entries, key=lambda row: int(row[1][2])):
         start, size = int(match[2]), int(match[3])
         if not (size > 0 and first <= start <= start + size - 1 <= last):
             raise ValueError('overlapping or out-of-range GPT entry')
@@ -102,15 +103,87 @@ def plan_expanded(dump: str) -> str:
     return '\n'.join(row for row in lines if row is not None) + '\n'
 
 
+def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
+    """Expand UFI001C's non-contiguous A/B GPT without moving factory partitions."""
+    lines, header, entries, names = read_dump(dump)
+    end = int(header['last-lba']) + 1
+    if not 6_835_938 <= end + 33 <= 8_388_608:
+        raise ValueError('the UFI001C layout applies to the 4 GB profile only')
+    managed = set(STORAGE_LABELS)
+    board_markers = {'modem', 'sbl1bak', 'abootbak', 'DDR', 'persist', 'devinfo'}
+    if not managed.union(board_markers) <= set(names) or 'RSH_APPS' in names:
+        raise ValueError('expected the UFI001C A/B layout with a recordings partition')
+    if application_uuid.int == 0 or str(application_uuid).casefold() in dump.casefold():
+        raise ValueError('invalid application partition UUID')
+
+    factory = sorted((int(row[2]), int(row[2]) + int(row[3]))
+                     for _, row in entries if row[4] not in managed)
+    cursor = int(header['first-lba'])
+    holes = []
+    for start, stop in factory:
+        aligned = -(-cursor // SECTORS_PER_MIB) * SECTORS_PER_MIB
+        if aligned < start:
+            holes.append((aligned, start))
+        cursor = stop
+    cursor = -(-cursor // SECTORS_PER_MIB) * SECTORS_PER_MIB
+    regions = {}
+
+    def allocate(start, labels):
+        for label in labels:
+            sectors = UFI001C_EXPANDED_4GB[label] * SECTORS_PER_MIB
+            regions[label] = start, sectors
+            start += sectors
+        return start
+
+    if allocate(cursor, ('RSH_A', 'RSH_B', 'RSH_APPS')) > end:
+        raise ValueError('not enough contiguous storage after the factory partitions')
+    for labels in (('RSH_RECORDS', 'RSH_BOOTCTL'), ('RSH_CONFIG',), ('RSH_ABUSE', 'RSH_KEYS')):
+        required = sum(UFI001C_EXPANDED_4GB[label] for label in labels) * SECTORS_PER_MIB
+        fits = [(stop - start, start, stop) for start, stop in holes if stop - start >= required]
+        if not fits:
+            raise ValueError('not enough storage between the factory partitions')
+        _, start, stop = min(fits)
+        holes.remove((start, stop))
+        used = allocate(start, labels)
+        if used < stop:
+            holes.append((used, stop))
+
+    for index, match in entries:
+        label = match[4]
+        if label not in managed:
+            continue
+        row = lines[index]
+        if f'type={LINUX_FILESYSTEM}' not in row:
+            raise ValueError('expected a Linux filesystem type in the managed A/B extent')
+        if label == 'RSH_AUDIO':
+            start, sectors = regions['RSH_APPS']
+            lines[index] = (f'{match[1]} : start={start}, size={sectors}, '
+                            f'type={LINUX_FILESYSTEM}, uuid={str(application_uuid).upper()}, name="RSH_APPS"')
+        else:
+            start, sectors = regions[label]
+            lines[index] = f'{row[:match.start(2)]}{start}, size={sectors}{row[match.end(3):]}'
+    result = '\n'.join(lines) + '\n'
+    read_dump(result)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
     parser.add_argument('output', type=Path)
-    parser.add_argument('--expand-system-slots', action='store_true',
+    layout = parser.add_mutually_exclusive_group()
+    layout.add_argument('--expand-system-slots', action='store_true',
                         help='plan 4 GB offline migration to 1 GiB A/B and 832 MiB apps without local recordings')
+    layout.add_argument('--expand-ufi001c-4gb', action='store_true',
+                        help='plan UFI001C 4 GB migration to 1 GiB A/B and 637 MiB apps without local recordings')
     args = parser.parse_args()
     original = args.input.read_text(encoding='utf-8')
-    rendered = plan_expanded(original) if args.expand_system_slots else plan(original, uuid.uuid4())
+    if args.expand_ufi001c_4gb:
+        rendered = plan_ufi001c_4gb(original, uuid.uuid4())
+    elif args.expand_system_slots:
+        rendered = plan_expanded(original)
+    else:
+        rendered = plan(original, uuid.uuid4())
     with args.output.open('x', encoding='utf-8', newline='\n') as output:
         output.write(rendered)
 

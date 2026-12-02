@@ -12,7 +12,14 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 pub const MAX_MANIFEST: usize = 8192;
 pub const MAX_PAYLOAD: u64 = 24 * 1024 * 1024;
+#[cfg(not(feature = "ufi001c-release"))]
 pub const BOARD: &str = "ufi003-v02";
+#[cfg(feature = "ufi001c-release")]
+pub const BOARD: &str = "ufi001c";
+// Existing UFI001C A/B factory images contain this signed 130 manifest. Keep
+// only this factory rollback accepted while new releases use the UFI001C tag.
+const UFI001C_FACTORY_MANIFEST: &str =
+    "f13cefef3335e9e95a927c5c0fa396f2451c49ed6d76d22986df16bb26db7a25";
 pub const FILES: [&str; 5] = [
     "rustsimhub-core",
     "simhubctl",
@@ -77,6 +84,12 @@ fn hash_hex(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
+fn compatible_board(board: &str, manifest: &[u8]) -> bool {
+    board == BOARD
+        || (cfg!(feature = "ufi001c-release")
+            && board == "ufi003-v02"
+            && hash_hex(manifest) == UFI001C_FACTORY_MANIFEST)
+}
 pub fn hex_digest(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
@@ -128,7 +141,7 @@ fn verify_manifest(
     {
         return Err(Error::Invalid);
     }
-    if m.board != BOARD {
+    if !compatible_board(&m.board, manifest) {
         return Err(Error::Board);
     }
     if m.schema_min > m.schema_max {
@@ -308,6 +321,22 @@ mod tests {
             )
             .is_err());
         }
+    }
+    #[test]
+    fn signed_release_for_the_other_board_is_rejected() {
+        let (key, mut manifest, _) = fixture();
+        manifest.board = if cfg!(feature = "ufi001c-release") {
+            "ufi003-v02".into()
+        } else {
+            "ufi001c".into()
+        };
+        manifest.epoch = 130;
+        let bytes = serde_json::to_vec(&manifest).unwrap();
+        let signature = key.sign(&signing_bytes(&bytes).unwrap()).to_bytes();
+        assert_eq!(
+            verify(&bytes, &signature, &key.verifying_key().to_bytes(), 5, 0).err(),
+            Some(Error::Board)
+        );
     }
     pub(crate) fn forwarding_fixture() -> (SigningKey, Manifest, Vec<Vec<u8>>) {
         let (k, mut m, mut payloads) = fixture();
