@@ -6504,6 +6504,16 @@
       "evidence": [
         "docs/VALIDATION-LOGIN-ENTRY-20261201.md"
       ]
+    },
+    {
+      "at": "2026-12-02T05:05:10+00:00",
+      "type": "state",
+      "title": "固件 133 · 4 GB 双槽扩容与首次设置",
+      "detail": "一根 UFI003 的 A/B 各 1 GiB 和 832 MiB 签名固件区已写入并回读。A、B 均实机启动且确认稳定，USB 管理员创建、重启后 Wi-Fi 回连及局域网密码登录通过。其余棒子和故障自动回退待实测。整体 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-UFI003-4GB-832-20261202.md"
+      ]
     }
   ],
   "team": {
