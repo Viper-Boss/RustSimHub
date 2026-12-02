@@ -6554,6 +6554,16 @@
       "evidence": [
         "docs/VALIDATION-UFI003-4GB-832-20261202.md"
       ]
+    },
+    {
+      "at": "2026-12-02T11:52:47+00:00",
+      "type": "state",
+      "title": "UFI003 4 GB · 修复固件缓存与双槽 133",
+      "detail": "冷重启日志定位固件缓存为空。原厂逐文件校对后仅修复设置区，回读和 GPT 校验通过。USB 管理恢复，133 双槽稳定，最终回 A 后 Wi-Fi 自动回连。管理员实测待补，整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-UFI003-4GB-832-20261202.md"
+      ]
     }
   ],
   "team": {
