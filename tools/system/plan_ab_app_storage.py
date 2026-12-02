@@ -21,7 +21,7 @@ EXPANDED_4GB = dict(zip(
     STORAGE_LABELS[:-1] + ('RSH_APPS',),
     (1024, 1024, 256, 128, 64, 64, 8, 832),
 ))
-UFI001C_MIN_APPS_MIB = 637
+GAPPED_4GB_MIN_APPS_MIB = 512
 ENTRY = re.compile(r'([^\s]+)\s+: start=\s*(\d+), size=\s*(\d+), .*?name="([^"]+)"')
 
 
@@ -103,17 +103,17 @@ def plan_expanded(dump: str) -> str:
     return '\n'.join(row for row in lines if row is not None) + '\n'
 
 
-def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
-    """Expand UFI001C's non-contiguous A/B GPT without moving factory partitions."""
+def plan_4gb_with_factory_gaps(dump: str, application_uuid: uuid.UUID) -> str:
+    """Expand non-contiguous 4 GB A/B layouts without moving factory partitions."""
     lines, header, entries, names = read_dump(dump)
     end = int(header['last-lba']) + 1
     if not 6_835_938 <= end + 33 <= 8_388_608:
-        raise ValueError('the UFI001C layout applies to the 4 GB profile only')
+        raise ValueError('the gapped layout applies to the 4 GB profile only')
     managed = set(STORAGE_LABELS)
     board_markers = {'modem', 'sbl1bak', 'abootbak', 'DDR', 'persist'}
     if (not managed.union(board_markers) <= set(names)
             or not {'devinfo', 'cdt'}.intersection(names) or 'RSH_APPS' in names):
-        raise ValueError('expected the UFI001C A/B layout with a recordings partition')
+        raise ValueError('expected a gapped 4 GB A/B layout with a recordings partition')
     if application_uuid.int == 0 or str(application_uuid).casefold() in dump.casefold():
         raise ValueError('invalid application partition UUID')
 
@@ -130,7 +130,7 @@ def plan_ufi001c_4gb(dump: str, application_uuid: uuid.UUID) -> str:
     regions = {}
     slot_space = EXPANDED_4GB['RSH_A'] + EXPANDED_4GB['RSH_B']
     apps = min(EXPANDED_4GB['RSH_APPS'], (end - cursor) // SECTORS_PER_MIB - slot_space)
-    if apps < UFI001C_MIN_APPS_MIB:
+    if apps < GAPPED_4GB_MIN_APPS_MIB:
         raise ValueError('not enough contiguous storage after the factory partitions')
     sizes = {**EXPANDED_4GB, 'RSH_APPS': apps}
 
@@ -222,14 +222,14 @@ def main() -> None:
     layout = parser.add_mutually_exclusive_group()
     layout.add_argument('--expand-system-slots', action='store_true',
                         help='plan 4 GB offline migration to 1 GiB A/B and 832 MiB apps without local recordings')
-    layout.add_argument('--expand-ufi001c-4gb', action='store_true',
-                        help='plan UFI001C 4 GB migration to 1 GiB A/B and up to 832 MiB apps without local recordings')
+    layout.add_argument('--expand-4gb-gaps', '--expand-ufi001c-4gb', action='store_true',
+                        help='plan 4 GB migration around factory partitions, with 1 GiB slots and up to 832 MiB apps')
     layout.add_argument('--expand-8gb', action='store_true',
                         help='plan 8 GB migration to 1 GiB A/B and 2 GiB recordings')
     args = parser.parse_args()
     original = args.input.read_text(encoding='utf-8')
-    if args.expand_ufi001c_4gb:
-        rendered = plan_ufi001c_4gb(original, uuid.uuid4())
+    if args.expand_4gb_gaps:
+        rendered = plan_4gb_with_factory_gaps(original, uuid.uuid4())
     elif args.expand_8gb:
         rendered = plan_expanded_8gb(original, uuid.uuid4())
     elif args.expand_system_slots:

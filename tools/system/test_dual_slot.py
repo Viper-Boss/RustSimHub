@@ -3,7 +3,7 @@ import unittest
 import uuid
 
 from boot_slot_policy import BootState
-from plan_ab_app_storage import LINUX_FILESYSTEM, plan_expanded, plan_expanded_8gb, plan_ufi001c_4gb, read_dump
+from plan_ab_app_storage import LINUX_FILESYSTEM, plan_4gb_with_factory_gaps, plan_expanded, plan_expanded_8gb, read_dump
 from storage_layout import ALIGN, MIB, LayoutError, format_plan, plan_layout
 
 
@@ -132,7 +132,7 @@ class LayoutTests(unittest.TestCase):
                       for i, (name, start, size) in enumerate(rows, 1))
         )
         application_id = uuid.UUID(int=32)
-        result = plan_ufi001c_4gb(source, application_id)
+        result = plan_4gb_with_factory_gaps(source, application_id)
         _, _, entries, names = read_dump(result)
         parts = {match[4]: match for _, match in entries}
         self.assertNotIn("RSH_AUDIO", names)
@@ -142,11 +142,17 @@ class LayoutTests(unittest.TestCase):
         for factory in ("modem", "sbl1bak", "abootbak", "boot", "DDR", "persist", "devinfo"):
             self.assertIn(parts[factory][0], source)
         larger_source = source.replace("7634910", "7733214").replace('name="devinfo"', 'name="cdt"')
-        larger = plan_ufi001c_4gb(larger_source, application_id)
+        larger = plan_4gb_with_factory_gaps(larger_source, application_id)
         expanded = next(match for _, match in read_dump(larger)[2] if match[4] == "RSH_APPS")
         self.assertEqual(int(expanded[3]), 685 * ALIGN)
-        with self.assertRaisesRegex(ValueError, "UFI001C A/B layout"):
-            plan_ufi001c_4gb(source.replace('name="DDR"', 'name="unrelated"'), application_id)
+        smaller_source = source.replace("7634910", "7471070").replace(
+            "size=2861056", "size=2697216"
+        )
+        smaller = plan_4gb_with_factory_gaps(smaller_source, application_id)
+        compact = next(match for _, match in read_dump(smaller)[2] if match[4] == "RSH_APPS")
+        self.assertEqual(int(compact[3]), 557 * ALIGN)
+        with self.assertRaisesRegex(ValueError, "gapped 4 GB A/B layout"):
+            plan_4gb_with_factory_gaps(source.replace('name="DDR"', 'name="unrelated"'), application_id)
 
     def test_eight_gb_migration_retains_audio_and_shared_positions(self):
         regions = (

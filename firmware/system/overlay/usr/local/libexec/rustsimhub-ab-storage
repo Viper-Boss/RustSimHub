@@ -78,10 +78,10 @@ case "$(ab_profile)" in
             else
                 [ "$?" = 1 ]
                 apps=832
-                if tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq thwc,ufi001c; then
+                if tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq -e thwc,ufi001c -e thwc,ufi003; then
                     app_node=$(ab_partition RSH_APPS)
                     apps=$(aligned_mib "$(cat "$app_node/size")")
-                    [ "$apps" -ge 637 ]
+                    [ "$apps" -ge 512 ]
                     [ "$apps" -le 832 ]
                 fi
                 recordings=0
