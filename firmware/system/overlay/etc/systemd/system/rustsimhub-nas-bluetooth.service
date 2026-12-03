@@ -1,6 +1,6 @@
 [Unit]
 Description=RustSimHub NasSimHub Classic Bluetooth agent
-Wants=bluetooth.service
+Wants=bluetooth.service rustsimhub-nas-discovery.service
 After=bluetooth.service rustsimhub-edge.service
 Conflicts=rustsimhub-airsim-voble.service
 ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/installation.complete
