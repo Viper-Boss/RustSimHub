@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-11-30T22:56:35+00:00",
+  "updated_at": "2026-12-03T07:59:42.675374+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6594,6 +6594,16 @@
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-LOGIN-ENTRY-20261201.md"
+      ]
+    },
+    {
+      "at": "2026-12-03T07:59:42.675374+00:00",
+      "type": "state",
+      "title": "固件 135 · 六根 Wi-Fi 显示修复与 N1 蓝牙部署",
+      "detail": "六根固件 135 已确认并保留 134 回退，真实 Chrome 首页 6/6 显示正确 Wi-Fi IPv4。N1 已部署开关。测试棒的五项广播资料、六位码业务绑定和实时签名验证实测通过。多棒并发与媒体待验收。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md"
       ]
     }
   ],
