@@ -31,12 +31,15 @@ function operatorName(value){
  const label=text(value,32),key=label?.toUpperCase().replace(/[\s_-]+/g,'');
  return Object.hasOwn(OPERATOR_NAMES,key)?OPERATOR_NAMES[key]:label;
 }
-export function networkView(sample){
+export function networkView(sample,wlan){
  const s=record(sample),c=record(s.cellular),cell=record(c.serving_cell),band=record(cell.channel_derived).band,devices=Array.isArray(s.devices)?s.devices.map(record):[];
  const wifi=devices.find(d=>d.kind==='wifi'),modem=devices.find(d=>d.kind==='cellular');
+ const link=record(wlan),known=typeof link.connected==='boolean';
+ const wifiState=known?{online:link.connected,present:true,name:text(link.interface,32),ip:link.connected?text(link.ipv4,64):null}:
+  {online:connected(wifi),present:!!wifi,name:text(wifi?.interface||wifi?.device,32),ip:connected(wifi)?firstAddress(wifi):null};
  const tech=Array.isArray(c.access_technologies)?c.access_technologies.filter(t=>typeof t==='string').slice(0,3).map(t=>t.toUpperCase()==='LTE'?'4G (LTE)':t.toUpperCase()).join(' / '):'';
  return {operator:operatorName(c.operator),tech:tech||null,registration:({home:'已注册',roaming:'漫游',searching:'正在搜索',denied:'注册被拒绝'})[c.registration]||null,band:Number.isInteger(band)&&band>0?`Band ${band}`:null,signal:signalLabel(c.signal_percent),rsrp:finite(cell.rsrp),rsrq:finite(cell.rsrq),sinr:finite(cell.sinr),
-  wifi:{online:connected(wifi),present:!!wifi,name:text(wifi?.interface,32),ip:firstAddress(wifi)},data:{online:connected(modem),ip:connected(modem)?firstAddress(modem):null}};
+  wifi:wifiState,data:{online:connected(modem),ip:connected(modem)?firstAddress(modem):null}};
 }
 // 设备时间：采样时间加上收到后经过的时间；与本机差超过60秒提示未同步。
 export function deviceClock(sampleSeconds,receivedAt,now){const t=finite(sampleSeconds);if(t===null)return null;return {time:new Date(t*1000+(now-receivedAt)),synced:Math.abs(t*1000-receivedAt)<=60000};}
@@ -637,6 +640,7 @@ export class ConsoleDashboard{
   try{await loading;}finally{if(this.systemLoading===loading)this.systemLoading=null;}
  }
  renderSystem(value){const s=record(value),cpu=cpuPercent(this.prevTicks,s),kernelName=text(s.kernel,128),kernel=kernelName?`Linux ${kernelName}`:'—';this.prevTicks=s;this.system=s;this.systemAt=this.clock();
+  this.renderWifi(networkView(this.sample,s.wifi).wifi);
   this.$('c-model').textContent=text(s.model,48)||'型号未知';this.$('c-kernel').textContent=kernel;this.$('c-os').textContent=text(s.os,40)||'—';this.$('c-version').textContent=text(s.firmware_version,24)?`RustSimHub v${text(s.firmware_version,24)}`:'—';
   this.$('c-cores').textContent=count(s.cpu_cores)?`${s.cpu_cores} 核`:'—';this.$('c-mem-total').textContent=bytesText(s.memory_total_bytes);this.$('c-disk-total').textContent=bytesText(s.storage_total_bytes);
   this.$('c-cpu').textContent=cpu===null?'采样中':`${cpu}%`;this.bar('c-cpu-bar',cpu);
@@ -674,11 +678,20 @@ export class ConsoleDashboard{
   this.$('c-hw-temp-reading').textContent=value===undefined?'':Number(value.toFixed(1))+' °C · '+new Date(this.tempTimes[point]).toLocaleTimeString();
  }
 
- // 网络页已经在轮询诊断状态；这里复用同一份采样，不额外读取。
- network(sample){if(!sample){this.sample=null;this.renderNetwork(networkView(null),null);this.tick();return;}const hadSample=!!this.sample;this.sample=sample;this.receivedAt=this.clock();if(this.active)this.markReachable();const v=networkView(sample);this.renderNetwork(v,sample);if(!hadSample&&this.active)this.log(`网络已读取：${v.operator||'运营商未知'}`,'b');this.tick();}
+ // Wi-Fi uses the system sample even when modem diagnostics are unavailable.
+ network(sample){const hadSample=!!this.sample;this.sample=sample;const v=networkView(sample,this.system?.wifi);if(sample){this.receivedAt=this.clock();if(this.active)this.markReachable();if(!hadSample&&this.active)this.log(`网络已读取：${v.operator||'运营商未知'}`,'b');}this.renderNetwork(v,sample);this.tick();}
+ renderWifi(wifi){
+  const label=wifi.online?'已连接':wifi.present?'未连接':'状态未知';
+  const pill=this.$('c-wifi-pill');pill.classList.toggle('off',!wifi.online);pill.firstChild.textContent=label;
+  this.$('c-wifi-icon').classList.toggle('off',!wifi.online);
+  for(const id of ['c-wifi-state','c-nw-wifi','c-mh-wifi-p']){const node=this.$(id);node.textContent=label;node.classList.toggle('off',!wifi.online);}
+  for(const id of ['c-wifi-name','c-nw-wifi-name','c-mh-wifi-n'])this.$(id).textContent=wifi.name||'—';
+  for(const id of ['c-wifi-ip','c-nw-wifi-ip'])this.$(id).textContent=wifi.ip||'—';
+  const detail=wifi.online?(wifi.ip?'局域网已连接':'已连接，暂无 IPv4 地址'):label;
+  for(const id of ['c-wifi-speed','c-mh-wifi-s'])this.$(id).textContent=detail;
+ }
  renderNetwork(v,sample){const pill=(id,on,yes,no)=>{const p=this.$(id);p.classList.toggle('off',!on);p.firstChild.textContent=on?yes:no;};
-  pill('c-wifi-pill',v.wifi.online,'已连接','未连接');pill('c-data-pill',v.data.online,'已连接','未连接');this.$('c-wifi-icon').classList.toggle('off',!v.wifi.online);
-  this.$('c-wifi-name').textContent=v.wifi.name||'—';this.$('c-wifi-ip').textContent=v.wifi.ip||'—';this.$('c-wifi-speed').textContent=v.wifi.online?'已联网':'未联网';this.$('c-wifi-state').textContent=v.wifi.online?'已连接':'未连接';
+  this.renderWifi(v.wifi);pill('c-data-pill',v.data.online,'已连接','未连接');
   this.$('c-cell-op').textContent=sample?[v.operator||'运营商未知',v.tech].filter(Boolean).join(' '):'—';this.$('c-cell-ip').textContent=v.data.ip||'—';
   const u=record(sample?.usage);this.$('c-cell-usage').textContent=!sample?'—':u.uncertain===true?'计量不确定':`↓ ${bytesText(u.rx_bytes)} ↑ ${bytesText(u.tx_bytes)} (本月)`;
   [...this.$('c-cell-bars').children].forEach((b,i)=>b.classList.toggle('on',i<v.signal.bars));this.$('c-cell-bars').setAttribute('aria-label',`信号 ${v.signal.bars}/4 格`);this.$('c-cell-state').textContent=`信号：${v.signal.label}`;
@@ -688,9 +701,9 @@ export class ConsoleDashboard{
   this.renderSmsStorage(sample?.sms_storage);
   const c=record(sample?.cellular),cell=record(c.serving_cell),unit=(n,u)=>n===null?'—':`${String(n).replace('-','−')} ${u}`,list=Array.isArray(c.configured_bands)?c.configured_bands.filter(b=>typeof b==='string').slice(0,8).join(', '):'';
   for(const [id,value] of [['c-sm-op',v.operator||'—'],['c-sm-tech',v.tech||'—'],['c-sm-reg',v.registration||'—'],['c-sm-rsrp',unit(v.rsrp,'dBm')],['c-sm-rsrq',unit(v.rsrq,'dB')],['c-sm-sinr',unit(v.sinr,'dB')],['c-sm-band',v.band||'—'],['c-sm-earfcn',Number.isInteger(cell.earfcn)&&cell.earfcn>=0?String(cell.earfcn):'—'],['c-sm-pci',cell.physical_cell_id==null?'—':text(String(cell.physical_cell_id),16)||'—'],['c-sm-cell',/^[0-9a-f]+$/i.test(String(cell.cell_id??''))?`0x${cell.cell_id}`:'—'],['c-sm-tac',/^[0-9a-f]+$/i.test(String(cell.tracking_area_code??''))?`0x${cell.tracking_area_code}`:'—'],['c-sm-modem',text(c.state,24)||'—'],['c-sm-plmn',text(c.operator_code,8)||'—'],['c-sm-pct',finite(c.signal_percent)===null?'—':`${c.signal_percent}%`],['c-sm-bands',list||'—'],['c-sm-data',sample?(v.data.online?'已连接':'未连接'):'—']])this.$(id).textContent=value;
-  const on=(id,yes,y,n)=>{const p=this.$(id);p.textContent=yes?y:n;p.classList.toggle('off',!yes);};on('c-nw-wifi',v.wifi.online,'已连接','未连接');on('c-nw-data',v.data.online,'已连接','未连接');on('c-mh-wifi-p',v.wifi.online,'已连接','未连接');on('c-mh-sim-p',!!sample&&!!v.operator,'已连接','未就绪');
+  const on=(id,yes,y,n)=>{const p=this.$(id);p.textContent=yes?y:n;p.classList.toggle('off',!yes);};on('c-nw-data',v.data.online,'已连接','未连接');on('c-mh-sim-p',!!sample&&!!v.operator,'已连接','未就绪');
   const usage=record(sample?.usage),policy=record(sample?.policy),total=finite(usage.total_bytes),limit=policy.enabled===true?finite(policy.limit_bytes):null;
-  for(const [id,value] of [['c-nw-wifi-name',v.wifi.name||'—'],['c-nw-wifi-ip',v.wifi.ip||'—'],['c-nw-op',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-nw-cell-ip',v.data.ip||'—'],['c-nw-total',usage.uncertain===true?'计量不确定':bytesText(total)],['c-nw-limit',limit?`/ ${bytesText(limit)}`:'未设限额'],['c-nw-rx',bytesText(usage.rx_bytes)],['c-nw-tx',bytesText(usage.tx_bytes)],['c-nw-rate-rx',rateText(sample?.rx_bytes_per_second)],['c-nw-rate-tx',rateText(sample?.tx_bytes_per_second)],['c-nw-period',text(usage.period_end,16)?`${usage.period_end} 重置`:''],['c-mh-wifi-n',v.wifi.name||'—'],['c-mh-wifi-s',v.wifi.online?'已联网':'未连接'],['c-mh-sim-n',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-mh-sim-s',`信号${v.signal.label}`]])this.$(id).textContent=value;
+  for(const [id,value] of [['c-nw-op',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-nw-cell-ip',v.data.ip||'—'],['c-nw-total',usage.uncertain===true?'计量不确定':bytesText(total)],['c-nw-limit',limit?`/ ${bytesText(limit)}`:'未设限额'],['c-nw-rx',bytesText(usage.rx_bytes)],['c-nw-tx',bytesText(usage.tx_bytes)],['c-nw-rate-rx',rateText(sample?.rx_bytes_per_second)],['c-nw-rate-tx',rateText(sample?.tx_bytes_per_second)],['c-nw-period',text(usage.period_end,16)?`${usage.period_end} 重置`:''],['c-mh-sim-n',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-mh-sim-s',`信号${v.signal.label}`]])this.$(id).textContent=value;
   this.bar('c-nw-bar',limit&&total!==null?total/limit*100:0);
   const table=this.$('c-nw-devices');table.replaceChildren();const devices=Array.isArray(sample?.devices)?sample.devices.map(record).slice(0,16):[];this.$('c-nw-devices-empty').hidden=devices.length>0;this.$('c-nw-devices-empty').textContent=sample?'没有网络接口':'登录后显示';
   for(const d of devices){const row=this.doc.createElement('div');for(const cell of [({cellular:'蜂窝数据',wifi:'Wi-Fi',ethernet:'有线 / USB',loopback:'本机'})[d.kind]||text(d.kind,16)||'未知',text(d.interface||d.device,24)||'—',text(String(d.state??''),32)||'—',firstAddress(d)||'—']){const c=this.doc.createElement('span');c.textContent=cell;row.append(c);}table.append(row);}

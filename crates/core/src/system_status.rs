@@ -152,6 +152,18 @@ fn storage_bytes(path: &Path) -> Option<(u64, u64)> {
     (total > 0 && available <= total).then_some((total, available))
 }
 
+fn wifi_status() -> Value {
+    // The installed WLAN is fixed. Its link and private address are available
+    // without modem telemetry, network probes, or a privileged service.
+    let carrier = read_bounded(Path::new("/sys/class/net/wlan0/carrier"));
+    let address = || rustsimhub_media::addresses::wlan0().into_iter().next();
+    match carrier.as_deref().map(str::trim) {
+        Some("0") => json!({"interface": "wlan0", "connected": false}),
+        Some("1") => json!({"interface": "wlan0", "connected": true, "ipv4": address()}),
+        _ => Value::Null,
+    }
+}
+
 pub(crate) fn snapshot() -> Value {
     let stat = read_bounded(Path::new("/proc/stat")).unwrap_or_default();
     let mem = read_bounded(Path::new("/proc/meminfo")).unwrap_or_default();
@@ -179,6 +191,7 @@ pub(crate) fn snapshot() -> Value {
         "data_storage_free_bytes": data_storage.map(|s| s.1),
         "temperature_c": temperature(),
         "uptime_seconds": read_bounded(Path::new("/proc/uptime")).and_then(|t| first_f64(&t)).map(|v| v as u64),
+        "wifi": wifi_status(),
     })
 }
 
@@ -289,6 +302,7 @@ mod tests {
             "data_storage_free_bytes",
             "temperature_c",
             "uptime_seconds",
+            "wifi",
         ]
         .map(str::to_owned)
         .into_iter()

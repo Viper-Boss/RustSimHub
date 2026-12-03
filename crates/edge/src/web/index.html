@@ -108,8 +108,8 @@
 <div><div class="res-t"><svg class="i"><use href="#i-clock"/></svg>运行时间</div><div class="res-v big" id="c-uptime">—</div></div>
 </section>
 <section class="card st st-wifi" aria-label="Wi-Fi 连接">
-<div class="st-h"><svg class="i"><use href="#i-wifi"/></svg>Wi-Fi 连接<button type="button" class="pill off" id="c-wifi-pill" data-go="network">未连接<svg class="i"><use href="#i-chev"/></svg></button><button type="button" class="more" data-go="network" aria-label="Wi-Fi 详情"><svg class="i"><use href="#i-chev"/></svg></button></div>
-<div class="st-b"><div class="vis"><svg id="c-wifi-icon" class="off" viewBox="0 0 76 50" aria-hidden="true"><defs><linearGradient id="c-wg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4ade3e"/><stop offset="1" stop-color="#16a34a"/></linearGradient></defs><path fill="none" stroke="url(#c-wg)" stroke-width="6.500" stroke-linecap="round" d="M5 16a47 47 0 0 1 66 0M15.500 26.500a32 32 0 0 1 45 0M26 36.500a17 17 0 0 1 24 0"/><circle cx="38" cy="45" r="4.500" fill="url(#c-wg)"/></svg><span id="c-wifi-state">未连接</span></div>
+<div class="st-h"><svg class="i"><use href="#i-wifi"/></svg>Wi-Fi 连接<button type="button" class="pill off" id="c-wifi-pill" data-go="network">状态未知<svg class="i"><use href="#i-chev"/></svg></button><button type="button" class="more" data-go="network" aria-label="Wi-Fi 详情"><svg class="i"><use href="#i-chev"/></svg></button></div>
+<div class="st-b"><div class="vis"><svg id="c-wifi-icon" class="off" viewBox="0 0 76 50" aria-hidden="true"><defs><linearGradient id="c-wg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4ade3e"/><stop offset="1" stop-color="#16a34a"/></linearGradient></defs><path fill="none" stroke="url(#c-wg)" stroke-width="6.500" stroke-linecap="round" d="M5 16a47 47 0 0 1 66 0M15.500 26.500a32 32 0 0 1 45 0M26 36.500a17 17 0 0 1 24 0"/><circle cx="38" cy="45" r="4.500" fill="url(#c-wg)"/></svg><span id="c-wifi-state">状态未知</span></div>
 <dl class="kv"><dt>接口</dt><dd id="c-wifi-name">—</dd><dt>IP 地址</dt><dd id="c-wifi-ip">—</dd><dt>状态</dt><dd id="c-wifi-speed">—</dd></dl></div>
 </section>
 <section class="card st st-cell" aria-label="移动网络">
@@ -198,7 +198,7 @@
 <button type="button" id="bt-mode-airsim" class="bt-mode-card" aria-pressed="false" disabled><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span><strong>AirSIM 手机蓝牙</strong><small>用手机上的 AirSIM 直接连接棒子通话</small></span><span id="bt-airsim-state" class="bt-mode-badge">待查询</span></button>
 <button type="button" id="bt-mode-nassimhub" class="bt-mode-card" aria-pressed="false" disabled><svg class="i" aria-hidden="true"><use href="#i-chip"/></svg><span><strong>NasSimHub 蓝牙</strong><small>向 N1 传输短信、通话记录和实时语音</small></span><span id="bt-nas-state" class="bt-mode-badge">待查询</span></button>
 </div>
-<div class="bt-panel-foot"><p id="bt-mode-status" role="status">进入页面后读取设备状态。</p><div class="bt-panel-actions"><button type="button" id="bt-mode-login" hidden>所有者登录</button><button type="button" id="bt-mode-apply" disabled>切换模式</button></div></div>
+<div class="bt-panel-foot"><p id="bt-mode-status" role="status">进入页面后读取设备状态。</p><div class="bt-panel-actions"><button type="button" id="bt-mode-login" hidden>所有者登录</button><button type="button" id="bt-nas-toggle" aria-pressed="false" disabled>开启 NasSimHub 蓝牙</button><button type="button" id="bt-mode-apply" disabled>切换模式</button></div></div>
 <div id="bt-nas-binding" hidden>
  <h3>NasSimHub 绑定</h3>
  <p id="bt-nas-binding-status" role="status">请读取绑定状态。</p>

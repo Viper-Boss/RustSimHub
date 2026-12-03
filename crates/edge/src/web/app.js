@@ -661,6 +661,10 @@ function drawBluetoothMode(){
  const apply=$('bt-mode-apply');
  apply.disabled=locked||!bluetoothTarget||(bluetoothTarget==='nassimhub'&&!state.nas_configured)||
   (state.healthy&&bluetoothTarget===state.mode);
+ const toggle=$('bt-nas-toggle'),nasSelected=state?.mode==='nassimhub';
+ toggle.disabled=locked||(!nasSelected&&!state.nas_configured);
+ toggle.textContent=nasSelected?'关闭 NasSimHub 蓝牙':'开启 NasSimHub 蓝牙';
+ toggle.setAttribute('aria-pressed',String(nasSelected));
  apply.textContent=apply.disabled?'切换模式':'切换到 '+bluetoothLabels[bluetoothTarget];
  $('bt-mode-status').textContent=bluetoothMessage||
   (!token?'请先用所有者身份登录。':!state?'正在读取设备状态…':
@@ -711,9 +715,11 @@ async function readBluetoothMode(){
   if(bluetoothRead===job){bluetoothRead=null;drawBluetoothMode();}
  }
 }
-async function applyBluetoothMode(){
- const expected=bluetoothState?.mode,mode=bluetoothTarget,epoch=viewEpoch;
- if($('bt-mode-apply').disabled||!expected||!Object.hasOwn(bluetoothLabels,mode))return;
+async function applyBluetoothMode(mode=bluetoothTarget){
+ const state=bluetoothState,expected=state?.mode,epoch=viewEpoch;
+ if(!token||!bluetoothVerified||bluetoothRead||bluetoothChange||bluetoothNeedsLogin||
+  state?.pending||state?.can_switch!==true||!Object.hasOwn(bluetoothLabels,mode)||
+  (mode==='nassimhub'&&!state.nas_configured)||(state.healthy&&expected===mode))return;
  if(!confirm('切换到 '+bluetoothLabels[mode]+'？当前蓝牙连接将断开。'))return;
  const job={},valid=()=>bluetoothChange===job&&epoch===viewEpoch&&!!token;
  bluetoothChange=job;bluetoothMessage='正在提交切换…';drawBluetoothMode();
@@ -855,7 +861,8 @@ bind('bt-mode-login',async()=>{
  try{await login({destination:'ble'});await readBluetoothMode();}
  catch(error){drawBluetoothMode();throw error;}
 });
-bind('bt-mode-apply',applyBluetoothMode);
+bind('bt-mode-apply',()=>applyBluetoothMode());
+bind('bt-nas-toggle',()=>applyBluetoothMode(bluetoothState?.mode==='nassimhub'?'airsim':'nassimhub'));
 bind('bt-nas-binding-read',readNasBinding);
 bind('bt-nas-binding-code',showNasCode);
 bind('bt-nas-binding-revoke',revokeNasBinding);

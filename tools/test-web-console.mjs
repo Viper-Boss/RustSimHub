@@ -16,6 +16,13 @@ assert.equal(bytesText(1.2e9),'1.20 GB');assert.equal(bytesText(-1),'—');asser
 {const v=networkView({cellular:{operator:'中国联通',registration:'home',access_technologies:['lte'],signal_percent:60,serving_cell:{rsrp:-92,rsrq:-11,sinr:14,channel_derived:{band:3}}},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']},{kind:'cellular',state:'30 (disconnected)',ipv4:['10.0.0.1/8']}]});
  assert.deepEqual([v.operator,v.tech,v.registration,v.band,v.signal.bars,v.rsrp,v.rsrq,v.sinr,v.wifi.online,v.wifi.ip,v.data.online,v.data.ip],['中国联通','4G (LTE)','已注册','Band 3',3,-92,-11,14,true,'192.168.8.1',false,null],'a disconnected modem never shows an address');
  const empty=networkView({cellular:{operator:'x'.repeat(99),signal_percent:'90'},devices:'bad'});assert.equal(empty.operator.length,32);assert.equal(empty.signal.bars,0);assert.equal(empty.data.online,false);assert.equal(networkView(null).operator,null);}
+{
+ const wlan={interface:'wlan0',connected:true,ipv4:'192.168.8.2'};
+ assert.deepEqual(networkView(null,wlan).wifi,{online:true,present:true,name:'wlan0',ip:'192.168.8.2'});
+ assert.deepEqual(networkView({devices:[{kind:'wifi',state:'100 (connected)',ipv4:['192.168.8.1/24']}]},
+  {...wlan,connected:false}).wifi,{online:false,present:true,name:'wlan0',ip:null});
+ assert.equal(networkView(null).wifi.present,false);
+}
 // 页面：所有 ID 都在 index.html；CSP 只允许 'self'，首页不能有内联样式或脚本；导航目标都存在
 const ids=new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]));
 for(const m of code.matchAll(/'(c-[a-z-]+)'/g))assert.ok(ids.has(m[1]),m[1]);
