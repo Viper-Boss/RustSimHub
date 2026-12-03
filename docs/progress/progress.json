@@ -6585,6 +6585,16 @@
       "evidence": [
         "docs/VALIDATION-LOGIN-ENTRY-20261201.md"
       ]
+    },
+    {
+      "at": "2026-12-03T02:43:31+00:00",
+      "type": "state",
+      "title": "六根实机 · 固件 134 登录恢复与 NKN 签到",
+      "detail": "134 修复刷机后旧浏览器身份导致的登录失败，六台真实 Chrome 全通过，保留 133 回退。六台各确认三个 NKN 窗口，页面实读 6 / 7 / 7。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-LOGIN-ENTRY-20261201.md"
+      ]
     }
   ],
   "team": {
