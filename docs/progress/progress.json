@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T12:22:21.013221+00:00",
+  "updated_at": "2026-12-09T12:43:42.263944+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6681,6 +6681,16 @@
       "type": "state",
       "title": "日常 Wi-Fi 扫描和点选连接通过本地验证",
       "detail": "网络管理支持实时扫描、点选连接和成功自动保存，本机回归通过，真机待验收。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-STATION-WIFI-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T12:43:42.263944+00:00",
+      "type": "state",
+      "title": "六根棒子已安装固件 140，实机实时扫描通过",
+      "detail": "两种板型六根棒子实机验证通过，保留现有 Wi-Fi 和回退版本。",
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-STATION-WIFI-20261209.md"

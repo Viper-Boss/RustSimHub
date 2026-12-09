@@ -12,6 +12,10 @@
 - `cargo build --offline --locked --release --target aarch64-unknown-linux-gnu --no-default-features -p rustsimhub-core -p rustsimhub-edge --features rustsimhub-edge/airsim-voble` 通过。
 - Linux 下的 `python3 tools/rootfs/scripts/test_rootfs.py FinalizeTests.test_rust_core_rule_requires_exact_reviewed_bytes_and_safe_file` 通过，检查规则摘要和替换权限的拒绝路径。
 
-## 部署边界
+## 固件 140 实机验收
 
-本次未写入设备。已有设备需同时安装新版 Core、Edge 和只给 `rustsimhub-core` 增加 `wifi.scan` 的系统规则。仅更新应用载荷不能安装该规则。首次实机验收从 USB 管理入口完成，分别检查发现附近 AP、错误密码回退、有效密码保存和重启重连。整体验收 81.5%。
+- [固定源码](https://github.com/Viper-Boss/RustSimHub/commit/93d780fdc3cd579acfe6b21ea8f30d8f4a4ca579) 已完成生产 ARM64 构建；UFI001C 和 UFI003 的签名包分别由对应 ARM 更新器验签，交叉板型拒绝路径通过。
+- 两种板型共六根均已确认固件 140。逐台核对签名、空闲状态、应用健康探针、Wi-Fi 和定时器恢复。OECT 直插棒保留 139，其余五根保留 138。系统规则在各设备当前启动系统中回读正确，扫描权限限于 Core。
+- 六根均通过以设备证书固定的 HTTPS 管理入口、管理员登录和 `wifi_scan` 实时扫描，每根返回 5–12 个网络，且都标出当前连接。实机测试保持原 Wi-Fi；错误密码回退和自动保存由本机回归覆盖。
+- OECT 的 USB 绑定、运行数据读取和 IPv4 HTTPS 供网通过。USB IPv6 地址、默认路由及棒子转发规则仍可读，OECT 外部 IPv6 HTTPS 探测超时。棒子直接经 Wi-Fi 的两次 IPv6 HTTPS 探测也无响应。
+- 项目整体验收 81.5%。

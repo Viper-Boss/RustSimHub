@@ -1,6 +1,6 @@
 # RustSimHub 当前接手入口
 
-2026-12-09 「网络管理 → 配置 Wi-Fi」已在源码接通实时扫描、点选和自动保存，连接失败走现有回退。设备尚未更新，实机需同时安装 Core、Edge 和扫描权限规则。见[日常 Wi-Fi 扫描和连接](VALIDATION-STATION-WIFI-20261209.md)。
+2026-12-09 六根均已安装固件 140 和扫描权限规则，管理员登录后的实时扫描全部通过。OECT 的 USB 绑定、运行数据和 IPv4 供网正常，外部 IPv6 HTTPS 探测超时。见[日常 Wi-Fi 扫描和连接](VALIDATION-STATION-WIFI-20261209.md)。
 
 2026-12-09 OECT 直插 UFI003 已确认固件 139，保留 138 回退。OECT 的 USB 桥已从设备验签读取系统资源和 Wi-Fi 状态。固件运行编号字段和 USB 拨号／双向媒体待接入。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
