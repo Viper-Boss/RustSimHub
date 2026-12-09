@@ -741,8 +741,12 @@ impl Worker {
         let summary = self.while_servicing_media(observe).await?;
         if summary.modem_state == 4 {
             let id = summary.id.clone();
-            let notification =
-                tokio::task::spawn_blocking(move || crate::status_led::connected(&id));
+            let store = self.store.clone();
+            let notification = tokio::task::spawn_blocking(move || {
+                if store.is_local_call_record(id.clone()).unwrap_or(false) {
+                    crate::status_led::connected(&id);
+                }
+            });
             let _ = self.while_servicing_media(notification).await;
         }
         let id = summary.id.clone();

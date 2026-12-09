@@ -36,7 +36,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | RecoveryRevoke { .. }
         | RecoveryKey { .. }
         | RecoveryRequest { .. }) => crate::recovery_authorization::dispatch(auth, command)?,
-        BluetoothModeStatus { .. } | UsbShareStatus { .. } | UsbShareSet { .. } => {
+        BluetoothModeStatus { .. } | UsbShareStatus { .. } | UsbShareSet { .. }
+        | UsbVoiceStatus { .. } | SetUsbVoicePreference { .. } => {
             return Err(rustsimhub_auth::Error::Forbidden);
         }
         BluetoothModeSet {
@@ -328,6 +329,7 @@ pub(crate) struct Providers {
     pub airsim: Option<crate::airsim::Controller>,
     pub nas_bluetooth: Option<crate::airsim::Controller>,
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
+    pub usb_voice_directory: Option<std::path::PathBuf>,
 }
 pub(crate) async fn handle(
     stream: &mut UnixStream,
@@ -346,6 +348,7 @@ pub(crate) async fn handle(
         airsim,
         nas_bluetooth,
         update_upload,
+        usb_voice_directory,
     } = providers;
     let body = timeout(Duration::from_secs(5), read_frame(stream)).await??;
     let mut request = parse_auth_request(&body)?;
@@ -431,6 +434,10 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::UsbShareStatus { .. } | AuthCommand::UsbShareSet { .. }
     );
+    let usb_voice = matches!(
+        request.command,
+        AuthCommand::UsbVoiceStatus { .. } | AuthCommand::SetUsbVoicePreference { .. }
+    );
     let forwarding_command = matches!(
         request.command,
         AuthCommand::ForwardingStatus { .. }
@@ -497,6 +504,11 @@ pub(crate) async fn handle(
     } else if usb_share {
         tokio::task::spawn_blocking(move || crate::usb_share::dispatch(&auth, request.command))
             .await?
+    } else if usb_voice {
+        tokio::task::spawn_blocking(move || {
+            let directory = usb_voice_directory.ok_or(rustsimhub_auth::Error::Forbidden)?;
+            crate::usb_nas::voice_settings(&auth, &directory, request.command)
+        }).await?
     } else if let AuthCommand::BluetoothModeStatus { token } = request.command {
         tokio::task::spawn_blocking(move || crate::bluetooth_mode::status(&auth, &token)).await?
     } else if matches!(
@@ -753,6 +765,7 @@ pub(crate) async fn handle(
                 || list_read
                 || bluetooth_mode
                 || usb_share
+                || usb_voice
                 || status_read
                 || roaming_change
                 || call_history_change
@@ -762,10 +775,10 @@ pub(crate) async fn handle(
         {
             json!({"ok":false,"error":"busy"})
         }
-        Err(rustsimhub_auth::Error::RecordsChanged) if sms_management || call_history_change => {
+        Err(rustsimhub_auth::Error::RecordsChanged) if sms_management || call_history_change || usb_voice => {
             json!({"ok":false,"error":"records_changed"})
         }
-        Err(rustsimhub_auth::Error::Expired) if bluetooth_mode || roaming_change || usb_share => {
+        Err(rustsimhub_auth::Error::Expired) if bluetooth_mode || roaming_change || usb_share || usb_voice => {
             json!({"ok":false,"error":"owner_reauthentication_required"})
         }
         Err(_) => json!({"ok":false,"error":"denied"}),
@@ -1276,6 +1289,7 @@ async fn serve_inner_media(
         airsim: None,
         nas_bluetooth: None,
         update_upload: None,
+        usb_voice_directory: None,
     };
     let mut nkn_worker = Box::pin(crate::nkn_product::run(
         nkn.clone(),
@@ -1372,6 +1386,7 @@ async fn serve_inner_media(
             airsim: airsim.clone(),
             nas_bluetooth: nas_bluetooth.clone(),
             update_upload: update_upload.clone(),
+            usb_voice_directory: (usb_nas_enabled && call_mode == 2).then(|| forwarding_state.clone()),
         };
         tasks.spawn(async move {
             if route == crate::forwarding::ipc::Route::Browser {

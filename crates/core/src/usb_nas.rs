@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use rustsimhub_auth::{usb_nas::Request, Auth, Error};
+use rustsimhub_wire::AuthCommand;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -13,7 +14,7 @@ use std::{
             net::{SocketAddr, UnixListener, UnixStream},
         },
     },
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
 };
@@ -28,12 +29,37 @@ const LIMIT: u64 = 1024;
 const REPLY_LIMIT: u64 = 4096;
 const DEADLINE: Duration = Duration::from_secs(3);
 
+pub(crate) fn voice_settings(
+    auth: &Mutex<Auth>,
+    directory: &Path,
+    command: AuthCommand,
+) -> Result<Value, Error> {
+    let mut auth = auth.try_lock().map_err(|_| Error::Busy)?;
+    let preference = match command {
+        AuthCommand::UsbVoiceStatus { token } => auth.usb_voice_preference(directory, &token)?,
+        AuthCommand::SetUsbVoicePreference {
+            token,
+            generation,
+            expected,
+            preferred,
+        } => auth.set_usb_voice_preference(directory, &token, generation, expected, preferred)?,
+        _ => return Err(Error::InvalidInput),
+    };
+    Ok(json!({
+        "generation": preference.generation,
+        "preferred": preference.preferred,
+        "effective": "independent",
+    }))
+}
+
 fn dispatch(auth: &Mutex<Auth>, directory: PathBuf, body: &[u8]) -> Value {
     let result = (|| {
         let request: Request = serde_json::from_slice(body).map_err(|_| Error::InvalidInput)?;
-        auth.try_lock()
-            .map_err(|_| Error::Busy)?
-            .usb_nas(&directory, request, super::usb_nas_telemetry::snapshot)
+        auth.try_lock().map_err(|_| Error::Busy)?.usb_nas(
+            &directory,
+            request,
+            super::usb_nas_telemetry::snapshot,
+        )
     })();
     match result {
         Ok(reply) => json!({"ok": true, "reply": reply}),

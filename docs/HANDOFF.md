@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-09 USB 通话模式偏好及内存通话日志已完成离线验证，等待接入拨号线路、控制及双向媒体后才能实际接管。见[USB 通话交接](VALIDATION-USB-VOICE-HANDOFF-20261209.md)。
+
 2026-12-09 OECT 直插 UFI003 已确认固件 139，保留 138 回退。OECT 的 USB 桥已从设备验签读取系统资源和 Wi-Fi 状态。固件运行编号字段和 USB 拨号／双向媒体待接入。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 OECT 已恢复每根 USB 模组的八张首页卡片，实际 Chrome 核对通过。旧固件未返回的运行读数留空。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T11:37:43.916349+00:00",
+  "updated_at": "2026-12-09T11:53:35.451035+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6674,6 +6674,16 @@
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-NASSIMHUB-USB-STATUS-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T11:53:35.451035+00:00",
+      "type": "state",
+      "title": "USB 通话接管模式和内存日志通过离线验证",
+      "detail": "新增 USB 通话模式选择和签名回读，内存日志通过通话记录、备份与否定路径验证。拨号线路、控制和双向语音尚未接通，未部署。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-USB-VOICE-HANDOFF-20261209.md"
       ]
     }
   ],

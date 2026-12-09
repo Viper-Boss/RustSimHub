@@ -726,6 +726,15 @@ pub enum AuthCommand {
         enabled: bool,
         dns: UsbShareDns,
     },
+    UsbVoiceStatus {
+        token: String,
+    },
+    SetUsbVoicePreference {
+        token: String,
+        generation: u32,
+        expected: rustsimhub_domain::UsbVoiceMode,
+        preferred: rustsimhub_domain::UsbVoiceMode,
+    },
     BluetoothModeSet {
         token: String,
         expected: String,
@@ -1683,6 +1692,8 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::BluetoothModeStatus { token }
         | AuthCommand::UsbShareStatus { token }
         | AuthCommand::UsbShareSet { token, .. }
+        | AuthCommand::UsbVoiceStatus { token }
+        | AuthCommand::SetUsbVoicePreference { token, .. }
         | AuthCommand::AirsimStatus { token }
         | AuthCommand::AirsimOpenPairing { token }
         | AuthCommand::AirsimClosePairing { token }

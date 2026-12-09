@@ -3,6 +3,7 @@
 //! does not issue a browser session or grant access to the legacy NAS bridge.
 use super::{read_private, write_private_new, Auth, Error, Result};
 use ed25519_dalek::{Signature, VerifyingKey};
+use rustsimhub_domain::UsbVoiceMode;
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::Path};
 
@@ -47,6 +48,18 @@ pub struct Reply {
 struct Binding {
     generation: u32,
     nas_key: Option<String>,
+    #[serde(default, skip_serializing_if = "is_independent")]
+    voice_mode: UsbVoiceMode,
+}
+
+fn is_independent(mode: &UsbVoiceMode) -> bool {
+    *mode == UsbVoiceMode::Independent
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+pub struct UsbVoicePreference {
+    pub generation: u32,
+    pub preferred: UsbVoiceMode,
 }
 
 impl Binding {
@@ -60,7 +73,7 @@ impl Binding {
         let binding: Self =
             serde_json::from_slice(&read_private(&path, 256)?).map_err(|_| Error::Storage)?;
         match (&binding.nas_key, binding.generation) {
-            (None, 0) => Ok(binding),
+            (None, 0) if binding.voice_mode == UsbVoiceMode::Independent => Ok(binding),
             (Some(key), 1..) if key_bytes(key).is_ok() => Ok(binding),
             _ => Err(Error::Storage),
         }
@@ -127,6 +140,45 @@ fn transcript(
 }
 
 impl Auth {
+    pub fn usb_voice_preference(
+        &mut self,
+        directory: &Path,
+        token: &str,
+    ) -> Result<UsbVoicePreference> {
+        self.owner_session(token)?;
+        let binding = Binding::load(directory)?;
+        Ok(UsbVoicePreference {
+            generation: binding.generation,
+            preferred: binding.voice_mode,
+        })
+    }
+
+    pub fn set_usb_voice_preference(
+        &mut self,
+        directory: &Path,
+        token: &str,
+        expected_generation: u32,
+        expected: UsbVoiceMode,
+        preferred: UsbVoiceMode,
+    ) -> Result<UsbVoicePreference> {
+        self.recent_owner(token)?;
+        let mut binding = Binding::load(directory)?;
+        if binding.generation != expected_generation || binding.voice_mode != expected {
+            return Err(Error::RecordsChanged);
+        }
+        if preferred == UsbVoiceMode::NasSimHub && binding.nas_key.is_none() {
+            return Err(Error::Forbidden);
+        }
+        if binding.voice_mode != preferred {
+            binding.voice_mode = preferred;
+            binding.save(directory)?;
+        }
+        Ok(UsbVoicePreference {
+            generation: binding.generation,
+            preferred,
+        })
+    }
+
     /// Call only after authenticating the local USB maintenance peer. Receipt
     /// signatures cannot be confused with ordinary login or setup proofs.
     pub fn usb_nas(
@@ -169,6 +221,7 @@ impl Auth {
             if binding.nas_key.as_deref() != Some(&proof.nas_key) {
                 binding.generation = binding.generation.checked_add(1).ok_or(Error::Storage)?;
                 binding.nas_key = Some(proof.nas_key);
+                binding.voice_mode = UsbVoiceMode::Independent;
                 binding.save(directory)?;
             }
         } else if binding.nas_key.as_deref() != Some(&proof.nas_key) {
@@ -187,7 +240,10 @@ impl Auth {
         reply.nas_key = binding.nas_key;
         let mut payload = reply.status.unwrap_or_default().as_bytes().to_vec();
         if operation == 3 {
-            let telemetry = sample().to_string();
+            let mut telemetry = sample();
+            telemetry["voice_preference"] =
+                serde_json::to_value(binding.voice_mode).map_err(|_| Error::InvalidInput)?;
+            let telemetry = telemetry.to_string();
             if telemetry.len() > 2048 {
                 return Err(Error::InvalidInput);
             }
@@ -381,5 +437,81 @@ mod tests {
             auth.usb_nas(path, Request::Info, || unreachable!()),
             Err(Error::Storage)
         ));
+    }
+
+    #[test]
+    fn only_the_owner_can_choose_a_mode_for_the_current_usb_binding() {
+        let state = tempfile::tempdir().unwrap();
+        let identity = tempfile::tempdir().unwrap();
+        for directory in [&state, &identity] {
+            fs::set_permissions(directory.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let path = state.path();
+        let store = Store::open(path).unwrap();
+        let owner_key = SigningKey::from_bytes(&[23; 32]);
+        let peer = SigningKey::from_bytes(&[29; 32]);
+        let replacement = SigningKey::from_bytes(&[31; 32]);
+        store
+            .handle()
+            .bootstrap_owner(owner_key.verifying_key().to_bytes())
+            .unwrap();
+        let mut auth = Auth::open(identity.path(), store.handle()).unwrap();
+        let login = auth
+            .login_challenge(owner_key.verifying_key().to_bytes())
+            .unwrap();
+        let owner = auth
+            .login_finish(&login.id, &owner_key.sign(&login.transcript).to_bytes())
+            .unwrap();
+        let local = UsbVoiceMode::Independent;
+        let nas = UsbVoiceMode::NasSimHub;
+        assert_eq!(
+            auth.usb_voice_preference(path, owner.expose())
+                .unwrap()
+                .preferred,
+            local
+        );
+        assert!(matches!(
+            auth.set_usb_voice_preference(path, owner.expose(), 0, local, nas),
+            Err(Error::Forbidden)
+        ));
+        let proof = signed(&auth, &peer, 0, 1);
+        auth.usb_nas(path, Request::Bind { proof }, || unreachable!())
+            .unwrap();
+        assert!(auth
+            .set_usb_voice_preference(path, "invalid", 1, local, nas)
+            .is_err());
+        assert!(matches!(
+            auth.set_usb_voice_preference(path, owner.expose(), 0, local, nas),
+            Err(Error::RecordsChanged)
+        ));
+        assert_eq!(
+            auth.set_usb_voice_preference(path, owner.expose(), 1, local, nas)
+                .unwrap()
+                .preferred,
+            nas
+        );
+        let d = signed(&auth, &peer, 1, 3);
+        let reading = auth
+            .usb_nas(
+                path,
+                Request::Telemetry { proof: d },
+                || serde_json::json!({"schema":1}),
+            )
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reading.telemetry.unwrap()).unwrap()
+                ["voice_preference"],
+            "nassimhub"
+        );
+        let proof = signed(&auth, &replacement, 1, 1);
+        auth.usb_nas(path, Request::Bind { proof }, || unreachable!())
+            .unwrap();
+        assert_eq!(
+            auth.usb_voice_preference(path, owner.expose()).unwrap(),
+            UsbVoicePreference {
+                generation: 2,
+                preferred: local
+            }
+        );
     }
 }

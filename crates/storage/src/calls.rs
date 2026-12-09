@@ -149,6 +149,65 @@ fn operation(c: &Connection, id: &str, p: &Principal) -> Result<CallOperation> {
     .unwrap_or(Err(Error::NotFound))
 }
 impl Handle {
+    pub fn is_local_call_record(&self, id: String) -> Result<bool> {
+        self.call(move |db| {
+            Ok(db.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM main.calls WHERE id=?)",
+                [id],
+                |row| row.get(0),
+            )?)
+        })
+    }
+
+    /// Route the live call journal to SQLite's in-memory temporary schema.
+    /// Existing independent history remains readable and is still backed up.
+    /// The caller must serialize this with the modem controller and first
+    /// verify that there is no active call, media lease, or unresolved command.
+    pub fn set_volatile_call_journal(&self, enabled: bool) -> Result<()> {
+        self.call(move |db| {
+            let connection = &mut db.connection;
+            let temporary: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM temp.sqlite_schema WHERE type='table' AND name='calls')",
+                [],
+                |row| row.get(0),
+            )?;
+            if temporary == enabled {
+                return Ok(());
+            }
+            let busy: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM calls WHERE state<>7 AND availability='observed')
+                     OR EXISTS(SELECT 1 FROM call_operations WHERE state IN ('submitting','unknown'))",
+                [],
+                |row| row.get(0),
+            )?;
+            if busy {
+                return Err(Error::Conflict);
+            }
+            if enabled {
+                connection.pragma_update(None, "temp_store", "MEMORY")?;
+                let placement: i64 = connection.pragma_query_value(None, "temp_store", |row| row.get(0))?;
+                if placement != 2 {
+                    return Err(Error::Forbidden);
+                }
+            }
+            let tx = connection.transaction()?;
+            tx.execute(
+                "UPDATE call_operations SET state='cancelled',phase='resolved' WHERE state='prepared'",
+                [],
+            )?;
+            if enabled {
+                let (schema, _) = include_str!("calls.sql")
+                    .split_once("PRAGMA user_version")
+                    .ok_or(Error::Corrupt)?;
+                tx.execute_batch(&schema.replace("CREATE TABLE ", "CREATE TEMP TABLE "))?;
+            } else {
+                tx.execute_batch("DROP TABLE temp.call_operations; DROP TABLE temp.call_events; DROP TABLE temp.calls;")?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
     pub fn observe_call(
         &self,
         b: SendContext,
@@ -182,8 +241,8 @@ impl Handle {
     }
     pub fn calls(&self, after: Option<InboxCursor>, limit: usize) -> Result<CallPage> {
         self.call(move|db|{
-  let(epoch,mut seq)=super::inbox::position(&db.connection,after.as_ref(),"calls",limit)?;
-  let mut stmt=db.connection.prepare("SELECT id,line_epoch,direction,state,reason,availability,seq FROM calls WHERE seq>? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT ?")?;
+  let(epoch,mut seq)=super::inbox::position(&db.connection,after.as_ref(),"main.calls",limit)?;
+  let mut stmt=db.connection.prepare("SELECT id,line_epoch,direction,state,reason,availability,seq FROM main.calls WHERE seq>? AND NOT EXISTS(SELECT 1 FROM main.call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT ?")?;
   let rows=stmt.query_map(params![seq,limit as i64],|r|Ok((read_summary(r)?,r.get::<_,i64>(6)?)))?;let mut calls=vec![];for row in rows{let(s,n)=row?;calls.push(s);seq=n;}
   Ok(CallPage{calls,cursor:InboxCursor{db_epoch:epoch,seq:seq.to_string()}})
  })
@@ -195,11 +254,11 @@ impl Handle {
     ) -> Result<RecentCallPage> {
         self.call(move |db| {
             let tx = db.connection.transaction()?;
-            let (epoch, from) = super::inbox::position(&tx, before.as_ref(), "calls", limit)?;
+            let (epoch, from) = super::inbox::position(&tx, before.as_ref(), "main.calls", limit)?;
             let upper = if before.is_some() { from } else { i64::MAX };
-            let total: i64 = tx.query_row("SELECT COUNT(*) FROM calls WHERE NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id)", [], |r| r.get(0))?;
+            let total: i64 = tx.query_row("SELECT COUNT(*) FROM main.calls WHERE NOT EXISTS(SELECT 1 FROM main.call_history_hidden h WHERE h.id=calls.id)", [], |r| r.get(0))?;
             let (calls, seq) = {
-                let mut stmt = tx.prepare("SELECT id,line_epoch,direction,state,reason,availability,seq FROM calls WHERE seq<? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq DESC LIMIT ?")?;
+                let mut stmt = tx.prepare("SELECT id,line_epoch,direction,state,reason,availability,seq FROM main.calls WHERE seq<? AND NOT EXISTS(SELECT 1 FROM main.call_history_hidden h WHERE h.id=calls.id) ORDER BY seq DESC LIMIT ?")?;
                 let rows = stmt.query_map(params![upper, limit as i64], |r| {
                     Ok((read_recent_summary(r)?, r.get::<_, i64>(6)?))
                 })?;
@@ -223,10 +282,10 @@ impl Handle {
         self.call(move |db| {
             let connection = &db.connection;
             super::auth::checked_owner(connection, &owner)?;
-            let (epoch, _) = super::inbox::position(connection, None, "calls", 1)?;
+            let (epoch, _) = super::inbox::position(connection, None, "main.calls", 1)?;
             let (seq, ended): (i64, u32) = connection.query_row(
-                "SELECT COALESCE(MAX(seq),0), COUNT(*) FILTER (WHERE state=7) FROM calls
-                 WHERE NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id)",
+                "SELECT COALESCE(MAX(seq),0), COUNT(*) FILTER (WHERE state=7) FROM main.calls
+                 WHERE NOT EXISTS(SELECT 1 FROM main.call_history_hidden h WHERE h.id=calls.id)",
                 [],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )?;
@@ -250,7 +309,7 @@ impl Handle {
             let mut changed = 0;
             for id in ids {
                 let ended: bool = tx.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM calls WHERE id=? AND state=7)",
+                    "SELECT EXISTS(SELECT 1 FROM main.calls WHERE id=? AND state=7)",
                     [&id],
                     |row| row.get(0),
                 )?;
@@ -258,7 +317,7 @@ impl Handle {
                     return Err(Error::Conflict);
                 }
                 changed += tx.execute(
-                    "INSERT OR IGNORE INTO call_history_hidden(id) VALUES(?)",
+                    "INSERT OR IGNORE INTO main.call_history_hidden(id) VALUES(?)",
                     [id],
                 )?;
             }
@@ -276,9 +335,9 @@ impl Handle {
         self.call(move |db| {
             let tx = db.connection.transaction()?;
             super::auth::checked_owner(&tx, &owner)?;
-            let (_, seq) = super::inbox::position(&tx, Some(&through), "calls", 1)?;
+            let (_, seq) = super::inbox::position(&tx, Some(&through), "main.calls", 1)?;
             let changed = tx.execute(
-                "INSERT OR IGNORE INTO call_history_hidden(id) SELECT id FROM calls WHERE state=7 AND seq<=?",
+                "INSERT OR IGNORE INTO main.call_history_hidden(id) SELECT id FROM main.calls WHERE state=7 AND seq<=?",
                 [seq]
             )?;
             if changed != expected {
@@ -291,9 +350,13 @@ impl Handle {
 
     pub fn call_detail(&self, id: String) -> Result<CallSummary> {
         self.call(move |db| {
-            let mut detail = call_summary(&db.connection, &id)?;
+            let mut detail = db.connection.query_row(
+                "SELECT id,line_epoch,direction,state,reason,availability FROM main.calls WHERE id=?",
+                [&id],
+                read_summary,
+            ).optional()?.ok_or(Error::NotFound)?;
             detail.number = Some(db.connection.query_row(
-                "SELECT number FROM calls WHERE id=? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id)",
+                "SELECT number FROM main.calls WHERE id=? AND NOT EXISTS(SELECT 1 FROM main.call_history_hidden h WHERE h.id=calls.id)",
                 [id],
                 |row| row.get(0),
             )?);
@@ -302,7 +365,7 @@ impl Handle {
     }
     pub fn call_events(&self, after: Option<InboxCursor>, limit: usize) -> Result<CallEvents> {
         self.call(move|db|{
-  let(epoch,mut seq)=super::inbox::position(&db.connection,after.as_ref(),"call_events",limit)?;let mut stmt=db.connection.prepare("SELECT seq,call_id,line_epoch,kind FROM call_events WHERE seq>? ORDER BY seq LIMIT ?")?;
+  let(epoch,mut seq)=super::inbox::position(&db.connection,after.as_ref(),"main.call_events",limit)?;let mut stmt=db.connection.prepare("SELECT seq,call_id,line_epoch,kind FROM main.call_events WHERE seq>? ORDER BY seq LIMIT ?")?;
   let rows=stmt.query_map(params![seq,limit as i64],|r|Ok(CallEvent{seq:r.get::<_,i64>(0)?.to_string(),call_id:r.get(1)?,line:LineEpoch(r.get::<_,i64>(2)? as u64),kind:r.get(3)?}))?;let mut events=vec![];for row in rows{let e=row?;seq=e.seq.parse().map_err(|_|Error::Corrupt)?;events.push(e);}Ok(CallEvents{events,cursor:InboxCursor{db_epoch:epoch,seq:seq.to_string()}})
  })
     }

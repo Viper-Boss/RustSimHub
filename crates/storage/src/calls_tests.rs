@@ -61,6 +61,127 @@ fn request(b: &SendContext) -> CallRequest {
         payload: "+12025550123".into(),
     }
 }
+
+#[test]
+fn hosted_call_journal_keeps_private_data_in_memory_and_preserves_local_history() {
+    let (directory, store, owner, line) = fixture();
+    let history = store.handle();
+    let local = history
+        .observe_call(line.clone(), observation("independent", 7), || true)
+        .unwrap();
+    let prepared = history
+        .prepare_call(request(&line), owner.clone(), line.clone(), || true)
+        .unwrap();
+
+    history.set_volatile_call_journal(true).unwrap();
+    let hosted = history
+        .observe_call(
+            line.clone(),
+            CallObservation {
+                number: "555987654321".into(),
+                ..observation("hosted", 4)
+            },
+            || true,
+        )
+        .unwrap();
+    let mut dial = request(&line);
+    dial.payload = "555987654321".into();
+    let op = history
+        .prepare_call(dial, owner.clone(), line.clone(), || true)
+        .unwrap();
+    assert_ne!(op.id, prepared.id);
+    assert!(history
+        .call_operation(prepared.id.clone(), owner.clone())
+        .is_err());
+    assert_eq!(
+        history
+            .call_intent(op.id.clone(), owner.clone())
+            .unwrap()
+            .payload,
+        "555987654321"
+    );
+    assert_eq!(
+        history.calls_recent(None, 10).unwrap().calls[0].id,
+        local.id
+    );
+    assert_eq!(history.call_events(None, 10).unwrap().events.len(), 1);
+    assert!(history.is_local_call_record(local.id).unwrap());
+    assert!(!history.is_local_call_record(hosted.id.clone()).unwrap());
+    assert!(!history
+        .indicator_snapshot()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(id, _, _)| *id == hosted.id));
+    assert!(history.call_detail(hosted.id).is_err());
+    assert!(history.set_volatile_call_journal(false).is_err());
+
+    let spool = super::tests::directory();
+    history.backup(spool.path()).unwrap();
+    for entry in std::fs::read_dir(directory.path())
+        .unwrap()
+        .chain(std::fs::read_dir(spool.path()).unwrap())
+    {
+        let entry = entry.unwrap();
+        if entry.file_type().unwrap().is_file() {
+            let bytes = std::fs::read(entry.path()).unwrap();
+            assert!(!bytes
+                .windows(b"555987654321".len())
+                .any(|window| window == b"555987654321"));
+        }
+    }
+
+    history
+        .observe_call(
+            line.clone(),
+            CallObservation {
+                number: "555987654321".into(),
+                ..observation("hosted", 7)
+            },
+            || true,
+        )
+        .unwrap();
+    history.set_volatile_call_journal(false).unwrap();
+    assert_eq!(
+        history
+            .call_operation(prepared.id, owner.clone())
+            .unwrap()
+            .state,
+        SmsState::Cancelled
+    );
+    assert!(history.call_operation(op.id, owner).is_err());
+    assert_eq!(history.calls_recent(None, 10).unwrap().total, 1);
+
+    let standalone = history
+        .observe_call(line, observation("independent-again", 7), || true)
+        .unwrap();
+    assert_eq!(
+        history.calls_recent(None, 10).unwrap().calls[0].id,
+        standalone.id
+    );
+    drop(history);
+    drop(store);
+    let reopened = Store::open(directory.path()).unwrap();
+    assert_eq!(reopened.handle().calls_recent(None, 10).unwrap().total, 2);
+}
+
+#[test]
+fn volatile_call_journal_cannot_discard_an_indeterminate_modem_write() {
+    let (_directory, store, owner, line) = fixture();
+    let handle = store.handle();
+    let mut dial = request(&line);
+    dial.idempotency_key = "pending-before-switch".into();
+    let operation = handle
+        .prepare_call(dial, owner.clone(), line.clone(), || true)
+        .unwrap();
+    handle
+        .begin_call(operation.id.clone(), owner, line, || true)
+        .unwrap();
+    assert!(matches!(
+        handle.set_volatile_call_journal(true),
+        Err(Error::Conflict)
+    ));
+}
 #[test]
 fn cancellation_is_atomic_before_permit_owned_and_persistent() {
     let (d, s, p, b) = fixture();

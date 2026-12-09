@@ -9,14 +9,14 @@ pub struct IndicatorSnapshot {
 }
 impl Handle {
     pub fn indicator_version(&self) -> Result<(i64, i64, i64)> {
-        self.call(|db|Ok(db.connection.query_row("SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM call_events) FROM meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?))
+        self.call(|db|Ok(db.connection.query_row("SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM main.call_events) FROM meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?))
     }
     pub fn indicator_snapshot(&self) -> Result<IndicatorSnapshot> {
         self.call(|db| {
             let mut value = IndicatorSnapshot::default();
             let mut s = db.connection.prepare("SELECT id FROM inbox WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| r.get::<_, String>(0))? { value.sms.push(row?); }
-            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND availability='observed' ORDER BY seq LIMIT 32769")?;
+            let mut s = db.connection.prepare("SELECT id,direction,state FROM main.calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND availability='observed' ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,i32>(2)?)))? { value.calls.push(row?); }
             if value.sms.len()>32768 || value.calls.len()>32768 { return Err(Error::Full); }
             Ok(value)

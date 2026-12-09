@@ -21,6 +21,15 @@ use serde::{Deserialize, Serialize};
 mod calls;
 pub use calls::{CallAction, CallLease, CallState};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbVoiceMode {
+    #[default]
+    Independent,
+    #[serde(rename = "nassimhub")]
+    NasSimHub,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineEpoch(pub u64);
 

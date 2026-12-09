@@ -141,7 +141,7 @@ function showOwnerSetup(setup){
  $('login-description').hidden=setup;
  $('password-login').disabled=busy||!!lease;
 }
-const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
+const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();if(page==='settings'&&dashboard.tab===5&&token)void usbVoiceRequest();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
 const networkPanel=new NetworkPanel({document,request:command=>auth(command),getToken:()=>token,transientReadError,onSample:sample=>dashboard.network(sample),runTest:async command=>{
  const epoch=viewEpoch,authToken=token;if(!authToken)throw Error('请先登录');
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),35000);requests.add(controller);
@@ -315,7 +315,7 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
 async function login({destination='dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  if(!keepUpdate){token=null;updatePackage.reset();}
- lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();
+ lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();resetUsbVoice();
  nknProductPanel.reset();nasBridgePanel?.reset();authenticatedDevicePin=null;
  forwardingPanel.reset();forwardingHistory.reset();
  clearWifiNetworks();
@@ -793,6 +793,48 @@ function readUsbShare(){return usbShareRequest();}
 $('usb-share-read').onclick=()=>void readUsbShare();
 $('usb-share-toggle').onclick=()=>{if(usbShare)void usbShareRequest({enabled:!usbShare.enabled,dns:$('usb-share-dns').value});};
 $('usb-share-dns').onchange=()=>{if(usbShare)void usbShareRequest({enabled:usbShare.enabled,dns:$('usb-share-dns').value});};
+
+let usbVoice=null,usbVoiceJob=null;
+const usbVoiceModes=['independent','nassimhub'];
+function drawUsbVoice(message='',restore=false){
+ const select=$('usb-voice-mode');
+ if(!select)return;
+ if(restore)select.value=usbVoice?.preferred||'independent';
+ const available=!!token&&!!usbVoice&&!usbVoiceJob;
+ select.disabled=!available||usbVoice.generation===0;
+ $('usb-voice-apply').disabled=select.disabled||select.value===usbVoice.preferred;
+ $('usb-voice-read').disabled=!token||!!usbVoiceJob;
+ $('usb-voice-state').textContent=message||(!usbVoice?'等待设备状态。':
+  usbVoice.effective==='nassimhub'?'当前由 NasSimHub 接管。':
+  usbVoice.preferred==='nassimhub'?'等待 NasSimHub 通话链路就绪。当前仍是独立运行。':
+  usbVoice.generation===0?'当前为独立运行。绑定 NasSimHub 后可选择接管。':'当前为独立运行。');
+}
+function resetUsbVoice(){
+ usbVoice=null;usbVoiceJob=null;drawUsbVoice('登录后读取通话模式。',true);
+}
+async function usbVoiceRequest(preferred){
+ if(!token||usbVoiceJob||preferred!==undefined&&(!usbVoice||!usbVoiceModes.includes(preferred)))return;
+ const job={},epoch=viewEpoch,valid=()=>job===usbVoiceJob&&epoch===viewEpoch&&!!token;
+ usbVoiceJob=job;drawUsbVoice('正在读取设备状态…');
+ let message='';
+ try{
+  const reply=await auth(preferred===undefined?{op:'usb_voice_status'}:{
+   op:'set_usb_voice_preference',generation:usbVoice.generation,expected:usbVoice.preferred,preferred,
+  });
+  if(!valid())return;
+  if(!Number.isSafeInteger(reply?.generation)||reply.generation<0||!usbVoiceModes.includes(reply.preferred)||!usbVoiceModes.includes(reply.effective))throw Error('USB voice receipt');
+  usbVoice=reply;
+ }catch(error){
+  if(!valid())return;
+  usbVoice=null;
+  message=error?.coreCode==='owner_reauthentication_required'?'请以管理员身份重新登录，再修改通话模式。':'未确认通话模式。请刷新核对。';
+ }finally{
+  if(valid()){usbVoiceJob=null;drawUsbVoice(message,true);}
+ }
+}
+$('usb-voice-read')?.addEventListener('click',()=>void usbVoiceRequest());
+$('usb-voice-mode')?.addEventListener('change',()=>drawUsbVoice());
+$('usb-voice-apply')?.addEventListener('click',()=>void usbVoiceRequest($('usb-voice-mode').value));
 
 let dataRoaming=null,roamingRead=null,roamingWrite=null,roamingIntent=null,roamingNeedsLogin=false,roamingMessage='';
 const roamingDialog=$('data-roaming-dialog'),roamingAck=$('data-roaming-ack');

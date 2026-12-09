@@ -246,6 +246,22 @@
   <p id="usb-share-state" role="status">登录后读取状态。</p>
  </section>
 </div>
+<div class="pg" id="v-usb-voice" hidden>
+ <section class="card pg-card pg-narrow" aria-labelledby="usb-voice-heading">
+  <h2 id="usb-voice-heading">USB 通话</h2>
+  <p>独立运行时，棒子管理通话和本地记录。NasSimHub 接管后，通话历史由 NAS 保存。</p>
+  <label for="usb-voice-mode">通话模式</label>
+  <select id="usb-voice-mode" disabled>
+   <option value="independent">棒子独立运行</option>
+   <option value="nassimhub">NasSimHub USB 接管</option>
+  </select>
+  <div class="actions">
+   <button type="button" id="usb-voice-apply" disabled>应用</button>
+   <button type="button" id="usb-voice-read" disabled>刷新状态</button>
+  </div>
+  <p id="usb-voice-state" role="status">登录后读取通话模式。</p>
+ </section>
+</div>
 <div class="pg" id="v-appearance" hidden>
 <section class="card pg-card pg-narrow"><h2><svg class="i"><use href="#i-sun"/></svg>外观</h2><p class="pg-note">选择界面深浅色。这项设置只保存在当前浏览器。</p><div class="seg" role="group" aria-label="深浅色"><button type="button" data-theme-mode="light">浅色</button><button type="button" data-theme-mode="dark">深色</button><button type="button" data-theme-mode="system">跟随系统</button></div></section>
 </div>
