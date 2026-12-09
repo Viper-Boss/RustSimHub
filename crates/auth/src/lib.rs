@@ -21,6 +21,7 @@ pub use recovery_execution::{
     RecoveryExecutionRequest, RecoveryResponseScope, RecoveryTrialAuthority, RecoveryTrialControl,
 };
 mod setup;
+pub mod usb_nas;
 pub use client::{ClientKey, ProofExpectation};
 use ed25519_dalek::{Signature, VerifyingKey};
 #[cfg(target_os = "linux")]

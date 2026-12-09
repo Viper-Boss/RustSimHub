@@ -81,10 +81,10 @@ ssh_off() {
     fi
 }
 
-while IFS= read -r -n 96 request; do
-    # A bounded read returns at 96 bytes without consuming the newline. Discard that frame.
-    if (("${#request}" == 96)); then
-        while IFS= read -r -n 96 remainder && (("${#remainder}" == 96)); do
+while IFS= read -r -n 768 request; do
+    # A bounded read returns without consuming the newline. Discard that frame.
+    if (("${#request}" == 768)); then
+        while IFS= read -r -n 768 remainder && (("${#remainder}" == 768)); do
             :
         done
         printf '{"ok":false,"error":"invalid_request"}\n'
@@ -98,6 +98,12 @@ while IFS= read -r -n 96 request; do
         'RSHUSB1 SSH_STATUS') ssh_status ;;
         'RSHUSB1 SSH_ON') ssh_on ;;
         'RSHUSB1 SSH_OFF') ssh_off ;;
+        'RSHUSB1 NAS '*)
+            core=/run/rustsimhub-app/selected/rustsimhub-core
+            if ! printf '%s\n' "${request#RSHUSB1 NAS }" | "$core" --usb-nas-serial; then
+                printf '{"ok":false,"error":"unavailable"}\n'
+            fi
+            ;;
         *) printf '{"ok":false,"error":"invalid_request"}\n' ;;
     esac
 done

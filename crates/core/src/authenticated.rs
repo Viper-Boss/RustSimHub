@@ -1091,6 +1091,7 @@ async fn serve_inner_media(
     }
     let (state, identity) = (state.to_owned(), identity.to_owned());
     let forwarding_state = std::path::PathBuf::from(&state);
+    let usb_nas_enabled = matches!(&extras.setup, Some(SetupMode::Device(_)));
     let update_upload = (observing && messaging && call_mode == 2)
         .then(crate::update_upload::Inbox::for_device)
         .flatten()
@@ -1302,6 +1303,16 @@ async fn serve_inner_media(
             std::future::pending().await
         }
     });
+    let mut usb_nas = Box::pin(async {
+        if usb_nas_enabled
+            && crate::usb_nas::serve(auth.clone(), forwarding_state.clone())
+                .await
+                .is_err()
+        {
+            eprintln!("USB NAS binding service unavailable");
+        }
+        std::future::pending::<()>().await
+    });
     let mut tasks = tokio::task::JoinSet::new();
     let mut indicator = Box::pin(crate::status_led::run(store.handle()));
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
@@ -1314,6 +1325,7 @@ async fn serve_inner_media(
             _=&mut health=>break Err("candidate update health source stopped".into()),
             _=&mut nkn_worker=>break Err("candidate provider host stopped".into()),
             _=&mut recovery_worker=>break Err("candidate recovery host stopped".into()),
+            _=&mut usb_nas=>unreachable!(),
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
             _=&mut upload_cleanup=>break Err("update upload cleanup stopped".into()),
@@ -1387,6 +1399,7 @@ async fn serve_inner_media(
     crate::network_trial::provision::shutdown().await;
     crate::setup_ap_control::shutdown().await;
     drop(media_serving);
+    drop(usb_nas);
     if let Some(c) = &calls {
         c.shutdown();
         let _ = timeout(Duration::from_secs(15), &mut controlling).await;

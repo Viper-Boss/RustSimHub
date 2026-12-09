@@ -10,13 +10,15 @@ mod authenticated;
 #[cfg(target_os = "linux")]
 mod bluetooth_mode;
 #[cfg(target_os = "linux")]
-mod usb_share;
-#[cfg(target_os = "linux")]
 mod calls;
 #[cfg(target_os = "linux")]
 mod compat_api;
 #[cfg(target_os = "linux")]
 mod update_upload;
+#[cfg(target_os = "linux")]
+mod usb_nas;
+#[cfg(target_os = "linux")]
+mod usb_share;
 #[cfg(target_os = "linux")]
 use rustsimhub_core::coordination;
 #[cfg(target_os = "linux")]
@@ -104,6 +106,10 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args == ["--usb-nas-serial"] {
+        return Ok(usb_nas::relay()?);
+    }
     // These finite commands must precede ALL activation prefixes. Never infer
     // a mode/schema/path from caller JSON, and never open the normal Store.
     if args
