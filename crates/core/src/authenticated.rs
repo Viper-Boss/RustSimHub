@@ -116,6 +116,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | WifiCancel { .. }
         | NetworkStatus { .. }
         | WifiNetworks { .. }
+        | WifiScan { .. }
+        | WifiConnectStatus { .. }
         | SetupApStart { .. }
         | SetupApStatus { .. }
         | SetupApOperationStatus { .. }
@@ -629,6 +631,8 @@ pub(crate) async fn handle(
         crate::network::authorized(auth.clone(), token).await
     } else if let AuthCommand::WifiNetworks { token } = request.command {
         crate::network::wifi::authorized(auth.clone(), token).await
+    } else if let AuthCommand::WifiScan { token } = request.command {
+        crate::network::wifi::scan(auth.clone(), token).await
     } else if matches!(
         request.command,
         AuthCommand::SetupApStart { .. }
@@ -654,6 +658,7 @@ pub(crate) async fn handle(
     } else if matches!(
         request.command,
         AuthCommand::WifiBegin { .. }
+            | AuthCommand::WifiConnectStatus { .. }
             | AuthCommand::WifiStatus { .. }
             | AuthCommand::WifiConfirm { .. }
             | AuthCommand::WifiCancel { .. }

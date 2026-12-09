@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-09
 
+2026-12-09 日常 Wi-Fi 增加实时扫描、点选连接和成功自动保存，失败回退。7 项网页专项与 369 项 Rust 测试通过，现有设备尚未更新。整体验收 81.5%。见[日常 Wi-Fi 扫描和连接](VALIDATION-STATION-WIFI-20261209.md)。
+
 2026-12-09 OECT 直插 UFI003 更新到 139，保留 138 回退。OECT 的 USB 桥已验证 CPU、内存、存储、温度、运行时间与 Wi-Fi 读数。SIM 未插，USB 拨号与双向语音尚未接入。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 OECT 生产首页已显示八张独立 USB 卡片，原 Chrome 会话复核通过。旧固件下可读型号、容量和 SIM 状态。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。

@@ -1,105 +1,113 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import {installAppImports,appVmSource,assertNknAssembly} from './fixtures/web3-web/app-imports.mjs';
-import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput } from '../crates/edge/src/web/nas-bridge.js';
-// Production app catalogue and trial handling; synthetic IPC and DOM only.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
-const forwardingModule=await readFile(new URL('../crates/edge/src/web/forwarding.js',import.meta.url));
-const {ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,pendingInput:forwardingPendingInput}=await import('data:text/javascript;base64,'+forwardingModule.toString('base64'));
-const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url),'utf8');
-const html=await readFile(new URL('../crates/edge/src/web/index.html',import.meta.url),'utf8');
-const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
+
+const web=new URL('../crates/edge/src/web/',import.meta.url);
+const app=await readFile(new URL('app.js',web),'utf8');
+const html=await readFile(new URL('index.html',web),'utf8');
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(new Set(ids).size,ids.length);
 for(const match of app.matchAll(/\$\('(wifi-[^']+)'\)/g))assert(ids.includes(match[1]),match[1]+' missing from HTML');
-assert(html.indexOf('id="test-center"')<html.indexOf('id="wifi-section"'));
-assert(html.indexOf('<details data-configuration><summary>网络状态、流量与配置</summary>')<html.indexOf('id="wifi-section"'));
-assert(app.includes("bind('wifi-login',login)")&&app.includes("bind('wifi-networks-refresh',loadWifiNetworks)"));
-const clone=value=>structuredClone(value);
-const row={ssid:'合成 <img src=x>',strength:80,frequency_mhz:2412,security:'wpa2_personal',selectable:true,connected:true};
-const catalogue={schema:1,source:'networkmanager_cache',scan_requested:false,hardware_mutations:false,wifi_enabled:true,scan_cache_known:true,omitted:0,truncated:false,networks:[row]};
-const trial={trial_id:'a'.repeat(64),state:'ready',expires_in_seconds:30,wifi_only:true,requires_confirmation:true,credentials_returned:false,cellular_activation:false};
-const turn=()=>new Promise(r=>setImmediate(r));
-const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
+assert(html.indexOf('id="v-network"')<html.indexOf('id="wifi-section"'));
+assert(html.indexOf('id="wifi-section"')<html.indexOf('id="ap-wifi-panel"'));
+assert.match(app,/wifi-section'\)\.addEventListener\('toggle'.*openWifiPanel/);
+assert.match(app,/wifi-connect-form'\)\.onsubmit=.*act\(beginWifi\)/);
+
+const row={ssid:'合成 <img src=x>',strength:80,frequency_mhz:2412,security:'wpa2_personal',selectable:true,connected:false};
+const current={...row,ssid:'当前',strength:90,connected:true};
+const open={...row,ssid:'开放',security:'open',selectable:false};
+const catalogue={schema:1,source:'station_scan',scan_requested:true,hardware_mutations:false,wifi_enabled:true,scan_cache_known:true,omitted:0,truncated:false,networks:[current,row,open]};
+const cached={...catalogue,source:'networkmanager_cache',scan_requested:false};
+const source=app.slice(app.indexOf('const WIFI_RECEIPT='),app.indexOf('function clearHistory()'));
+const turn=()=>new Promise(resolve=>setImmediate(resolve));
+
 class Element{
- constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;this.focused=false;}
+ constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.open=false;this.hidden=false;}
  set innerHTML(_){throw Error('Network names must not be parsed as HTML');}
- append(...values){this.children.push(...values);}replaceChildren(...values){this.children=values;this.textContent='';}addEventListener(){}focus(){this.focused=true;}
+ append(...values){this.children.push(...values);}
+ replaceChildren(...values){this.children=values;}
+ setAttribute(){}
+ focus(){this.focused=true;}
 }
-function fixture(respond=()=>clone(catalogue)){
+function fixture(respond=()=>catalogue,storage=new Map(),pin='device-pin'){
  const elements=new Map(),sent=[];
  const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
- const context={OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document:{hidden:false,getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}},crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval(){},addEventListener(){},indexedDB:{open:()=>({})},
-  AudioLink:class{constructor(){this.state='closed';}async stop(){}},ConfigurationIndicator:class{async set(){}},CallTest:class{async stop(){}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{start(){}stop(){}},EventSync:class{reset(){}},SmsManager:class{reset(){}},DailyPhone:class{reset(){}},NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper:class{reset(){}},
-  fetch:async(_url,options)=>{const body=JSON.parse(options.body),command=body.command;sent.push(command);const result=await respond(command,sent.length);return {ok:true,json:async()=>({protocol:2,id:body.id,result})};},
+ const context={
+  $,token:'a'.repeat(64),authenticatedDevicePin:pin,wifiTrial:null,wifiCatalogueGeneration:0,
+  document:{createElement:()=>new Element()},crypto:webcrypto,TextEncoder,
+  setTimeout:()=>1,clearTimeout(){},
+  sessionStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
+  auth:async command=>{sent.push(command);return respond(command);},
  };
- installAppImports(context);
- vm.runInNewContext(appVmSource(app)+'\nglobalThis.fixture={loadWifiNetworks,clearWifiNetworks,showWifi,wifiAction,loginAs:()=>{token="a".repeat(64);},trial:()=>wifiTrial,logout:()=>$("logout").onclick()};',context);
- assertNknAssembly(context);
- context.fixture.loginAs();
- return {...context.fixture,$,sent};
+ vm.runInNewContext(source+'\nglobalThis.test={openWifiPanel,stopWifiPanel,loadWifiNetworks,beginWifi,checkWifiConnection};',context);
+ const openPanel=()=>{$('wifi-section').open=true;context.test.openWifiPanel();};
+ const fill=()=>{$('wifi-ssid').value=row.ssid;$('wifi-passphrase').value='synthetic-secret';};
+ return {...context.test,$,sent,fill,openPanel,storage};
 }
 {
- const f=fixture();await f.$('wifi-networks-refresh').onclick();
- assert.deepEqual(f.sent.map(c=>c.op),['wifi_networks']);assert.equal(f.$('wifi-networks').children.length,1);
- const item=f.$('wifi-networks').children[0];assert.match(item.children[0].textContent,/<img src=x>/);assert.match(item.children[0].textContent,/当前连接/);
- f.$('wifi-passphrase').value='old-private-password';await item.children[1].onclick();
- assert.equal(f.$('wifi-ssid').value,row.ssid);assert.equal(f.$('wifi-passphrase').value,'');assert(f.$('wifi-passphrase').focused);
- assert.match(f.$('wifi-networks-state').textContent,/尚未切换/);assert.equal(f.sent.length,1);
-}
-for(const security of ['open','unsupported']){
- const f=fixture(()=>({...clone(catalogue),networks:[{...row,security,selectable:false}]}));await f.loadWifiNetworks();
- const button=f.$('wifi-networks').children[0].children[1];assert(button.disabled);await button.onclick();assert.equal(f.$('wifi-ssid').value,'');assert.equal(f.sent.length,1);
-}
-for(const source of ['before_setup_ap','before_setup_ap_scan']){
- const f=fixture(()=>({...clone(catalogue),source,snapshot_age_seconds:12}));await f.loadWifiNetworks();
- assert.equal(f.$('wifi-networks').children.length,1);
- assert.match(f.$('wifi-networks-state').textContent,source==='before_setup_ap_scan'?/主动扫描的快照/:/缓存快照/);
- assert.deepEqual(f.sent.map(c=>c.op),['wifi_networks']);
+ const f=fixture();f.openPanel();await turn();
+ assert.deepEqual(f.sent.map(c=>c.op),['wifi_scan']);
+ const rows=f.$('wifi-networks').children.map(item=>item.children[0]);
+ assert.equal(rows.length,3);
+ assert(rows[0].disabled);assert.match(rows[0].children[2].textContent,/当前连接/);
+ assert(rows[2].disabled);
+ assert.equal(rows[1].children[0].textContent,row.ssid);
+ assert.equal(rows[1].children[1].children[0].value,80);
+ rows[1].onclick();
+ assert.equal(f.$('wifi-ssid').value,row.ssid);
+ assert(f.$('wifi-passphrase').focused);
+ assert.equal(f.sent.length,1);
 }
 {
- const f=fixture(()=>({...clone(catalogue),source:'before_setup_ap_scan',snapshot_age_seconds:0,networks:[]}));await f.loadWifiNetworks();
- assert.equal(f.$('wifi-networks').children.length,0);assert.match(f.$('wifi-networks-state').textContent,/本轮主动扫描没有/);
-}
-for(const bad of [
- {...clone(catalogue),networks:Array.from({length:33},()=>clone(row))},
- {...clone(catalogue),networks:[row,{...row,strength:101}]},
- {...clone(catalogue),networks:[{...row,ssid:'bad\0name'}]},
- {...clone(catalogue),networks:[{...row,ssid:'中'.repeat(11)}]},
- {...clone(catalogue),networks:[{...row,security:'open',selectable:true}]},
- {...clone(catalogue),scan_requested:true},
- {...clone(catalogue),source:'new_scan'},
- {...clone(catalogue),source:'before_setup_ap_scan',snapshot_age_seconds:-1},
- {...clone(catalogue),source:'before_setup_ap_scan',snapshot_age_seconds:3601},
- {...clone(catalogue),source:'before_setup_ap_scan',snapshot_age_seconds:null},
-]){
- const f=fixture(()=>bad);await assert.rejects(f.loadWifiNetworks());assert.equal(f.$('wifi-networks').children.length,0);assert.match(f.$('wifi-networks-state').textContent,/未能读取/);
-}
-for(const fields of [{wifi_enabled:false,scan_cache_known:false},{wifi_enabled:true,scan_cache_known:false},{wifi_enabled:true,scan_cache_known:true}]){
- const f=fixture(()=>({...clone(catalogue),...fields,networks:[]}));await f.loadWifiNetworks();assert.equal(f.$('wifi-networks').children.length,0);assert.equal(f.sent.length,1);assert.equal(f.$('wifi-networks-refresh').disabled,false);
+ const f=fixture(c=>{if(c.op==='wifi_scan')throw Error('unavailable');return cached;});
+ f.openPanel();await turn();
+ assert.deepEqual(f.sent.map(c=>c.op),['wifi_scan','wifi_networks']);
+ assert.match(f.$('wifi-networks-state').textContent,/上次发现/);
+ const button=f.$('wifi-networks').children[1].children[0];
+ f.$('wifi-section').open=false;f.stopWifiPanel();button.onclick();
+ assert.equal(f.$('wifi-ssid').value,'');
 }
 {
- const wait=deferred(),f=fixture(()=>wait.promise);const reading=f.loadWifiNetworks();await turn();f.logout();wait.resolve(clone(catalogue));await assert.rejects(reading);
- assert.equal(f.$('wifi-networks').children.length,0);assert.equal(f.$('wifi-ssid').value,'');assert.match(f.$('wifi-networks-state').textContent,/点击读取/);
+ const f=fixture(c=>c.op==='wifi_scan'?{...catalogue,networks:[row,{...row,strength:200}]}:null);
+ f.openPanel();await turn();
+ assert.equal(f.$('wifi-networks').children.length,0);
+ assert.match(f.$('wifi-networks-state').textContent,/暂时无法读取/);
 }
 {
- const f=fixture();await f.loadWifiNetworks();const button=f.$('wifi-networks').children[0].children[1];f.clearWifiNetworks();await button.onclick();assert.equal(f.$('wifi-ssid').value,'');
+ const f=fixture(()=>{throw Object.assign(Error('denied'),{coreCode:'denied'});});
+ f.openPanel();await turn();
+ assert.equal(f.$('wifi-networks').children.length,0);
+ assert(!f.$('wifi-login').hidden);
 }
 {
- const wait=deferred(),f=fixture((_c,n)=>n===1?wait.promise:{...clone(catalogue),networks:[{...row,ssid:'new-synthetic'}]});
- const old=f.loadWifiNetworks();await turn();await f.loadWifiNetworks();wait.resolve(clone(catalogue));await old;
- assert.match(f.$('wifi-networks').children[0].children[0].textContent,/new-synthetic/);
+ const f=fixture(c=>c.op==='wifi_begin'?{state:'starting'}:{state:'saved'});
+ f.fill();await Promise.all([f.beginWifi(),f.beginWifi()]);
+ assert.equal(f.sent.length,1);
+ assert.equal(f.sent[0].save_when_ready,true);
+ assert.equal(f.$('wifi-passphrase').value,'');
+ assert.equal(f.$('wifi-begin').disabled,true);
+ assert(!JSON.stringify([...f.storage]).includes('synthetic-secret'));
+ await f.checkWifiConnection();
+ assert.deepEqual(f.sent.map(c=>c.op),['wifi_begin','wifi_connect_status']);
+ assert.equal(f.sent[0].idempotency_key,f.sent[1].idempotency_key);
+ assert.match(f.$('wifi-state').textContent,/已连接并保存/);
+ assert.equal(f.storage.size,0);
 }
 {
- let denied=false;const f=fixture(()=>{if(denied)throw Error('denied');return clone(catalogue);});await f.loadWifiNetworks();denied=true;
- await assert.rejects(f.loadWifiNetworks());assert.equal(f.$('wifi-networks').children.length,0);
+ const f=fixture(()=>{throw Error('connection lost');});f.fill();await f.beginWifi();
+ assert.equal(f.sent.length,1);assert.equal(f.$('wifi-begin').disabled,true);
+ const reopened=fixture(()=>({state:'rolled_back'}),f.storage);
+ reopened.openPanel();await turn();
+ assert.deepEqual(reopened.sent.map(c=>c.op),['wifi_connect_status']);
+ assert.equal(reopened.sent[0].idempotency_key,f.sent[0].idempotency_key);
+ assert.match(reopened.$('wifi-state').textContent,/已恢复原 Wi-Fi/);
+ assert.equal(reopened.$('wifi-begin').disabled,false);
 }
 {
- const f=fixture(()=>{throw Error('query failed');});f.showWifi(clone(trial));await assert.rejects(f.wifiAction('wifi_status'));
- assert.equal(f.trial().trial_id,trial.trial_id);assert.equal(f.$('wifi-confirm').disabled,true);assert.equal(f.$('wifi-status').disabled,false);assert.match(f.$('wifi-state').textContent,/保留试连接编号/);
- assert.deepEqual(f.sent.map(c=>c.op),['wifi_status']);
+ const f=fixture();f.fill();f.$('wifi-passphrase').value='short';
+ await assert.rejects(f.beginWifi(),/WPA2/);
+ assert.equal(f.sent.length,0);assert.equal(f.storage.size,0);
 }
-{
- const f=fixture();f.showWifi(clone(trial));await f.loadWifiNetworks();await f.$('wifi-networks').children[0].children[1].onclick();assert.equal(f.$('wifi-ssid').value,'');assert.equal(f.trial().trial_id,trial.trial_id);
-}
-console.log('Web Wi-Fi catalogue, selection, session fencing and retained trial query passed');
+console.log('Station Wi-Fi: 7 cases passed');

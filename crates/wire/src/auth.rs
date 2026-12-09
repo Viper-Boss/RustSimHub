@@ -437,6 +437,9 @@ pub enum AuthCommand {
     WifiNetworks {
         token: String,
     },
+    WifiScan {
+        token: String,
+    },
     SetupApStatus {
         token: String,
     },
@@ -529,6 +532,12 @@ pub enum AuthCommand {
         idempotency_key: String,
         ssid: String,
         passphrase: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        save_when_ready: bool,
+    },
+    WifiConnectStatus {
+        token: String,
+        idempotency_key: String,
     },
     WifiStatus {
         token: String,
@@ -1476,6 +1485,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             idempotency_key,
             ssid,
             passphrase,
+            ..
         } => {
             if token.len() != 64
                 || !wifi_credentials_valid(ssid, passphrase)
@@ -1494,6 +1504,10 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             }
         }
         AuthCommand::WifiTrial {
+            token,
+            idempotency_key,
+        }
+        | AuthCommand::WifiConnectStatus {
             token,
             idempotency_key,
         } => {
@@ -1675,6 +1689,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::PrepareDataRoaming { token }
         | AuthCommand::NetworkStatus { token }
         | AuthCommand::WifiNetworks { token }
+        | AuthCommand::WifiScan { token }
         | AuthCommand::SetupApStatus { token }
         | AuthCommand::NetworkDiagnostics { token }
         | AuthCommand::SmsManagementStatus { token }

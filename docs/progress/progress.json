@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T11:37:43.916349+00:00",
+  "updated_at": "2026-12-09T12:22:21.013221+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6674,6 +6674,16 @@
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-NASSIMHUB-USB-STATUS-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T12:22:21.013221+00:00",
+      "type": "state",
+      "title": "日常 Wi-Fi 扫描和点选连接通过本地验证",
+      "detail": "网络管理支持实时扫描、点选连接和成功自动保存，本机回归通过，真机待验收。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-STATION-WIFI-20261209.md"
       ]
     }
   ],

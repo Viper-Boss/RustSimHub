@@ -231,14 +231,23 @@ async fn wifi_catalogue_rejects_unsigned_session_through_real_ipc_before_bus_acc
     let auth = Arc::new(Mutex::new(
         Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap(),
     ));
-    let result = round_trip(
+    for command in [
         AuthCommand::WifiNetworks {
             token: "0".repeat(64),
         },
-        auth,
-    )
-    .await;
-    assert!(result.get("error").is_some());
+        AuthCommand::WifiScan {
+            token: "0".repeat(64),
+        },
+        AuthCommand::WifiConnectStatus {
+            token: "0".repeat(64),
+            idempotency_key: "synthetic-request".into(),
+        },
+    ] {
+        assert!(round_trip(command, auth.clone())
+            .await
+            .get("error")
+            .is_some());
+    }
 }
 
 #[tokio::test]

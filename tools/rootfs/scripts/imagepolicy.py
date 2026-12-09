@@ -39,13 +39,10 @@ sys.dont_write_bytecode = True
 AGENT_USER = 'rustsimhub-core'
 NM = 'org.freedesktop.NetworkManager.'
 
-# The Rust Core has a separate reviewed rule: finite Voice/Messaging and NM
-# checkpoint rollback, plus explicit denials for Edge/Media. Do not interpret
-# arbitrary JavaScript or loosen the legacy per-action parser for this rule.
+# Pin the reviewed Core rule, including station scanning and the explicit
+# hardware denials for Edge, Media and Forwarder.
 RUST_CORE_RULE = 'etc/polkit-1/rules.d/45-rustsimhub.rules'
-# main 7a6da18 added the forwarding user to the explicit hardware denials.
-# Pin those exact shipped bytes too; do not weaken the rule parser or audit.
-RUST_CORE_RULE_SHA256 = '1712437963bf11875e63ffce7aa74c669841e53bd25d4422f4adec87d6875f04'
+RUST_CORE_RULE_SHA256 = '99f9baa0eabeccf9f94cda9f5dea90fff83b4db9be1b47fc06bc4db9a5ea8153'
 
 # --- polkit -----------------------------------------------------------------
 

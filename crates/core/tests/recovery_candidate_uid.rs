@@ -130,6 +130,7 @@ async fn core_role() {
     if case() == "normal_usb_denied" {
         wait("backend/ready.json").await;
         let command = |token: String| rustsimhub_wire::AuthCommand::WifiBegin {
+            save_when_ready: false,
             token,
             idempotency_key: "synthetic-normal-no-usb".into(),
             ssid: "SYNTHETIC_NATIVE".into(),

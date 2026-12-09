@@ -570,6 +570,24 @@ html[data-page=login] .legacy #account-panel {
 
 /* 新页面补充 */
 .cs .pg-btn{display:inline-flex;align-items:center;justify-content:center;height:38px;margin-top:14px;padding:0 16px;border-radius:10px;font-size:14px;font-weight:600;color:var(--ink);background:var(--tag);white-space:nowrap}
+.cs .station-wifi{min-width:0;border:0;padding:0;background:transparent}
+.cs .station-wifi>summary{cursor:pointer;list-style:none}
+.cs .station-wifi>summary::-webkit-details-marker{display:none}
+.cs .station-wifi-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:14px}
+.cs .station-wifi-heading h3{margin:0;font-size:16px}
+.cs .station-wifi-heading .pg-btn{margin-top:0}
+.cs #wifi-networks{display:grid;gap:6px;list-style:none;margin:8px 0;padding:0}
+.cs button.station-wifi-network{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 12px;align-items:center;width:100%;min-height:48px;padding:9px 12px;text-align:left;background:var(--tag);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+.cs .station-wifi-network strong{min-width:0;overflow-wrap:anywhere}
+.cs .station-wifi-network small{grid-column:1 / -1;color:var(--ink-2);white-space:normal}
+.cs .station-wifi-signal{display:flex;align-items:center;gap:5px;font-size:12px}
+.cs .station-wifi-signal progress{width:30px;height:6px;accent-color:var(--blue)}
+.cs .station-wifi form{display:grid;gap:8px;margin-top:12px}
+.cs .station-wifi label{display:grid;gap:4px;color:var(--ink-2)}
+.cs .station-wifi input{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);font:inherit}
+.cs .station-wifi #wifi-begin{justify-self:start;margin-top:0;background:var(--blue);color:#fff}
+.cs .station-wifi p{color:var(--ink-2);overflow-wrap:anywhere}
+.cs .station-wifi p:empty{display:none}
 .cs .pg-btn:hover{background:var(--more)}
 .cs .pg-btn.main{background:var(--blue);color:#fff}
 .cs .pg-btn.main:hover{background:var(--blue-2);color:#fff}

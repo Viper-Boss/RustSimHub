@@ -1,0 +1,17 @@
+# 日常 Wi-Fi 扫描和连接
+
+2026-12-09，RustSimHub「网络管理 → 配置 Wi-Fi」改用现有局域网管理页直接配置。打开时扫描附近网络，列表标出当前连接、信号、频段和加密方式，可重新扫描或手动添加隐藏网络。实时扫描未完成时明确标记缓存。连接支持 WPA2 个人网络。
+
+点「连接」后，Core 验证目标网络和 IPv4 地址，取得有效连接后保存。失败时使用 NetworkManager 检查点恢复原连接。切网期间浏览器可以短暂离线，重新进入同一个标签页能查询原请求，浏览器不会重发密码。独立的首次热点配网和 USB 工具原有的两步试连接口仍可使用。
+
+## 验证
+
+- `node tools/test-web-wifi.mjs` 通过 7 项，覆盖打开即扫、当前网络和不可选网络、缓存回退、权限拒绝、连接只提交一次、断开后查询同一请求和无效密码格式。
+- `node tools/test-web-console.mjs`、`TZ=UTC node tools/test-web-console-fencing.mjs`、`node tools/test-web-ap-wifi.mjs`、`node tools/test-web-setup.mjs` 通过。
+- `cargo test --offline --locked -p rustsimhub-wire -p rustsimhub-core -p rustsimhub-edge --no-run` 编译后用普通 Linux UID 运行四个测试二进制，369 项通过，2 项专用 Root 隔离测试按标记跳过。模拟 NetworkManager D-Bus 覆盖真实方法调用、扫描完成标记、拒绝 AP 模式、旧记录过滤和未登录拒绝。连接测试覆盖授权有效时保存、不可用时回退、撤权时回退。
+- `cargo build --offline --locked --release --target aarch64-unknown-linux-gnu --no-default-features -p rustsimhub-core -p rustsimhub-edge --features rustsimhub-edge/airsim-voble` 通过。
+- Linux 下的 `python3 tools/rootfs/scripts/test_rootfs.py FinalizeTests.test_rust_core_rule_requires_exact_reviewed_bytes_and_safe_file` 通过，检查规则摘要和替换权限的拒绝路径。
+
+## 部署边界
+
+本次未写入设备。已有设备需同时安装新版 Core、Edge 和只给 `rustsimhub-core` 增加 `wifi.scan` 的系统规则。仅更新应用载荷不能安装该规则。首次实机验收从 USB 管理入口完成，分别检查发现附近 AP、错误密码回退、有效密码保存和重启重连。整体验收 81.5%。
