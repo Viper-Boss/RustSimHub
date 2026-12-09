@@ -25,6 +25,7 @@ use tokio::{
 const SOCKET: &[u8] = b"rustsimhub-usb-nas-v1";
 const CORE_UID: u32 = 986;
 const LIMIT: u64 = 1024;
+const REPLY_LIMIT: u64 = 4096;
 const DEADLINE: Duration = Duration::from_secs(3);
 
 fn dispatch(auth: &Mutex<Auth>, directory: PathBuf, body: &[u8]) -> Value {
@@ -32,7 +33,7 @@ fn dispatch(auth: &Mutex<Auth>, directory: PathBuf, body: &[u8]) -> Value {
         let request: Request = serde_json::from_slice(body).map_err(|_| Error::InvalidInput)?;
         auth.try_lock()
             .map_err(|_| Error::Busy)?
-            .usb_nas(&directory, request)
+            .usb_nas(&directory, request, super::usb_nas_telemetry::snapshot)
     })();
     match result {
         Ok(reply) => json!({"ok": true, "reply": reply}),
@@ -99,8 +100,8 @@ pub(crate) fn relay() -> io::Result<()> {
     stream.write_all(&body)?;
     stream.shutdown(Shutdown::Write)?;
     let mut reply = Vec::new();
-    stream.take(LIMIT + 1).read_to_end(&mut reply)?;
-    if reply.is_empty() || reply.len() as u64 > LIMIT {
+    stream.take(REPLY_LIMIT + 1).read_to_end(&mut reply)?;
+    if reply.is_empty() || reply.len() as u64 > REPLY_LIMIT {
         return Err(io::ErrorKind::InvalidData.into());
     }
     let mut stdout = io::stdout().lock();

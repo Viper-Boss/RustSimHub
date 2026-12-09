@@ -18,6 +18,8 @@ mod update_upload;
 #[cfg(target_os = "linux")]
 mod usb_nas;
 #[cfg(target_os = "linux")]
+mod usb_nas_telemetry;
+#[cfg(target_os = "linux")]
 mod usb_share;
 #[cfg(target_os = "linux")]
 use rustsimhub_core::coordination;

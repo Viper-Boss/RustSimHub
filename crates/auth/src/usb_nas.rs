@@ -15,6 +15,7 @@ pub enum Request {
     Info,
     Bind { proof: Proof },
     Verify { proof: Proof },
+    Telemetry { proof: Proof },
 }
 
 #[derive(Deserialize)]
@@ -37,6 +38,8 @@ pub struct Reply {
     pub status: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telemetry: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -126,7 +129,12 @@ fn transcript(
 impl Auth {
     /// Call only after authenticating the local USB maintenance peer. Receipt
     /// signatures cannot be confused with ordinary login or setup proofs.
-    pub fn usb_nas(&self, directory: &Path, request: Request) -> Result<Reply> {
+    pub fn usb_nas(
+        &self,
+        directory: &Path,
+        request: Request,
+        sample: impl FnOnce() -> serde_json::Value,
+    ) -> Result<Reply> {
         let mut binding = Binding::load(directory)?;
         let device = self.public_key();
         let mut reply = Reply {
@@ -136,11 +144,13 @@ impl Auth {
             nas_key: binding.nas_key.clone(),
             status: None,
             signature: None,
+            telemetry: None,
         };
         let (operation, proof) = match request {
             Request::Info => return Ok(reply),
             Request::Bind { proof } => (1, proof),
             Request::Verify { proof } => (2, proof),
+            Request::Telemetry { proof } => (3, proof),
         };
         if decode::<32>(&proof.device_key)? != device || proof.generation != binding.generation {
             return Err(Error::RecordsChanged);
@@ -175,13 +185,23 @@ impl Auth {
         }
         reply.generation = binding.generation;
         reply.nas_key = binding.nas_key;
+        let mut payload = reply.status.unwrap_or_default().as_bytes().to_vec();
+        if operation == 3 {
+            let telemetry = sample().to_string();
+            if telemetry.len() > 2048 {
+                return Err(Error::InvalidInput);
+            }
+            payload.push(0);
+            payload.extend_from_slice(telemetry.as_bytes());
+            reply.telemetry = Some(telemetry);
+        }
         reply.signature = Some(hex(&self.identity.sign(&transcript(
             operation + 0x80,
             &device,
             reply.generation,
             &nas,
             &nonce,
-            reply.status.unwrap_or_default().as_bytes(),
+            &payload,
         ))));
         Ok(reply)
     }
@@ -221,14 +241,16 @@ mod tests {
         let path = state.path();
         let first = SigningKey::from_bytes(&[7; 32]);
         let second = SigningKey::from_bytes(&[8; 32]);
-        let unpaired = auth.usb_nas(path, Request::Info).unwrap();
+        let unpaired = auth
+            .usb_nas(path, Request::Info, || unreachable!())
+            .unwrap();
         assert!(unpaired.nas_key.is_none());
         assert_eq!(unpaired.generation, 0);
 
         let mut altered = signed(&auth, &first, 0, 1);
         altered.signature.replace_range(..2, "ff");
         assert!(matches!(
-            auth.usb_nas(path, Request::Bind { proof: altered }),
+            auth.usb_nas(path, Request::Bind { proof: altered }, || unreachable!()),
             Err(Error::Forbidden)
         ));
         assert!(!path.join(BINDING).exists());
@@ -238,6 +260,7 @@ mod tests {
                 Request::Bind {
                     proof: signed(&auth, &first, 0, 1),
                 },
+                || unreachable!(),
             )
             .unwrap();
         assert_eq!(reply.generation, 1);
@@ -246,7 +269,8 @@ mod tests {
                 path,
                 Request::Bind {
                     proof: signed(&auth, &first, 0, 1)
-                }
+                },
+                || unreachable!(),
             ),
             Err(Error::RecordsChanged)
         ));
@@ -255,7 +279,8 @@ mod tests {
                 path,
                 Request::Bind {
                     proof: signed(&auth, &first, 1, 1)
-                }
+                },
+                || unreachable!(),
             )
             .unwrap()
             .generation,
@@ -268,6 +293,7 @@ mod tests {
                 Request::Bind {
                     proof: signed(&auth, &second, 1, 1),
                 },
+                || unreachable!(),
             )
             .unwrap();
         assert_eq!(replacement.generation, 2);
@@ -276,7 +302,8 @@ mod tests {
                 path,
                 Request::Verify {
                     proof: signed(&auth, &first, 2, 2)
-                }
+                },
+                || unreachable!(),
             ),
             Err(Error::Forbidden)
         ));
@@ -286,6 +313,7 @@ mod tests {
                 Request::Verify {
                     proof: signed(&auth, &second, 2, 2),
                 },
+                || unreachable!(),
             )
             .unwrap();
         let data = transcript(
@@ -302,12 +330,55 @@ mod tests {
             .verify_strict(&data, &sig)
             .unwrap();
         assert_eq!(
-            auth.usb_nas(path, Request::Info).unwrap().nas_key,
+            auth.usb_nas(path, Request::Info, || unreachable!())
+                .unwrap()
+                .nas_key,
             replacement.nas_key
         );
+        assert!(matches!(
+            auth.usb_nas(
+                path,
+                Request::Telemetry {
+                    proof: signed(&auth, &first, 2, 3)
+                },
+                || unreachable!(),
+            ),
+            Err(Error::Forbidden)
+        ));
+        let reading = auth
+            .usb_nas(
+                path,
+                Request::Telemetry {
+                    proof: signed(&auth, &second, 2, 3),
+                },
+                || serde_json::json!({"schema":1,"firmware_epoch":139}),
+            )
+            .unwrap();
+        let mut payload = reading.status.unwrap().as_bytes().to_vec();
+        payload.push(0);
+        payload.extend_from_slice(reading.telemetry.unwrap().as_bytes());
+        let message = |payload: &[u8]| {
+            transcript(
+                0x83,
+                &auth.public_key(),
+                2,
+                &second.verifying_key().to_bytes(),
+                &[19; 32],
+                payload,
+            )
+        };
+        let signature = Signature::from_bytes(&decode(&reading.signature.unwrap()).unwrap());
+        let device = VerifyingKey::from_bytes(&auth.public_key()).unwrap();
+        device
+            .verify_strict(&message(&payload), &signature)
+            .unwrap();
+        payload.push(b' ');
+        assert!(device
+            .verify_strict(&message(&payload), &signature)
+            .is_err());
         fs::write(path.join(BINDING), b"bad state").unwrap();
         assert!(matches!(
-            auth.usb_nas(path, Request::Info),
+            auth.usb_nas(path, Request::Info, || unreachable!()),
             Err(Error::Storage)
         ));
     }

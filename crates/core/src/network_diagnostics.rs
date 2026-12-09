@@ -39,7 +39,7 @@ fn read_status(path: &Path, uid: u32, mode: u32) -> Result<Value> {
     }
     serde_json::from_slice(&b).map_err(|_| Error::InvalidInput)
 }
-fn snapshot() -> Result<Value> {
+pub(crate) fn snapshot() -> Result<Value> {
     let v = read_status(Path::new(STATUS), 0, 0o640)?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|_| Error::Io)?;
     let now = SystemTime::now()
