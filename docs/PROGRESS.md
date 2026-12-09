@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-09
 
+2026-12-09 OECT 直插 UFI003 更新到 139，保留 138 回退。OECT 的 USB 桥已验证 CPU、内存、存储、温度、运行时间与 Wi-Fi 读数。SIM 未插，USB 拨号与双向语音尚未接入。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
+
 2026-12-09 OECT 生产首页已显示八张独立 USB 卡片，原 Chrome 会话复核通过。旧固件下可读型号、容量和 SIM 状态。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 OECT 已更新 NasSimHub 的 USB 状态接入，验证原绑定仍在线。RustSimHub 的签名只读运行快照已完成专项测试和 ARM64 构建，完整样本待新版棒子实测。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。

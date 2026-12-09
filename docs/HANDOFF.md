@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-09 OECT 直插 UFI003 已确认固件 139，保留 138 回退。OECT 的 USB 桥已从设备验签读取系统资源和 Wi-Fi 状态。固件运行编号字段和 USB 拨号／双向媒体待接入。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
+
 2026-12-09 OECT 已恢复每根 USB 模组的八张首页卡片，实际 Chrome 核对通过。旧固件未返回的运行读数留空。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 OECT 已更新 NasSimHub 的 USB 状态接入，原 138 绑定仍在线。新版 ARM64 构建已准备，待在直插棒子验证签名运行快照。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
