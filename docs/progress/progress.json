@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T10:21:58.082632+00:00",
+  "updated_at": "2026-12-09T10:47:39.165949+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6651,6 +6651,16 @@
       "type": "state",
       "title": "NasSimHub 接入 USB 棒子运行状态",
       "detail": "OECT 已更新顶栏、首页和 USB 运行卡片，宿主桥重启后 138 原绑定在线。Rust 固件签名状态测试与 ARM64 构建通过，更完整的运行读数待新版实机验收。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-NASSIMHUB-USB-STATUS-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T10:47:39.165949+00:00",
+      "type": "state",
+      "title": "NasSimHub 恢复 USB 设备独立卡片",
+      "detail": "OECT 首页模组状态下显示八张独立 USB 卡片，排在 NAS 全局服务之前。实机网页确认一台 USB 在线和 SIM 未插，保留对旧固件的显示兼容。",
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-NASSIMHUB-USB-STATUS-20261209.md"

@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-09
 
+2026-12-09 OECT 生产首页已显示八张独立 USB 卡片，原 Chrome 会话复核通过。旧固件下可读型号、容量和 SIM 状态。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
+
 2026-12-09 OECT 已更新 NasSimHub 的 USB 状态接入，验证原绑定仍在线。RustSimHub 的签名只读运行快照已完成专项测试和 ARM64 构建，完整样本待新版棒子实测。整体验收 81.5%。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 六根确认固件 138 并保留 137。飞牛 OECT 的 NasSimHub 已通过直连 USB 完成绑定、签名读回及网页在线验证，N1 原生 NasSimHub 已更新。整体验收 81.5%。见[USB 绑定实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。

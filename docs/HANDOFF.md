@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-09 OECT 已恢复每根 USB 模组的八张首页卡片，实际 Chrome 核对通过。旧固件未返回的运行读数留空。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
+
 2026-12-09 OECT 已更新 NasSimHub 的 USB 状态接入，原 138 绑定仍在线。新版 ARM64 构建已准备，待在直插棒子验证签名运行快照。见[USB 运行状态](VALIDATION-NASSIMHUB-USB-STATUS-20261209.md)。
 
 2026-12-09 六根已确认固件 138。飞牛 OECT 的 NasSimHub 已升级，直插棒子的 USB 绑定经签名读回和实际网页验收，重启宿主桥后绑定仍有效。N1 原生 NasSimHub 也保留新版。见[USB 绑定实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。
