@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-09 六根已确认固件 138。飞牛 OECT 的 NasSimHub 已升级，直插棒子的 USB 绑定经签名读回和实际网页验收，重启宿主桥后绑定仍有效。N1 原生 NasSimHub 也保留新版。见[USB 绑定实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。
+
 2026-12-09 实机核对确认固件 137 的 USB 网卡和管理入口可用，NasSimHub USB 直接绑定尚未接通。用户确认配对只在 NasSimHub 侧操作，依赖实际 USB 接线，无需棒子审批或验证码。见[USB 配对边界与实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。
 
 2026-12-09 六根确认固件 137。USB 供网支持 IPv6 自动取址和默认路由，飞牛通过 USB 实测 IPv6 DNS 和双栈 HTTPS。保留 136 回退。见[USB IPv6 供网实测](VALIDATION-USB-IPV6-SHARING-20261209.md)。

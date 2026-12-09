@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-09
 
+2026-12-09 六根确认固件 138 并保留 137。飞牛 OECT 的 NasSimHub 已通过直连 USB 完成绑定、签名读回及网页在线验证，N1 原生 NasSimHub 已更新。整体验收 81.5%。见[USB 绑定实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。
+
 2026-12-09 飞牛经 USB 实测可打开固件 137 的管理页；NasSimHub 搜索所需的配对接口缺失。已记录从 NasSimHub 单边操作、经物理 USB 无码绑定的要求。产品实现与双方验收待做。整体验收 81.5%。见[USB 配对边界与实测](VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md)。
 
 2026-12-09 六根确认固件 137。飞牛自动获取 USB IPv6 地址和默认路由，IPv6 DNS 和双栈 HTTPS 实测通过。只启用测试棒的 USB 供网，保留 136 回退。整体验收 81.5%。见[USB IPv6 供网实测](VALIDATION-USB-IPV6-SHARING-20261209.md)。
