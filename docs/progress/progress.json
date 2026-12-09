@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T09:04:11.297490+00:00",
+  "updated_at": "2026-12-09T09:13:03.145760+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6624,6 +6624,16 @@
       "task_ids": [],
       "evidence": [
         "https://github.com/Viper-Boss/RustSimHub/blob/codex/usb-wifi-sharing-20261209/docs/VALIDATION-USB-IPV6-SHARING-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T09:13:03.145760+00:00",
+      "type": "state",
+      "title": "NasSimHub · USB 直接配对待接入",
+      "detail": "实机已确认 USB 管理可用，固件尚未提供 NasSimHub USB 配对入口。已记录用户要求，经真实 USB 接线在 NasSimHub 一侧确认，无需棒子侧审批或验证码。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/codex/usb-wifi-sharing-20261209/docs/VALIDATION-NASSIMHUB-USB-PAIRING-20261209.md"
       ]
     }
   ],
