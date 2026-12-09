@@ -12,6 +12,7 @@ const SNAPSHOT: &str = "/run/rustsimhub-usb-share/ipv6";
 const FORWARDING: &str = "/proc/sys/net/ipv6/conf/all/forwarding";
 const WLAN_RA: &str = "/proc/sys/net/ipv6/conf/wlan0/accept_ra";
 const USB_DISABLED: &str = "/proc/sys/net/ipv6/conf/usb0/disable_ipv6";
+const USB_ADDRESS_MODE: &str = "/proc/sys/net/ipv6/conf/usb0/addr_gen_mode";
 
 #[derive(Clone, Copy)]
 pub(super) enum Rules {
@@ -80,8 +81,13 @@ fn usb_addr(prefix: Ipv6Addr) -> Ipv6Addr {
     Ipv6Addr::from(u128::from(prefix) | 2)
 }
 
-fn usb_has_addr(prefix: Ipv6Addr) -> io::Result<bool> {
-    let addr = format!("{:032x}", u128::from(usb_addr(prefix)));
+fn link_local(prefix: Ipv6Addr) -> Ipv6Addr {
+    let [_, a, b, c, ..] = prefix.segments();
+    Ipv6Addr::new(0xfe80, 0, 0, 0, 0, a, b, c | 2)
+}
+
+fn usb_has_addr(address: Ipv6Addr) -> io::Result<bool> {
+    let addr = format!("{:032x}", u128::from(address));
     Ok(fs::read_to_string("/proc/net/if_inet6")?
         .lines()
         .any(|row| {
@@ -90,10 +96,20 @@ fn usb_has_addr(prefix: Ipv6Addr) -> io::Result<bool> {
         }))
 }
 
-fn ip_addr(operation: &str, prefix: Ipv6Addr) -> io::Result<()> {
+fn usb_has_link_local() -> bool {
+    fs::read_to_string("/proc/net/if_inet6").is_ok_and(|addrs| {
+        addrs.lines().any(|row| {
+            let fields: Vec<_> = row.split_whitespace().collect();
+            matches!(fields.as_slice(), [_, _, _, "20", flags, "usb0"]
+                if u32::from_str_radix(flags, 16).is_ok_and(|f| f & 0x48 == 0))
+        })
+    })
+}
+
+fn ip_addr(operation: &str, address: Ipv6Addr) -> io::Result<()> {
     let status = Command::new("/usr/bin/timeout")
         .args(["-k", "1", "2", "/usr/sbin/ip", "-6", "addr", operation])
-        .arg(format!("{}/64", usb_addr(prefix)))
+        .arg(format!("{address}/64"))
         .args(["dev", "usb0"])
         .status()?;
     if !status.success() {
@@ -106,6 +122,7 @@ struct Snapshot {
     prefix: Ipv6Addr,
     wlan_ra: u8,
     usb_disabled: u8,
+    add_link_local: bool,
 }
 
 fn knob(path: &str, max: u8) -> io::Result<u8> {
@@ -127,13 +144,14 @@ impl Snapshot {
             }
         }
         let prefix = prefix(&fs::read_to_string("/etc/machine-id")?)?;
-        if usb_has_addr(prefix)? {
+        if usb_has_addr(usb_addr(prefix))? {
             return Err(io::Error::other("USB sharing IPv6 gateway already exists"));
         }
         Ok(Self {
             prefix,
             wlan_ra: knob(WLAN_RA, 2)?,
             usb_disabled: knob(USB_DISABLED, 1)?,
+            add_link_local: knob(USB_ADDRESS_MODE, 3)? == 1 && !usb_has_link_local(),
         })
     }
 
@@ -141,7 +159,13 @@ impl Snapshot {
         let next = format!("{SNAPSHOT}.next");
         fs::write(
             &next,
-            format!("{} {} {}\n", self.prefix, self.wlan_ra, self.usb_disabled),
+            format!(
+                "{} {} {} {}\n",
+                self.prefix,
+                self.wlan_ra,
+                self.usb_disabled,
+                u8::from(self.add_link_local)
+            ),
         )?;
         fs::rename(&next, SNAPSHOT)
     }
@@ -153,7 +177,7 @@ impl Snapshot {
             Err(error) => return Err(error),
         };
         let fields: Vec<_> = value.split_whitespace().collect();
-        let [prefix, wlan_ra, usb_disabled] = fields.as_slice() else {
+        let [prefix, wlan_ra, usb_disabled, add_link_local] = fields.as_slice() else {
             return Err(ErrorKind::InvalidData.into());
         };
         let prefix: Ipv6Addr = prefix.parse().map_err(|_| ErrorKind::InvalidData)?;
@@ -174,6 +198,11 @@ impl Snapshot {
             prefix,
             wlan_ra,
             usb_disabled,
+            add_link_local: match *add_link_local {
+                "0" => false,
+                "1" => true,
+                _ => return Err(ErrorKind::InvalidData.into()),
+            },
         }))
     }
 
@@ -182,8 +211,16 @@ impl Snapshot {
         if self.wlan_ra == 1 && live_interface(WLAN_RA)? {
             fs::write(WLAN_RA, "1\n")?;
         }
-        if usb_has_addr(self.prefix)? {
-            ip_addr("del", self.prefix)?;
+        for address in [
+            Some(usb_addr(self.prefix)),
+            self.add_link_local.then(|| link_local(self.prefix)),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if usb_has_addr(address)? {
+                ip_addr("del", address)?;
+            }
         }
         if live_interface(USB_DISABLED)? {
             fs::write(USB_DISABLED, format!("{}\n", self.usb_disabled))?;
@@ -232,7 +269,7 @@ pub(super) struct Runtime {
 
 impl Runtime {
     pub(super) fn ready(&self) -> bool {
-        self.ra.is_some() && upstream()
+        self.ra.is_some() && upstream() && usb_has_link_local()
     }
 
     pub(super) fn stop(&mut self, ipv4: bool) -> io::Result<()> {
@@ -258,7 +295,12 @@ impl Runtime {
         let result = (|| {
             snapshot.save()?;
             fs::write(USB_DISABLED, "0\n")?;
-            ip_addr("replace", snapshot.prefix)?;
+            // The USB management profile may suppress autogenerated IPv6
+            // addresses. Router Advertisements require a link-local source.
+            if snapshot.add_link_local {
+                ip_addr("add", link_local(snapshot.prefix))?;
+            }
+            ip_addr("add", usb_addr(snapshot.prefix))?;
             if snapshot.wlan_ra == 1 {
                 fs::write(WLAN_RA, "2\n")?;
             }
@@ -282,7 +324,7 @@ impl Runtime {
         if let Some((child, prefix)) = &mut self.ra {
             if wanted
                 && child.try_wait()?.is_none()
-                && usb_has_addr(*prefix)?
+                && usb_has_addr(usb_addr(*prefix))?
                 && knob(FORWARDING, 1)? == 1
             {
                 return Ok(());
