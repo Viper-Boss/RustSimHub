@@ -156,6 +156,22 @@ impl UpdateUpload {
     }
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbShareDns {
+    Cloudflare,
+    Quad9,
+}
+
+impl UsbShareDns {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cloudflare => "cloudflare",
+            Self::Quad9 => "quad9",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthCommand {
@@ -701,6 +717,14 @@ pub enum AuthCommand {
     /// AirSIM gateway management (owner).
     BluetoothModeStatus {
         token: String,
+    },
+    UsbShareStatus {
+        token: String,
+    },
+    UsbShareSet {
+        token: String,
+        enabled: bool,
+        dns: UsbShareDns,
     },
     BluetoothModeSet {
         token: String,
@@ -1657,6 +1681,8 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::SmsFolderStatus { token }
         | AuthCommand::OpenPairing { token }
         | AuthCommand::BluetoothModeStatus { token }
+        | AuthCommand::UsbShareStatus { token }
+        | AuthCommand::UsbShareSet { token, .. }
         | AuthCommand::AirsimStatus { token }
         | AuthCommand::AirsimOpenPairing { token }
         | AuthCommand::AirsimClosePairing { token }

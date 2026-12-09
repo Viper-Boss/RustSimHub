@@ -36,7 +36,9 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | RecoveryRevoke { .. }
         | RecoveryKey { .. }
         | RecoveryRequest { .. }) => crate::recovery_authorization::dispatch(auth, command)?,
-        BluetoothModeStatus { .. } => return Err(rustsimhub_auth::Error::Forbidden),
+        BluetoothModeStatus { .. } | UsbShareStatus { .. } | UsbShareSet { .. } => {
+            return Err(rustsimhub_auth::Error::Forbidden);
+        }
         BluetoothModeSet {
             token,
             expected,
@@ -425,6 +427,10 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::BluetoothModeStatus { .. } | AuthCommand::BluetoothModeSet { .. }
     );
+    let usb_share = matches!(
+        request.command,
+        AuthCommand::UsbShareStatus { .. } | AuthCommand::UsbShareSet { .. }
+    );
     let forwarding_command = matches!(
         request.command,
         AuthCommand::ForwardingStatus { .. }
@@ -488,6 +494,9 @@ pub(crate) async fn handle(
             Ok(value)
         })
         .await?
+    } else if usb_share {
+        tokio::task::spawn_blocking(move || crate::usb_share::dispatch(&auth, request.command))
+            .await?
     } else if let AuthCommand::BluetoothModeStatus { token } = request.command {
         tokio::task::spawn_blocking(move || crate::bluetooth_mode::status(&auth, &token)).await?
     } else if matches!(
@@ -743,6 +752,7 @@ pub(crate) async fn handle(
             if health
                 || list_read
                 || bluetooth_mode
+                || usb_share
                 || status_read
                 || roaming_change
                 || call_history_change
@@ -755,7 +765,7 @@ pub(crate) async fn handle(
         Err(rustsimhub_auth::Error::RecordsChanged) if sms_management || call_history_change => {
             json!({"ok":false,"error":"records_changed"})
         }
-        Err(rustsimhub_auth::Error::Expired) if bluetooth_mode || roaming_change => {
+        Err(rustsimhub_auth::Error::Expired) if bluetooth_mode || roaming_change || usb_share => {
             json!({"ok":false,"error":"owner_reauthentication_required"})
         }
         Err(_) => json!({"ok":false,"error":"denied"}),

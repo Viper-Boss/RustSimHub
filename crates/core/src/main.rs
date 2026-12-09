@@ -10,6 +10,8 @@ mod authenticated;
 #[cfg(target_os = "linux")]
 mod bluetooth_mode;
 #[cfg(target_os = "linux")]
+mod usb_share;
+#[cfg(target_os = "linux")]
 mod calls;
 #[cfg(target_os = "linux")]
 mod compat_api;

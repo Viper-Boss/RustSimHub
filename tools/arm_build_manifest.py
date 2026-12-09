@@ -24,7 +24,7 @@ PROGRAMS = (
     'rustsimhub-core', 'simhubctl', 'rustsimhub-edge', 'rustsimhub-update',
     'rustsimhub-recovery', 'rustsimhub-migrate', 'rustsimhub-status-led',
     'rustsimhub-network-agent', 'rustsimhub-forwarder', 'rustsimhub-setup-ap',
-    'rustsimhub-core-launcher', 'rustsimhub-mdns',
+    'rustsimhub-core-launcher', 'rustsimhub-mdns', 'rustsimhub-usb-share',
 )
 COMPONENTS = ('core', 'edge', 'update', 'setup-ap', 'core-launcher')
 LIMIT = 24 * 1024**2

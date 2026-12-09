@@ -141,7 +141,7 @@ function showOwnerSetup(setup){
  $('login-description').hidden=setup;
  $('password-login').disabled=busy||!!lease;
 }
-const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
+const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
 const networkPanel=new NetworkPanel({document,request:command=>auth(command),getToken:()=>token,transientReadError,onSample:sample=>dashboard.network(sample),runTest:async command=>{
  const epoch=viewEpoch,authToken=token;if(!authToken)throw Error('请先登录');
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),35000);requests.add(controller);
@@ -315,7 +315,7 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
 async function login({destination='dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  if(!keepUpdate){token=null;updatePackage.reset();}
- lease=null;resetBluetoothMode();resetDataRoaming();
+ lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();
  nknProductPanel.reset();nasBridgePanel?.reset();authenticatedDevicePin=null;
  forwardingPanel.reset();forwardingHistory.reset();
  clearWifiNetworks();
@@ -749,6 +749,48 @@ for(const name of Object.keys(bluetoothLabels)){
  const button=$('bt-mode-'+name);
  button.onclick=()=>{if(!button.disabled){bluetoothTarget=name;drawBluetoothMode();}};
 }
+let usbShare=null,usbShareJob=null;
+function drawUsbShare(message=''){
+ const enabled=usbShare?.enabled===true;
+ const toggle=$('usb-share-toggle');
+ toggle.setAttribute('aria-checked',String(enabled));
+ toggle.textContent=enabled?'关闭 USB 供网':'开启 USB 供网';
+ toggle.disabled=!token||!usbShare||!!usbShareJob;
+ $('usb-share-read').disabled=!token||!!usbShareJob;
+ $('usb-share-dns').disabled=!token||!usbShare||!!usbShareJob;
+ if(usbShare)$('usb-share-dns').value=usbShare.dns;
+ $('usb-share-state').textContent=message||(!usbShare?'等待设备状态。':
+  !enabled?'供网已关闭，USB 管理连接仍可用。':
+  !usbShare.usb_connected?'供网已开启，等待 USB 连接。':
+  !usbShare.wifi_ready?'供网已开启，等待 Wi-Fi 联网。':'供网已开启，USB 和 Wi-Fi 均已就绪。');
+}
+function resetUsbShare(){
+ usbShare=null;usbShareJob=null;drawUsbShare('登录后读取状态。');
+}
+async function usbShareRequest(change){
+ if(!token||usbShareJob)return;
+ const job={},epoch=viewEpoch,valid=()=>job===usbShareJob&&epoch===viewEpoch&&!!token;
+ usbShareJob=job;drawUsbShare(change?'正在应用 USB 供网设置…':'正在读取 USB 供网状态…');
+ let message='';
+ try{
+  const reply=await auth(change?{op:'usb_share_set',...change}:{op:'usb_share_status'});
+  if(!valid())return;
+  if(typeof reply?.enabled!=='boolean'||!['cloudflare','quad9'].includes(reply.dns))throw Error('USB share receipt');
+  usbShare=reply;
+ }catch(error){
+  if(!valid())return;
+  usbShare=null;
+  message=error?.coreCode==='owner_reauthentication_required'?'请重新登录管理员账号，再刷新状态。':
+   change?'未确认设置结果。请先刷新核对。':'暂时读取不到 USB 供网。请确认系统组件已安装。';
+ }finally{
+  if(valid()){usbShareJob=null;drawUsbShare(message);}
+ }
+}
+function readUsbShare(){return usbShareRequest();}
+$('usb-share-read').onclick=()=>void readUsbShare();
+$('usb-share-toggle').onclick=()=>{if(usbShare)void usbShareRequest({enabled:!usbShare.enabled,dns:$('usb-share-dns').value});};
+$('usb-share-dns').onchange=()=>{if(usbShare)void usbShareRequest({enabled:usbShare.enabled,dns:$('usb-share-dns').value});};
+
 let dataRoaming=null,roamingRead=null,roamingWrite=null,roamingIntent=null,roamingNeedsLogin=false,roamingMessage='';
 const roamingDialog=$('data-roaming-dialog'),roamingAck=$('data-roaming-ack');
 const roamingSubmit=$('data-roaming-submit'),roamingToggle=$('data-roaming-toggle'),roamingStatus=$('data-roaming-state');

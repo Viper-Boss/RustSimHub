@@ -93,7 +93,7 @@ export const PAGES={
  security:{title:'安全策略',desc:'当前身份、已授权设备和外部接入',tabs:[{label:'概览',view:'v-security'}]},
  processes:{title:'进程管理',desc:'查看棒子正在运行的进程',tabs:[{label:'进程',view:'v-processes'}]},
  logs:{title:'系统日志',desc:'本次打开页面以来的事件',tabs:[{label:'最近事件',view:'v-events'}]},
- settings:{title:'设置',desc:'账户、外观和设备调试',tabs:[{label:'账户',view:'v-account'},{label:'外观',view:'v-appearance'},{label:'关于',view:'v-about'},{label:'设备调试',debug:true}]},
+ settings:{title:'设置',desc:'账户、外观、USB 供网和设备调试',tabs:[{label:'账户',view:'v-account'},{label:'外观',view:'v-appearance'},{label:'关于',view:'v-about'},{label:'设备调试',debug:true},{label:'USB 供网',view:'v-usb-share'}]},
  login:{title:'登录',desc:'',nav:'settings',tabs:[{label:'登录',show:['login-section']}]},
  more:{title:'更多',desc:'',tabs:[{label:'更多',view:'v-more'}]},
 };
@@ -101,7 +101,7 @@ export function transientReadError(error){
  return error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus)||
   error?.name==='AbortError'||error instanceof TypeError;
 }
-const VIEWS=['v-mhome','v-hardware','v-network','v-sim','v-sms','v-mcomm','v-compose','v-phone','v-gnss','v-ble','v-security','v-processes','v-events','v-account','v-appearance','v-about','v-more'];
+const VIEWS=['v-mhome','v-hardware','v-network','v-sim','v-sms','v-mcomm','v-compose','v-phone','v-gnss','v-ble','v-security','v-processes','v-events','v-account','v-appearance','v-about','v-more','v-usb-share'];
 const PROCESS_STATES={R:'运行',S:'休眠',D:'等待 I/O',T:'暂停',t:'调试暂停',Z:'僵尸',I:'空闲',X:'退出'};
 const PROCESS_NOTES={
  'rustsimhub-core':'处理短信、电话及设备业务',

@@ -30,9 +30,16 @@ pub(crate) fn status(auth: &Mutex<Auth>, token: &str) -> rustsimhub_auth::Result
 }
 
 pub(crate) fn request(input: &[u8]) -> rustsimhub_auth::Result<Value> {
+    request_on(b"rustsimhub-bluetooth-mode-v1", input, Duration::from_secs(4))
+}
+
+pub(crate) fn request_on(
+    socket: &[u8],
+    input: &[u8],
+    timeout: Duration,
+) -> rustsimhub_auth::Result<Value> {
     let unavailable = |_| Error::Busy;
-    let address =
-        SocketAddr::from_abstract_name(b"rustsimhub-bluetooth-mode-v1").map_err(unavailable)?;
+    let address = SocketAddr::from_abstract_name(socket).map_err(unavailable)?;
     let mut stream = UnixStream::connect_addr(&address).map_err(unavailable)?;
     let credentials =
         rustix::net::sockopt::socket_peercred(stream.as_fd()).map_err(|_| Error::Busy)?;
@@ -40,7 +47,7 @@ pub(crate) fn request(input: &[u8]) -> rustsimhub_auth::Result<Value> {
         return Err(Error::Forbidden);
     }
     stream
-        .set_read_timeout(Some(Duration::from_secs(4)))
+        .set_read_timeout(Some(timeout))
         .map_err(unavailable)?;
     stream
         .set_write_timeout(Some(Duration::from_secs(1)))

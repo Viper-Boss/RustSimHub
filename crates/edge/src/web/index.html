@@ -232,6 +232,20 @@
 <section class="card ev pg-events"><div class="ev-h"><svg class="i"><use href="#i-list"/></svg>最近事件<small>本次打开页面以来</small></div><div class="journal-tools"><label>容量上限（条） <input id="c-log-capacity" type="number" min="1" max="500" value="50" inputmode="numeric"></label><button class="pg-btn" type="button" id="c-log-save">保存上限</button><button class="pg-btn" type="button" id="c-log-clear">清空日志</button></div>
 <p id="c-log-state" role="status" class="pg-note"></p><ul id="c-ev-all"></ul><p class="none" id="c-ev-all-empty">登录后显示</p></section>
 </div>
+<div class="pg" id="v-usb-share" hidden>
+ <section class="card pg-card" aria-labelledby="usb-share-heading">
+  <h2 id="usb-share-heading">USB 供网</h2>
+  <p>把棒子的 Wi-Fi 连接通过 USB 网线共享给 OECT。OECT 的 USB 网卡选择自动获取 IP。</p>
+  <dl class="network-grid"><dt>上游</dt><dd>仅 Wi-Fi</dd><dt>USB 网关</dt><dd>10.55.0.2</dd></dl>
+  <label for="usb-share-dns">下发 DNS</label>
+  <select id="usb-share-dns" disabled><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select>
+  <div class="actions">
+   <button type="button" id="usb-share-toggle" role="switch" aria-labelledby="usb-share-heading" aria-describedby="usb-share-state" aria-checked="false" disabled>开启 USB 供网</button>
+   <button type="button" id="usb-share-read">刷新状态</button>
+  </div>
+  <p id="usb-share-state" role="status">登录后读取状态。</p>
+ </section>
+</div>
 <div class="pg" id="v-appearance" hidden>
 <section class="card pg-card pg-narrow"><h2><svg class="i"><use href="#i-sun"/></svg>外观</h2><p class="pg-note">选择界面深浅色。这项设置只保存在当前浏览器。</p><div class="seg" role="group" aria-label="深浅色"><button type="button" data-theme-mode="light">浅色</button><button type="button" data-theme-mode="dark">深色</button><button type="button" data-theme-mode="system">跟随系统</button></div></section>
 </div>

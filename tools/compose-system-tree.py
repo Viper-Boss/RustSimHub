@@ -327,6 +327,21 @@ def main():
         else:
             # Do not introduce a boot dependency on an executable that was not supplied.
             (tree/'etc/systemd/system/NetworkManager.service.d/50-rustsimhub-network-guard.conf').unlink()
+        usb_share_sha256 = build['artifact_sha256'].get('rustsimhub-usb-share')
+        if usb_share_sha256:
+            helper = destination(tree, 'usr/libexec/rustsimhub/rustsimhub-usb-share')
+            shutil.copyfile(artifacts/'rustsimhub-usb-share', helper)
+            assert base_tools.sha256_file(helper) == usb_share_sha256
+            assert 'AArch64' in subprocess.check_output(['readelf', '-h', str(helper)], text=True)
+            os.chown(helper, 0, 0)
+            helper.chmod(0o555)
+            relative = 'etc/systemd/system/rustsimhub-usb-dhcp.service.d/50-rustsimhub-usb-share.conf'
+            dropin = destination(tree, relative)
+            data = git('show', revision+':firmware/system/usb-share/50-rustsimhub-usb-share.conf')
+            dropin.write_bytes(data)
+            os.chown(dropin, 0, 0)
+            dropin.chmod(0o644)
+            overlay_hashes[relative] = hashlib.sha256(data).hexdigest()
         slot = 'opt/rustsimhub/factory/'+build['source_archive_sha256']
         for name in NAMES:
             target = destination(tree, slot+'/'+name)

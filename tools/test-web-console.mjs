@@ -109,7 +109,8 @@ function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=ne
  h.go('login');assert.equal($('c-legacy').classList.contains('debug'),false);assert.equal($('login-section').classList.contains('page-off'),false);assert.equal($('sms-panel').classList.contains('page-off'),true);
  h.go('dashboard');assert.equal($('c-dash').hidden,false);assert.equal($('c-legacy').hidden,true);assert.equal($('v-mhome').hidden,false);assert.equal($('c-back').hidden,true);}
 for(const [name,page] of Object.entries(PAGES))for(const tab of page.tabs||[])assert.ok(tab.view||tab.debug||(tab.show||[]).every(id=>id==='login-section'||name==='forwarding'&&['forwarding-panel','forwarding-history-panel'].includes(id)),`${name}/${tab.label} must not expose old panels outside device debug`);
-assert.equal(PAGES.settings.tabs.at(-1).label,'设备调试');
+assert.equal(PAGES.settings.tabs[3].label,'设备调试');
+{const {h,$}=harness(()=>({}));h.go('settings',4);assert.equal($('v-usb-share').hidden,false);h.go('dashboard');assert.equal($('v-usb-share').hidden,true);}
 // 新页面行为：读短信、回复、发送走原流程、拨号走原流程、删除需确认且拒绝不重试
 {const seen=[];let confirmAnswer=false;const {h,$}=harness(c=>{seen.push(c.op);if(c.op==='inbox_recent')return inbox;if(c.op==='sms_detail')return {text:'完整正文'};if(c.op==='delete_sms')throw Error('需要所有者最近5分钟内登录');return {};},{detailText:v=>`来自：x\n\n${v.text}`,confirm:()=>confirmAnswer});await h.signedIn();h.go('comms');
  assert.equal(h.mail.length,3);await h.openMail(h.mail[1]);assert.equal($('c-mail-body').textContent,'完整正文');assert.ok(seen.includes('notification_read'));
