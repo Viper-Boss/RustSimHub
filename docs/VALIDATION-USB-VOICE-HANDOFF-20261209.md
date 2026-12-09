@@ -12,4 +12,5 @@ RustSimHub「设置 → USB 通话」可读取和保存管理员选定的模式�
 
 - `cargo +1.98.0 test --offline --locked -p rustsimhub-storage call` 执行 15 项通话回归，覆盖旧记录保留、状态未确认拒绝切换及内存记录不进入备份。
 - USB 授权专项验证允许所有者保存当前绑定的设置，拒绝未绑定及旧代次写入，并在更换 NAS 后复位。NasSimHub 继续接受未返回模式字段的固件。
+- RustSimHub [0cb350bd](https://github.com/Viper-Boss/RustSimHub/commit/0cb350bd7388c1d17413c232f512cfc323528553) 的固定源码通过 ARM64 发布构建，Core、Edge、转发器、控制工具及 USB 供网二进制的 ELF 架构均校验通过。NasSimHub [ab0759f](https://github.com/Viper-Boss/NasSimHub/commit/ab0759f3213adf000839d58e08c5c6ef55fcb3da) 通过 Go USB 测试、网页类型检查和两项页面回归。
 - 本轮在开发环境验证，未写入测试棒或实际发起通话。P0–P7 整体验收 **81.5%**。
