@@ -759,6 +759,9 @@ function drawUsbShare(message=''){
  $('usb-share-read').disabled=!token||!!usbShareJob;
  $('usb-share-dns').disabled=!token||!usbShare||!!usbShareJob;
  if(usbShare)$('usb-share-dns').value=usbShare.dns;
+ $('usb-share-ipv6').textContent=!usbShare?'—':!enabled?'已关闭':
+  usbShare.ipv6_ready===true?'可自动获取地址和路由':
+  usbShare.ipv6_ready===false?'等待 USB 或 Wi-Fi IPv6':'系统组件待更新';
  $('usb-share-state').textContent=message||(!usbShare?'等待设备状态。':
   !enabled?'供网已关闭，USB 管理连接仍可用。':
   !usbShare.usb_connected?'供网已开启，等待 USB 连接。':

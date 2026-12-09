@@ -14,8 +14,12 @@ use std::{
     },
     path::Path,
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+#[path = "usb_share_ipv6.rs"]
+mod ipv6;
+use ipv6::{Rules as V6Rules, Runtime as V6Runtime};
 
 const STORE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system";
 const FILE: &str = "usb-share";
@@ -115,7 +119,7 @@ fn save(store: &Path, next: Setting) -> io::Result<()> {
     result
 }
 
-fn rules(enabled: bool) -> String {
+fn rules(enabled: bool, v6: V6Rules) -> String {
     let (forward, nat) = if enabled {
         (
             "iifname \"usb0\" oifname \"wlan0\" ip saddr 10.55.0.1 ct state { new, established, related } accept\n\
@@ -125,22 +129,25 @@ fn rules(enabled: bool) -> String {
     } else {
         ("", "")
     };
+    let (v6_forward, v6_nat) = v6.nft();
     format!(
         "destroy table inet {TABLE}\n\
          table inet {TABLE} {{\n\
          chain forward {{ type filter hook forward priority -5; policy accept;\n\
          {forward}\n\
+         {v6_forward}\n\
          iifname \"usb0\" drop\n\
          oifname \"usb0\" drop\n\
          }}\n\
          chain postrouting {{ type nat hook postrouting priority srcnat; policy accept;\n\
          {nat}\n\
+         {v6_nat}\n\
          }}\n\
          }}\n"
     )
 }
 
-fn firewall(enabled: bool) -> io::Result<()> {
+fn firewall(enabled: bool, v6: V6Rules) -> io::Result<()> {
     let mut child = Command::new("/usr/bin/timeout")
         .args(["-k", "1", "3", "/usr/sbin/nft", "-f", "-"])
         .stdin(Stdio::piped())
@@ -149,7 +156,7 @@ fn firewall(enabled: bool) -> io::Result<()> {
         .stdin
         .take()
         .ok_or_else(|| io::Error::other("missing nft input"))?
-        .write_all(rules(enabled).as_bytes());
+        .write_all(rules(enabled, v6).as_bytes());
     let status = child.wait()?;
     written?;
     if !status.success() {
@@ -190,20 +197,25 @@ fn wlan_default() -> bool {
     })
 }
 
-fn state(setting: Setting) -> Value {
+fn state(setting: Setting, v6: &V6Runtime) -> Value {
     json!({
         "enabled": setting.enabled,
         "dns": setting.dns.name(),
         "wifi_ready": live_link("wlan0") && wlan_default(),
+        "ipv6_ready": setting.enabled && v6.ready(),
         "usb_connected": live_link("usb0"),
         "gateway": "10.55.0.2",
     })
 }
 
-fn change(store: &Path, old: Setting, next: Setting) -> io::Result<()> {
+fn change(store: &Path, old: Setting, next: Setting, v6: &mut V6Runtime) -> io::Result<()> {
+    if old == next {
+        return Ok(());
+    }
+    v6.stop(old.enabled)?;
     // Install the deny rules before changing DHCP or the device's forwarding
     // flags. Only open forwarding after DHCP accepts the saved settings.
-    firewall(false)?;
+    firewall(false, V6Rules::Off)?;
     let result = (|| {
         if next.enabled {
             enable_forwarding()?;
@@ -211,17 +223,17 @@ fn change(store: &Path, old: Setting, next: Setting) -> io::Result<()> {
         save(store, next)?;
         restart_dhcp()?;
         if next.enabled {
-            firewall(true)?;
+            firewall(true, V6Rules::Off)?;
         }
         Ok(())
     })();
     if result.is_err() {
         if save(store, old)
             .and_then(|()| restart_dhcp())
-            .and_then(|()| firewall(old.enabled))
+            .and_then(|()| firewall(old.enabled, V6Rules::Off))
             .is_err()
         {
-            let _ = firewall(false);
+            let _ = firewall(false, V6Rules::Off);
             return Err(io::Error::other("USB sharing rollback failed"));
         }
     }
@@ -262,7 +274,7 @@ fn dhcp(setting: Setting) -> io::Error {
         .exec()
 }
 
-fn request(store: &Path, mut stream: UnixStream, owner: u32) -> io::Result<()> {
+fn request(store: &Path, mut stream: UnixStream, owner: u32, v6: &mut V6Runtime) -> io::Result<()> {
     if rustix::net::sockopt::socket_peercred(stream.as_fd())?
         .uid
         .as_raw()
@@ -276,14 +288,14 @@ fn request(store: &Path, mut stream: UnixStream, owner: u32) -> io::Result<()> {
     BufReader::new((&stream).take(32)).read_line(&mut line)?;
     let previous = load(store)?;
     let reply = match line.as_str() {
-        "S\n" => state(previous),
+        "S\n" => state(previous, v6),
         mutation if mutation.ends_with('\n') => {
             let next = mutation
                 .strip_prefix("C ")
                 .and_then(parse)
                 .ok_or(io::ErrorKind::InvalidData)?;
-            match change(store, previous, next) {
-                Ok(()) => state(next),
+            match change(store, previous, next, v6) {
+                Ok(()) => state(next, v6),
                 Err(error) => {
                     eprintln!("USB sharing configuration: {error}");
                     json!({"error": "apply_failed"})
@@ -299,11 +311,12 @@ pub fn run() -> io::Result<()> {
     let store = Path::new(STORE);
     match std::env::args().nth(1).as_deref() {
         Some("dhcp") => return Err(dhcp(load(store).unwrap_or(DEFAULT))),
-        Some("guard") => return firewall(false),
+        Some("guard") => return V6Runtime::default().stop(false),
         None => {}
         Some(_) => return Err(io::ErrorKind::InvalidInput.into()),
     }
-    firewall(false)?;
+    let mut v6 = V6Runtime::default();
+    v6.stop(false)?;
     fs::remove_file(store.join(".usb-share.next")).or_else(|error| {
         if error.kind() == io::ErrorKind::NotFound {
             Ok(())
@@ -314,7 +327,7 @@ pub fn run() -> io::Result<()> {
     let configuration = load(store)?;
     if configuration.enabled {
         enable_forwarding()?;
-        firewall(true)?;
+        firewall(true, V6Rules::Off)?;
     }
     let output = Command::new("/usr/bin/getent")
         .args(["passwd", "rustsimhub-core"])
@@ -327,11 +340,31 @@ pub fn run() -> io::Result<()> {
         .ok_or_else(|| io::Error::other("missing Core user"))?;
     let listener =
         UnixListener::bind_addr(&SocketAddr::from_abstract_name(b"rustsimhub-usb-share-v1")?)?;
-    for incoming in listener.incoming() {
-        let stream = incoming?;
-        let _ = request(store, stream, uid);
+    listener.set_nonblocking(true)?;
+    let mut next_check = Instant::now();
+    loop {
+        if Instant::now() >= next_check {
+            let setting = load(store).unwrap_or(DEFAULT);
+            let delay = match v6.reconcile(setting) {
+                Ok(()) => 2,
+                Err(error) => {
+                    eprintln!("USB IPv6 sharing: {error}");
+                    10
+                }
+            };
+            next_check = Instant::now() + Duration::from_secs(delay);
+        }
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let _ = request(store, stream, uid, &mut v6);
+            }
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -358,10 +391,10 @@ mod tests {
 
     #[test]
     fn firewall_never_allows_an_alternate_uplink() {
-        let off = rules(false);
+        let off = rules(false, V6Rules::Off);
         assert!(off.contains("iifname \"usb0\" drop") && off.contains("oifname \"usb0\" drop"));
         assert!(!off.contains("masquerade"));
-        let on = rules(true);
+        let on = rules(true, V6Rules::Off);
         assert!(on.contains("iifname \"usb0\" oifname \"wlan0\" ip saddr 10.55.0.1"));
         assert!(on.contains("ip daddr 10.55.0.1 ct state { established, related }"));
         assert!(!on.contains("wwan"));

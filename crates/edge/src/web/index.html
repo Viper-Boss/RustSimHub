@@ -235,8 +235,8 @@
 <div class="pg" id="v-usb-share" hidden>
  <section class="card pg-card" aria-labelledby="usb-share-heading">
   <h2 id="usb-share-heading">USB 供网</h2>
-  <p>把棒子的 Wi-Fi 连接通过 USB 网线共享给 OECT。OECT 的 USB 网卡选择自动获取 IP。</p>
-  <dl class="network-grid"><dt>上游</dt><dd>仅 Wi-Fi</dd><dt>USB 网关</dt><dd>10.55.0.2</dd></dl>
+  <p>把棒子的 Wi-Fi 连接通过 USB 共享给 OECT。OECT 的 USB 网卡将 IPv4 和 IPv6 都设为自动获取。</p>
+  <dl class="network-grid"><dt>上游</dt><dd>仅 Wi-Fi</dd><dt>IPv4 网关</dt><dd>10.55.0.2</dd><dt>IPv6 供网</dt><dd id="usb-share-ipv6">—</dd></dl>
   <label for="usb-share-dns">下发 DNS</label>
   <select id="usb-share-dns" disabled><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select>
   <div class="actions">
