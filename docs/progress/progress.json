@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-03T07:59:42.675374+00:00",
+  "updated_at": "2026-12-09T08:09:22.327213+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6604,6 +6604,16 @@
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T08:09:22.327213+00:00",
+      "type": "state",
+      "title": "固件 136 · 六根 USB 供网与 OECT 联网实测",
+      "detail": "六根确认固件 136。OECT 经一根 UFI003 的 2.4 GHz Wi-Fi 通过 USB 完成公网 HTTPS，Quad9 DNS 查询实测成功。其余五根保持供网关闭。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "docs/VALIDATION-USB-WIFI-SHARING-20261209.md"
       ]
     }
   ],
