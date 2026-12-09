@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-09 六根确认固件 137。USB 供网支持 IPv6 自动取址和默认路由，飞牛通过 USB 实测 IPv6 DNS 和双栈 HTTPS。保留 136 回退。见[USB IPv6 供网实测](VALIDATION-USB-IPV6-SHARING-20261209.md)。
+
 2026-12-09 六根棒子已确认固件 136。新增「设置 → USB 供网」。当前 OECT 所接 UFI003 已用 USB 完成真实公网 HTTPS 和 Quad9 DNS 测试，供网保留开启。有线优先，其余五根供网保持关闭。见[USB 供网实测](VALIDATION-USB-WIFI-SHARING-20261209.md)。
 
 2026-12-03 六根棒子均已确认固件 135，Wi-Fi 首页经实际 Chrome 登录验证。N1 蓝牙开关和六根棒子的蓝牙组件已上线。测试棒完成六位码业务绑定，N1 验证设备的实时签名回执。见[本轮验收](VALIDATION-WIFI-N1-BLUETOOTH-20261203.md)。

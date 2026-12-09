@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-09T08:09:22.327213+00:00",
+  "updated_at": "2026-12-09T09:04:11.297490+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6614,6 +6614,16 @@
       "task_ids": [],
       "evidence": [
         "docs/VALIDATION-USB-WIFI-SHARING-20261209.md"
+      ]
+    },
+    {
+      "at": "2026-12-09T09:04:11.297490+00:00",
+      "type": "state",
+      "title": "固件 137 · USB IPv6 地址分配和转发",
+      "detail": "六根确认固件 137。飞牛经 USB 自动取到 IPv6 地址与默认路由，收到两条 IPv6 DNS，并通过 IPv6 和 IPv4 的公网 HTTPS 查询。其余五根保持原供网状态。整体验收 81.5%。",
+      "task_ids": [],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/codex/usb-wifi-sharing-20261209/docs/VALIDATION-USB-IPV6-SHARING-20261209.md"
       ]
     }
   ],
