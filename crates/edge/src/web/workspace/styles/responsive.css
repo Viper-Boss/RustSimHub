@@ -81,7 +81,7 @@
   }
 
   .dashboard-lower,.dashboard-bottom {
-    grid-template-columns: 1.4fr 1fr;
+    grid-template-columns: minmax(0,1.4fr) minmax(0,1fr);
     gap: 14px;
   }
 
@@ -179,12 +179,8 @@
     gap: 13px;
   }
 
-  .dashboard-lower {
-    grid-template-columns: 1fr;
-  }
-
-  .dashboard-bottom {
-    grid-template-columns: 1fr;
+  .dashboard-lower,.dashboard-bottom {
+    grid-template-columns: minmax(0,1fr);
   }
 
   .messages-workspace {

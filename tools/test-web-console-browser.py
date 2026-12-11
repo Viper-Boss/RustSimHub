@@ -494,8 +494,31 @@ def verify_network_policy(page):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     fixture('ready')
 
+def audit_workspace_accessibility(page,width):
+    axe_path=os.getenv('RSH_WORKSPACE_AXE')
+    if not axe_path or width not in (390,1440):
+        return
+    page.emulate_media(reduced_motion='reduce')
+    page.evaluate(Path(axe_path).read_text(encoding='utf8'))
+    findings=[]
+    for route in ('overview','messages','phone','network','hardware','sim','bluetooth',
+                  'wifi-setup','gnss','forwarding','security','processes','events','tools','history','account','settings'):
+        page.evaluate("p => {location.hash=p}",route)
+        page.locator('#page-'+route+'.active').wait_for()
+        results=page.evaluate('''async () => (await window.axe.run({
+            runOnly:{type:'tag',values:['wcag2a','wcag2aa','wcag21a','wcag21aa']}
+        })).violations.map(item=>[item.id,item.nodes.flatMap(node=>node.target)])''')
+        if results:
+            findings.append((route,results))
+    assert not findings,(width,findings)
+    print(f'PASS axe workspace {width}px, 17 routes',flush=True)
+    page.emulate_media(reduced_motion='no-preference')
+    page.evaluate("location.hash='overview'")
+    page.locator('#page-overview.active').wait_for()
+
 def verify_workspace(browser):
-    for width in (320, 390, 960, 1440, 2400):
+    widths=tuple(map(int,os.getenv("RSH_WORKSPACE_WIDTHS","320,390,960,1440,1536,2400").split(",")))
+    for width in widths:
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
         ctx = browser.new_context(viewport=dict(width=width, height=1000), timezone_id='Asia/Shanghai')
         page = ctx.new_page()
@@ -545,6 +568,20 @@ def verify_workspace(browser):
         page.keyboard.press('Escape')
         assert page.locator('#page-overview .metric-card:nth-child(4) strong').text_content() == '39'
         page.wait_for_function("() => document.querySelector('.chart-total strong').textContent === '设备暂未提供网络监测'")
+        page.wait_for_function("() => [...document.querySelectorAll('#nknTopbarCounts [data-count]')].map(e=>e.textContent).join() === '1,2,3'")
+        assert '国内节点' in page.locator('#nknTopbarCounts [data-status]').text_content()
+        stats=page.locator('#nknTopbarCounts').bounding_box()
+        bar=page.locator('.topbar').bounding_box()
+        assert abs((stats['x']+stats['width']/2)-(bar['x']+bar['width']/2))<3,(width,stats,bar)
+        right=page.locator('.topbar-right').bounding_box()
+        if width<=1520:
+            assert stats['y']>right['y']+right['height']-1
+        else:
+            left=page.locator('.breadcrumb').bounding_box()
+            assert left['x']+left['width']<stats['x'] and stats['x']+stats['width']<right['x'],(width,left,stats,right)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,page.locator('.app-shell *').evaluate_all(
+            "els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+.5).slice(0,16).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
+        audit_workspace_accessibility(page,width)
         if width >= 1440:
             device = page.locator('.device-hero').bounding_box()
             signal = page.locator('#page-overview .signal-card').bounding_box()

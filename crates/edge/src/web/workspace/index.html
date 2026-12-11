@@ -119,13 +119,25 @@
   <header class="topbar">
     <button class="icon-button menu-button" id="menuButton" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航"><svg class="i"><use href="#i-menu"/></svg></button>
     <a class="pill success phone-activity" id="phoneActivity" href="#phone" hidden></a><div class="breadcrumb"><span>工作空间</span><svg class="i"><use href="#i-chevron"/></svg><strong id="breadcrumbCurrent">总览</strong></div>
+    <section class="nkn-topbar" id="nknTopbarCounts" aria-label="NKN 活跃安装估计">
+      <div class="nkn-topbar-caption">
+        <strong>NKN 活跃统计</strong>
+        <span data-status role="status">等待查询</span>
+      </div>
+      <dl class="nkn-topbar-windows">
+        <div><dt>24 小时</dt><dd data-count>—</dd></div>
+        <div><dt>30 天</dt><dd data-count>—</dd></div>
+        <div><dt>90 天</dt><dd data-count>—</dd></div>
+      </dl>
+      <button class="icon-button nkn-topbar-refresh" type="button" data-refresh aria-label="刷新 NKN 统计" title="刷新 NKN 统计"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+    </section>
     <div class="topbar-right">
       <button class="demo-badge" id="connectDevice" title="连接真实设备"><i></i><span id="connectionLabel">等待连接设备</span></button>
       <span class="top-divider"></span>
       <button class="icon-button" id="refreshButton" aria-label="刷新数据" title="刷新数据"><svg class="i"><use href="#i-refresh"/></svg></button>
       <button class="icon-button theme-button" id="themeButton" aria-label="选择配色主题" title="配色主题"><svg class="i"><use href="#i-sun"/></svg></button>
       <button class="icon-button notification-button" id="notificationButton" aria-label="通知" title="通知"><svg class="i"><use href="#i-bell"/></svg><i></i></button>
-      <button class="owner-button" id="ownerButton" aria-label="登录设备或管理授权"><span aria-hidden="true">O</span><div><strong>Owner</strong><small id="ownerAction">连接设备</small></div><svg class="i"><use href="#i-chevron"/></svg></button>
+      <button class="owner-button" id="ownerButton" aria-labelledby="ownerTitle ownerAction"><span aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span><div><strong id="ownerTitle">账户</strong><small id="ownerAction">登录设备</small></div><svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
   </header>
 
@@ -466,7 +478,7 @@
       <article class="card events-card"><div class="card-head"><div><h3>设备事件</h3><p>每类显示最近读到的 256 条，按设备记录序号倒序排列。</p></div></div>
         <div class="inline-actions"><button class="button primary" id="eventsRefresh">读取后续事件</button><button class="button secondary" id="eventsRestart">从头读取</button></div>
         <p id="eventSyncState" role="status" aria-live="polite">等待读取。</p>
-        <div class="device-event-columns"><section><h4>短信事件</h4><ol id="smsDeviceEvents"></ol></section><section><h4>通话事件</h4><ol id="callsDeviceEvents"></ol></section></div>
+        <div class="device-event-columns"><section><h4>短信事件</h4><p id="smsDeviceEventsEmpty" class="muted-copy">暂无已读取的事件</p><ol id="smsDeviceEvents" hidden></ol></section><section><h4>通话事件</h4><p id="callsDeviceEventsEmpty" class="muted-copy">暂无已读取的事件</p><ol id="callsDeviceEvents" hidden></ol></section></div>
       </article>
       <article class="card events-card session-events"><div class="card-head"><div><h3>本次会话日志</h3><p>记录当前标签页的操作和状态。</p></div></div>
         <div class="inline-actions"><label class="field-label">保留条数<input id="sessionLogLimit" type="number" min="1" max="500" step="1"></label><button id="sessionLogSave" class="button secondary">保存上限</button><button id="sessionLogClear" class="button secondary">清空日志</button></div>

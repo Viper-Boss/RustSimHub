@@ -1,5 +1,6 @@
 import { RecordActions } from './record-actions.js';
 import { bindBluetooth } from '/bluetooth.js';
+import { bindUsageCounts } from '/usage-stats.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, servingFrequencies } from '/network.js';
@@ -664,7 +665,7 @@ export class DeviceIntegration {
     this.firmware.reset();
     $('connectionLabel').textContent = '已连接设备';
     $('connectDevice').classList.add('connected');
-    $('ownerAction').textContent = '账户';
+    $('ownerAction').textContent = '查看会话';
     $('accountSession').textContent = '此浏览器已通过设备签名验证。';
     this.renderAccount();
     $('workspaceDeviceState').textContent = '已连接';
@@ -674,6 +675,7 @@ export class DeviceIntegration {
     $('.fingerprint strong').textContent = this.api.pin.toUpperCase();
     $('loginPage').hidden = true;
     $('.app-shell').hidden = $('.mobile-nav').hidden = false;
+    this.refreshNknTopbar ??= bindUsageCounts($('nknTopbarCounts'), signal=>this.requestUsageCounts(signal));
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
 
@@ -1570,7 +1572,8 @@ export class DeviceIntegration {
         row.textContent = Object.hasOwn(names,entry.kind) ? names[entry.kind] : entry.kind;
         sequence.textContent = '#'+entry.seq;row.append(sequence);return row;
       }));
-      if (!list.children.length) list.textContent = '暂无已读取的事件';
+      list.hidden = !list.children.length;
+      $(stream+'DeviceEventsEmpty').hidden = !list.hidden;
     }
   }
   async readDeviceEvents() {
@@ -1688,16 +1691,27 @@ export class DeviceIntegration {
     await this.copyText(report, '脱敏诊断已复制');
   }
 
+  async requestUsageCounts(signal) {
+    if (!this.usageRequest && this.recentUsage?.expires > Date.now()) return this.recentUsage.response.clone();
+    if (!this.usageRequest) {
+      this.usageRequest = fetch('/api/usage-count/v1', {
+        method:'POST', headers:{ 'Content-Type':'application/json', 'X-RustSimHub-Request':'2' },
+        credentials:'omit', cache:'no-store', redirect:'error', body:'{}', signal
+      }).then(response => {
+        if (response.ok) this.recentUsage={response,expires:Date.now()+5000};
+        return response;
+      }).finally(() => { this.usageRequest=null; });
+    }
+    return (await this.usageRequest).clone();
+  }
+
   async readUsage() {
     const button = $('usageQuery');
     if (button.disabled) return;
     button.disabled = true;
     $('usageDetails').textContent = '正在查询公开统计…';
     try {
-      const response = await fetch('/api/usage-count/v1', {
-        method:'POST', headers:{ 'Content-Type':'application/json', 'X-RustSimHub-Request':'2' },
-        credentials:'omit', cache:'no-store', redirect:'error', body:'{}', signal:AbortSignal.timeout(11000)
-      });
+      const response = await this.requestUsageCounts(AbortSignal.timeout(10500));
       if (!response.ok) throw new Error('公开统计暂不可用');
       const result = await response.json();
       const windows = ['24h', '30d', '90d'];

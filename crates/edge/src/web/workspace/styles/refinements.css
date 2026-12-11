@@ -604,3 +604,51 @@ html { scroll-padding-block: 5rem; }
 
 .summary-tabs { padding:.15rem 1rem .65rem; flex-wrap:wrap }
 #recentMessages .history-detail-button { padding-inline:1rem }
+
+.nkn-topbar {
+  position: absolute;
+  inset-inline-start: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto auto;
+  align-items: center;
+  gap: .8rem;
+  width: min(31rem, 34%);
+  padding: .35rem .5rem .35rem .75rem;
+  border: 1px solid var(--border);
+  border-radius: .85rem;
+  background: var(--surface);
+}
+.nkn-topbar-caption { display:grid; gap:.15rem; min-width:0 }
+.nkn-topbar-caption strong { font-size:var(--font-control) }
+.nkn-topbar-caption [data-status] {
+  font-size:var(--font-caption);
+  color:var(--text-2);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.nkn-topbar-windows { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); width:clamp(8rem,37vw,13.8rem); margin:0 }
+.nkn-topbar-windows div {
+  min-width:3.4rem;
+  padding:0 .55rem;
+  text-align:center;
+  border-inline-start:1px solid var(--border-soft);
+}
+.nkn-topbar-windows dt { font-size:var(--font-caption); color:var(--text-2); white-space:nowrap }
+.nkn-topbar-windows dd { margin:0; font-weight:700; color:var(--lime); font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.nkn-topbar-refresh { width:2.1rem; height:2.1rem; flex-shrink:0 }
+@media (max-width:1520px) {
+  .topbar { height:auto; min-height:60px; flex-wrap:wrap; column-gap:.35rem; row-gap:.4rem; padding-block:.55rem }
+  .topbar-right { margin-inline-start:auto }
+  .nkn-topbar { position:static; transform:none; order:2; flex-basis:100%; width:100% }
+}
+@media (max-width:550px) {
+  .nkn-topbar { gap:.4rem; padding-inline:.45rem .35rem }
+  .nkn-topbar-caption strong { font-size:var(--font-secondary) }
+  .nkn-topbar-caption [data-status] { font-size:.7rem }
+  .nkn-topbar-windows { width:clamp(8rem,36vw,11rem) }
+  .nkn-topbar-windows div { min-width:0; padding-inline:.2rem }
+  .nkn-topbar-windows dt { font-size:.72rem }
+  .nkn-topbar-refresh { width:1.85rem; height:1.85rem }
+}
