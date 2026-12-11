@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T14:40:45.651252+00:00",
+  "updated_at": "2026-12-11T14:57:00.973119+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6797,6 +6797,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "167 已确认应用 148。新版 NAS 只读管理和 NKN 状态/回执操作已接入，NAS 实机只读验证通过；NKN 提供者及安全页首屏读取待验。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T14:57:00.973119+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "167 确认应用 149。安全页首屏实机回读成功；新版热点配网、恢复及回执通过模拟浏览器回归，实机仅做页面只读验收。",
       "task_ids": [
         "WEB-01"
       ],
