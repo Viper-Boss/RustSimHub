@@ -376,6 +376,7 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('设备健康检查通过')")
                 assert page.locator('[data-test=outgoing]').is_disabled()
                 if width == 390:
+                    before = len(fixture()['calls'])
                     capability = '**/api/media/capabilities'
                     page.route(capability,lambda route:route.fulfill(json={'protocol':1,'enabled':True}))
                     page.evaluate("location.hash='events'")
@@ -392,7 +393,7 @@ def verify_workspace(browser):
                     page.once('dialog',lambda dialog:dialog.accept())
                     page.locator('[data-test=incoming]').click()
                     page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('模拟麦克风拒绝')")
-                    assert not any(c['op'] in ('prepare_call','submit_call') for c in fixture()['calls'])
+                    assert not any(c['op'] in ('prepare_call','submit_call') for c in fixture()['calls'][before:])
                     page.unroute(capability)
 
                 page.locator('#smsBody').evaluate("(el) => el.value='保留模拟草稿'")
