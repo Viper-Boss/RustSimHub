@@ -196,7 +196,7 @@ replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_byte
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:null,memory_total_bytes:mode==='network-samples'?4000:null,memory_available_bytes:mode==='network-samples'?3000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
-let monitorTick=0;const manualSms=new Map();const manualPhone=new Map();
+let monitorTick=0;const manualSms=new Map();const manualPhone=new Map();const firstSnapshot=new Set();
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[],summaryRead:[]};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
@@ -289,6 +289,11 @@ replace("case 'calls_recent':return {calls:[],cursor:null,total:0};",`case 'call
  }`);
 replace("const result=await handle(body.command);",`if(body.command.op==='airsim_status'&&mode==='airsim-denied'){res.writeHead(503);res.end();return;}
   if((body.command.op==='inbox_recent'&&mode==='denied')||(body.command.op==='challenge'&&(mode==='deny-login'||ownerKey&&JSON.stringify(body.command.public_key)!==JSON.stringify(ownerKey)))||(body.command.op==='setup_challenge'&&body.command.setup_code!=='1'.repeat(64))){res.writeHead(403);res.end();return;}
+  const recovery=mode==='refresh-busy'&&['system_status','line_status','call_status','network_diagnostics','calls_recent','inbox_recent'].includes(body.command.op);
+  if(recovery&&!firstSnapshot.has(body.command.op)){
+   firstSnapshot.add(body.command.op);calls.push({op:body.command.op,busy:true});
+   json(res,{protocol:2,id:body.id,result:{error:'busy'}});return;
+  }
   const result=await handle(body.command);`);
 replace("if(body.command.op==='nkn_status'&&mode==='held')await new Promise(resolve=>{held=resolve;});","if(body.command.op==='inbox_recent'&&body.command.before&&mode==='held')await new Promise(resolve=>{held=resolve;});");
 replace("./fixtures/web3-web/assembly-browser.py","./test-web-console-browser.py");

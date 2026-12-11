@@ -561,6 +561,16 @@ def verify_workspace(browser):
         assert title['x'] >= card['x'] + 14 and title['y'] >= card['y'] + 14
         page.evaluate("location.hash = 'overview'")
         page.wait_for_function("() => document.querySelectorAll('#recentMessages [data-message]').length === 4")
+        if width == 390:
+            fixture('refresh-busy')
+            page.locator('#refreshButton').click()
+            page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+            reads=fixture()['calls']
+            for op in ('system_status','line_status','call_status','network_diagnostics','inbox_recent','calls_recent'):
+                busy=next(i for i,call in enumerate(reads) if call['op']==op and call.get('busy'))
+                assert any(call['op']==op and not call.get('busy') for call in reads[busy+1:]),op
+            fixture('ready')
+            print('PASS busy status and history reads recover during refresh')
         assert page.locator('#page-overview .device-hero').is_visible()
         assert page.locator('#page-overview .metric-card').count() == 4
         page.locator('#themeButton').click()

@@ -773,24 +773,31 @@ export class DeviceIntegration {
     if (!this.real) { this.openLogin(); return; }
     await Promise.allSettled([this.refreshStatus(), this.refreshLists()]);
   }
+  async readSnapshot(command, current) {
+    // Core uses a shared state lock. Give short overlapping reads time to finish.
+    for (const delay of [0,300,750]) {
+      if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
+      if (!current()) throw Error('当前读取已结束');
+      try { return await this.api.auth(command); }
+      catch (error) {
+        if (error.coreCode!=='busy' || delay===750) throw error;
+      }
+    }
+  }
   async refreshStatus() {
     if (!this.real) return;
     const epoch = this.viewEpoch, generation = ++this.statusGeneration;
+    const current=()=>this.current(epoch)&&generation===this.statusGeneration;
+    const read=op=>this.readSnapshot({op},current);
     $('syncTime').textContent = '更新中…';
-    // Read the network snapshot after the other readers release the device's state lock.
-    const [system, line, call] = await Promise.allSettled([
-      this.api.auth({ op:'system_status' }), this.api.auth({ op:'line_status' }), this.api.auth({ op:'call_status' })
-    ]);
-    if (!this.current(epoch) || generation !== this.statusGeneration) return;
-    let [network] = await Promise.allSettled([this.api.auth({ op:'network_diagnostics' })]);
-    if (network.status === 'rejected' && network.reason?.coreCode === 'busy' && this.current(epoch) && generation === this.statusGeneration) {
-      [network] = await Promise.allSettled([this.api.auth({ op:'network_diagnostics' })]);
-    }
-    if (!this.current(epoch) || generation !== this.statusGeneration) return;
+    const [system, line, call] = await Promise.allSettled(['system_status','line_status','call_status'].map(read));
+    if (!current()) return;
+    const [network] = await Promise.allSettled([read('network_diagnostics')]);
+    if (!current()) return;
     let basic;
     if (network.value?.available !== true && $('#page-network').classList.contains('active')) {
-      basic = await this.api.auth({op:'network_status'}).catch(() => null);
-      if (!this.current(epoch) || generation !== this.statusGeneration) return;
+      basic = await read('network_status').catch(() => null);
+      if (!current()) return;
     }
     const failures = [];
     $('healthLabel').textContent = system.status === 'fulfilled' ? '设备在线' : '设备状态待确认';
@@ -817,9 +824,11 @@ export class DeviceIntegration {
     if (this.listsBusy && !force) return;
     this.listsBusy = true;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
+    const current=()=>this.current(epoch)&&generation===this.listGeneration;
     try {
-      const [inbox, calls] = await Promise.allSettled([this.api.auth({ op:'inbox_recent', before:null, limit:16 }), this.api.auth({ op:'calls_recent', before:null, limit:16 })]);
-      if (!this.current(epoch) || generation !== this.listGeneration) return;
+      const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
+        this.readSnapshot({op,before:null,limit:16},current)));
+      if (!current()) return;
       if (inbox.status === 'fulfilled') this.applyInbox(inbox.value,force);
       else this.emit(`短信列表更新失败：${inbox.reason?.message || '请求失败'}`, 'n');
       if (calls.status === 'fulfilled') this.applyCalls(calls.value,force);
