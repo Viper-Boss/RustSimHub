@@ -315,7 +315,7 @@ import { DeviceIntegration } from './integration.js';
     $('#themeButton').title = `配色主题 · ${themeNames[name]}`;
     if (persist) { try { localStorage.setItem('rustsimhub-theme', name === 'porcelain' ? 'light' : name); } catch {} }
   }
-  let savedTheme = 'dark'; try { savedTheme = localStorage.getItem('rustsimhub-theme') || 'dark'; } catch {}
+  let savedTheme = 'porcelain'; try { savedTheme = localStorage.getItem('rustsimhub-theme') || 'porcelain'; } catch {}
   applyTheme(savedTheme, false);
   $('#themeButton').addEventListener('click', () => openModal('themeModal'));
   $$('[data-theme-choice]').forEach(button => button.addEventListener('click', () => { applyTheme(button.dataset.themeChoice); toast(`已切换至「${themeNames[button.dataset.themeChoice]}」`, 'n'); }));
@@ -352,7 +352,6 @@ import { DeviceIntegration } from './integration.js';
     if (link.hash === location.hash) closeSidebar(true);
   });
 
-  $('#checkUpdate').addEventListener('click', () => location.assign('/classic?view=settings/2'));
   $('#diagnosticsButton').addEventListener('click', () => { location.hash = 'tools'; });
 
   function renderEventsSafe(){ integration.renderEvents(); }

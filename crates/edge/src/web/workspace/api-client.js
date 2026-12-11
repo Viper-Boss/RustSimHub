@@ -124,8 +124,8 @@ export class RustSimHubAPI {
       });
       if (!response.ok) {
         const error = new Error(response.status === 401 || response.status === 403 ? '登录已失效或权限不足，请重新登录' : `设备请求失败（HTTP ${response.status}）`);
-        error.status = response.status;
-        if (authenticated && requestToken === this.token && response.status === 401) this.logout();
+        error.status = error.httpStatus = response.status;
+        if (authenticated && requestToken === this.token && response.status === 401 && !this.awaitingUpdate?.()) this.logout();
         throw error;
       }
       const value = await response.json();
@@ -221,7 +221,7 @@ export class RustSimHubAPI {
     this.renewTimer = setInterval(() => {
       if (!this.token || document.hidden) return;
       const current = this.token;
-      this.session.ensure().catch(() => { if (current === this.token && this.session.remaining() <= 0) this.logout(); });
+      this.session.ensure().catch(() => { if (current === this.token && this.session.remaining() <= 0 && !this.awaitingUpdate?.()) this.logout(); });
     }, 30000);
   }
 

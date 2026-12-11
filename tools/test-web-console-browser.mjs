@@ -15,12 +15,28 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'wifi_connect_status':assert(c.idempotency_key);return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:59};
  case 'wifi_cancel':assert.equal(c.trial_id,'d'.repeat(64));return {trial_id:c.trial_id,state:'rolled_back',expires_in_seconds:0};
  case 'airsim_open_pairing':return {code:'123456',expires_at:Math.floor(Date.now()/1000)+119,pairing_port:8765};
+ case 'update_upload_status':return {available:true,can_submit:true,receipt:updateReceipt,retention:{format:1,current:{epoch:updateReceipt?144:143,manifest_sha256:(updateReceipt?'b':'a').repeat(64)},backups:[]}};
  case 'usb_share_status':return {enabled:true,dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'usb_share_set':return {enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};
  case 'forwarding_status':return {enabled:false};
  case 'forwarding_rules':return {targets:[],rules:[]};
  case 'pending_pairings':case 'clients':return [];`);
+replace("async function handle(c){", "let updateReceipt=null;async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){updateReceipt=null;calls=[];");
+replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
+   assert(req.headers.authorization?.startsWith('Bearer '));
+   assert.equal(req.headers['x-rustsimhub-request'],'2');
+   assert.equal(raw,'test application');
+   const manifest='b'.repeat(64);
+   if(path.endsWith('/preview')){json(res,{verified:true,epoch:144,manifest_sha256:manifest,schema_min:1,schema_max:3});return;}
+   assert.equal(req.headers['x-rustsimhub-update-manifest'],manifest);
+   assert(!updateReceipt);
+   const received={state:'received',epoch:144,manifest_sha256:manifest,request_id:req.headers['x-rustsimhub-update-request'],phase:'running'};
+   updateReceipt={...received,phase:'confirmed'};
+   res.writeHead(202,{'Content-Type':'application/json'});res.end(JSON.stringify(received));return;
+  }
+  if(path==='/fixture'){`);
 replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:false,wifi_provisioning_api:false};");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;

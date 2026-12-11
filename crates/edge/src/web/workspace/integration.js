@@ -1,6 +1,8 @@
 import { bindUsbShare } from '/usb-share.js';
 import { clientsInput, pendingInput, scopeText } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
+import { UpdatePackage } from '/update-package.js';
+import { diagnosticText } from '/diagnostics.js';
 import { AudioLink } from '/media.js';
 
 const $ = selector => selector.startsWith('.') || selector.startsWith('[') || selector.startsWith('#') ? document.querySelector(selector) : document.getElementById(selector);
@@ -55,12 +57,26 @@ export class DeviceIntegration {
       else $('callPreviewNote').classList.remove('call-audio-status');
     });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
+    this.firmware = new UpdatePackage({
+      document, getToken: () => this.api.token, request: command => this.api.auth(command),
+      reconnect: () => {
+        this.requireLogin();
+        if (this.callLease) throw Error('当前有通话占用设备');
+        return this.api.loginApproved();
+      }
+    });
+    this.api.awaitingUpdate = () => this.firmware.waiting() && Date.now() < this.firmware.watchUntil;
     this.bind();
   }
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
     click('connectDevice', () => this.openLogin());
+    click('checkUpdate', () => {
+      this.requireLogin();
+      this.openModal('firmwareModal');
+      return this.firmware.query();
+    });
     click('passwordLogin', () => this.loginPassword());
     click('browserLogin', () => this.loginApproved());
     click('setupOwner', () => this.setupOwner());
@@ -128,6 +144,7 @@ export class DeviceIntegration {
       if (active || !this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.firmware.reset();
       this.stopPolling(); this.stopCallPolling(); this.audio.stop();
       window.location.reload();
     };
@@ -217,6 +234,7 @@ export class DeviceIntegration {
   async afterLogin() {
     this.viewEpoch++;
     this.real = true;
+    this.firmware.reset();
     $('connectionLabel').textContent = '已连接设备';
     $('connectDevice').classList.add('connected');
     $('ownerAction').textContent = '访问与安全';
@@ -276,9 +294,15 @@ export class DeviceIntegration {
     if (!this.real) return;
     const epoch = this.viewEpoch, generation = ++this.statusGeneration;
     $('syncTime').textContent = '更新中…';
-    const [system, line, network, call] = await Promise.allSettled([
-      this.api.auth({ op:'system_status' }), this.api.auth({ op:'line_status' }), this.api.auth({ op:'network_diagnostics' }), this.api.auth({ op:'call_status' })
+    // Read the network snapshot after the other readers release the device's state lock.
+    const [system, line, call] = await Promise.allSettled([
+      this.api.auth({ op:'system_status' }), this.api.auth({ op:'line_status' }), this.api.auth({ op:'call_status' })
     ]);
+    if (!this.current(epoch) || generation !== this.statusGeneration) return;
+    let [network] = await Promise.allSettled([this.api.auth({ op:'network_diagnostics' })]);
+    if (network.status === 'rejected' && network.reason?.coreCode === 'busy' && this.current(epoch) && generation === this.statusGeneration) {
+      [network] = await Promise.allSettled([this.api.auth({ op:'network_diagnostics' })]);
+    }
     if (!this.current(epoch) || generation !== this.statusGeneration) return;
     const failures = [];
     $('healthLabel').textContent = system.status === 'fulfilled' ? '设备在线' : '设备状态待确认';
@@ -994,7 +1018,14 @@ export class DeviceIntegration {
   }
 
   async queryReceipt() { this.requireLogin(); const id = $('receiptId').value.trim(), type = $('receiptType').value; if (!id) throw new Error('请填写原操作 ID'); const result = await this.api.auth({ op:type, operation_id:id }); $('receiptResult').textContent = JSON.stringify(result, null, 2); this.toast('已查询原操作；没有重新提交'); }
-  async copyDiagnostics() { this.requireLogin(); const value = { system:await this.api.auth({op:'system_status'}), line:await this.api.auth({op:'line_status'}), network:await this.api.auth({op:'network_status'}), health:await this.api.auth({op:'health'}) }; await this.copyText(JSON.stringify(value, null, 2), '脱敏诊断已复制'); }
+  async copyDiagnostics() {
+    this.requireLogin();
+    const report = diagnosticText({
+      origin:location.origin, device_pin:this.api.pin, session:'authenticated',
+      business:this.systemPrev ? 'available' : 'unknown', operation:this.pendingOperation
+    });
+    await this.copyText(report, '脱敏诊断已复制');
+  }
   async readNkn() {
     this.requireLogin();
     const state = $('nknState');

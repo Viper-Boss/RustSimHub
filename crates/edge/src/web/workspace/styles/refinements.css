@@ -384,3 +384,12 @@
 
 .fingerprint, .fingerprint strong { min-width: 0; overflow-wrap: anywhere; }
 .workspace-maintenance a { height: auto; min-height: 44px; white-space: normal; }
+
+.firmware-panel { display: grid; gap: 16px; }
+.firmware-panel > p { margin: 0; }
+.firmware-panel .card-head { margin: 0; border-top: 1px solid var(--border); padding-top: 16px; }
+.firmware-panel input[type=file] { width: 100%; min-width: 0; }
+.firmware-panel ul { display: grid; gap: 8px; list-style: none; padding: 0; }
+.firmware-panel li { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+.firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+.firmware-panel [hidden] { display: none; }
