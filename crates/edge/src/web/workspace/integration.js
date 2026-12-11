@@ -384,8 +384,6 @@ export class DeviceIntegration {
     click('testStop', () => { this.stopTestRequested = true; return this.callTest.stop(); });
     click('receiptQuery', () => this.queryReceipt());
     click('diagnosticsCopy', () => this.copyDiagnostics());
-    click('usageQuery', () => this.readUsage());
-    click('usageParticipation', () => this.readParticipation());
     this.archive = new HistoryArchive({request:command => this.api.auth(command)});
     window.addEventListener('pagehide', () => this.archive.reset());
     window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'history') void this.archive.open(); });
@@ -676,7 +674,11 @@ export class DeviceIntegration {
     $('.fingerprint strong').textContent = this.api.pin.toUpperCase();
     $('loginPage').hidden = true;
     $('.app-shell').hidden = $('.mobile-nav').hidden = false;
-    this.refreshNknTopbar ??= bindUsageCounts($('nknTopbarCounts'), signal=>this.requestUsageCounts(signal));
+    if (!this.refreshNknTopbar) {
+      const readUsage = signal => this.requestUsageCounts(signal);
+      this.refreshNknTopbar = bindUsageCounts($('nknTopbarCounts'), readUsage);
+      bindUsageCounts($('nknToolsCounts'), readUsage, {autoRefresh:false});
+    }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
 
@@ -1727,30 +1729,5 @@ export class DeviceIntegration {
     return (await this.usageRequest).clone();
   }
 
-  async readUsage() {
-    const button = $('usageQuery');
-    if (button.disabled) return;
-    button.disabled = true;
-    $('usageDetails').textContent = '正在查询公开统计…';
-    try {
-      const response = await this.requestUsageCounts(AbortSignal.timeout(10500));
-      if (!response.ok) throw new Error('公开统计暂不可用');
-      const result = await response.json();
-      const windows = ['24h', '30d', '90d'];
-      const source = { domestic:'国内节点', official:'官方主网' };
-      const index = windows.indexOf($('usageWindow').value);
-      if (index < 0 || !Object.hasOwn(source, result.source) || !Array.isArray(result.counts) ||
-          result.counts.length !== windows.length || !result.counts.every(count => Number.isSafeInteger(count) && count >= 0)) {
-        throw new Error('设备未返回有效统计');
-      }
-      $('usageDetails').textContent = `近期活跃安装估计：${result.counts[index].toLocaleString('zh-CN')} · ${source[result.source]}`;
-    } catch (error) { $('usageDetails').textContent = error.message; }
-    finally { button.disabled = false; }
-  }
-  async readParticipation() {
-    this.requireLogin();
-    const value = await this.api.auth({ op:'usage_participation_status' });
-    $('usageDetails').textContent = JSON.stringify(value, null, 2);
-  }
   async copyText(value, message) { try { await navigator.clipboard.writeText(value); this.toast(message); } catch { this.toast('复制失败，请手动选择文本', 'info'); } }
 }

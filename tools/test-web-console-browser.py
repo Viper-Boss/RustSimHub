@@ -882,8 +882,10 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#nknControls').textContent.includes('已只读核对')")
                 assert nkn.get_by_role('button',name='请求运行引擎').is_enabled()
                 assert nkn.get_by_role('button',name='请求开启远程功能').is_disabled()
-                page.locator('#usageQuery').click()
-                page.wait_for_function("() => document.querySelector('#usageDetails').textContent.includes('国内节点')")
+                stats = page.locator('#nknToolsCounts')
+                stats.get_by_role('button',name='查询公开统计').click()
+                page.wait_for_function("() => document.querySelector('#nknToolsCounts [data-status]').textContent.startsWith('国内节点')")
+                assert stats.locator('[data-count]').all_text_contents() == ['1','2','3']
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
         page.locator('#usb-share-toggle').click()
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'false'")

@@ -638,6 +638,8 @@ html { scroll-padding-block: 5rem; }
 .nkn-topbar-windows dt { font-size:var(--font-caption); color:var(--text-2); white-space:nowrap }
 .nkn-topbar-windows dd { margin:0; font-weight:700; color:var(--lime); font-variant-numeric:tabular-nums; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .nkn-topbar-refresh { width:2.1rem; height:2.1rem; flex-shrink:0 }
+#nknToolsCounts .info-list dt { color:var(--text-2) }
+#nknToolsCounts .info-list dd { margin:0; color:var(--lime); font-variant-numeric:tabular-nums }
 @media (max-width:1520px) {
   .topbar { height:auto; min-height:60px; flex-wrap:wrap; column-gap:.35rem; row-gap:.4rem; padding-block:.55rem }
   .topbar-right { margin-inline-start:auto }

@@ -85,7 +85,7 @@ export function bindUsageCounts(panel, read, {
   try {
    const response = await read(controller.signal);
    if (response.status === 429) {
-    status.textContent = '等待下次更新' + (lastSuccess ? ' · 上次 ' + lastSuccess : '');
+    status.textContent = (autoRefresh ? '等待下次更新' : '请稍后重新查询') + (lastSuccess ? ' · 上次 ' + lastSuccess : '');
     return;
    }
    if (!response.ok) throw Error('count unavailable');
@@ -97,7 +97,8 @@ export function bindUsageCounts(panel, read, {
    status.textContent = lastSuccess;
    try { storage()?.setItem(countCacheKey, JSON.stringify(snapshot)); } catch { /* optional cache */ }
   } catch {
-   status.textContent = lastSuccess ? '上次查询 · ' + lastSuccess : '暂未取到统计，稍后自动重试。';
+   status.textContent = lastSuccess ? '上次查询 · ' + lastSuccess :
+   autoRefresh ? '暂未取到统计，稍后自动重试。' : '暂未取到统计，请稍后重新查询。';
   } finally {
    clearTimeout(timer);
    button.disabled = false;
