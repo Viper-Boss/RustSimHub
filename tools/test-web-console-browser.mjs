@@ -8,7 +8,7 @@ const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
-replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':case 'network_diagnostics':return {available:false};
+replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':return {available:false};
  case 'sms_management_status':return {available:mode==='sms-management'};
  case 'deleted_inbox':{
   const records=consoleData.deleted.sort((a,b)=>a-b).filter(n=>!c.after||n>Number(c.after.seq)).slice(0,c.limit);
@@ -39,8 +39,23 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   return c.entity==='contacts'?{...record,display_name:'模拟联系人',phones:[{label:'模拟',original_number:'000000',is_primary:1}]}:{...record,content:'模拟历史正文'+c.record_id};
  }
  case 'process_list':return {processes:[{pid:170,name:'rustsimhub-edge',state:'R',resident_bytes:4096},{pid:171,name:'worker',state:'S',resident_bytes:8192}],truncated:false};
- case 'wifi_scan':return {networks:[{ssid:'Fixture-LAN',frequency_mhz:2412,strength:89,security:'wpa2_personal',connected:true}]};
- case 'wifi_begin':assert(c.idempotency_key && c.passphrase === 'fixture-wifi');return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:60};
+ case 'wifi_scan':case 'wifi_networks':{
+  const scan=c.op==='wifi_scan';if(scan&&mode==='network-fallback')return {error:'busy'};
+  return {schema:1,source:scan?'station_scan':'networkmanager_cache',scan_requested:scan,hardware_mutations:false,wifi_enabled:true,scan_cache_known:true,truncated:false,omitted:0,
+   networks:[{ssid:'Fixture-LAN',frequency_mhz:2412,strength:89,security:'wpa2_personal',connected:true,selectable:true},{ssid:'Fixture-Open',frequency_mhz:2412,strength:50,security:'open',connected:false,selectable:false}]};
+ }
+ case 'network_diagnostics':{
+  if(!mode.startsWith('network-'))return {available:false};
+  const applied=mode==='network-applied'&&policyWrite;
+  return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']}],
+    policy:applied?policyWrite:{enabled:false,limit_bytes:5000000000,reset_day:1},
+    usage:{uncertain:!applied,period_start:'2026-12-01',period_end:'2027-01-01',total_bytes:1000,remaining_bytes:1000000},
+    policy_applied:true,last_request_id:applied?policyWrite.request_id:'old'};
+ }
+ case 'set_network_policy':
+  assert.equal(c.limit_bytes,6500000000);assert.equal(c.reset_day,15);assert.equal(c.acknowledge_meter_gap,true);assert.equal(c.enabled,true);assert.equal(policyWrite,null);
+  policyWrite=c;return {request_id:c.request_id,state:'pending',apn_activated:false};
+ case 'wifi_begin':assert(c.idempotency_key && c.passphrase === 'fixture-wifi');assert.equal(c.save_when_ready,false);return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:60};
  case 'wifi_connect_status':assert(c.idempotency_key);return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:59};
  case 'wifi_cancel':assert.equal(c.trial_id,'d'.repeat(64));return {trial_id:c.trial_id,state:'rolled_back',expires_in_seconds:0};
  case 'airsim_open_pairing':return {code:'123456',expires_at:Math.floor(Date.now()/1000)+119,pairing_port:8765};
@@ -99,8 +114,8 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
-replace("if(value.reset){calls=[];", "if(value.reset){phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
+replace("async function handle(c){", "let policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){policyWrite=null;phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
    assert.equal(req.headers['x-rustsimhub-request'],'2');

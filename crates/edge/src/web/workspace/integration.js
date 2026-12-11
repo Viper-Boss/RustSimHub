@@ -1,3 +1,5 @@
+import { checkedWifiCatalogue } from '/network.js';
+import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
 import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
@@ -168,6 +170,10 @@ export class DeviceIntegration {
       confirm:message => confirm(message), clearDetail:() => this.clearMessage()
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
+    this.networkPolicy = new NetworkPolicy({
+      api:this.api, current:epoch => this.current(epoch), epoch:() => this.viewEpoch,
+      refresh:() => this.refreshStatus(), open:() => this.openModal('policyModal'), toast:this.toast
+    });
     this.bind();
   }
 
@@ -192,7 +198,15 @@ export class DeviceIntegration {
     click('wifiTrialQuery', () => this.wifiAction('wifi_status'));
     click('wifiConfirm', () => this.wifiAction('wifi_confirm'));
     click('wifiCancelTrial', () => this.wifiAction('wifi_cancel'));
-    click('policySave', () => this.savePolicy());
+    click('policySave', () => this.networkPolicy.save());
+    click('policyQuery', () => this.refreshStatus());
+    click('policyDismiss', () => this.networkPolicy.dismiss());
+    click('networkOwnerLogin', async () => {
+      if (this.phoneBusy() || this.callTest.running || this.wifiBusy) throw Error('请先结束正在处理的操作');
+      await this.api.loginApproved();
+      await this.refreshStatus();
+    });
+    click('networkDetailsRefresh', () => this.refreshStatus());
     click('trashButton', () => this.openTrash());
     click('trashBack', () => this.closeTrash());
     click('sms-login', async () => {
@@ -258,6 +272,7 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.archive.reset();
+      this.networkPolicy.reset();
       this.smsManager.reset();
       this.eventSync.reset();
       this.roaming.reset();
@@ -430,6 +445,7 @@ export class DeviceIntegration {
     $('clientCount').textContent = '—';
     this.emit('所有者登录成功', 'g');
     await this.restorePendingOperation();
+    await this.networkPolicy.restore();
     await this.refreshAll();
     this.phone.start();
     this.startPolling();
@@ -519,7 +535,13 @@ export class DeviceIntegration {
     $('heroConnection').textContent = system.status === 'fulfilled' ? '设备在线' : '状态待确认';
     if (system.status === 'fulfilled') { try { this.renderSystem(system.value); } catch { failures.push('硬件'); } } else failures.push('硬件');
     if (line.status === 'fulfilled') this.renderLine(line.value); else failures.push('SIM');
-    if (network.status === 'fulfilled') { try { this.renderNetwork(network.value); } catch { failures.push('网络'); } } else failures.push('网络');
+    if (network.status === 'fulfilled') { try { this.renderNetwork(network.value); } catch { failures.push('网络'); } }
+    else {
+      const unavailable = {available:false,reason:network.reason.message};
+      renderNetworkLinks(unavailable);
+      void this.networkPolicy.observe(unavailable);
+      failures.push('网络');
+    }
     if (call.status === 'fulfilled') this.renderCallStatus(call.value); else failures.push('通话');
     $('settingsRelease').textContent = this.systemPrev?.firmware_version ? `v${this.systemPrev.firmware_version}` : '版本待读取';
     $('syncTime').textContent = failures.length ? `${failures.join('、')}更新失败` : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
@@ -681,6 +703,8 @@ export class DeviceIntegration {
 
   renderNetwork(sample) {
     this.network = sample;
+    renderNetworkLinks(sample);
+    void this.networkPolicy.observe(sample);
     this.drawTraffic(sample);
     if (sample.available === false && this.systemPrev?.wifi) this.renderWifiLink(this.systemPrev.wifi);
     const c = sample.cellular || {}, cell = c.serving_cell || {}, devices = Array.isArray(sample.devices) ? sample.devices : [];
@@ -834,26 +858,45 @@ export class DeviceIntegration {
 
   async scanWifi() {
     this.requireLogin();
-    const result = await this.api.auth({ op:'wifi_scan' }).catch(() => this.api.auth({ op:'wifi_networks' }));
-    this.requireCurrent();
-    const networks = this.getWifiNetworks();
-    networks.splice(0, networks.length, ...(result.networks || []).map(n => ({ name:n.ssid, detail:`${n.frequency_mhz} MHz · 信号 ${n.strength}% · ${({wpa2_personal:'WPA2', wpa2_psk:'WPA2', open:'开放网络'})[n.security] || '其他安全类型'}`, strength:n.strength >= 70 ? 3 : n.strength >= 40 ? 2 : 1, connected:n.connected })));
-    this.renderWifi();
-    $('.wifi-card .pill').textContent = result.wifi_enabled === false ? 'Wi-Fi 已关闭' : result.scan_requested ? `${networks.length} 个网络` : `最近发现 ${networks.length} 个`;
+    if (this.wifiScanBusy || this.wifiBusy || this.wifiReceipt()) return;
+    const epoch = this.viewEpoch, button = $('scanWifi');
+    this.wifiScanBusy = button.disabled = true;
+    try {
+      let result;
+      try {
+        const scan = await this.api.auth({op:'wifi_scan'});
+        result = checkedWifiCatalogue(scan,scan?.scan_requested === true);
+      } catch {
+        this.requireCurrent(epoch);
+        result = checkedWifiCatalogue(await this.api.auth({op:'wifi_networks'}),false);
+      }
+      this.requireCurrent(epoch);
+      const networks = this.getWifiNetworks();
+      networks.splice(0,networks.length,...result.networks.map(n => ({
+        name:n.ssid, detail:`${n.frequency_mhz} MHz · 信号 ${n.strength}% · ${({wpa2_personal:'WPA2',open:'开放网络',unsupported:'不支持此加密'})[n.security]}`,
+        selectable:n.selectable && !n.connected, connected:n.connected
+      })));
+      this.renderWifi();
+      $('.wifi-card .pill').textContent = !result.wifi_enabled ? 'Wi-Fi 已关闭' : result.scan_requested ? `本次发现 ${networks.length} 个` : `缓存 ${networks.length} 个`;
+    } finally {
+      this.wifiScanBusy = button.disabled = false;
+    }
   }
   wifiReceipt() {
-    const raw = sessionStorage.getItem('rsh-station-wifi');
-    if (!raw) return null;
-    const entry = JSON.parse(raw);
-    return entry?.pin === this.api.pin && /^[a-f0-9-]{36}$/.test(entry.key) &&
-      Number.isSafeInteger(entry.started) && Date.now() - entry.started < 300000 ? entry : null;
+    try {
+      const entry = JSON.parse(sessionStorage.getItem('rsh-station-wifi'));
+      return entry?.pin === this.api.pin && /^[a-f0-9-]{36}$/.test(entry.key) &&
+        Number.isSafeInteger(entry.started) && entry.started <= Date.now() && Date.now() - entry.started < 300000 ? entry : null;
+    } catch { return null; }
   }
   openWifi(ssid = '') {
     this.requireLogin();
     $('wifiSsid').value = ssid;
     $('wifiPassphrase').value = '';
+    $('wifiSaveWhenReady').checked = false;
+    this.wifiTrial = null;
     const receipt = this.wifiReceipt();
-    $('wifiTrialState').textContent = receipt ? '发现上次试连记录，可查询原进度。' : '切换网络可能使当前页面暂时断开，请准备备用维护连接。';
+    $('wifiTrialState').textContent = receipt ? '发现上次试连回执，可查询原进度。' : '切换网络可能使当前页面暂时断开，请准备备用维护连接。';
     $('wifiBegin').disabled = !!receipt;
     $('wifiTrialQuery').disabled = !receipt;
     $('wifiConfirm').hidden = $('wifiCancelTrial').hidden = true;
@@ -861,55 +904,63 @@ export class DeviceIntegration {
   }
   async beginWifi() {
     this.requireLogin();
-    if (this.wifiBusy || this.wifiReceipt()) return;
-    const ssid = $('wifiSsid').value, passphrase = $('wifiPassphrase').value;
-    if (!ssid || new TextEncoder().encode(ssid).length > 32 || /[\u0000-\u001f\u007f-\u009f]/u.test(ssid)) throw new Error('网络名称须为 1–32 字节');
-    if (!/^[\x20-\x7e]{8,63}$/.test(passphrase) && !/^[a-f0-9]{64}$/i.test(passphrase)) throw new Error('请填写有效的 WPA2 密码');
-    const receipt = { key:crypto.randomUUID(), pin:this.api.pin, started:Date.now() };
-    sessionStorage.setItem('rsh-station-wifi', JSON.stringify(receipt));
+    if (this.wifiBusy || this.wifiScanBusy || this.wifiReceipt() || this.phoneBusy() || this.callTest.running) return;
+    const epoch = this.viewEpoch, ssid = $('wifiSsid').value, passphrase = $('wifiPassphrase').value;
+    const autoSave = $('wifiSaveWhenReady').checked;
+    if (!ssid || new TextEncoder().encode(ssid).length > 32 || /[\u0000-\u001f\u007f-\u009f]/u.test(ssid)) throw Error('网络名称须为 1–32 字节');
+    if (!/^[\x20-\x7e]{8,63}$/.test(passphrase) && !/^[a-f0-9]{64}$/i.test(passphrase)) throw Error('请填写有效的 WPA2 密码');
+    if (autoSave && !confirm('试连成功后直接保存本次 Wi-Fi 配置？')) return;
+    const receipt = {key:crypto.randomUUID(),pin:this.api.pin,started:Date.now(),autoSave};
+    sessionStorage.setItem('rsh-station-wifi',JSON.stringify(receipt));
     this.wifiBusy = true;
     $('wifiPassphrase').value = '';
     $('wifiBegin').disabled = true;
     $('wifiTrialQuery').disabled = false;
     try {
-      this.renderWifiTrial(await this.api.auth({ op:'wifi_begin', idempotency_key:receipt.key, ssid, passphrase }));
+      const result = await this.api.auth({op:'wifi_begin',idempotency_key:receipt.key,ssid,passphrase,save_when_ready:autoSave});
+      this.requireCurrent(epoch);
+      this.renderWifiTrial(result,receipt);
+    } catch (error) {
+      if (this.current(epoch)) $('wifiTrialState').textContent = '连接结果未确认，请查询原进度。';
+      throw error;
     } finally { this.wifiBusy = false; }
   }
   async wifiAction(op) {
     this.requireLogin();
-    if (this.wifiBusy) return;
-    const receipt = this.wifiReceipt();
-    if (!receipt) throw new Error('试连记录已到期，请重新打开配网窗口');
+    if (this.wifiBusy || this.phoneBusy() || this.callTest.running) return;
+    const receipt = this.wifiReceipt(), epoch = this.viewEpoch;
+    if (!receipt) throw Error('试连回执已到期，请重新打开配网窗口');
+    const reads = op === 'wifi_status', state = this.wifiTrial?.state;
+    if (!reads && (!this.wifiTrial || (op === 'wifi_confirm' && (state !== 'ready' || receipt.autoSave)) ||
+        (op === 'wifi_cancel' && !['starting','connecting','ready'].includes(state)))) return;
     this.wifiBusy = true;
     try {
-      const command = op === 'wifi_status' ? { op:'wifi_connect_status', idempotency_key:receipt.key } : { op, trial_id:this.wifiTrial?.trial_id };
-      this.renderWifiTrial(await this.api.auth(command));
+      const command = reads ? {op:'wifi_connect_status',idempotency_key:receipt.key} : {op,trial_id:this.wifiTrial.trial_id};
+      const result = await this.api.auth(command);
+      this.requireCurrent(epoch);
+      this.renderWifiTrial(result,receipt);
     } finally { this.wifiBusy = false; }
   }
-  renderWifiTrial(result) {
-    if (!/^[a-f0-9]{64}$/.test(result?.trial_id)) throw new Error('试连回执无效，请重新查询');
+  renderWifiTrial(result,receipt) {
+    const names = {starting:'正在开始',connecting:'正在连接',ready:'已连接，等待确认',saving:'正在保存',saved:'已保存',rolled_back:'已恢复原连接',unknown:'结果待确认'};
+    if (!/^[a-f0-9]{64}$/.test(result?.trial_id) || !Object.hasOwn(names,result.state) ||
+        (this.wifiTrial && this.wifiTrial.trial_id !== result.trial_id)) throw Error('试连回执不匹配，请查询原进度');
+    if (this.wifiReceipt()?.key !== receipt.key) return;
     this.wifiTrial = result;
     if (['saved','rolled_back'].includes(result.state)) {
       sessionStorage.removeItem('rsh-station-wifi');
+      this.wifiTrial = null;
       $('wifiBegin').disabled = false;
       $('wifiTrialQuery').disabled = true;
     }
-    const names = { starting:'正在开始', connecting:'正在连接', ready:'已连接，等待确认', saving:'正在保存', saved:'已保存', rolled_back:'已恢复原连接', unknown:'结果不明，请查询' };
-    $('wifiTrialState').textContent = `${names[result.state] || '状态未知'} · 剩余 ${finite(result.expires_in_seconds) || 0} 秒`;
-    $('wifiConfirm').hidden = result.state !== 'ready'; $('wifiCancelTrial').hidden = ['saved','rolled_back','unknown'].includes(result.state);
+    $('wifiTrialState').textContent = `${receipt.autoSave && result.state === 'ready' ? '连接成功，正在保存' : names[result.state]} · 剩余 ${finite(result.expires_in_seconds) || 0} 秒`;
+    $('wifiConfirm').hidden = result.state !== 'ready' || receipt.autoSave === true;
+    $('wifiCancelTrial').hidden = !['starting','connecting','ready'].includes(result.state);
   }
 
-  openPolicy() { this.requireLogin(); const p = this.network?.policy || {}; $('policyEnabled').checked = p.enabled === true; $('policyGb').value = finite(p.limit_bytes) ? String(p.limit_bytes / 1e9) : '5'; $('policyResetDay').value = String(p.reset_day || 1); this.openModal('policyModal'); }
-  async savePolicy() {
+  openPolicy() {
     this.requireLogin();
-    const gb = Number($('policyGb').value), day = Number($('policyResetDay').value);
-    if (!Number.isFinite(gb) || gb <= 0 || gb > 100000 || !Number.isInteger(day) || day < 1 || day > 31) throw new Error('请填写有效额度和 1–31 日的重置日');
-    const requestId = crypto.randomUUID();
-    const result = await this.api.auth({ op:'set_network_policy', request_id:requestId, enabled:$('policyEnabled').checked, limit_bytes:Math.round(gb * 1e9), reset_day:day, acknowledge_meter_gap:false });
-    this.policyPending = requestId;
-    this.closeModal('policyModal'); this.toast('限额已提交，正在核对应用状态'); await this.refreshStatus();
-    $('policySave').disabled = false;
-    return result;
+    this.networkPolicy.show();
   }
 
   renderCallStatus(status) {

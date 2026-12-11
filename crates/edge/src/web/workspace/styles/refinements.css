@@ -537,3 +537,14 @@ html { scroll-padding-block: 5rem; }
 #phone-audio-state:empty { display:none }
 
 @media(max-width:760px) { .phone-activity:not([hidden]) + .breadcrumb { display:none } }
+
+
+.network-details-card { margin-top:1rem; padding:clamp(1rem,2vw,1.6rem) }
+#networkLinks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr)); gap:1rem }
+#networkLinks article { min-width:0; padding:1rem; background:var(--surface-2); border-radius:10px }
+#networkLinks dl,.network-detail-values dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.45rem .8rem; margin:.75rem 0 0 }
+#networkLinks dt,.network-detail-values dt { color:var(--text-2) }
+#networkLinks dd,.network-detail-values dd { margin:0; overflow-wrap:anywhere }
+.wifi-row[aria-disabled="true"] { cursor:default }
+#policyStatus:empty,#policyAccounting:empty { display:none }
+#wifiModal .check-label,#policyAckRow { margin-top:.7rem }

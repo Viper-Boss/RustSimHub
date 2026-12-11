@@ -182,6 +182,33 @@ def verify_phone(page):
     assert page.locator('#phone-query').is_disabled()
     fixture('ready')
 
+def verify_network_policy(page):
+    fixture('network-fallback')
+    page.locator('#networkDetailsRefresh').click()
+    page.locator('#networkLinks').get_by_text('192.168.1.9/24',exact=True).wait_for()
+    page.locator('#scanWifi').click()
+    page.wait_for_function("() => document.querySelector('.wifi-card .pill').textContent.includes('缓存')")
+    assert page.locator('#wifiList .wifi-row').last.get_attribute('aria-disabled')=='true'
+    page.locator('#limitButton').click()
+    assert page.locator('#policyAckRow').is_visible()
+    page.locator('#policyEnabled').check()
+    page.locator('#policyGb').fill('6.5')
+    page.locator('#policyResetDay').fill('15')
+    page.locator('#policyAckGap').check()
+    page.locator('#policySave').click()
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('正在核对')")
+    page.reload()
+    page.wait_for_url('**/#network')
+    page.locator('#limitButton').click()
+    assert page.locator('#policySave').is_disabled()
+    fixture('network-applied')
+    page.locator('#policyQuery').click()
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('已应用')")
+    assert sum(c['op']=='set_network_policy' for c in fixture()['calls'])==1
+    page.keyboard.press('Escape')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('ready')
+
 def verify_workspace(browser):
     for width in (320, 390, 960, 1440, 2400):
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
@@ -308,6 +335,8 @@ def verify_workspace(browser):
                 page.locator('#wifiCancelTrial').click()
                 page.wait_for_function("() => !sessionStorage.getItem('rsh-station-wifi')")
                 page.keyboard.press('Escape')
+                if width == 390:
+                    verify_network_policy(page)
             if name == 'forwarding':
                 page.wait_for_function("() => !document.querySelector('#forwarding-add-target').disabled")
                 page.locator('#fw-nav-channels').click()

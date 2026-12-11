@@ -5,7 +5,7 @@ import { prove, unhex, hex } from './proof.js';
 import { AudioLink } from './media.js';
 import { CallTest, archiveEndedOperation } from './call-test.js';
 import { ConfigurationIndicator } from './indicator.js';
-import { NetworkPanel } from './network.js';
+import { NetworkPanel, checkedWifiCatalogue } from './network.js';
 import { EventSync } from './event-sync.js';
 import { SmsManager, smsListText, smsDetailText } from './sms-management.js';
 import { DailyPhone } from './phone.js';
@@ -365,13 +365,6 @@ function clearWifi(){
  $('wifi-login').hidden=true;
 }
 function wifiDenied(error){return ['denied','forbidden'].includes(error?.coreCode)||[401,403].includes(error?.httpStatus);}
-function checkedWifiCatalogue(result,scanned){
- if(result?.schema!==1||result.source!==(scanned?'station_scan':'networkmanager_cache')||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');
- for(const n of result.networks){
-  if(typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
- }
- return result;
-}
 function renderWifiNetwork(n,generation){
  const item=document.createElement('li'),button=document.createElement('button');
  const name=document.createElement('strong'),description=document.createElement('small'),signal=document.createElement('span');

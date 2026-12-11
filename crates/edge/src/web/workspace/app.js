@@ -80,8 +80,9 @@ import { DeviceIntegration } from './integration.js';
   }
 
   function renderWifi() {
-    $('#wifiList').innerHTML = wifiNetworks.map((w, i) => `<div class="wifi-row ${w.connected ? 'connected' : ''}" data-wifi="${i}" tabindex="0" role="button">${icon('wifi')}<div><strong>${escapeHtml(w.name)}</strong><small>${escapeHtml(w.detail)}</small></div>${w.connected ? '<span class="pill success">已连接</span>' : icon('lock')}</div>`).join('');
+    $('#wifiList').innerHTML = wifiNetworks.map((w, i) => `<div class="wifi-row ${w.connected ? 'connected' : ''}" data-wifi="${i}" tabindex="${w.selectable ? 0 : -1}" aria-disabled="${!w.selectable}" role="button">${icon('wifi')}<div><strong>${escapeHtml(w.name)}</strong><small>${escapeHtml(w.detail)}</small></div>${w.connected ? '<span class="pill success">已连接</span>' : icon('lock')}</div>`).join('');
     $$('[data-wifi]').forEach(row => {
+      if (row.getAttribute('aria-disabled') === 'true') return;
       const choose = () => {
         const network = wifiNetworks[Number(row.dataset.wifi)];
         if (!network) return;
@@ -174,6 +175,7 @@ import { DeviceIntegration } from './integration.js';
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
+    if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
     updateOverlays();
     if (wasTop) {
@@ -264,7 +266,6 @@ import { DeviceIntegration } from './integration.js';
     if (action === 'reply') { $('#smsRecipient').value = messages.find(m => m.id === activeMessageId)?.from || ''; openModal('composeModal'); $('#smsBody').focus(); }
   });
 
-  $('[data-toggle="cellular"]').addEventListener('click', () => location.assign('/classic?view=network'));
   $$('[data-open-nkn]').forEach(link => link.addEventListener('click', () => {
     window.addEventListener('hashchange', () => $('#nknControls').focus(), { once:true });
   }));
