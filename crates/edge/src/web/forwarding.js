@@ -164,10 +164,10 @@ export class ForwardingPanel {
  message(text){this.$('forwarding-state').textContent=text;}
  get blocked(){return this.busy||!this.ready||!!this.pending||this.sample?.quick_test_active===true;}
  get quickTestReady(){
-  return this.sample?.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled';
+  return this.sample?.service_management_api===true&&this.sample.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled';
  }
  get testReady(){
-  return this.quickTestReady||this.sample?.synthetic_test_api===true&&this.sample.enabled===true&&
+  return this.quickTestReady||this.sample?.service_management_api===true&&this.sample.synthetic_test_api===true&&this.sample.enabled===true&&
    this.sample.process_state_verified===true&&this.sample.state==='running'&&this.sample.delivery_api===true;
  }
  select(page,load=true){
@@ -185,12 +185,12 @@ export class ForwardingPanel {
  }
  update(){
   const blocked=this.blocked,targets=this.view?.targets?.length??0,rules=this.view?.rules?.length??0;
-  this.$('forwarding-toggle').disabled=blocked||(!this.sample?.enabled&&(!targets||!rules));
+  this.$('forwarding-toggle').disabled=blocked||this.sample?.service_management_api!==true||(!this.sample?.enabled&&(!targets||!rules));
   this.$('forwarding-toggle').textContent=this.sample?.enabled?'关闭转发':'开启转发';
-  this.$('fw-toggle-hint').textContent=!this.view?'登录后可管理总开关。':!targets||!rules?'添加发送通道和转发规则后可开启。':'开启后按规则处理新收到的短信。';
+  this.$('fw-toggle-hint').textContent=!this.view?'登录后可管理总开关。':this.sample.service_management_api!==true?'设备未提供转发服务开关。':!targets||!rules?'添加发送通道和转发规则后可开启。':'开启后按规则处理新收到的短信。';
   const badge=this.$('forwarding-status-badge');
   const running=this.sample?.state==='running'&&this.sample.enabled===true&&this.sample.process_state_verified===true;
-  badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':'状态待核对';
+  badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'状态待核对';
   badge.className='fw-status'+(running?' is-on':'');
   this.$('forwarding-add-target').disabled=blocked||targets>=8;
   this.$('forwarding-add-rule').disabled=blocked||!targets||rules>=32;
@@ -231,7 +231,7 @@ export class ForwardingPanel {
   }finally{if(g===this.epoch){this.busy=false;this.update();}}
  }
  status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));return s;}
- manageable(s){return s.service_management_api===true&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
+ manageable(s){return (s.service_management_api===true||s.enabled===false)&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
  async observe(g,command){
   this.current(g);
   try{return await this.request(command);}catch(error){
@@ -252,7 +252,7 @@ export class ForwardingPanel {
   this.current(g);
   const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
   await this.load(g);
-  this.message(!this.ready?'当前设备尚未启用完整的转发管理。':'');
+  this.message(!this.ready?'当前设备尚未启用完整的转发管理。':this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':'');
   if(this.pending&&this.ready)await this.query(g);
   if(this.page==='records')await this.receipts(g,true);
  }
@@ -461,7 +461,7 @@ export class ForwardingPanel {
   const sample=this.status(await this.observe(g,{op:'forwarding_status'}));this.current(g);
   requireValue(sample.owner_session_management===true || sample.recent_owner_verified!==false,
    '当前设备需要新版才能使用统一登录。本次未提交。');
-  requireValue(this.ready&&this.manageable(sample)&&sample.generation===this.sample?.generation&&sample.quick_test_active!==true,'转发配置或状态已变化，请刷新后重试。本次未提交。');
+  requireValue(this.ready&&this.manageable(sample)&&(sample.service_management_api===true)===(this.sample?.service_management_api===true)&&sample.enabled===this.sample.enabled&&sample.generation===this.sample.generation&&sample.quick_test_active!==true,'转发配置或状态已变化，请刷新后重试。本次未提交。');
  }
  async mutate(g,kind,fields,description){
   this.current(g);requireValue(this.ready&&this.sample&&!this.pending,'请先读取状态并核对上次保存');
@@ -471,8 +471,16 @@ export class ForwardingPanel {
   this.clearSecrets();
   try{await this.savePending(record,null);}catch{throw new FormError('无法保存本机回执，本次未提交。请刷新配置并重新填写凭据。');}this.current(g);this.pending=record;this.update();
   const result=await this.request({...fields,expected_generation:record.expected_generation,request_id:record.id});this.current(g);
-  requireValue(result.configuration_applied===true&&result.request_id===record.id&&result.generation===record.expected_generation+1,'保存回执不匹配，请核对上次保存');
-  this.status(result);await this.archive(record,result.generation,g);
+  const mismatch='保存回执不匹配，请核对上次保存';
+  this.status(result);
+  requireValue(result.generation===record.expected_generation+1,mismatch);
+  if(kind==='configure'&&this.sample.service_management_api!==true){
+   requireValue(!result.enabled&&this.manageable(result),mismatch);
+   const receipt=await this.observe(g,{op:'forwarding_request',request_id:record.id});this.current(g);
+   requireValue(receipt.known===true&&receipt.request_id===record.id&&receipt.applied_generation===result.generation&&
+    receipt.current_generation===result.generation&&receipt.not_found_is_not_proof===true,mismatch);
+  }else requireValue(result.configuration_applied===true&&result.request_id===record.id,mismatch);
+  await this.archive(record,result.generation,g);
   this.closeEditor();
   this.ready=false;this.sample=result;this.view=null;this.render();
   const view=viewInput(await this.observe(g,{op:'forwarding_rules'}),result);this.current(g);
@@ -481,7 +489,7 @@ export class ForwardingPanel {
  }
  async toggle(g){
   this.current(g);requireValue(this.ready&&!this.pending,'请先读取状态并核对上次保存');
-  requireValue(this.sample&&this.view,'请先读取状态');const enabled=!this.sample.enabled;
+  requireValue(this.sample?.service_management_api===true&&this.view,'设备未提供转发服务开关。');const enabled=!this.sample.enabled;
   requireValue(!enabled||this.view.targets.length>0&&this.view.rules.length>0,'请先保存至少一个目标和一条规则');
   if(!this.confirm((enabled?'开启短信转发？默认只处理之后的新短信。':'关闭短信转发并停止转发进程？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')))return;
   await this.mutate(g,enabled?'enable':'disable',{op:'set_forwarding_enabled',enabled});
