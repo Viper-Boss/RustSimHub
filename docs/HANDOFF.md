@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+167 已确认应用 151。工具页原生接入拨出、来电、短信和 Bark 测试。167 桌面和手机宽度已通过只读健康检查和事件首读。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
+
 167 已确认应用 150。未登录打开设置时直接显示独立登录页。新版 SIM 页和事件页已接入漫游设置与设备事件读取。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
 
 167 已确认应用 149。“访问与安全”首次进入可直接读出授权列表。热点配网、原操作查询和确认保存在新版内完成。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
