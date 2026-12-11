@@ -817,6 +817,33 @@ def verify_workspace(browser):
                 page.locator('#airsimPair').click()
                 page.wait_for_function("() => document.querySelector('#airsimPairingMeta').textContent.includes('8765')")
                 assert '已失效' not in page.locator('#airsimPairingMeta').text_content()
+                if width == 390:
+                    assert page.locator('#airsimPair').is_disabled()
+                    fixture('ready', airsimData={'window_seconds':None,'pairings':[
+                        {'id':'1'*24,'device_hint':'a1b2','last_peer':'192.0.2.73','last_seen_ms':1765440000000}
+                    ]})
+                    airsim_pair = page.locator('.airsim-row').filter(has_text='a1b2')
+                    airsim_pair.wait_for()
+                    assert '192.0.2.73' in airsim_pair.inner_text()
+                    assert page.locator('#airsimPairingTicket').is_hidden()
+
+                    fixture('airsim-denied')
+                    page.locator('#airsimRead').click()
+                    page.wait_for_function("() => document.querySelector('#airsimState').textContent === '状态待确认'")
+                    assert airsim_pair.is_visible() and airsim_pair.get_by_role('button').is_disabled()
+                    assert page.locator('#airsimPair').is_hidden()
+
+                    fixture('ready')
+                    page.locator('#airsimRead').click()
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    airsim_pair.get_by_role('button',name='解除配对').click()
+                    airsim_pair.wait_for(state='detached')
+                    assert sum(c['op']=='airsim_revoke' for c in fixture()['calls']) == 1
+                    page.locator('#airsimPair').click()
+                    page.locator('#airsimClosePairing').click()
+                    page.locator('#airsimPairingTicket').wait_for(state='hidden')
+                    assert sum(c['op']=='airsim_close_pairing' for c in fixture()['calls']) == 1
+                    print('PASS workspace AirSIM read-only pairing refresh, failed state and single revoke/close')
             if name == 'processes':
                 page.wait_for_function("() => !document.querySelector('#processRefresh').disabled")
                 assert page.locator('#processRows tr').count() == 2, (page.locator('#processState').text_content(), fixture()['calls'][-12:], fixture()['failures'], errors)

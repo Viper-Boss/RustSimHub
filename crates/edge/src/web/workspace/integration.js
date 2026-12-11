@@ -9,7 +9,7 @@ import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
-import { callView, otpOf, smsTime, transientReadError } from '/console.js';
+import { callView, checkedAirsimStatus, otpOf, smsTime, transientReadError } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
@@ -88,6 +88,7 @@ export class DeviceIntegration {
     Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, onSmsChange, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
+    this.airsimView = 0;
     let savedLimit;
     try { savedLimit = Number(localStorage.getItem('rustsimhub-log-limit')); } catch {}
     this.logLimit = Number.isInteger(savedLimit) && savedLimit >= 1 && savedLimit <= 500 ? savedLimit : 100;
@@ -341,6 +342,7 @@ export class DeviceIntegration {
     click('airsimEnable', () => this.configureAirsim(true));
     click('airsimDisable', () => this.configureAirsim(false));
     click('airsimPair', () => this.openAirsimPairing());
+    click('airsimClosePairing', () => this.changeAirsim({op:'airsim_close_pairing'}));
     click('airsimSaveRate', () => this.configureAirsim(true));
     click('apWifiOpen', () => { location.hash = 'wifi-setup'; });
     const busy = () => this.phoneBusy() || this.callTest.running || this.apWifi.working || this.wifiBusy;
@@ -397,6 +399,7 @@ export class DeviceIntegration {
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
+      this.resetAirsim();
       this.archive.reset();
       this.records.reset();
       this.closeCallDetail();
@@ -743,7 +746,10 @@ export class DeviceIntegration {
       this.forwardPanel.suspend();
       this.forwardHistory.reset();
     }
-    if (this.activePage === 'security' && page !== 'security') this.nasPanel.reset();
+    if (this.activePage === 'security' && page !== 'security') {
+      this.nasPanel.reset();
+      this.resetAirsim();
+    }
     if (this.activePage === 'tools' && page !== 'tools') {
       this.configurationState.read = null;
       this.configurationState.reset();
@@ -757,7 +763,6 @@ export class DeviceIntegration {
       void this.phone.refresh();
     }
     if (page === 'wifi-setup') void this.apWifi.open().catch(error => this.toast(error.message, 'info'));
-    if (page !== 'security') this.clearAirsimTicket();
     if (page === 'bluetooth') void this.bluetoothPanel.read();
     else this.bluetoothPanel.reset();
     if (page === 'security') void this.loadSecurityPage();
@@ -1451,11 +1456,7 @@ export class DeviceIntegration {
   }
 
   async loadSecurityPage() {
-    const epoch = this.viewEpoch;
-    const loaded = await this.clientsPanel.refresh();
-    if (loaded && this.current(epoch) && this.activePage === 'security') {
-      await this.readAirsim().catch(() => {});
-    }
+    await Promise.allSettled([this.clientsPanel.refresh(), this.readAirsim()]);
   }
 
   async requestPairing() {
@@ -1473,40 +1474,149 @@ export class DeviceIntegration {
   }
   async copyClientKey() { await this.copyText($('clientPublicKey').textContent, '浏览器公钥已复制'); }
 
-  async readAirsim() {
-    this.requireLogin(); const status = await this.api.auth({ op:'airsim_status' });
-    $('airsimSaveRate').hidden = $('airsimPair').hidden = $('airsimDisable').hidden = !status.enabled;
-    $('airsimEnable').hidden = status.enabled;
-    if (!status.enabled) this.clearAirsimTicket();
-    $('airsimState').textContent = status.enabled ? '已启用' : '未启用'; $('airsimRate').value = String(status.pcm_rate || 8000);
-    $('airsimPairs').innerHTML = (status.pairings || []).map(p => `<div class="airsim-row"><div><strong>iPhone 配对</strong><small>${escapeHtml(p.id)}</small></div><button class="button secondary" data-airsim-revoke="${escapeHtml(p.id)}">解除配对</button></div>`).join('') || '<div class="empty-note">没有已配对的 iPhone</div>';
-    $$('[data-airsim-revoke]').forEach(b => b.addEventListener('click', async () => { if (confirm('解除这台 iPhone 的配对？')) { await this.api.auth({ op:'airsim_revoke', pairing_id:b.dataset.airsimRevoke }); this.readAirsim(); } }));
+  resetAirsim() {
+    this.airsimView++;
+    this.airsimStatus = null;
+    this.clearAirsimTicket();
+    $('airsimPairs').replaceChildren();
+    $('airsimState').textContent = '未读取';
+    $('airsimFeedback').textContent = '';
+    this.updateAirsimControls();
   }
-  async configureAirsim(enabled) { this.requireLogin(); if (!enabled && !confirm('停用 AirSIM 直连？所有已配对 iPhone 会立即失效。')) return; await this.api.auth({ op:'airsim_configure', enabled, pcm_rate:Number($('airsimRate').value) }); await this.readAirsim(); this.toast(enabled ? 'AirSIM 已启用' : 'AirSIM 已停用'); }
+
+  updateAirsimControls() {
+    const status = this.airsimStatus, busy = !!this.airsimJob;
+    $('airsimRead').disabled = busy;
+    $('airsimRate').disabled = busy || !status;
+    $('airsimEnable').hidden = status?.enabled !== false;
+    $('airsimEnable').disabled = busy;
+    for (const id of ['airsimSaveRate','airsimPair','airsimDisable']) {
+      $(id).hidden = status?.enabled !== true;
+      $(id).disabled = busy;
+    }
+    $('airsimPair').disabled = busy || !!this.airsimPairing;
+    $('airsimClosePairing').disabled = busy;
+    $$('[data-airsim-revoke]').forEach(button => { button.disabled = busy || !status; });
+  }
+
+  renderAirsim(value, keepRate = false) {
+    const status = checkedAirsimStatus(value), rate = $('airsimRate');
+    if (!keepRate || !this.airsimStatus || rate.value === String(this.airsimStatus.pcm_rate)) {
+      rate.value = String(status.pcm_rate);
+    }
+    this.airsimStatus = status;
+    $('airsimState').textContent = status.enabled ? '已启用' : '未启用';
+    if (!status.enabled || !(status.window_seconds > 0)) this.clearAirsimTicket();
+    $('airsimPairs').innerHTML = status.pairings.map(pair => {
+      const hint = text(pair.device_hint, '').slice(0, 8);
+      const seen = new Date(pair.last_seen_ms);
+      const details = [text(pair.last_peer, '').slice(0, 45),
+        typeof pair.last_seen_ms === 'number' && pair.last_seen_ms > 0 && Number.isFinite(seen.getTime()) ?
+          '最近连接 ' + seen.toLocaleString('zh-CN') : ''].filter(Boolean).join(' · ');
+      return `<div class="airsim-row"><div><strong>iPhone${hint ? ' …'+escapeHtml(hint) : ''}</strong><small>${escapeHtml(details || '已配对')}</small></div><button type="button" class="button secondary" data-airsim-revoke="${pair.id}">解除配对</button></div>`;
+    }).join('') || '<div class="empty-note">没有已配对的 iPhone</div>';
+    $$('[data-airsim-revoke]').forEach(button => {
+      button.onclick = () => {
+        if (confirm('解除这台 iPhone 的配对？')) {
+          void this.changeAirsim({op:'airsim_revoke', pairing_id:button.dataset.airsimRevoke});
+        }
+      };
+    });
+    $('airsimFeedback').textContent = `已读取设备状态 · ${status.pairings.length} 台已配对`;
+    this.updateAirsimControls();
+  }
+
+  async runAirsim(reading, action) {
+    if (this.airsimJob || !this.real || this.activePage !== 'security') return;
+    const view = this.airsimView, epoch = this.viewEpoch;
+    const current = () => this.current(epoch) && this.airsimView === view && this.activePage === 'security';
+    this.airsimJob = true;
+    this.updateAirsimControls();
+    $('airsimFeedback').textContent = reading ? '正在读取配对状态…' : '正在核对操作结果…';
+    try {
+      await action(current);
+    } catch (error) {
+      if (!current()) return;
+      this.airsimStatus = null;
+      $('airsimState').textContent = '状态待确认';
+      $('airsimFeedback').textContent = error.coreCode === 'owner_reauthentication_required' ?
+        '请重新登录管理员账号，再读取 AirSIM 状态。' :
+        reading ? '暂时无法读取状态，请稍后刷新。' : '操作结果未确认，请先读取状态核对。';
+    } finally {
+      this.airsimJob = false;
+      this.updateAirsimControls();
+      if (!current() && this.real && this.activePage === 'security') void this.readAirsim();
+    }
+  }
+
+  readAirsim() {
+    return this.runAirsim(true, async current => {
+      const status = await this.readSnapshot({op:'airsim_status'}, current);
+      if (current()) this.renderAirsim(status, true);
+    });
+  }
+
+  changeAirsim(command) {
+    return this.runAirsim(false, async current => {
+      const result = await this.api.auth(command);
+      if (!current()) return;
+      if (command.op === 'airsim_revoke') {
+        if (typeof result?.revoked !== 'boolean') throw Error('解除配对回执无效');
+        const status = await this.readSnapshot({op:'airsim_status'}, current);
+        if (!current()) return;
+        this.renderAirsim(status);
+        if (!result.revoked) $('airsimFeedback').textContent = '设备未确认解除配对，已重新读取列表。';
+      } else {
+        this.renderAirsim(result);
+      }
+    });
+  }
+
+  configureAirsim(enabled) {
+    if (!this.airsimStatus || (!enabled && !confirm('停用 AirSIM 直连？已连接的 iPhone 会立即断开。'))) return;
+    return this.changeAirsim({op:'airsim_configure', enabled, pcm_rate:Number($('airsimRate').value)});
+  }
+
   clearAirsimTicket() {
     clearInterval(this.airsimPairingTimer);
     this.airsimPairing = null;
     $('airsimPairingCode').textContent = '—';
     $('airsimPairingTicket').hidden = true;
   }
-  async openAirsimPairing() {
-    this.requireLogin(); const epoch = this.viewEpoch;
-    const r = await this.api.auth({ op:'airsim_open_pairing' }); this.requireCurrent(epoch);
-    if (!/^[0-9]{6}$/.test(r.code) || !Number.isSafeInteger(r.expires_at) || !Number.isSafeInteger(r.pairing_port)) throw new Error('配对码响应无效');
-    if (this.activePage !== 'security') return;
-    this.airsimPairing = r;
-    $('airsimPairingTicket').hidden = false; $('airsimPairingCode').textContent = r.code;
-    $('airsimPairingMeta').textContent = `端口 ${r.pairing_port} · 请在 AirSIM 中输入配对码`;
-    clearInterval(this.airsimPairingTimer);
-    const tick = () => {
-      if (!this.current(epoch)) { clearInterval(this.airsimPairingTimer); return; }
-      const seconds = Math.max(0, Math.ceil((r.expires_at * 1000 - Date.now()) / 1000));
-      $('airsimPairingMeta').textContent = seconds ? `${location.hostname} · 端口 ${r.pairing_port} · ${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2,'0')}秒后失效` : '配对码已失效，请重新开始配对';
-      if (!seconds) this.clearAirsimTicket();
-    };
-    tick(); this.airsimPairingTimer = setInterval(tick, 1000);
-    this.toast('配对窗口已打开；请核对页面中的配对码', 'info');
-    this.readAirsim().catch(error => this.toast(error.message, 'info'));
+
+  openAirsimPairing() {
+    if (this.airsimStatus?.enabled !== true || this.airsimPairing) return;
+    return this.runAirsim(false, async current => {
+      const ticket = await this.api.auth({op:'airsim_open_pairing'});
+      if (!current()) return;
+      if (!/^[0-9]{6}$/.test(ticket?.code) || !Number.isSafeInteger(ticket.expires_at) ||
+          ticket.expires_at * 1000 <= Date.now() || !Number.isInteger(ticket.pairing_port) ||
+          ticket.pairing_port < 1 || ticket.pairing_port > 65535) {
+        throw Error('配对码响应无效');
+      }
+      this.airsimPairing = ticket;
+      $('airsimPairingTicket').hidden = false;
+      $('airsimPairingCode').textContent = ticket.code;
+      $('airsimFeedback').textContent = '配对窗口已打开。';
+      let nextRead = Date.now() + 5000;
+      const tick = () => {
+        const now = Date.now();
+        const seconds = Math.ceil((ticket.expires_at * 1000 - now) / 1000);
+        if (!current() || seconds <= 0) {
+          this.clearAirsimTicket();
+          this.updateAirsimControls();
+          if (current()) void this.readAirsim();
+          return;
+        }
+        $('airsimPairingMeta').textContent = `在 AirSIM 中输入私网地址 ${location.hostname}、端口 ${ticket.pairing_port} 和配对码。剩余 ${seconds} 秒。`;
+        if (now >= nextRead && !document.hidden) {
+          nextRead = now + 5000;
+          void this.readAirsim();
+        }
+      };
+      this.airsimPairingTimer = setInterval(tick, 1000);
+      tick();
+    });
   }
 
   async readProcesses() {

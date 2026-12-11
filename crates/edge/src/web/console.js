@@ -104,6 +104,12 @@ export const PAGES={
  login:{title:'登录',desc:'',nav:'settings',tabs:[{label:'登录',show:['login-section']}]},
  more:{title:'更多',desc:'',tabs:[{label:'更多',view:'v-more'}]},
 };
+export function checkedAirsimStatus(value){
+ const v=record(value);
+ if(typeof v.enabled!=='boolean'||![8000,16000].includes(v.pcm_rate)||!Array.isArray(v.pairings)||v.pairings.length>16||v.pairings.some(p=>!p||typeof p!=='object'||!/^[0-9a-f]{24}$/.test(p.id)))
+  throw Error('配对状态响应无效');
+ return v;
+}
 export function transientReadError(error){
  return error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus)||
   error?.name==='AbortError'||error instanceof TypeError;
@@ -588,7 +594,7 @@ export class ConsoleDashboard{
  hideAirsimCode(){clearInterval(this.asTimer);this.asTimer=null;this.$('c-as-code').hidden=true;this.$('c-as-digits').textContent='';this.$('c-as-hint').textContent='';}
  watchAirsim(){this.asView=(this.asView||0)+1;this.asReadFailures=0;this.asReadsLeft=30;this.asNextRead=this.clock();this.asWatchUntil=this.active&&this.page==='security'?this.clock()+150000:0;}
  resetAirsim(){this.asWatchUntil=0;this.asReadsLeft=0;this.asRate=null;this.asView=(this.asView||0)+1;this.asFlight=null;this.asBusy=false;this.hideAirsimCode();const s=this.$('c-as-state');s.textContent='未读取';s.classList.add('off');this.$('c-as-list').replaceChildren();for(const id of ['c-as-save','c-as-pair','c-as-off'])this.$(id).hidden=true;this.$('c-as-on').hidden=false;const e=this.$('c-as-empty');e.hidden=false;e.textContent='请用所有者浏览器登录；修改设置需要最近 5 分钟内登录';this.$('c-as-msg').textContent='';}
- renderAirsim(value,keepRate=false){const v=record(value);if(typeof v.enabled!=='boolean'||![8000,16000].includes(v.pcm_rate)||!Array.isArray(v.pairings)||v.pairings.length>16||v.pairings.some(p=>!p||typeof p!=='object'||!/^[0-9a-f]{24}$/.test(p.id)))throw Error('配对状态响应无效');const on=v.enabled,rate=String(v.pcm_rate),list=v.pairings.map(record);
+ renderAirsim(value,keepRate=false){const v=checkedAirsimStatus(value);const on=v.enabled,rate=String(v.pcm_rate),list=v.pairings.map(record);
   const s=this.$('c-as-state');s.textContent=on?'已启用':'未启用';s.classList.toggle('off',!on);if(!keepRate||!this.asRate||this.$('c-as-rate').value===this.asRate)this.$('c-as-rate').value=rate;this.asRate=rate;this.$('c-as-on').hidden=on;for(const id of ['c-as-save','c-as-pair','c-as-off'])this.$(id).hidden=!on;if(!on||!(count(v.window_seconds)>0))this.hideAirsimCode();
   const box=this.$('c-as-list'),empty=this.$('c-as-empty');box.replaceChildren();empty.hidden=list.length>0;empty.textContent=on?'还没有配对的 iPhone':'启用后可以配对 iPhone';
   for(const p of list){const row=this.doc.createElement('div'),id=text(p.id,24);for(const cell of [`iPhone ${text(p.device_hint,8)?'…'+text(p.device_hint,8):''}`.trim(),text(p.last_peer,45)||'—',count(p.last_seen_ms)?`最近 ${stamp(new Date(p.last_seen_ms))}`:'—']){const c=this.doc.createElement('span');c.textContent=cell;row.append(c);}
