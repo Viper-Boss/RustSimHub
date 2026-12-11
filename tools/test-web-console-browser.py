@@ -337,6 +337,10 @@ def verify_workspace(browser):
                 page.keyboard.press('Escape')
                 if width == 390:
                     verify_network_policy(page)
+                    page.locator('#networkDetailsRefresh').click()
+                    page.locator('#networkLinks').get_by_text('当前显示基础网络状态。详细计量与流量限额暂不可用。',exact=True).wait_for()
+                    page.locator('#networkLinks').get_by_text('192.168.1.9',exact=True).wait_for()
+                    assert page.locator('#limitButton').is_disabled()
             if name == 'forwarding':
                 page.wait_for_function("() => !document.querySelector('#forwarding-add-target').disabled")
                 page.locator('#fw-nav-channels').click()

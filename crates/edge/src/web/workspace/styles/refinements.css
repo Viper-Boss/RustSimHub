@@ -548,3 +548,5 @@ html { scroll-padding-block: 5rem; }
 .wifi-row[aria-disabled="true"] { cursor:default }
 #policyStatus:empty,#policyAccounting:empty { display:none }
 #wifiModal .check-label,#policyAckRow { margin-top:.7rem }
+
+.network-basic-note { grid-column:1/-1; color:var(--text-2); margin-bottom:.2rem }

@@ -8,7 +8,7 @@ const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
-replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':return {available:false};
+replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':return {schema:1,control_api:false,hardware_mutations:false,devices:[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}]};
  case 'sms_management_status':return {available:mode==='sms-management'};
  case 'deleted_inbox':{
   const records=consoleData.deleted.sort((a,b)=>a-b).filter(n=>!c.after||n>Number(c.after.seq)).slice(0,c.limit);

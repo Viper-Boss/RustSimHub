@@ -530,15 +530,20 @@ export class DeviceIntegration {
       [network] = await Promise.allSettled([this.api.auth({ op:'network_diagnostics' })]);
     }
     if (!this.current(epoch) || generation !== this.statusGeneration) return;
+    let basic;
+    if (network.value?.available !== true && $('#page-network').classList.contains('active')) {
+      basic = await this.api.auth({op:'network_status'}).catch(() => null);
+      if (!this.current(epoch) || generation !== this.statusGeneration) return;
+    }
     const failures = [];
     $('healthLabel').textContent = system.status === 'fulfilled' ? '设备在线' : '设备状态待确认';
     $('heroConnection').textContent = system.status === 'fulfilled' ? '设备在线' : '状态待确认';
     if (system.status === 'fulfilled') { try { this.renderSystem(system.value); } catch { failures.push('硬件'); } } else failures.push('硬件');
     if (line.status === 'fulfilled') this.renderLine(line.value); else failures.push('SIM');
-    if (network.status === 'fulfilled') { try { this.renderNetwork(network.value); } catch { failures.push('网络'); } }
+    if (network.status === 'fulfilled') { try { this.renderNetwork(network.value,basic); } catch { failures.push('网络'); } }
     else {
       const unavailable = {available:false,reason:network.reason.message};
-      renderNetworkLinks(unavailable);
+      renderNetworkLinks(unavailable,basic);
       void this.networkPolicy.observe(unavailable);
       failures.push('网络');
     }
@@ -701,9 +706,9 @@ export class DeviceIntegration {
     }
   }
 
-  renderNetwork(sample) {
+  renderNetwork(sample,basic) {
     this.network = sample;
-    renderNetworkLinks(sample);
+    renderNetworkLinks(sample,basic);
     void this.networkPolicy.observe(sample);
     this.drawTraffic(sample);
     if (sample.available === false && this.systemPrev?.wifi) this.renderWifiLink(this.systemPrev.wifi);
