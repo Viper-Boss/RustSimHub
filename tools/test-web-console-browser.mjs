@@ -76,7 +76,7 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'v'+roamingWrites,confirmation:'a'.repeat(32)};
  case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
  case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};
- case 'forwarding_status':return {quick_test_api:mode==='quick-test',quick_test_active:false,available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
+ case 'forwarding_status':return {service_action:mode==='configuration-evidence'?'completed':null,quick_test_api:mode==='quick-test',quick_test_active:false,available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
  case 'forwarding_log_page':return {records:[],through:'0',removable:0};
  case 'forwarding_history_prepare':assert.deepEqual(c.range.targets,[fwId(2)]);historyPlan={state:'prepared',expires_in_seconds:300,receipts:[],missing_receipts:false,not_found_is_not_proof:true,preview:{id:c.request_id,confirmation_id:fwId(4),generation:1,line:1,range:c.range,cursor:{db_epoch:fwId(1),seq:'1'},scanned:1,skipped_messages:0,already_queued_or_recorded:0,deliveries:[{id:fwId(5),message_id:fwId(6),target_id:fwId(2),rule_id:fwId(3),share:'notice'}]}};return historyPlan;
  case 'forwarding_history_request':assert.equal(c.request_id,historyPlan.preview.id);return {request_id:c.request_id,known:true,receipt:historyPlan,not_found_is_not_proof:true};
@@ -137,9 +137,22 @@ let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
 const sms=n=>({id:mode==='sms-management'?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
 function inboxPage(c){const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
+replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");
 replace("case 'line_status':return {status:'ready',line:7};","case 'line_status':return {status:'ready',line:consoleData.line};\n case 'airsim_status':return airsimData;");
-replace("if(!['identity','challenge','authenticate'].includes(c.op))", "if(!['identity','challenge','authenticate','setup_challenge','setup_finish'].includes(c.op))");
+replace("if(!['identity','challenge','authenticate'].includes(c.op))", "if(!['identity','challenge','authenticate','setup_challenge','setup_finish','pair_challenge','pair_proof'].includes(c.op))");
 replace("case 'identity':return {public_key:device,owner_setup_available:false};",`case 'identity':return {public_key:device,owner_setup_available:setupAvailable};
+ case 'pair_challenge':{
+  assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);assert.equal(c.kind,'client');assert.equal(c.token,undefined);
+  const id=Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('hex');
+  const transcript=new TextEncoder().encode(JSON.stringify({domain:'RustSimHub.Auth.v1',purpose:'pair',instance,challenge_id:id,device_public_key:device,client_public_key:c.public_key,kind:'client',scopes:11,generation:0}));
+  challenges.set(id,{client:c.public_key,transcript,purpose:'pair'});return {id,expires_in_seconds:60,transcript:Array.from(transcript),device_signature:Array.from(new Uint8Array(await subtle.sign('Ed25519',pair.privateKey,transcript)))};
+ }
+ case 'pair_proof':{
+  const proof=challenges.get(c.challenge_id);assert.equal(proof?.purpose,'pair');challenges.delete(c.challenge_id);
+  const key=await subtle.importKey('raw',new Uint8Array(proof.client),'Ed25519',false,['verify']);
+  assert(await subtle.verify('Ed25519',key,new Uint8Array(c.signature),proof.transcript));
+  return {pairing_id:'f'.repeat(64)};
+ }
  case 'setup_challenge':{
   assert(setupAvailable&&c.setup_code==='1'.repeat(64));
   assert(Array.isArray(c.public_key)&&c.public_key.length===32);

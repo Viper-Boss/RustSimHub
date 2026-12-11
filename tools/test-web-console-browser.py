@@ -223,6 +223,17 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if width == 390:
+            page.locator('#browserPairDetails > summary').click()
+            page.locator('#pairPin').fill('0'*64)
+            page.locator('#requestPairing').click()
+            page.wait_for_function("() => document.querySelector('#pairResult').textContent.includes('不一致')")
+            assert not any(c['op']=='pair_challenge' for c in fixture()['calls'])
+            page.locator('#pairPin').fill(bytes(fixture()['device']).hex())
+            page.locator('#requestPairing').click()
+            page.wait_for_function("() => document.querySelector('#pairResult').textContent.includes('申请编号')")
+            assert sum(c['op']=='pair_proof' for c in fixture()['calls'])==1
+            assert page.locator('.app-shell').is_hidden()
         page.goto(origin + '/#settings')
         page.wait_for_url('**/#login?next=settings')
         page.reload()
@@ -403,6 +414,10 @@ def verify_workspace(browser):
                 page.locator('#processHideSleeping').check()
                 assert page.locator('#processRows tr').count() == 1
             if name == 'tools':
+                fixture('configuration-evidence')
+                page.locator('#workspaceConfiguration button').click()
+                page.wait_for_function("() => document.querySelector('#workspaceConfiguration').textContent.includes('服务关闭已核对')")
+                fixture('ready')
                 verify_archive(page,width)
                 report = page.locator('#testReport')
                 page.locator('[data-test=check]').click()
@@ -486,15 +501,25 @@ def verify_workspace(browser):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.keyboard.press('Escape')
         page.locator('#page-settings .workspace-maintenance a').click()
-        page.wait_for_url('**/classic?view=settings')
-        page.wait_for_function("() => document.documentElement.dataset.page === 'settings'")
+        page.wait_for_url('**/#account')
+        assert page.locator('#accountOrigin').inner_text()==origin
+        assert page.locator('#accountDeviceKey').inner_text()==bytes(fixture()['device']).hex()
+        assert len(page.locator('#accountBrowserKey').inner_text())==64
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        if width==390:
+            page.locator('#accountReauth').click()
+            page.wait_for_function("() => document.querySelector('#accountSession').textContent.includes('重新验证')")
+            page.locator('#configurationStart').click()
+            page.wait_for_function("() => document.querySelector('#accountIndicator').textContent.includes('已开启')")
+            page.locator('#configurationStop').click()
+            page.wait_for_function("() => document.querySelector('#accountIndicator').textContent.includes('已结束')")
         page.goto(origin)
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
         assert page.locator('html').get_attribute('data-theme') == 'porcelain'
         assert page.evaluate('window.cspErrors') == [], width
-        page.evaluate("location.hash = 'security'")
-        page.locator('#endSession').click()
-        page.wait_for_url('**/#login?next=security')
+        page.evaluate("location.hash = 'account'")
+        page.locator('#accountLogout').click()
+        page.wait_for_url('**/#login?next=account')
         page.reload()
         assert page.locator('#loginPage').is_visible() and not page.locator('.app-shell').is_visible()
         assert not errors, (width, errors)
@@ -614,6 +639,14 @@ with sync_playwright() as p:
         assert page.locator('#first-setup a').get_attribute('href') == 'http://10.55.0.2/'
         assert not any(c['op'] in ('setup_challenge', 'setup_finish') for c in fixture()['calls'])
         assert not fixture()['failures'],fixture()['failures']
+        context.close()
+        context=browser.new_context(viewport=dict(width=390,height=900))
+        page=context.new_page()
+        page.goto(origin+'/#account')
+        page.wait_for_url('**/#login?next=account')
+        page.locator('#firstOwnerUsb').wait_for()
+        assert page.locator('#deviceLoginForm').is_hidden() and page.locator('#browserPairDetails').is_hidden()
+        assert page.locator('#firstOwnerUsb a').get_attribute('href')=='http://10.55.0.2/'
         context.close()
         print('PASS uninitialized HTTPS login directs users to USB setup')
     finally:browser.close()

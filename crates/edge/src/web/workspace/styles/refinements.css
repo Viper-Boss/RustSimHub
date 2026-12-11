@@ -550,3 +550,15 @@ html { scroll-padding-block: 5rem; }
 #wifiModal .check-label,#policyAckRow { margin-top:.7rem }
 
 .network-basic-note { grid-column:1/-1; color:var(--text-2); margin-bottom:.2rem }
+
+
+.account-card .raw-output { min-height:0; white-space:pre-wrap; overflow-wrap:anywhere }
+.account-card dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.55rem 1rem; margin-bottom:1rem }
+.account-card dt { color:var(--text-2) }
+.account-card dd { margin:0; overflow-wrap:anywhere }
+.workspace-configuration { padding:1.2rem; margin:1rem 0 }
+#workspaceConfiguration { display:flex; align-items:center; gap:.65rem; flex-wrap:wrap }
+#workspaceConfiguration button { border:1px solid var(--border-soft); padding:.55rem .75rem; border-radius:8px; background:var(--surface-2); color:var(--text) }
+#pairResult { overflow-wrap:anywhere }
+#browserPairForm .check-label { margin:.65rem 0 }
+#browserPairForm input[type="checkbox"] { width:auto }

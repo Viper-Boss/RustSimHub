@@ -64,7 +64,17 @@
       <button class="button primary full-width" id="passwordLogin" type="submit" disabled>登录设备</button>
     </form>
     <button class="button secondary full-width" type="button" id="browserLogin" disabled>使用已批准浏览器登录</button>
-    <details class="login-advanced" hidden><summary>首次设置与客户端配对</summary><label class="field-label">临时设置码<input id="setupCode" type="password" maxlength="64" placeholder="仅首次初始化所有者"></label><button class="button secondary full-width" id="setupOwner">初始化第一个所有者</button><p class="muted-copy">没有所有者账号时，请先通过可信 USB / CLI 完成配对审批。</p></details>
+    <p id="firstOwnerUsb" hidden>请在可信的 <a href="http://10.55.0.2/">USB 首次设置</a>中创建所有者并连接 Wi-Fi。</p>
+    <details class="login-advanced" id="firstOwnerDetails" hidden><summary>使用临时设置码</summary><form id="ownerSetupForm">
+      <label class="field-label">临时设置码<input id="setupCode" type="password" autocomplete="off" maxlength="64" required></label>
+      <button class="button secondary full-width" id="setupOwner" disabled>初始化第一个所有者</button></form></details>
+    <details class="login-advanced" id="browserPairDetails" hidden><summary>申请客户端配对</summary>
+      <p>请从设备所有者、可信 USB 或 CLI 获取设备公钥。提交后由所有者在“访问与安全”中批准。</p>
+      <form id="browserPairForm"><label class="field-label">已核对的设备公钥<input id="pairPin" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label class="check-label"><input type="checkbox" id="pairWriteScope">同时申请短信发送、通话控制和音频权限</label>
+        <button class="button secondary full-width" id="requestPairing" disabled>提交配对申请</button></form>
+      <p id="pairResult" role="status"></p><details><summary>显示此浏览器公钥</summary><pre id="pairBrowserKey" class="raw-output">—</pre></details>
+    </details>
   </section>
 </main>
 <div class="app-shell" hidden>
@@ -348,9 +358,9 @@
           <details><summary>绑定参数与当前授权</summary><pre class="raw-output" id="nas-binding">尚未读取</pre></details>
           <details><summary>本机操作回执</summary><p>导出当前设备的记录。待确认操作会继续保留。</p><div class="inline-actions"><button class="button secondary" id="nas-export">准备导出</button><a class="button secondary" id="nas-download" hidden download="rustsimhub-nas-records.json">下载 JSON</a><button class="button secondary" id="nas-clear-exported" disabled>清理已导出回执</button></div></details>
         </article>
-        <article class="card"><div class="card-head"><div><h3>当前浏览器身份</h3><p>私钥仅保存在本机 IndexedDB</p></div><span class="pill success" id="clientKeyState">已生成</span></div><pre id="clientPublicKey" class="raw-output">—</pre><div class="inline-actions"><button class="button secondary" id="requestPairing">申请客户端配对</button><button class="button secondary" id="copyClientKey">复制公钥</button></div></article>
+        <article class="card"><div class="card-head"><div><h3>当前浏览器身份</h3><p>私钥仅保存在本机 IndexedDB</p></div><span class="pill success" id="clientKeyState">已生成</span></div><pre id="clientPublicKey" class="raw-output">—</pre><div class="inline-actions"><button class="button secondary" id="copyClientKey">复制公钥</button></div></article>
       </div>
-          <div class="workspace-maintenance"><button class="button secondary" type="button" id="endSession">退出登录</button><a class="button secondary" href="/classic?view=security">所有者账户、接入与授权管理<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <div class="workspace-maintenance"><button class="button secondary" type="button" id="endSession">退出登录</button><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </section>
 
     <!-- GNSS -->
@@ -426,8 +436,9 @@
       <div class="page-heading"><div><div class="eyebrow">维护与扩展</div><h1>工具与诊断<span class="heading-dot">.</span></h1><p>测试、回执、远程接入与历史记录。</p></div><span class="pill neutral large-pill">谨慎操作</span></div>
       <article class="card test-center-card"><div class="card-head"><div><h3>一键测试</h3><p>所有测试都需要你手动开始，不会自动拨号或发短信。</p></div><span class="pill neutral" id="testState">待命</span></div><div class="test-grid"><button data-test="check"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><strong>检查状态</strong><small>只读取，不拨号、不发短信</small></button><button data-test="outgoing"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><strong>测试拨出</strong><small>10010 · 约 30 秒自动挂断</small></button><button data-test="incoming"><span class="metric-icon orange"><svg class="i"><use href="#i-bell"/></svg></span><strong>测试来电</strong><small>开始后用另一部手机拨入</small></button><button data-test="sms"><span class="metric-icon blue"><svg class="i"><use href="#i-message"/></svg></span><strong>测试短信</strong><small>10010 / CXYE · 确认后发送一次</small></button><button data-test="forwarding"><span class="metric-icon lime"><svg class="i"><use href="#i-forward"/></svg></span><strong>测试 Bark</strong><small>只发合成通知 · 自动关闭</small></button></div><p id="testMediaState" class="muted" role="status"></p><pre aria-live="polite" id="testReport" class="raw-output">选择测试后，这里会显示步骤与结果。</pre><div class="inline-actions"><button class="button secondary" id="testCopy">复制测试结果</button><button class="button secondary danger-text" id="testStop" disabled>停止当前测试</button></div></article>
       <article class="card pending-operation-card" id="pendingOperationCard" hidden><div class="card-head"><div><h3>待确认操作</h3><p>刷新或断线后仍保留。只查询原操作，不会自动重发。</p></div><span class="pill neutral" id="pendingOperationState">待查询</span></div><pre id="pendingOperationDetail" class="raw-output"></pre><div class="inline-actions"><button class="button primary" id="pendingOperationQuery">查询原操作</button><button class="button secondary" id="pendingOperationClear">完成并清空</button><a class="button secondary" id="pendingPhoneLink" href="#phone" hidden>到电话页核对</a></div></article>
+      <article class="card workspace-configuration"><div class="card-head"><div><h3>配置状态</h3><p>查询短信转发服务当前的运行证据。</p></div></div><div id="workspaceConfiguration"></div></article>
       <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3><button class="icon-button" id="diagnosticsCopy" aria-label="复制脱敏诊断" title="复制脱敏诊断"><svg class="i"><use href="#i-code"/></svg></button></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output">尚未查询</pre></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article><article class="card"><div class="card-head"><h3>使用统计</h3><span class="pill neutral">独立授权</span></div><p class="muted-copy">汇总查询与参与上报分别管理，不代表人数或在线人数。</p><label class="field-label">统计窗口<select id="usageWindow"><option value="24h">最近 24 小时</option><option value="30d">最近 30 天</option><option value="90d">最近 90 天</option></select></label><pre id="usageDetails" class="raw-output">尚未读取</pre><div class="inline-actions card-actions-footer"><button class="button secondary" id="usageQuery">查询汇总</button><button class="button secondary" id="usageParticipation">读取参与授权</button></div></article><article class="card"><div class="card-head"><div><h3>导入的历史记录</h3><p>查看已授权来源中的短信、通话与联系人。</p></div></div><a class="button secondary" href="#history">打开历史记录</a></article></div>
-          <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=settings/3">高级诊断与回执维护<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <div class="workspace-maintenance"><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </section>
 
     <section class="page" id="page-history">
@@ -452,6 +463,26 @@
       </article>
     </section>
 
+    <section class="page" id="page-account">
+      <div class="page-heading"><div><a href="#settings">返回系统设置</a><h1>账户与设备身份<span class="heading-dot">.</span></h1></div></div>
+      <div class="tools-grid">
+        <article class="card account-card"><div class="card-head"><div><h3>当前会话</h3><p id="accountSession" role="status">等待读取</p></div><span class="pill success">已登录</span></div>
+          <dl><dt>连接地址</dt><dd id="accountOrigin"></dd><dt>有效期</dt><dd id="accountLifetime"></dd></dl>
+          <div class="inline-actions"><button class="button secondary" id="accountReauth">重新验证身份</button><button class="button secondary danger-text" id="accountLogout">退出登录</button></div>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>设备公钥</h3><p>可提供给需要申请配对的浏览器。</p></div></div>
+          <pre id="accountDeviceKey" class="raw-output"></pre><button class="button secondary" id="copyDeviceKey">复制设备公钥</button>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>浏览器公钥</h3><p>用于所有者核对当前浏览器的授权。</p></div></div>
+          <pre id="accountBrowserKey" class="raw-output"></pre><div class="inline-actions"><button class="button secondary" id="accountCopyBrowser">复制浏览器公钥</button><a class="button secondary" href="#security">管理客户端授权</a></div>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>设备配置提示</h3><p>在此标签页配置设备时显示提示。</p></div></div>
+          <p id="accountIndicator" role="status">当前标签页未开启配置提示。</p>
+          <div class="inline-actions"><button class="button secondary" id="configurationStart">开启配置提示</button><button class="button secondary" id="configurationStop" disabled>结束配置</button></div>
+        </article>
+      </div>
+    </section>
+
     <!-- SETTINGS -->
     <section class="page" id="page-settings">
       <div class="page-heading"><div><div class="eyebrow">设备管理</div><h1>系统设置<span class="heading-dot">.</span></h1><p>了解设备，保持最佳状态。</p></div><span class="pill neutral large-pill" id="settingsRelease">版本待读取</span></div>
@@ -462,7 +493,7 @@
         <div class="inline-actions"><button class="button secondary" id="usb-share-toggle" role="switch" aria-checked="false" aria-describedby="usb-share-state" disabled>开启 USB 供网</button></div><p id="usb-share-state" role="status">登录后读取状态。</p></article>
 <article class="card"><div class="card-head"><h3>维护与诊断</h3></div><button class="menu-row" id="diagnosticsButton"><span class="menu-row-icon"><svg class="i"><use href="#i-cpu"/></svg></span><div><strong>导出诊断信息</strong><small>连接、会话与操作状态</small></div><svg class="i"><use href="#i-chevron"/></svg></button><button class="menu-row" id="backupButton" hidden><span class="menu-row-icon"><svg class="i"><use href="#i-disk"/></svg></span><div><strong>备份与恢复</strong><small>身份、短信与配置</small></div><svg class="i"><use href="#i-chevron"/></svg></button><button class="menu-row" id="restartButton" hidden><span class="menu-row-icon danger"><svg class="i"><use href="#i-refresh"/></svg></span><div><strong>重启设备</strong><small>所有服务将短暂中断</small></div><svg class="i"><use href="#i-chevron"/></svg></button></article></div></div>
 
-      <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=settings">账户与高级维护<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      <div class="workspace-maintenance"><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
     </section>
   </div>
 </main>

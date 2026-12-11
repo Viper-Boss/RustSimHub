@@ -93,17 +93,17 @@ import { DeviceIntegration } from './integration.js';
     });
   }
 
-  const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'wifi-setup', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'history', 'settings'];
+  const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'wifi-setup', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'history', 'account', 'settings'];
   function setPage(page, refresh = true) {
     if (!valid.includes(page)) page = 'overview';
     $$('.page').forEach(p => p.classList.toggle('active', p.id === `page-${page}`));
     $$('[data-page]').forEach(a => {
-      const active = a.dataset.page === (page === 'wifi-setup' ? 'bluetooth' : page === 'history' ? 'tools' : page);
+      const active = a.dataset.page === (page === 'wifi-setup' ? 'bluetooth' : page === 'history' ? 'tools' : page === 'account' ? 'settings' : page);
       a.classList.toggle('active', active);
       if (active) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    const names = { overview: '总览', messages: '短信', phone: '电话', network: '网络', hardware: '硬件状态', sim: 'SIM 与调制解调器', bluetooth: '蓝牙与配网', 'wifi-setup':'Wi-Fi 热点配网', gnss: 'GNSS 定位', forwarding: '短信转发', security: '访问与安全', processes: '进程管理', events: '事件记录', tools: '工具与诊断', history:'历史记录', settings: '系统设置' };
+    const names = { overview: '总览', messages: '短信', phone: '电话', network: '网络', hardware: '硬件状态', sim: 'SIM 与调制解调器', bluetooth: '蓝牙与配网', 'wifi-setup':'Wi-Fi 热点配网', gnss: 'GNSS 定位', forwarding: '短信转发', security: '访问与安全', processes: '进程管理', events: '事件记录', tools: '工具与诊断', history:'历史记录', account:'账户与设备身份', settings: '系统设置' };
     $('#breadcrumbCurrent').textContent = names[page];
     document.title = `${names[page]} · RustSimHub`;
     const sidebarWasOpen = $('#sidebar').classList.contains('open');
@@ -296,7 +296,7 @@ import { DeviceIntegration } from './integration.js';
 
   $('#notificationButton').addEventListener('click', () => { integration.renderNotifications(); openModal('notificationDrawer'); });
   $('#ownerButton').addEventListener('click', () => {
-    if (integration.real) location.hash = 'security';
+    if (integration.real) location.hash = 'account';
     else integration.openLogin();
   });
   $('#menuButton').addEventListener('click', () => {

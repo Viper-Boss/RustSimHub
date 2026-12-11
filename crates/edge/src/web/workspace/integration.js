@@ -1,3 +1,5 @@
+import { ConfigurationIndicator } from '/indicator.js';
+import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
 import { DailyPhone } from '/phone.js';
@@ -174,13 +176,35 @@ export class DeviceIntegration {
       api:this.api, current:epoch => this.current(epoch), epoch:() => this.viewEpoch,
       refresh:() => this.refreshStatus(), open:() => this.openModal('policyModal'), toast:this.toast
     });
+    this.configurationState = new ConfigurationState({document,root:$('workspaceConfiguration'),read:null});
+    this.configurationIndicator = new ConfigurationIndicator(command => {
+      const token = this.api.token, epoch = this.viewEpoch;
+      return () => this.sendConfigurationHint(command,token,epoch);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
+      if (document.hidden) this.configurationState.reset();
+    });
+    window.addEventListener('pagehide', () => {
+      if (this.configurationEnabled) void this.configurationIndicator.set(false);
+      this.configurationState.reset();
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted && this.real && this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
+    });
     this.bind();
   }
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
-    click('endSession', () => this.api.logout());
-    click('connectDevice', () => this.real ? location.hash = 'security' : this.openLogin());
+    click('endSession', () => this.signOut());
+    click('accountLogout', () => this.signOut());
+    click('accountReauth', () => this.reauthenticateAccount());
+    click('copyDeviceKey', () => this.copyText(this.api.pin,'设备公钥已复制'));
+    click('accountCopyBrowser', () => this.copyText(this.browserKey(),'浏览器公钥已复制'));
+    click('configurationStart', () => this.setConfiguration(true));
+    click('configurationStop', () => this.setConfiguration(false));
+    click('connectDevice', () => this.real ? location.hash = 'account' : this.openLogin());
     click('checkUpdate', () => {
       this.requireLogin();
       this.openModal('firmwareModal');
@@ -188,7 +212,8 @@ export class DeviceIntegration {
     });
     $('deviceLoginForm').addEventListener('submit', event => { event.preventDefault(); void this.loginPassword(); });
     click('browserLogin', () => this.loginApproved());
-    click('setupOwner', () => this.setupOwner());
+    $('ownerSetupForm').addEventListener('submit', event => { event.preventDefault(); void this.setupOwner(); });
+    $('browserPairForm').addEventListener('submit', event => { event.preventDefault(); void this.requestPairing(); });
     click('moreMessages', () => this.loadMoreMessages());
     click('moreCalls', () => this.loadMoreCalls());
     click('pendingOperationQuery', () => this.queryPendingOperation());
@@ -221,7 +246,6 @@ export class DeviceIntegration {
     });
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
-    click('requestPairing', () => this.requestPairing());
     click('copyClientKey', () => this.copyClientKey());
     click('airsimRead', () => this.readAirsim());
     click('airsimEnable', () => this.configureAirsim(true));
@@ -272,6 +296,9 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.archive.reset();
+      clearInterval(this.configurationTimer);
+      this.configurationEnabled = false;
+      this.configurationState.reset();
       this.networkPolicy.reset();
       this.smsManager.reset();
       this.eventSync.reset();
@@ -291,43 +318,131 @@ export class DeviceIntegration {
     this.forwardHistory.reset();
     try {
       await this.api.init();
-      $('clientPublicKey').textContent = Array.from(this.api.publicKey, b => b.toString(16).padStart(2, '0')).join('').match(/.{1,32}/g).join('\n');
+      this.renderBrowserKeys();
       $('connectionLabel').textContent = '设备可连接 · 点击登录';
       $('loginStatus').textContent = '登录后即可读取设备状态。浏览器会本地验证设备签名。';
-      $('setupOwner').closest('details').hidden = this.api.identity.owner_setup_available !== true;
+      this.renderEnrollment();
       if (await this.api.restoreSession()) await this.afterLogin();
     } catch (error) {
       $('loginStatus').textContent = error.message;
       if (!this.api.identity) $('connectionLabel').textContent = '设备暂不可用';
     } finally {
-      $('passwordLogin').disabled = $('browserLogin').disabled = !this.api.db;
+      this.updateLoginButtons(false);
     }
   }
 
-  openLogin() { $('loginUsername').focus(); }
+  openLogin() {
+    const target = this.api.identity?.owner_setup_available ? $('#firstOwnerUsb a') : $('loginUsername');
+    target.focus();
+  }
+  renderEnrollment() {
+    const setup = this.api.identity.owner_setup_available === true;
+    $('firstOwnerUsb').hidden = $('firstOwnerDetails').hidden = !setup;
+    $('deviceLoginForm').hidden = $('browserLogin').hidden = $('browserPairDetails').hidden = setup;
+    if (setup) $('loginStatus').textContent = '设备尚未初始化所有者。';
+  }
+  updateLoginButtons(busy) {
+    const ready = Boolean(this.api.db && this.api.identity);
+    for (const id of ['passwordLogin','browserLogin','requestPairing','setupOwner']) $(id).disabled = busy || !ready;
+  }
+  browserKey() {
+    return Array.from(this.api.publicKey || [],byte => byte.toString(16).padStart(2,'0')).join('');
+  }
+  renderBrowserKeys() {
+    const value = this.browserKey();
+    for (const id of ['clientPublicKey','accountBrowserKey','pairBrowserKey']) $(id).textContent = value;
+  }
+  renderAccount() {
+    const minutes = Math.ceil(this.api.session.remaining() / 60000);
+    $('accountLifetime').textContent = minutes > 0 ? `约 ${minutes} 分钟` : '会话已到期';
+    $('accountOrigin').textContent = location.origin;
+    $('accountDeviceKey').textContent = this.api.pin;
+    this.renderBrowserKeys();
+  }
+  async reauthenticateAccount() {
+    if (this.phoneBusy() || this.callTest.running || this.apWifi.working || this.wifiBusy) throw Error('请先结束正在进行的操作');
+    const button = $('accountReauth'), epoch = this.viewEpoch;
+    button.disabled = true;
+    try {
+      await this.api.loginApproved();
+      this.requireCurrent(epoch);
+      this.renderAccount();
+      $('accountSession').textContent = '已重新验证此浏览器。';
+    } finally { if (this.current(epoch)) button.disabled = false; }
+  }
+  async sendConfigurationHint(command,token,epoch) {
+    if (!token) return;
+    const id = crypto.randomUUID();
+    try {
+      const response = await fetch('/api/v2',{
+        method:'POST',headers:{'Content-Type':'application/json','X-RustSimHub-Request':'2'},
+        body:JSON.stringify({protocol:2,id,command:{...command,token}}),
+        credentials:'omit',cache:'no-store',redirect:'error',keepalive:true,signal:AbortSignal.timeout(4000)
+      });
+      const value = await response.json();
+      if (!response.ok || value?.protocol !== 2 || value.id !== id || value.result?.ok !== true ||
+          value.result.expires_in_seconds !== 25) throw Error('设备未确认配置提示');
+      if (this.current(epoch) && !document.hidden) $('accountIndicator').textContent = command.active ? '当前标签页已开启配置提示。' : '当前标签页已结束配置。';
+    } catch {
+      if (this.current(epoch) && !document.hidden) $('accountIndicator').textContent = '设备暂未确认配置提示。';
+    }
+  }
+  setConfiguration(enabled) {
+    this.requireLogin();
+    clearInterval(this.configurationTimer);
+    this.configurationEnabled = enabled;
+    $('configurationStart').disabled = enabled;
+    $('configurationStop').disabled = !enabled;
+    $('accountIndicator').textContent = '正在核对设备配置提示…';
+    if (enabled) this.configurationTimer = setInterval(() => {
+      if (this.real && !document.hidden) void this.configurationIndicator.set(true);
+    },10000);
+    return this.configurationIndicator.set(enabled && !document.hidden);
+  }
+  signOut() {
+    if (this.configurationEnabled) void this.configurationIndicator.set(false);
+    this.api.logout();
+  }
+  async readConfiguration({signal}) {
+    const epoch = this.viewEpoch, token = this.api.token, started = performance.now();
+    if (document.hidden || this.phoneBusy() || this.callTest.running || this.wifiBusy) throw Error('当前无法查询配置状态');
+    const value = await this.api.auth({op:'forwarding_status'},3000);
+    this.requireCurrent(epoch);
+    const elapsed = performance.now() - started;
+    if (signal.aborted || token !== this.api.token || this.activePage !== 'tools' || elapsed < 0 || elapsed >= 3000 ||
+        value?.available !== true || value.configuration_api !== true || value.service_management_api !== true ||
+        value.service_action !== 'completed' || value.process_state_verified !== true ||
+        !Number.isSafeInteger(value.generation) || value.generation < 0 ||
+        !(value.enabled === true && value.state === 'running' || value.enabled === false && value.state === 'disabled')) throw Error('设备未提供可核对的进程证据');
+    return {source:'forwarding',age_ms:1+Math.ceil(elapsed),data:{configuration_applied:false,process_state_verified:true,enabled:value.enabled,state:value.state}};
+  }
   requireLogin() { if (!this.real) { this.openLogin(); throw new Error('请先连接并登录设备'); } }
 
   async loginPassword() {
     const username = $('loginUsername').value.trim(), password = $('loginPassword').value;
     if ($('passwordLogin').disabled || !username || !password) return;
-    $('passwordLogin').disabled = $('browserLogin').disabled = true; $('passwordLogin').textContent = '正在验证…';
+    this.updateLoginButtons(true); $('loginPassword').value = ''; $('passwordLogin').textContent = '正在验证…';
     try {
       await this.api.loginPassword(username, password);
-      $('loginPassword').value = '';
       await this.afterLogin();
     } catch (error) { $('loginStatus').textContent = error.message; }
-    finally { $('passwordLogin').disabled = $('browserLogin').disabled = false; $('passwordLogin').textContent = '登录设备'; }
+    finally { this.updateLoginButtons(false); $('passwordLogin').textContent = '登录设备'; }
   }
   async loginApproved() {
     if ($('browserLogin').disabled) return;
-    $('passwordLogin').disabled = $('browserLogin').disabled = true;
+    this.updateLoginButtons(true);
     try { await this.api.loginApproved(); await this.afterLogin(); }
     catch (error) { $('loginStatus').textContent = error.message; }
-    finally { $('passwordLogin').disabled = $('browserLogin').disabled = false; }
+    finally { this.updateLoginButtons(false); }
   }
   async setupOwner() {
-    try { await this.api.setupOwner($('setupCode').value.trim()); $('setupCode').value = ''; await this.afterLogin(); }
-    catch (error) { this.toast(error.message, 'info'); }
+    if ($('setupOwner').disabled) return;
+    const code = $('setupCode').value.trim();
+    $('setupCode').value = '';
+    this.updateLoginButtons(true);
+    try { await this.api.setupOwner(code); await this.afterLogin(); }
+    catch (error) { $('loginStatus').textContent = error.message; }
+    finally { this.updateLoginButtons(false); }
   }
   current(epoch = this.viewEpoch) { return this.real && epoch === this.viewEpoch; }
   requireCurrent(epoch = this.viewEpoch) { if (!this.current(epoch)) throw new Error('设备会话已变化，请刷新后重试'); }
@@ -423,7 +538,9 @@ export class DeviceIntegration {
     this.firmware.reset();
     $('connectionLabel').textContent = '已连接设备';
     $('connectDevice').classList.add('connected');
-    $('ownerAction').textContent = '访问与安全';
+    $('ownerAction').textContent = '账户';
+    $('accountSession').textContent = '此浏览器已通过设备签名验证。';
+    this.renderAccount();
     $('workspaceDeviceState').textContent = '已连接';
     $('loginStatus').textContent = '设备会话已建立。';
     document.documentElement.dataset.session = 'signed-in';
@@ -491,9 +608,14 @@ export class DeviceIntegration {
       this.forwardHistory.reset();
     }
     if (this.activePage === 'security' && page !== 'security') this.nasPanel.reset();
-    if (this.activePage === 'tools' && page !== 'tools') this.nknPanel.reset();
+    if (this.activePage === 'tools' && page !== 'tools') {
+      this.configurationState.read = null;
+      this.configurationState.reset();
+      this.nknPanel.reset();
+    }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     this.activePage = page;
+    if (page === 'account') this.renderAccount();
     if (page === 'phone') {
       void this.readTestCapabilities();
       void this.phone.refresh();
@@ -507,6 +629,8 @@ export class DeviceIntegration {
     if (page === 'forwarding') void this.forwardPanel.enter();
     if (page === 'processes') this.readProcesses().catch(error => { $('processState').textContent = error.message; });
     if (page === 'tools') {
+      this.configurationState.read = options => this.readConfiguration(options);
+      this.configurationState.reset();
       this.emit('打开工具与诊断', 'b');
       void this.readTestCapabilities();
     }
@@ -1004,7 +1128,19 @@ export class DeviceIntegration {
     }
   }
 
-  async requestPairing() { this.requireLogin(); const scopes = ['status.read','sms.read','calls.read']; if (confirm('同时申请短信发送、通话控制和音频权限？')) scopes.push('sms.send','calls.control','media.use'); const r = await this.api.pair(scopes); this.toast(`配对申请已提交：${r.pairing_id}。请所有者在另一页面批准`); }
+  async requestPairing() {
+    if ($('requestPairing').disabled || this.real) return;
+    const result = $('pairResult'), pin = $('pairPin').value.trim().toLowerCase();
+    const scopes = ['status.read','sms.read','calls.read'];
+    if ($('pairWriteScope').checked) scopes.push('sms.send','calls.control','media.use');
+    this.updateLoginButtons(true);
+    result.textContent = '正在提交配对申请…';
+    try {
+      const receipt = await this.api.pair(scopes,pin);
+      result.textContent = '已提交，请由所有者核对申请编号与浏览器公钥后批准。申请编号 '+receipt.pairing_id;
+    } catch (error) { result.textContent = error.message; }
+    finally { this.updateLoginButtons(false); }
+  }
   async copyClientKey() { await this.copyText($('clientPublicKey').textContent, '浏览器公钥已复制'); }
 
   async readAirsim() {

@@ -216,10 +216,17 @@ export class RustSimHubAPI {
     return this.token;
   }
 
-  async pair(scopes = ['status.read', 'sms.read', 'calls.read']) {
-    const challenge = await this.request({ op: 'pair_challenge', public_key: Array.from(this.publicKey), kind: 'client', scopes }, false);
-    const signature = await prove(challenge, unhex(this.pin), this.publicKey, this.key.privateKey, 'pair', scopes, 'client');
-    return this.request({ op: 'pair_proof', challenge_id: challenge.id, signature }, false);
+  async pair(scopes, expectedPin) {
+    if (!/^[a-f0-9]{64}$/.test(expectedPin || '')) throw Error('请填写通过可信渠道取得的设备公钥');
+    await this.discover();
+    if (expectedPin !== this.pin) throw Error('设备公钥与输入值不一致，未申请配对');
+    const key = this.key, publicKey = this.publicKey;
+    const challenge = await this.request({op:'pair_challenge',public_key:Array.from(publicKey),kind:'client',scopes},false);
+    const signature = await prove(challenge,unhex(expectedPin),publicKey,key.privateKey,'pair',scopes,'client');
+    if (key !== this.key || expectedPin !== this.pin || this.token) throw Error('浏览器登录状态已变化，未提交申请');
+    const receipt = await this.request({op:'pair_proof',challenge_id:challenge.id,signature},false);
+    if (!/^[a-f0-9]{64}$/.test(receipt?.pairing_id)) throw Error('设备返回的配对申请编号无效');
+    return receipt;
   }
 
   async setupOwner(setupCode) {
