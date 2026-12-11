@@ -7,6 +7,13 @@ import {fileURLToPath} from 'node:url';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
+replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
+replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};
+ case 'process_list':return {processes:[{pid:170,name:'rustsimhub-edge',state:'R',resident_bytes:4096},{pid:171,name:'worker',state:'S',resident_bytes:8192}],truncated:false};
+ case 'wifi_scan':return {networks:[{ssid:'Fixture-LAN',frequency_mhz:2412,strength:89,security:'wpa2_personal',connected:true}]};
+ case 'pending_pairings':case 'clients':return [];`);
+replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:false,wifi_provisioning_api:false};");
+replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};

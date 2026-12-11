@@ -58,16 +58,86 @@ def check_appearance(page, width):
         assert page.locator('html').get_attribute('data-theme')==theme, theme
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'theme overflow {width} {theme}'
 
+def verify_workspace(browser):
+    for width in (320, 390, 960, 1440, 2400):
+        fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
+        ctx = browser.new_context(viewport=dict(width=width, height=1000), timezone_id='Asia/Shanghai')
+        page = ctx.new_page()
+        page.set_default_timeout(9000)
+        errors = []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.add_init_script("window.cspErrors=[];addEventListener('securitypolicyviolation',e=>cspErrors.push(e.effectiveDirective))")
+        page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin+'/') else route.abort())
+        page.goto(origin)
+        page.wait_for_function("() => document.querySelector('#connectionLabel').textContent.includes('点击登录')")
+        assert page.locator('#page-overview h1').text_content() == '你的通信中枢.'
+        assert page.locator('#page-overview .device-hero').is_visible()
+        assert page.locator('.gauge-number strong').text_content() == '—'
+        assert page.locator('#page-overview .metric-card').count() == 4
+        assert page.locator('.dashboard-lower .traffic-card + .messages-card').count() == 1
+        assert page.locator('#recentMessages [data-message]').count() == 0
+        page.locator('#themeButton').click()
+        page.locator('[data-theme-choice=porcelain]').click()
+        page.keyboard.press('Escape')
+        assert page.locator('html').get_attribute('data-theme') == 'porcelain'
+        page.locator('#ownerButton').click()
+        page.locator('#browserLogin').click()
+        page.wait_for_function("() => document.querySelectorAll('#recentMessages [data-message]').length === 4")
+        assert page.locator('#page-overview .metric-card:nth-child(4) strong').text_content() == '39'
+        assert page.locator('.chart-total strong').text_content() == '设备暂未提供网络监测'
+        if width >= 1440:
+            device = page.locator('.device-hero').bounding_box()
+            signal = page.locator('#page-overview .signal-card').bounding_box()
+            assert device['x'] + device['width'] < signal['x'] and abs(device['y'] - signal['y']) < 2
+            out = Path('.local/workspace-console')
+            out.mkdir(parents=True, exist_ok=True)
+            page.screenshot(path=str(out/f'overview-{width}.png'), full_page=True)
+        page.locator('#recentMessages [data-message]').first.click()
+        page.wait_for_function("() => document.querySelector('#messageDetail .message-body')?.textContent.startsWith('通知40')")
+        if width <= 760:
+            page.locator('[data-message-back]').click()
+        page.locator('#moreMessages').click()
+        page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
+        for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
+            page.evaluate('(name) => { location.hash = name; }', name)
+            page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width, name)
+            if name == 'network':
+                assert '192.168.1.9' in page.locator('.network-primary p').text_content()
+                page.locator('#scanWifi').click()
+                page.wait_for_function("() => document.querySelector('#wifiList').textContent.includes('Fixture-LAN')")
+            if name == 'processes':
+                page.wait_for_function("() => !document.querySelector('#processRefresh').disabled")
+                assert page.locator('#processRows tr').count() == 2, (page.locator('#processState').text_content(), fixture()['calls'][-12:], fixture()['failures'], errors)
+                page.locator('#processHideSleeping').check()
+                assert page.locator('#processRows tr').count() == 1
+            if name == 'tools':
+                page.locator('#usageQuery').click()
+                page.wait_for_function("() => document.querySelector('#usageDetails').textContent.includes('国内节点')")
+        page.locator('#checkUpdate').click()
+        page.wait_for_url('**/classic?view=settings/2')
+        page.wait_for_function("() => document.documentElement.dataset.page === 'settings'")
+        page.goto(origin)
+        page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
+        assert page.locator('html').get_attribute('data-theme') == 'porcelain'
+        assert page.evaluate('window.cspErrors') == [], width
+        assert not errors, (width, errors)
+        ctx.close()
+        print(f'PASS workspace layout, signed session, lists, tools and legacy access {width}px')
+
+
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
-        for width in [320,390,960,1440]:
+        if os.getenv("RSH_WORKSPACE_ONLY") == "1":
+            verify_workspace(browser)
+        for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" else [320,390,960,1440]):
             fixture('ready',reset=True,consoleData=dict(head=40,deleted=[],visibility='0',realm='fixture',line=7))
             context=browser.new_context(viewport=dict(width=width,height=900),timezone_id='Asia/Shanghai')
             page=context.new_page();page.set_default_timeout(8000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
             page.add_init_script("window.cspErrors=[];addEventListener('securitypolicyviolation',e=>cspErrors.push(e.effectiveDirective))")
             page.route('**/*',lambda r:r.continue_() if r.request.url.startswith(origin+'/') else r.abort())
-            page.goto(origin);page.wait_for_function("()=>document.documentElement.dataset.page==='login'")
+            page.goto(origin+'/classic');page.wait_for_function("()=>document.documentElement.dataset.page==='login'")
             assert page.locator('#password-login').is_visible()
             assert page.locator('#first-setup').is_hidden()
             assert page.locator('#login-usage-slot #side-usage').is_visible()
@@ -161,7 +231,7 @@ with sync_playwright() as p:
         fixture('setup-required',reset=True,consoleData=dict(head=9,deleted=[],visibility='0',realm='setup',line=7))
         context=browser.new_context(viewport=dict(width=390,height=900))
         page=context.new_page()
-        page.goto(origin)
+        page.goto(origin+'/classic')
         page.locator('#first-setup').wait_for(state='visible')
         assert page.locator('#owner-login-alt').is_hidden()
         assert page.locator('#owner-login-form').is_hidden()

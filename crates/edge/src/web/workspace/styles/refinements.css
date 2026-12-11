@@ -1,0 +1,386 @@
+/* Circular dialer + hardware keyboard input */
+.dialer-grid {
+  grid-template-columns: repeat(3,72px);
+  justify-content: center;
+  gap: 17px 19px;
+  max-width: none;
+}
+
+.dialer-grid button {
+  width: 72px;
+  height: 72px;
+  aspect-ratio: 1;
+  padding: 0;
+  font-size: 1.5rem;
+  line-height: 1;
+  border-radius: 50%;
+}
+
+.dialer-grid button.key-pressed {
+  transform: scale(.92);
+  background: var(--lime);
+  border-color: var(--lime);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 7px var(--lime-dim);
+}
+
+.keyboard-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  font-family: var(--mono);
+  font-size: var(--font-secondary);
+  color: var(--text-3);
+  margin: 10px 0 0;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.keyboard-hint .i {
+  width: 11px;
+  height: 11px;
+}
+
+@media(max-width:760px) {
+  .dialer-grid {
+    grid-template-columns: repeat(3,66px);
+    gap: 14px 16px;
+  }
+
+  .dialer-grid button {
+    width: 66px;
+    height: 66px;
+    font-size: 1.375rem;
+  }
+}
+
+@media(max-width:390px) {
+  .dialer-grid {
+    grid-template-columns: repeat(3,62px);
+    gap: 12px 14px;
+  }
+
+  .dialer-grid button {
+    width: 62px;
+    height: 62px;
+    font-size: 1.3125rem;
+  }
+}
+
+/* Card rhythm and aligned action footers */
+.hardware-metrics .metric-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.hardware-metrics .metric-top {
+  flex: 0 0 31px;
+}
+
+.hardware-metrics .metric-bottom {
+  margin-top: auto;
+  width: 100%;
+  align-items: center;
+}
+
+.hardware-metrics .mini-progress {
+  max-width: none;
+  width: 100%;
+  margin-left: 12px;
+}
+
+.sim-profile,.signal-card {
+  padding: 24px;
+}
+
+.signal-card .radio-metrics {
+  margin-top: 18px;
+}
+
+.bluetooth-mode {
+  min-height: 84px;
+}
+
+.bluetooth-mode>.pill {
+  margin-left: auto;
+}
+
+#page-bluetooth .settings-grid>.card,#page-tools .tools-grid>.card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.card-actions-footer {
+  margin-top: auto;
+  padding-top: 16px;
+}
+
+#page-bluetooth .settings-grid .raw-output {
+  margin-bottom: 0;
+}
+
+.tools-grid .card-head {
+  min-height: 24px;
+  flex: 0 0 auto;
+}
+
+.tools-grid .button {
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.tools-grid .icon-button {
+  width: 30px;
+  height: 30px;
+}
+
+.tools-grid .raw-output {
+  flex: 1 0 96px;
+  min-height: 96px;
+  max-height: 220px;
+  margin-top: 16px;
+}
+
+.tools-grid .card-actions-footer {
+  margin-top: auto;
+}
+
+.tools-grid .history-list {
+  flex: 0 1 auto;
+  max-height: 120px;
+  overflow: auto;
+}
+
+/* Local adaptation: mobile inbox, durable-operation feedback and AirSIM pairing. */
+[hidden] {
+  display: none!important;
+}
+
+/* Consistent two-column module grids and compact form controls. */
+#page-bluetooth .settings-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+}
+
+#page-hardware .settings-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.sim-layout {
+  grid-template-columns: minmax(0,1.2fr) minmax(0,1fr);
+}
+
+#page-sim .settings-grid {
+  grid-template-columns: minmax(0,1.2fr) minmax(0,1fr);
+  gap: 18px;
+}
+
+.network-summary {
+  grid-template-columns: minmax(0,1.65fr) minmax(0,.474fr) minmax(0,.474fr);
+}
+
+.field-label select {
+  display: block;
+  width: 100%;
+  min-height: 2.625rem;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 0 30px 0 10px;
+  margin-top: 7px;
+  font-size: var(--font-field);
+  font-weight: 550;
+  outline: none;
+  appearance: none;
+  cursor: pointer;
+}
+
+.field-label select:hover {
+  border-color: var(--text-3);
+}
+
+.field-label select:focus {
+  border-color: var(--lime);
+}
+
+.field-label:has(select):after {
+  content: "⌄";
+  position: absolute;
+  right: 11px;
+  bottom: .8rem;
+  color: var(--text-2);
+  font-size: var(--font-body);
+  line-height: 1;
+  pointer-events: none;
+}
+
+@media(max-width:1020px) {
+  #page-bluetooth .settings-grid,#page-hardware .settings-grid,#page-sim .settings-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media(max-height:760px) {
+  .main-nav {
+    overflow-y: auto;
+    min-height: 0;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .secondary-label {
+    margin-top: 18px;
+  }
+
+  .sidebar-bottom {
+    flex-shrink: 0;
+  }
+}
+
+.message-back {
+  display: none;
+}
+
+.list-more {
+  margin: 12px 16px;
+  width: calc(100% - 32px);
+  flex-shrink: 0;
+}
+
+.pairing-ticket {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid rgba(var(--accent-rgb),.35);
+  border-radius: 16px;
+  background: var(--lime-dim);
+  text-align: center;
+}
+
+.pairing-ticket>span {
+  color: var(--text-2);
+  font-size: var(--font-control);
+}
+
+.pairing-ticket>strong {
+  display: block;
+  margin: 8px 0;
+  color: var(--lime);
+  font: 700 34px/1.2 ui-monospace,SFMono-Regular,Consolas,monospace;
+  letter-spacing: .22em;
+}
+
+.pairing-ticket>p {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--font-control);
+}
+
+.pending-operation-card {
+  margin-bottom: 20px;
+  border-color: rgba(var(--accent-rgb),.3);
+}
+
+.pending-operation-card .raw-output {
+  max-height: 180px;
+}
+
+.incoming-accept+.incoming-accept {
+  margin-top: 10px;
+}
+
+:focus-visible {
+  outline: 2px solid var(--lime);
+  outline-offset: 3px;
+}
+
+.call-overlay[aria-hidden="true"] {
+  pointer-events: none;
+}
+
+@media(max-width:760px) {
+  .messages-workspace {
+    display: block;
+    position: relative;
+    min-height: 560px;
+    overflow: hidden;
+  }
+
+  .messages-workspace .inbox-panel {
+    width: 100%;
+    min-height: 560px;
+  }
+
+  .messages-workspace .message-detail {
+    display: none;
+    width: 100%;
+    min-height: 560px;
+    padding: 22px 18px;
+    overflow-y: auto;
+  }
+
+  .messages-workspace.show-detail .inbox-panel {
+    display: none;
+  }
+
+  .messages-workspace.show-detail .message-detail {
+    display: block;
+  }
+
+  .message-back {
+    display: inline-flex;
+    margin-bottom: 18px;
+  }
+
+  .detail-top:has(.message-back) {
+    flex-wrap: wrap;
+  }
+
+  .detail-top:has(.message-back) .detail-person {
+    order: 2;
+    width: 100%;
+  }
+
+  .detail-top:has(.message-back) .detail-date {
+    order: 3;
+  }
+
+  .list-more {
+    margin: 12px;
+    width: calc(100% - 24px);
+  }
+
+  .pairing-ticket>strong {
+    font-size: 1.875rem;
+  }
+}
+
+
+.signal-bars i:nth-child(1) { height: 25%; }
+.signal-bars i:nth-child(2) { height: 42%; }
+.signal-bars i:nth-child(3) { height: 58%; }
+.signal-bars i:nth-child(4) { height: 74%; }
+.signal-bars i:nth-child(5) { height: 90%; }
+.signal-bars i:nth-child(6) { height: 100%; }
+.section-title .inline-actions { margin: 0; }
+.workspace-maintenance { margin-top: 24px; }
+.workspace-maintenance a { text-decoration: none; }
+.empty-state { text-align: center; }
+.process-filters { display: flex; align-items: end; flex-wrap: wrap; gap: 16px; margin-bottom: 18px; }
+.process-filters .field-label { flex: 1 1 200px; margin: 0; }
+.process-table { width: 100%; border-collapse: collapse; text-align: left; table-layout: fixed; }
+.process-table th, .process-table td { padding: 10px 6px; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.process-table :is(th, td):nth-child(2) { width: 36%; }
+[data-session="signed-out"] :is(.online-dot, .notification-button > i, .device-status .status-dot) { opacity: .4; }
+[hidden] { display: none !important; }
+
+@media (max-width: 760px) {
+  .owner-button { display: inline-flex; padding: 0; }
+  .owner-button > span { min-width: 34px; height: 34px; }
+}
+
+.fingerprint, .fingerprint strong { min-width: 0; overflow-wrap: anywhere; }
+.workspace-maintenance a { height: auto; min-height: 44px; white-space: normal; }

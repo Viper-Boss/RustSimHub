@@ -270,7 +270,14 @@ async function pair(){
  const result=await api({op:'pair_proof',challenge_id:c.id,signature},epoch);
  notice('配对申请已提交。请由设备所有者核对浏览器公钥、权限和申请 ID 后批准：'+result.pairing_id);
 }
-async function resumeBrowserSession(identity,destination='dashboard'){
+const classicViews = new Map([
+ ['comms', ['comms', 0]], ['comms/2', ['comms', 2]], ['network', ['network', 0]],
+ ['sim', ['sim', 0]], ['ble', ['ble', 0]], ['security', ['security', 0]],
+ ['forwarding', ['forwarding', 0]], ['logs', ['logs', 0]], ['processes', ['processes', 0]],
+ ['settings', ['settings', 0]], ['settings/2', ['settings', 2]], ['settings/3', ['settings', 3]], ['settings/4', ['settings', 4]],
+]);
+const classicView = classicViews.get(new URLSearchParams(location.search).get('view'));
+async function resumeBrowserSession(identity,destination=classicView?.[0] || 'dashboard'){
  if(token||busy)return;
  const deviceKey=identity?.public_key;
  if(!Array.isArray(deviceKey)||deviceKey.length!==32||!deviceKey.every(b=>Number.isInteger(b)&&b>=0&&b<=255))return;
@@ -305,14 +312,14 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
  networkPanel.start();dailyPhone.start();notice(message);
  try{await refresh(health);}finally{
   if(epoch===viewEpoch&&token===sessionToken){
-   if(destination!==null)dashboard.go(destination);
+   if(destination!==null)dashboard.go(destination, destination===classicView?.[0] ? classicView[1] : 0);
    void dashboard.signedIn();
    if(dashboard.page==='sim')void readDataRoaming();
    if(destination===null&&dashboard.page==='ble')void readBluetoothMode();
   }
  }
 }
-async function login({destination='dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
+async function login({destination=classicView?.[0] || 'dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  if(!keepUpdate){token=null;updatePackage.reset();}
  lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();

@@ -10,6 +10,11 @@ const web=new URL('../crates/edge/src/web/',import.meta.url);
 const linux=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
 const csp=linux.match(/\("content-security-policy","([^"]+)"\)/)?.[1];assert(csp,'Actual default CSP required');
 const files=new Map([...linux.matchAll(/include_str!\("web\/([^"/]+)"\)/g)].map(m=>['/'+m[1],new URL(m[1],web)]));files.set('/',new URL('index.html',web));
+files.set('/classic',new URL('index.html',web));
+files.set('/workspace-home',new URL('workspace/index.html',web));
+for(const asset of linux.matchAll(/include_str!\("web\/workspace\/([^"\n]+)"\)/g)){
+ if(asset[1]!=='index.html')files.set('/workspace/'+asset[1],new URL('workspace/'+asset[1],web));
+}
 const {subtle}=webcrypto,pair=await subtle.generateKey('Ed25519',true,['sign','verify']);
 const device=Array.from(new Uint8Array(await subtle.exportKey('raw',pair.publicKey))),token='c'.repeat(64),instance='a'.repeat(64);
 let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;

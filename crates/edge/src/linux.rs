@@ -522,10 +522,63 @@ async fn legacy_read(
     )
     .await
 }
+async fn workspace_asset(axum::extract::Path(asset): axum::extract::Path<String>) -> Response {
+    let (content_type, body) = match asset.as_str() {
+        "app.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/app.js"),
+        ),
+        "api-client.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/api-client.js"),
+        ),
+        "integration.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/integration.js"),
+        ),
+        "styles.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles.css"),
+        ),
+        "styles/pages.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/pages.css"),
+        ),
+        "styles/responsive.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/responsive.css"),
+        ),
+        "styles/device.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/device.css"),
+        ),
+        "styles/themes.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/themes.css"),
+        ),
+        "styles/refinements.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/refinements.css"),
+        ),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
+
 fn router(app: App) -> Router {
     Router::new()
         .route(
             "/",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    include_str!("web/workspace/index.html"),
+                )
+            }),
+        )
+        .route("/workspace/{*asset}", get(workspace_asset))
+        .route(
+            "/classic",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
