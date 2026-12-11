@@ -536,6 +536,10 @@ async fn workspace_asset(axum::extract::Path(asset): axum::extract::Path<String>
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/network-controls.js"),
         ),
+        "record-actions.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/record-actions.js"),
+        ),
         "history.js" => (
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/history.js"),

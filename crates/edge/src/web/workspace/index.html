@@ -216,7 +216,11 @@
       <div class="sms-management-status"><p id="sms-read-state" role="status"></p>
         <p id="sms-management-state" role="status"></p><button class="button secondary" id="sms-login">验证所有者身份</button></div>
       <div class="messages-workspace card" id="messagesWorkspace">
-        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all">全部</button></div></div><div class="message-list" id="messageList"></div><button class="button secondary full-width list-more" id="moreMessages" hidden>加载更多短信</button></aside>
+        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar inline-actions"><button class="button secondary" id="smsSelect" type="button">选择多条</button>
+  <button class="button secondary" id="smsAllShown" hidden>选择当前列表</button><button class="button secondary" id="smsBatch" type="button" hidden>移到回收站</button>
+  <button class="button secondary danger-text" id="smsClear" type="button">移走全部短信</button>
+  <button class="button secondary" id="smsReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="smsRecordsState" role="status"></p><button class="button secondary danger-text" id="otpClear" hidden>清理已加载的验证码</button><div class="message-list" id="messageList"></div><button class="button secondary full-width list-more" id="moreMessages" hidden>加载更多短信</button></aside>
         <article class="message-detail"><div id="messageDetail"></div>
           <div id="smsSelectionActions" hidden>
             <div id="sms-comparison" hidden>
@@ -235,7 +239,11 @@
           <button class="button secondary" id="trashBack">返回收件箱</button></div>
         <div id="trash-section" hidden><div class="inline-actions"><button class="button secondary" id="trash-refresh">刷新回收站</button>
           <button class="button secondary" id="more-trash" disabled>读取下一页</button></div>
-          <div id="trash-list" class="trash-list"></div><pre id="trash-detail" class="raw-output"></pre></div>
+          <div class="record-toolbar inline-actions"><button class="button secondary" id="trashSelect" type="button">选择多条</button>
+  <button class="button secondary" id="trashAllShown" hidden>选择当前列表</button><button class="button secondary" id="trashBatch" type="button" hidden>恢复所选</button>
+  <button class="button secondary danger-text" id="trashClear" type="button">清空回收站</button>
+  <button class="button secondary" id="trashReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="trashRecordsState" role="status"></p><div id="trash-list" class="trash-list"></div><pre id="trash-detail" class="raw-output"></pre></div>
       </article>
       <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>
     </section>
@@ -262,7 +270,12 @@
             <details><summary>操作回执</summary><div class="inline-actions"><button class="button secondary" id="phone-query">查询原通话操作</button><button class="button secondary" id="phone-close">保存回执并关闭</button></div></details>
             <a id="phone-sms-pending" href="#tools" hidden>到工具页处理当前短信回执</a>
           </article>
-          <article class="card"><div class="card-head"><h3>最近通话</h3><button class="text-link" id="allCalls">全部记录</button></div><div id="callHistory"></div><button class="button secondary full-width list-more" id="moreCalls" hidden>加载更多通话</button><button class="button secondary" id="phone-missed-ack">确认未接来电</button></article>
+          <article class="card"><div class="card-head"><h3>最近通话</h3><button class="text-link" id="allCalls">全部记录</button></div><div class="record-toolbar inline-actions"><button class="button secondary" id="callSelect" type="button">选择多条</button>
+  <button class="button secondary" id="callAllShown" hidden>选择当前列表</button><button class="button secondary" id="callBatch" type="button" hidden>删除所选</button>
+  <button class="button secondary danger-text" id="callClear" type="button">清除已结束记录</button>
+  <button class="button secondary" id="callReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="callRecordsState" role="status"></p>
+          <section id="callDetailCard" hidden><div class="inline-actions"><h4>通话详情</h4><button class="button secondary" id="callDetailClose">关闭</button></div><pre class="raw-output" id="callDetailOutput" role="status"></pre></section><div id="callHistory"></div><button class="button secondary full-width list-more" id="moreCalls" hidden>加载更多通话</button><button class="button secondary" id="phone-missed-ack">确认未接来电</button></article>
         </div>
       </div>
       <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>

@@ -152,6 +152,87 @@ def verify_sms_management(page):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     fixture('ready',consoleData=dict(deleted=[],visibility='3'))
 
+def verify_bulk_records(page):
+    def status(kind, text):
+        page.wait_for_function(
+            "args => document.getElementById(args[0]+'RecordsState').textContent.includes(args[1])",
+            arg=[kind,text],
+        )
+
+    page.evaluate('''() => {
+        window.recordConfirm = {answer:true, messages:[], original:window.confirm};
+        window.confirm = message => {
+            window.recordConfirm.messages.push(message);
+            return window.recordConfirm.answer;
+        };
+    }''')
+
+    def confirm(button, accept=True):
+        count=page.evaluate('window.recordConfirm.messages.length')
+        page.evaluate('answer => { window.recordConfirm.answer=answer; }',accept)
+        page.locator(button).click()
+        page.wait_for_function('n => window.recordConfirm.messages.length===n',arg=count+1)
+
+    fixture('records',consoleData=dict(head=3,visibility='8',deleted=[],hiddenCalls=[]))
+    page.locator('[data-filter="otp"]').click()
+    page.locator('[data-otp]').wait_for()
+    assert page.locator('[data-otp]').all_text_contents()==['482610']
+    confirm('#otpClear',False)
+    page.wait_for_function("() => !document.getElementById('otpClear').disabled && !document.getElementById('smsRecordsState').textContent")
+    assert not any(c['op']=='set_sms_deleted_batch' for c in fixture()['calls'])
+    fixture('records-mismatch')
+    confirm('#otpClear')
+    status('sms','操作结果待核对')
+    assert page.locator('#otpClear').is_disabled()
+    fixture('records')
+    page.locator('#smsReconcile').click()
+    status('sms','已刷新设备记录')
+    page.locator('#smsSelect').click()
+    page.locator('#smsAllShown').click()
+    assert page.locator('#messageList input:checked').count()==1
+    confirm('#smsBatch')
+    status('sms','已移到回收站 1')
+    assert page.locator('[data-otp]').count()==0
+    page.locator('[data-filter="all"]').click()
+    page.locator('#trashButton').click()
+    page.locator('#trashSelect').click()
+    page.locator('#trashAllShown').click()
+    confirm('#trashBatch')
+    status('trash','已恢复 1')
+    assert page.locator('#trash-list .sms-row').count()==0
+    page.locator('#trashBack').click()
+    confirm('#smsClear')
+    status('sms','已移到回收站 3')
+    page.locator('#trashButton').click()
+    page.wait_for_function("() => document.querySelectorAll('#trash-list .sms-row').length===3")
+    confirm('#trashClear')
+    status('trash','已永久删除 3')
+    assert page.locator('#trash-list .sms-row').count()==0
+    assert sum(c['op']=='apply_sms_folder' for c in fixture()['calls'])==2
+
+    page.evaluate("location.hash='phone'")
+    page.wait_for_function("() => document.querySelector('.page.active').id==='page-phone'")
+    first=page.locator('[data-call-detail="00000000-0000-4000-8000-000000000030"]')
+    first.click()
+    page.get_by_text('0100000000',exact=False).wait_for()
+    page.locator('#callDetailClose').click()
+    page.locator('#callSelect').click()
+    assert page.locator('[data-call-select]').count()==2
+    page.locator('[data-call-select]').first.check()
+    confirm('#callBatch')
+    status('call','已删除 1')
+    confirm('#callClear')
+    status('call','已删除 1')
+    assert page.locator('[data-call-detail]').count()==1
+    assert page.locator('[data-call-detail]').get_attribute('data-call-detail').endswith('032')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('ready',consoleData=dict(head=40,visibility='9',deleted=[],hiddenCalls=[]))
+    page.evaluate('''() => {
+        window.confirm=window.recordConfirm.original;
+        delete window.recordConfirm;
+    }''')
+    print('PASS workspace record ranges, mismatch reconciliation and active call exclusion at 390px')
+
 def verify_phone(page):
     page.locator('#phone-number').fill('')
     page.locator('#c-ph-keys [data-key="+"]').click()
@@ -275,6 +356,7 @@ def verify_workspace(browser):
         page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
         if width == 390:
             verify_sms_management(page)
+            verify_bulk_records(page)
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)

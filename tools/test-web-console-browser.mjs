@@ -9,7 +9,7 @@ let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
 replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':return {schema:1,control_api:false,hardware_mutations:false,devices:[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}]};
- case 'sms_management_status':return {available:mode==='sms-management'};
+ case 'sms_management_status':return {available:mode==='sms-management'||mode.startsWith('records')};
  case 'deleted_inbox':{
   const records=consoleData.deleted.sort((a,b)=>a-b).filter(n=>!c.after||n>Number(c.after.seq)).slice(0,c.limit);
   return {messages:records.map(n=>({...sms(n),id:fwId(n)})),cursor:{db_epoch:fwId(1),seq:String(records.at(-1)??c.after?.seq??0)}};
@@ -19,6 +19,34 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   const n=Number(c.sms_id.split('-').at(-1));assert.equal(c.sms_id,fwId(n));const deleted=c.op==='delete_sms';
   consoleData.deleted=consoleData.deleted.filter(id=>id!==n);if(deleted)consoleData.deleted.push(n);
   return {sms_id:c.sms_id,deleted};
+ }
+ case 'set_sms_deleted_batch':{
+  assert(mode.startsWith('records'));
+  const ids=c.sms_ids.map(id=>Number(id.split('-').at(-1)));
+  assert.deepEqual(c.sms_ids,ids.map(fwId));assert.deepEqual(ids,[3]);
+  if(mode==='records-mismatch')return {changed:4};
+  const deleted=new Set(consoleData.deleted);
+  let changed=0;
+  for(const id of ids){
+   if(deleted.has(id)===c.deleted)continue;
+   if(c.deleted)deleted.add(id);else deleted.delete(id);
+   changed++;
+  }
+  consoleData.deleted=[...deleted];consoleData.visibility=String(Number(consoleData.visibility)+1);
+  return {changed};
+ }
+ case 'sms_folder_status':
+  assert(mode.startsWith('records'));
+  return {version:{db_epoch:fwId(1),seq:consoleData.visibility},head_seq:String(consoleData.head),
+    inbox:consoleData.head-consoleData.deleted.length,trash:consoleData.deleted.length};
+ case 'apply_sms_folder':{
+  assert(mode.startsWith('records'));
+  assert.deepEqual(c.version,{db_epoch:fwId(1),seq:consoleData.visibility});
+  assert.equal(c.head_seq,String(consoleData.head));
+  const changed=c.purge?consoleData.deleted.length:consoleData.head-consoleData.deleted.length;
+  if(c.purge){consoleData.head=0;consoleData.deleted=[];}
+  else consoleData.deleted=Array.from({length:consoleData.head},(_,i)=>i+1);
+  consoleData.visibility=String(Number(consoleData.visibility)+1);return {changed};
  }
  case 'history_sources':return {archived:true,sources:mode==='archive-empty'?[]:[{source:'a'.repeat(64),entities:['sms','calls']},{source:'b'.repeat(64),entities:['contacts']}]};
  case 'history_page':{
@@ -144,10 +172,10 @@ replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path===
 replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),wifi_provisioning_api:false};");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
-let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7};
+let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[]};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
-const sms=n=>({id:mode==='sms-management'?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
+const sms=n=>({id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:mode.startsWith('records')&&n===3?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
 function inboxPage(c){const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
 replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");
 replace("case 'line_status':return {status:'ready',line:7};","case 'line_status':return {status:'ready',line:consoleData.line};\n case 'airsim_status':return airsimData;");
@@ -189,7 +217,24 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   const live=mode==='phone-incoming'&&!phoneRejected;
   return {available:true,active_calls:live?1:0,live_calls:live?[{id:fwId(20),line:consoleData.line,availability:'observed',direction:1,state:'ringing_in',modem_state:3}]:[]};
  }
- case 'call_detail':assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':'ringing_in',modem_state:phoneRejected?7:3};
+ case 'call_history_status':
+  assert(mode.startsWith('records'));
+  return {through:{db_epoch:fwId(1),seq:'32'},ended:2-consoleData.hiddenCalls.length};
+ case 'delete_call_history':
+  assert(mode.startsWith('records'));
+  assert.deepEqual(c.call_ids,[fwId(30)]);
+  assert(!consoleData.hiddenCalls.includes(30));consoleData.hiddenCalls.push(30);
+  return {changed:1};
+ case 'clear_call_history':
+  assert(mode.startsWith('records'));
+  assert.deepEqual(c.through,{db_epoch:fwId(1),seq:'32'});assert.equal(c.expected,1);
+  assert.deepEqual(consoleData.hiddenCalls,[30]);consoleData.hiddenCalls.push(31);
+  return {changed:1};
+ case 'call_detail':
+  if(mode.startsWith('records')){
+   assert.equal(c.call_id,fwId(30));return {id:c.call_id,number:'0100000000',direction:1,state:'ended'};
+  }
+  assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':'ringing_in',modem_state:phoneRejected?7:3};
  case 'prepare_call':
   assert.equal(c.call_id,fwId(20));assert.equal(c.action,'hangup');assert.equal(c.line_epoch,consoleData.line);
   return {operation:{id:fwId(21),call_id:c.call_id,line:c.line_epoch,state:'prepared'}};
@@ -200,7 +245,13 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   assert.equal(c.operation_id,fwId(21));assert(phoneRejected);
   return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
 `);
-replace("case 'calls_recent':return {calls:[],cursor:null,total:0};","case 'calls_recent':return {calls:[{id:'ended-fixture',direction:1,state:'ended',availability:'reconciling'},{id:'unknown-fixture',direction:99,state:'unknown'}],total:2,cursor:{db_epoch:consoleData.realm,seq:'1'}};");
+replace("case 'calls_recent':return {calls:[],cursor:null,total:0};",`case 'calls_recent':{
+  if(mode.startsWith('records')){
+   const calls=[30,31,32].filter(id=>!consoleData.hiddenCalls.includes(id)).map(id=>({id:fwId(id),direction:1,state:id===32?'active':'ended'}));
+   return {calls,total:calls.length,cursor:{db_epoch:fwId(1),seq:'29'}};
+  }
+  return {calls:[{id:'ended-fixture',direction:1,state:'ended',availability:'reconciling'},{id:'unknown-fixture',direction:99,state:'unknown'}],total:2,cursor:{db_epoch:consoleData.realm,seq:'1'}};
+ }`);
 replace("const result=await handle(body.command);",`if(body.command.op==='airsim_status'&&mode==='airsim-denied'){res.writeHead(503);res.end();return;}
   if((body.command.op==='inbox_recent'&&mode==='denied')||(body.command.op==='challenge'&&(mode==='deny-login'||ownerKey&&JSON.stringify(body.command.public_key)!==JSON.stringify(ownerKey)))||(body.command.op==='setup_challenge'&&body.command.setup_code!=='1'.repeat(64))){res.writeHead(403);res.end();return;}
   const result=await handle(body.command);`);

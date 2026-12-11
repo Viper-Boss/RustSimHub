@@ -10,6 +10,7 @@ import { DeviceIntegration } from './integration.js';
 
   const messages = [], calls = [], wifiNetworks = [];
   let activeMessageId = null;
+  let messageFilter = 'all';
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
@@ -32,7 +33,7 @@ import { DeviceIntegration } from './integration.js';
   function messageRow(message, compact = false) {
     return `<div class="message-row ${!compact && message.id === activeMessageId ? 'selected' : ''}" data-message="${escapeHtml(message.id)}" tabindex="0" role="button">
       <span class="avatar ${message.color}" aria-hidden="true">${escapeHtml(message.from.slice(0, 1))}</span>
-      <div class="message-main"><div class="message-title-line"><span class="message-from">${escapeHtml(message.from)}</span>${message.unread ? '<i class="unread-dot"></i>' : ''}</div><div class="message-preview">${escapeHtml(message.preview)}</div></div>
+      <div class="message-main"><div class="message-title-line"><span class="message-from">${escapeHtml(message.from)}</span>${''}</div><div class="message-preview">${escapeHtml(message.preview)}</div></div>
       <time class="message-time">${escapeHtml(message.time)}</time>
     </div>`;
   }
@@ -45,9 +46,16 @@ import { DeviceIntegration } from './integration.js';
   }
 
   function renderMessages() {
-    const filtered = messages.filter(m => !$('#messageSearch').value || `${m.from} ${m.body}`.toLowerCase().includes($('#messageSearch').value.toLowerCase()));
-    $('#recentMessages').innerHTML = messages.slice(0, 4).map(m => messageRow(m, true)).join('');
-    $('#messageList').innerHTML = filtered.length ? filtered.map(m => messageRow(m)).join('') : '<div class="empty-state">没有找到匹配的短信</div>';
+    const query=$('#messageSearch').value.toLowerCase();
+    const filtered=messages.filter(m => (messageFilter==='all' || m.code) && (!query || `${m.from} ${m.body}`.toLowerCase().includes(query)));
+    const selection=integration.records;
+    const selectionEnabled=selection?.modes.sms === true;
+    $('#recentMessages').innerHTML = messages.slice(0,4).map(m=>messageRow(m,true)).join('');
+    $('#messageList').innerHTML = filtered.length ? filtered.map(m=>selectionEnabled
+      ? `<label class="record-choice"><input type="checkbox" data-sms-select="${escapeHtml(m.id)}" ${selection.selected.sms.has(m.id)?'checked':''} ${selection.job || selection.needsReview('sms')?'disabled':''}><span><strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.preview)}</small></span></label>`
+      : (messageFilter==='otp' ? `<div class="otp-message">${messageRow(m)}<button class="button secondary otp-copy" data-otp="${escapeHtml(m.id)}" aria-label="复制验证码">${escapeHtml(m.code)}</button></div>` : messageRow(m))).join('')
+      : `<div class="empty-state">${messageFilter==='otp'?'当前已加载短信中没有匹配的验证码':'没有找到匹配的短信'}</div>`;
+    $('#otpClear').hidden = messageFilter!=='otp';
     const active = messages.find(m => m.id === activeMessageId);
     if (!active) {
       $('#messageDetail').innerHTML = '<div class="empty-state">请选择一条短信</div>';
@@ -76,7 +84,12 @@ import { DeviceIntegration } from './integration.js';
   }
 
   function renderCalls() {
-    $('#callHistory').innerHTML = calls.map(c => `<div class="history-row"><span class="history-icon ${c.missed ? 'missed' : ''}">${icon('phone')}</span><div><strong>${escapeHtml(c.name)}</strong><small>${escapeHtml(c.number)} · ${escapeHtml(c.type)}</small></div><time>${escapeHtml(c.time)}</time></div>`).join('');
+    const selection=integration.records;
+    $('#callHistory').innerHTML = calls.length ? calls.map(c => {
+      const body=`<span class="history-icon ${c.live?'live':''}">${icon('phone')}</span><span><strong>${escapeHtml(c.number)}</strong><small>${escapeHtml(c.label)}</small></span>`;
+      if (selection?.modes.call && c.ended) return `<label class="history-row record-choice"><input type="checkbox" data-call-select="${escapeHtml(c.id)}" ${selection.selected.call.has(c.id)?'checked':''} ${selection.job || selection.needsReview('call')?'disabled':''}>${body}</label>`;
+      return `<button class="history-row history-detail-button" type="button" data-call-detail="${escapeHtml(c.id)}">${body}</button>`;
+    }).join('') : '<p class="muted-copy">没有通话记录</p>';
   }
 
   function renderWifi() {
@@ -253,7 +266,41 @@ import { DeviceIntegration } from './integration.js';
     } catch (error) { toast(error.message, 'info'); }
     finally { button.disabled = false; }
   });
-  $('#messageSearch').addEventListener('input', renderMessages);
+  $('#messageSearch').addEventListener('input', () => { integration.records.selected.sms.clear(); integration.renderRecordActions(); });
+  $$('[data-filter]').forEach(button => button.addEventListener('click', () => {
+    if (integration.records.job) return;
+    messageFilter=button.dataset.filter;
+    integration.records.selected.sms.clear();
+    $$('[data-filter]').forEach(option => {
+      const active=option===button;
+      option.classList.toggle('active',active);
+      option.setAttribute('aria-pressed',String(active));
+    });
+    integration.renderRecordActions();
+  }));
+  $('#messageList').addEventListener('change', event => {
+    const input=event.target.closest('[data-sms-select]');
+    if (input) {
+      integration.records.choose('sms',input.dataset.smsSelect,input.checked);
+      $(`[data-sms-select="${CSS.escape(input.dataset.smsSelect)}"]`)?.focus();
+    }
+  });
+  $('#messageList').addEventListener('click', event => {
+    const button=event.target.closest('[data-otp]');
+    const message=button && messages.find(row=>row.id===button.dataset.otp);
+    if (message?.code) void integration.copyText(message.code,'验证码已复制');
+  });
+  $('#callHistory').addEventListener('change', event => {
+    const input=event.target.closest('[data-call-select]');
+    if (input) {
+      integration.records.choose('call',input.dataset.callSelect,input.checked);
+      $(`[data-call-select="${CSS.escape(input.dataset.callSelect)}"]`)?.focus();
+    }
+  });
+  $('#callHistory').addEventListener('click', event => {
+    const button=event.target.closest('[data-call-detail]');
+    if (button) void integration.openCallDetail(button.dataset.callDetail).catch(error=>toast(error.message,'info'));
+  });
   $('#messageDetail').addEventListener('click', e => {
     if (e.target.closest('[data-message-back]')) {
       $('#messagesWorkspace').classList.remove('show-detail');

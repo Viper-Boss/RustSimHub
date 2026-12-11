@@ -1,3 +1,4 @@
+import { RecordActions } from './record-actions.js';
 import { bindBluetooth } from '/bluetooth.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
@@ -7,7 +8,7 @@ import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
-import { transientReadError } from '/console.js';
+import { callView, otpOf, smsTime, transientReadError } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
@@ -31,7 +32,6 @@ const uptime = value => { const n = finite(value); if (n === null || n < 0) retu
 const escapeHtml = value => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;' }[c]));
 const icon = name => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', unavailable:'SIM 不可用' };
-const CALL_STATES = { outgoing_pending:'准备拨出', dialing:'正在拨号', ringing_out:'对方振铃', ringing_in:'来电振铃', active:'通话中', held:'保持中', waiting:'等待中', ended:'已结束', reconciling:'状态核对中' };
 
 export class DeviceIntegration {
   constructor({ api, toast, openModal, closeModal, onAuthenticated, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
@@ -66,6 +66,8 @@ export class DeviceIntegration {
     this.poll = null;
     this.listPoll = null;
     this.wifiTrial = null;
+    this.callDetailView = 0;
+    this.recordsViewEpoch = 0;
     this.testRunning = false;
     this.testTask = null;
     this.testEpoch = null;
@@ -168,8 +170,11 @@ export class DeviceIntegration {
     window.addEventListener('pagehide', () => this.phone.reset());
     window.addEventListener('pageshow', event => { if (event.persisted && this.real) this.phone.start(); });
     this.smsManager = new SmsManager({
-      document, request:command => this.api.auth(command), reloadInbox:() => this.refreshLists(true),
-      confirm:message => confirm(message), clearDetail:() => this.clearMessage()
+      document, request:command => {
+        if ((this.records?.job || this.records?.needsReview('sms')) && ['delete_sms','restore_sms'].includes(command.op)) throw Error('正在执行批量操作');
+        return this.api.auth(command);
+      }, reloadInbox:() => this.refreshLists(true),
+      confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions()
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
     this.networkPolicy = new NetworkPolicy({
@@ -191,6 +196,17 @@ export class DeviceIntegration {
     });
     window.addEventListener('pageshow', event => {
       if (event.persisted && this.real && this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
+    });
+    this.records = new RecordActions({
+      request:command => this.api.auth(command),
+      verifySms:() => this.smsManager.permissions(),
+      refresh:kind => this.refreshRecords(kind),
+      onChange:() => this.renderRecordActions(),
+      currentView:kind => {
+        const epoch = this.viewEpoch, view = this.recordsViewEpoch, page = kind === 'call' ? 'phone' : 'messages';
+        return () => this.current(epoch) && this.recordsViewEpoch===view && this.activePage === page &&
+          (kind === 'call' || $('trashCard').hidden === (kind !== 'trash'));
+      }
     });
     this.bind();
   }
@@ -216,6 +232,18 @@ export class DeviceIntegration {
     $('browserPairForm').addEventListener('submit', event => { event.preventDefault(); void this.requestPairing(); });
     click('moreMessages', () => this.loadMoreMessages());
     click('moreCalls', () => this.loadMoreCalls());
+    for (const kind of ['sms','trash','call']) {
+      click(kind+'Select', () => this.records.toggle(kind));
+      click(kind+'Batch', () => this.runRecordAction(kind,false));
+      click(kind+'AllShown', () => this.records.selectVisible(kind,this.visibleRecordIds(kind)));
+      click(kind+'Clear', () => this.runRecordAction(kind,true));
+      click(kind+'Reconcile', async () => {
+        await this.records.reconcile(kind);
+        if (!this.records.needsReview(kind)) $(kind+'RecordsState').textContent='已刷新设备记录，请核对列表。';
+      });
+    }
+    click('otpClear', () => this.runRecordAction('sms',false,this.getMessages().filter(message=>message.code).map(message=>message.id)));
+    click('callDetailClose', () => this.closeCallDetail());
     click('pendingOperationQuery', () => this.queryPendingOperation());
     click('pendingOperationClear', () => this.clearPendingOperation());
     click('manualWifi', () => this.openWifi());
@@ -308,6 +336,8 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.archive.reset();
+      this.records.reset();
+      this.closeCallDetail();
       this.bluetoothPanel.reset();
       clearInterval(this.configurationTimer);
       this.configurationEnabled = false;
@@ -602,6 +632,11 @@ export class DeviceIntegration {
   stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
+    if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
+      this.recordsViewEpoch++;
+      this.records.reset();
+      this.closeCallDetail();
+    }
     if (this.activePage === 'messages' && page !== 'messages') {
       this.messageDetailGeneration++;
       if (!this.smsManager.active) {
@@ -699,8 +734,9 @@ export class DeviceIntegration {
       if (!this.current(epoch) || generation !== this.listGeneration) return;
       if (inbox.status === 'fulfilled') this.applyInbox(inbox.value,force);
       else this.emit(`短信列表更新失败：${inbox.reason?.message || '请求失败'}`, 'n');
-      if (calls.status === 'fulfilled') this.applyCalls(calls.value);
+      if (calls.status === 'fulfilled') this.applyCalls(calls.value,force);
       else this.emit(`通话列表更新失败：${calls.reason?.message || '请求失败'}`, 'n');
+      return {sms:inbox.status==='fulfilled',call:calls.status==='fulfilled'};
     } finally { if (generation === this.listGeneration) this.listsBusy = false; }
   }
   async loadMoreMessages() {
@@ -723,9 +759,11 @@ export class DeviceIntegration {
   async loadMoreCalls() {
     this.requireLogin();
     if (!this.callsCursor || this.listsBusy) return;
+    const epoch = this.viewEpoch, generation = this.listGeneration;
     $('moreCalls').disabled = true; $('moreCalls').textContent = '加载中…';
     try {
-      const page = await this.api.auth({ op:'calls_recent', before:this.callsCursor, limit:16 }); this.requireCurrent();
+      const page = await this.api.auth({ op:'calls_recent', before:this.callsCursor, limit:16 }); this.requireCurrent(epoch);
+      if (generation !== this.listGeneration) return;
       this.appendCalls(page); this.callsCursor = page.cursor; this.callsTotal = page.total;
       $('moreCalls').hidden = this.getCalls().length >= Number(page.total);
     } catch (error) { this.toast(error.message, 'info'); }
@@ -872,15 +910,22 @@ export class DeviceIntegration {
     $('.network-side .progress-track i').style.width = `${limit && total !== null ? Math.min(100, total / limit * 100) : 0}%`;
   }
 
-  mapMessage(m) { return { id:m.id, from:text(m.display?.sender, '未知发件人'), preview:text(m.display?.preview, '（正文为空）'), body:text(m.display?.preview, '点击查看完整正文'), time:this.shortTime(m.display?.timestamp), date:text(m.display?.timestamp, '时间未知'), unread:false, color:'green', real:true }; }
-  mapCall(c) { return { id:c.id, name:text(c.number, '未知号码'), number:text(c.number, '—'), type:c.direction === 1 ? '呼入' : c.direction === 2 ? '呼出' : '方向未知', time:CALL_STATES[c.state] || text(c.state, '状态未知'), missed:['missed','rejected'].includes(c.state), real:true }; }
+  mapMessage(m) {
+    const preview=text(m.display?.preview,'（正文为空）'), time=smsTime(m.display?.timestamp);
+    return {id:m.id,from:text(m.display?.sender,'未知发件人'),preview,body:preview,time:time.short,date:time.full,
+      code:otpOf(preview),color:'green',real:true};
+  }
+  mapCall(c) {
+    const view=callView(c);
+    return {id:view.id,number:view.number,label:view.label,ended:view.ended,live:view.live};
+  }
   applyInbox(page,force = false) {
     const list = Array.isArray(page.messages) ? page.messages : [];
     if (!force && this.getMessages().length > 16 && page.visibility_seq === this.inboxVisibility) return;
     this.inboxVisibility = page.visibility_seq;
     this.getMessages().splice(0, this.getMessages().length, ...list.map(m => this.mapMessage(m)));
     this.inboxCursor = page.cursor; this.inboxTotal = page.total;
-    this.renderMessages();
+    this.renderRecordActions();
     $('moreMessages').hidden = !page.cursor || this.getMessages().length >= Number(page.total);
     const summary = $('#page-overview .metric-card:first-child');
     summary.querySelector('.metric-value').textContent = '收件箱短信';
@@ -890,23 +935,22 @@ export class DeviceIntegration {
   appendInbox(page) {
     const ids = new Set(this.getMessages().map(m => m.id));
     this.getMessages().push(...(page.messages || []).filter(m => !ids.has(m.id)).map(m => this.mapMessage(m)));
-    this.renderMessages();
+    this.renderRecordActions();
   }
-  applyCalls(page) {
+  applyCalls(page,force = false) {
     const list = Array.isArray(page.calls) ? page.calls : [];
-    if (this.getCalls().length > 16) return;
+    if (!force && this.getCalls().length > 16) return;
     this.getCalls().splice(0, this.getCalls().length, ...list.map(c => this.mapCall(c)));
     this.callsCursor = page.cursor; this.callsTotal = page.total;
-    this.renderCalls();
+    this.renderRecordActions();
     $('moreCalls').hidden = !page.cursor || this.getCalls().length >= Number(page.total);
     $('allCalls').disabled = $('moreCalls').hidden;
   }
   appendCalls(page) {
     const ids = new Set(this.getCalls().map(c => c.id));
     this.getCalls().push(...(page.calls || []).filter(c => !ids.has(c.id)).map(c => this.mapCall(c)));
-    this.renderCalls();
+    this.renderRecordActions();
   }
-  shortTime(value) { const d = new Date(value); return Number.isNaN(d.getTime()) ? text(value, '时间未知') : d.toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' }); }
 
   async openMessage(id) {
     const epoch = this.viewEpoch, generation = ++this.messageDetailGeneration;
@@ -924,7 +968,7 @@ export class DeviceIntegration {
     if (!this.current(epoch) || generation !== this.messageDetailGeneration) return;
     const message = this.getMessages().find(m => m.id === id);
     const body = text(detail.text, '（没有文字正文）');
-    const date = text(detail.timestamp, message?.date || '');
+    const date = smsTime(detail.timestamp).full;
     const sender = text(detail.sender, message?.from || '短信');
     if (message) Object.assign(message, { body, date, from:sender });
     const status = panel.querySelector('[role="status"]');
@@ -975,6 +1019,9 @@ export class DeviceIntegration {
   async querySms() { if (!this.smsPending) throw new Error('没有待查询的短信操作'); const result = await this.api.auth({ op:'sms_operation', operation_id:this.smsPending.id }); this.smsPending.state = (result.operation || result).state; await this.persistOperation(); return result; }
   async openTrash() {
     this.requireLogin();
+    if (this.records.job) return;
+    this.recordsViewEpoch++;
+    this.records.reset();
     this.messageDetailGeneration++;
     this.smsManager.select(null);
     this.clearMessage();
@@ -995,7 +1042,94 @@ export class DeviceIntegration {
     $('messagesWorkspace').hidden = false;
     this.smsManager.preview++;
     $('trash-detail').textContent = '';
+    if (wasVisible) { this.recordsViewEpoch++; this.records.reset(); }
     if (wasVisible && returnFocus) $('trashButton').focus();
+  }
+
+  visibleRecordIds(kind) {
+    if (kind==='trash') return $$('#trash-list [data-sms-record]').map(row=>row.dataset.smsRecord);
+    if (kind==='call') return this.getCalls().filter(row=>row.ended).map(row=>row.id);
+    return $$('#messageList [data-sms-select]').map(input=>input.dataset.smsSelect);
+  }
+  renderRecordActions() {
+    const state=this.records;
+    if (!state) return;
+    const update=(kind,records) => {
+      state.restrict(kind,records);
+      $(kind+'Select').textContent=state.modes[kind]?'取消选择':'选择多条';
+      const locked=!!state.job || state.needsReview(kind);
+      $(kind+'Select').disabled=locked || (!state.modes[kind] && !records.size);
+      $(kind+'Batch').hidden=!state.modes[kind];
+      $(kind+'Batch').disabled=locked || !state.selected[kind].size;
+      $(kind+'Clear').disabled=locked;
+      $(kind+'Reconcile').hidden=!state.needsReview(kind);
+      $(kind+'Reconcile').disabled=!!state.job;
+      $(kind+'AllShown').hidden=!state.modes[kind];
+    };
+    update('sms',new Set(this.getMessages().map(row=>row.id)));
+    const trashRows=$$('#trash-list [data-sms-record]').filter(row=>row.dataset.smsRecord);
+    update('trash',new Set(trashRows.map(row=>row.dataset.smsRecord)));
+    update('call',new Set(this.getCalls().filter(row=>row.ended).map(row=>row.id)));
+    for (const row of trashRows) {
+      row.querySelector('.record-select input')?.parentElement.remove();
+      if (!state.modes.trash) continue;
+      const label=document.createElement('label'), checkbox=document.createElement('input');
+      label.className='record-select'; checkbox.type='checkbox'; checkbox.checked=state.selected.trash.has(row.dataset.smsRecord);
+      checkbox.disabled=!!state.job || state.needsReview('trash'); checkbox.setAttribute('aria-label','选择回收站短信');
+      checkbox.onchange=()=>{state.choose('trash',row.dataset.smsRecord,checkbox.checked);row.querySelector('.record-select input')?.focus();};
+      label.append(checkbox); row.prepend(label);
+    }
+    $('otpClear').disabled=!!state.job || state.needsReview('sms') || !this.getMessages().some(message=>message.code);
+    this.renderMessages();
+    this.renderCalls();
+    for (const kind of ['sms','trash','call']) {
+      const shown=this.visibleRecordIds(kind), button=$(kind+'AllShown');
+      button.disabled=!!state.job || state.needsReview(kind) || !shown.length;
+      button.textContent=shown.length && shown.every(id=>state.selected[kind].has(id))?'取消全选':'选择当前列表';
+    }
+  }
+  async refreshRecords(kind) {
+    if (kind==='call') this.closeCallDetail();
+    else {
+      this.messageDetailGeneration++;
+      this.smsManager.select(null);
+      this.clearMessage();
+    }
+    if (kind === 'trash') {
+      if (!await this.smsManager.permissions() || !await this.smsManager.loadTrash(true)) throw Error('未能重新读取回收站');
+    }
+    const result=await this.refreshLists(true);
+    if (!result?.[kind==='call'?'call':'sms']) throw Error('未能重新读取设备记录');
+  }
+  async runRecordAction(kind,all,ids) {
+    this.requireLogin();
+    if (this.smsManager.active || this.smsManager.loading || this.smsManager.uncertain || this.phoneBusy() || this.callTest.running)
+      throw Error('请先结束或核对正在进行的操作');
+    const epoch=this.viewEpoch, view=this.recordsViewEpoch;
+    $(kind+'RecordsState').textContent='正在核对操作范围…';
+    const message=await this.records.execute(kind,all,ids);
+    if (this.current(epoch) && view===this.recordsViewEpoch) $(kind+'RecordsState').textContent=message;
+  }
+  closeCallDetail() {
+    this.callDetailView=(this.callDetailView || 0)+1;
+    $('callDetailCard').hidden=true;
+    $('callDetailOutput').textContent='';
+  }
+  async openCallDetail(id) {
+    this.requireLogin();
+    const epoch=this.viewEpoch, generation=++this.callDetailView;
+    const current=()=>this.current(epoch) && generation===this.callDetailView && this.activePage==='phone';
+    $('callDetailCard').hidden=false;
+    $('callDetailOutput').textContent='正在读取通话详情…';
+    try {
+      const reply=await this.api.auth({op:'call_detail',call_id:id});
+      if (!current()) return;
+      if (reply?.id!==id) throw Error('通话详情与所选记录不匹配');
+      const view=callView(reply);
+      $('callDetailOutput').textContent=[text(reply.number,'号码未知'),view.label].join('\n');
+      try { await this.api.auth({op:'notification_read',entity:'calls',record_id:id}); }
+      catch (error) { if (current()) this.toast('通话提示未能标为已读：'+error.message,'info'); }
+    } catch (error) { if (current()) $('callDetailOutput').textContent=error.message; }
   }
 
   async scanWifi() {
