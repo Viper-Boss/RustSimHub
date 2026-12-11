@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T17:07:44.202843+00:00",
+  "updated_at": "2026-12-11T17:18:47.015333+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6941,6 +6941,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "应用 160 已在 167 确认，补齐蜂窝频率与计量，硬件实机采样和网络回退验证通过；其余设备条件待实测。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T17:18:47.015333+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "应用 161 已在 167 确认，短信编辑和准备流程合成回归通过，实机编辑器通过。真实发送与通话待可用 SIM。",
       "task_ids": [
         "WEB-01"
       ],
