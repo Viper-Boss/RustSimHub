@@ -152,6 +152,88 @@ def verify_sms_management(page):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     fixture('ready',consoleData=dict(deleted=[],visibility='3'))
 
+def verify_sms_review(page):
+    baseline=len(fixture()['calls'])
+    fixture('sms-review')
+    oldDraft='  '+'字'*1364+' \n'
+
+    def calls(op):
+        return [c for c in fixture()['calls'][baseline:] if c['op']==op]
+
+    def compose():
+        page.locator('#quickSmsButton').click()
+        page.locator('#smsRecipient').fill('5550100')
+
+    def tools():
+        page.evaluate("location.hash='tools'")
+        page.locator('#page-tools.active').wait_for()
+
+    def answer(accepted):
+        page.evaluate("accepted => { window.confirm = () => accepted; }",accepted)
+
+    page.goto(origin)
+    page.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
+    compose()
+    page.locator('#smsBody').fill('字'*1366)
+    assert page.locator('#smsCount').text_content()=='4098'
+    assert page.locator('#prepareSmsReview').is_disabled() and page.locator('#sendSms').is_disabled()
+    page.locator('#smsBody').fill(oldDraft)
+    assert page.locator('#smsCount').text_content()=='4096'
+    answer(False)
+    page.locator('#sendSms').click()
+    assert not calls('prepare_sms')
+    page.locator('#prepareSmsReview').click()
+    page.get_by_text('确认提交一次',exact=True).wait_for()
+    assert len(calls('prepare_sms'))==1 and not calls('submit_sms')
+    assert page.locator('#smsBody').input_value()==oldDraft
+    page.locator('#composeModal [aria-label="关闭"]').click()
+    tools()
+    page.locator('#pendingSmsReview').click()
+    answer(True)
+    page.locator('#sendSms').click()
+    page.locator('#composeModal').wait_for(state='hidden')
+    assert len(calls('submit_sms'))==1
+    assert page.locator('#pendingOperationState').text_content()=='已提交'
+    page.locator('#pendingOperationClear').click()
+    page.locator('#pendingOperationCard').wait_for(state='hidden')
+
+    page.evaluate("location.hash='overview'")
+    page.locator('#page-overview.active').wait_for()
+    compose()
+    page.locator('#smsBody').fill(oldDraft)
+    page.locator('#prepareSmsReview').click()
+    page.get_by_text('确认提交一次',exact=True).wait_for()
+    page.reload()
+    page.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
+    tools()
+    assert page.locator('#pendingSmsReview').is_hidden()
+    assert len(calls('submit_sms'))==1
+    page.locator('#pendingOperationQuery').click()
+    page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('prepared')")
+    answer(True)
+    page.locator('#pendingOperationClear').click()
+    page.locator('#pendingOperationCard').wait_for(state='hidden')
+
+    page.evaluate("location.hash='overview'")
+    page.locator('#page-overview.active').wait_for()
+    compose()
+    page.locator('#smsBody').fill(oldDraft)
+    fixture('sms-review-lost')
+    page.locator('#sendSms').click()
+    page.get_by_text('短信回执不匹配，请查询原操作',exact=True).wait_for()
+    assert page.locator('#sendSms').is_disabled()
+    assert page.locator('#smsBody').input_value()==oldDraft
+    assert len(calls('submit_sms'))==2
+    page.locator('#composeModal [aria-label="关闭"]').click()
+    tools()
+    page.locator('#pendingOperationQuery').click()
+    page.wait_for_function("() => document.querySelector('#pendingOperationState').textContent==='状态未知'")
+    assert page.locator('#pendingOperationClear').is_disabled()
+    assert len(calls('submit_sms'))==2
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('ready')
+    print('PASS reviewed SMS, UTF-8 size and whitespace, no submission on reload, unknown-result protection')
+
 def verify_bulk_records(page):
     def status(kind, text):
         page.wait_for_function(
@@ -648,6 +730,7 @@ def verify_workspace(browser):
             page.wait_for_function("() => document.querySelector('#accountIndicator').textContent.includes('已开启')")
             page.locator('#configurationStop').click()
             page.wait_for_function("() => document.querySelector('#accountIndicator').textContent.includes('已结束')")
+            verify_sms_review(page)
         page.goto(origin)
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
         assert page.locator('html').get_attribute('data-theme') == 'porcelain'

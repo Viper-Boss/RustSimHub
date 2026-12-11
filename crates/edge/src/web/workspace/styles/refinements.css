@@ -593,3 +593,6 @@ html { scroll-padding-block: 5rem; }
 #hwTrendPath,#hwMemoryTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
 #hwMemoryTrendPath { stroke:var(--teal) }
 #simDownlink,#simUplink,#simBandwidth { text-align:right; overflow-wrap:anywhere }
+
+#smsBody { padding-bottom:2.15rem }
+#composeModal .modal-actions { margin-top:1rem }

@@ -1,5 +1,5 @@
 import { RustSimHubAPI } from './api-client.js';
-import { DeviceIntegration } from './integration.js';
+import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from './integration.js';
 
 (async () => {
   'use strict';
@@ -11,6 +11,7 @@ import { DeviceIntegration } from './integration.js';
   const messages = [], calls = [], wifiNetworks = [];
   let activeMessageId = null;
   let messageFilter = 'all';
+  let composerGeneration = 0;
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
@@ -26,7 +27,7 @@ import { DeviceIntegration } from './integration.js';
   }
 
   const integration = new DeviceIntegration({
-    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), clearMessage, renderMessages, renderCalls, renderWifi,
+    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), onSmsChange:renderSmsComposer, clearMessage, renderMessages, renderCalls, renderWifi,
     getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks
   });
 
@@ -188,6 +189,7 @@ import { DeviceIntegration } from './integration.js';
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
+    if (id === 'composeModal') composerGeneration++;
     if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
     updateOverlays();
@@ -247,25 +249,68 @@ import { DeviceIntegration } from './integration.js';
     else if (e.key === 'Enter' && !e.target.closest('button, a, [role="button"]')) { e.preventDefault(); $('#phone-dial').click(); }
   });
 
-  $('#composeButton').addEventListener('click', () => openModal('composeModal'));
-  $('#quickSmsButton').addEventListener('click', () => openModal('composeModal'));
-  $('#smsBody').addEventListener('input', e => { $('#smsCount').textContent = e.target.value.length; });
-  $('#sendSms').addEventListener('click', async () => {
-    const recipient = $('#smsRecipient').value.trim();
-    const body = $('#smsBody').value.trim();
-    if (!recipient || !body) { toast('请填写收件人和短信内容', 'info'); return; }
+  function renderSmsComposer() {
+    const recipient=$('#smsRecipient'), body=$('#smsBody');
+    const size=smsByteLength(body.value);
+    $('#smsCount').textContent=String(size);
+    const review=integration.reviewableSms(), busy=!!integration.smsBusy;
+    const unresolved=!integration.canStartSms();
+    recipient.readOnly=body.readOnly=!!review || busy;
+    const issue=smsDraftIssue(recipient.value.trim(),body.value);
+    $('#prepareSmsReview').disabled=!!issue || !!unresolved || busy;
+    $('#prepareSmsReview').hidden=!!review;
+    $('#sendSms').disabled=busy || (review ? false : !!issue || !!unresolved);
+    $('#sendSmsLabel').textContent=review?'确认提交一次':'发送短信';
+    $('#composeModeNote').textContent=busy?'正在核对设备操作…':review?
+      '设备已准备这条短信。核对号码与正文后，可确认提交一次。':unresolved?
+      '请到工具与诊断查询或关闭当前操作。':size>SMS_MAX_BYTES?
+      '短信超过设备支持的 4096 字节。':'短信将由已连接的设备发送。';
+  }
+
+  function openSmsComposer() {
+    const review=integration.reviewableSms();
+    if (review) {
+      $('#smsRecipient').value=review.recipient;
+      $('#smsBody').value=review.body;
+    }
+    renderSmsComposer();
+    openModal('composeModal');
+  }
+
+  $('#composeButton').addEventListener('click',openSmsComposer);
+  $('#quickSmsButton').addEventListener('click',openSmsComposer);
+  $('#pendingSmsReview').addEventListener('click',openSmsComposer);
+  for (const id of ['smsRecipient','smsBody']) $('#'+id).addEventListener('input',renderSmsComposer);
+  async function composeSubmit(prepareOnly) {
     if (!integration.real) { integration.openLogin(); return; }
-    const button = $('#sendSms');
-    button.disabled = true;
+    const generation=composerGeneration;
+    const recipient=$('#smsRecipient').value.trim(), body=$('#smsBody').value, review=integration.reviewableSms();
+    const check=()=>{
+      if (document.hidden || topOverlay()?.id!=='composeModal' || generation!==composerGeneration ||
+          $('#smsRecipient').value.trim()!==recipient || $('#smsBody').value!==body)
+        throw Error('短信编辑器已变化，请核对原操作');
+    };
     try {
-      await integration.sendSms(recipient, body);
-      closeModal('composeModal');
-      $('#smsRecipient').value = '';
-      $('#smsBody').value = '';
-      $('#smsCount').textContent = '0';
-    } catch (error) { toast(error.message, 'info'); }
-    finally { button.disabled = false; }
-  });
+      if (prepareOnly) {
+        await integration.reviewSms(recipient,body,check);
+        if (topOverlay()?.id==='composeModal') $('#sendSms').focus();
+        return;
+      }
+      if (!confirm('确认向 '+recipient+' 提交这条短信？')) return;
+      if (review) {
+        if (recipient!==review.recipient || body!==review.body) throw Error('请重新打开编辑器核对已准备的短信');
+        await integration.sendReviewedSms(check);
+      } else await integration.sendSms(recipient,body,false,check);
+      if (generation===composerGeneration && topOverlay()?.id==='composeModal') {
+        closeModal('composeModal');
+        $('#smsRecipient').value='';
+        $('#smsBody').value='';
+      }
+    } catch (error) { toast(error.message,'info'); }
+    finally { renderSmsComposer(); }
+  }
+  $('#prepareSmsReview').addEventListener('click',() => { void composeSubmit(true); });
+  $('#sendSms').addEventListener('click',() => { void composeSubmit(false); });
   $('#messageSearch').addEventListener('input', () => { integration.records.selected.sms.clear(); integration.renderRecordActions(); });
   $$('[data-filter]').forEach(button => button.addEventListener('click', () => {
     if (integration.records.job) return;
@@ -310,7 +355,11 @@ import { DeviceIntegration } from './integration.js';
     }
     const action = e.target.closest('[data-detail-action]')?.dataset.detailAction;
     if (!action) return;
-    if (action === 'reply') { $('#smsRecipient').value = messages.find(m => m.id === activeMessageId)?.from || ''; openModal('composeModal'); $('#smsBody').focus(); }
+    if (action === 'reply') {
+      if (!integration.reviewableSms()) $('#smsRecipient').value=messages.find(m=>m.id===activeMessageId)?.from || '';
+      openSmsComposer();
+      $('#smsBody').focus();
+    }
   });
 
   $$('[data-open-nkn]').forEach(link => link.addEventListener('click', () => {

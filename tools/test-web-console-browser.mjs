@@ -94,9 +94,27 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'update_upload_status':if(mode==='no-update-provider')return {error:'unsupported'};return {available:true,can_submit:true,receipt:updateReceipt,retention:{format:1,current:{epoch:updateReceipt?144:143,manifest_sha256:(updateReceipt?'b':'a').repeat(64)},backups:[]}};
  case 'usb_share_status':return {enabled:true,dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'usb_share_set':return {enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
- case 'prepare_sms':assert.equal(c.recipient,'10010');assert.equal(c.text,'CXYE');return {id:fwId(9),state:'prepared'};
- case 'submit_sms':assert.equal(c.operation_id,fwId(9));return {id:c.operation_id,state:'submitted'};
- case 'sms_operation':return {id:c.operation_id,state:'submitted'};
+ case 'prepare_sms':{
+  assert.equal(c.line_epoch,consoleData.line);
+  if(mode.startsWith('sms-review')){
+   assert.equal(c.recipient,'5550100');
+   assert.equal(c.text,'  '+'字'.repeat(1364)+' \\n');
+   const id=fwId(80+manualSms.size);
+   manualSms.set(id,{id,line:consoleData.line,state:'prepared'});return manualSms.get(id);
+  }
+  assert.equal(c.recipient,'10010');assert.equal(c.text,'CXYE');return {id:fwId(9),line:consoleData.line,state:'prepared'};
+ }
+ case 'submit_sms':{
+  if(mode.startsWith('sms-review')){
+   const op=manualSms.get(c.operation_id);assert.equal(op?.state,'prepared');assert.equal(op.line,consoleData.line);
+   op.state=mode==='sms-review-lost'?'unknown':'submitted';
+   return mode==='sms-review-lost'?{...op,id:fwId(999)}:op;
+  }
+  assert.equal(c.operation_id,fwId(9));return {id:c.operation_id,line:consoleData.line,state:'submitted'};
+ }
+ case 'sms_operation':
+  if(manualSms.has(c.operation_id))return manualSms.get(c.operation_id);
+  return {id:c.operation_id,line:consoleData.line,state:'submitted'};
  case 'inbox_events':case 'call_events':{
   if(c.op==='inbox_events' && !eventReadOnce){eventReadOnce=true;return {error:'denied'};}
   assert.equal(c.limit,32);
@@ -178,7 +196,7 @@ replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_byte
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:null,memory_total_bytes:mode==='network-samples'?4000:null,memory_available_bytes:mode==='network-samples'?3000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
-let monitorTick=0;
+let monitorTick=0;const manualSms=new Map();
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[]};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;

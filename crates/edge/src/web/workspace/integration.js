@@ -63,9 +63,28 @@ const escapeHtml = value => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;
 const icon = name => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', unavailable:'SIM 不可用' };
 
+export const SMS_MAX_BYTES = 4096;
+const smsId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+const smsStates = ['prepared','submitting','submitted','cancelled','unknown'];
+const terminalSms = op => op?.type === 'sms' && ['submitted','cancelled','failed'].includes(op.state);
+export const smsByteLength = body => new TextEncoder().encode(body).length;
+export function smsDraftIssue(recipient,body) {
+  if (recipient.length>32 || !/^\+?[0-9]{3,32}$/.test(recipient)) return '请输入有效的接收号码';
+  const size=smsByteLength(body);
+  if (!size || size>SMS_MAX_BYTES || body.includes('\0')) return '短信须为 1–4096 字节且不含空字符';
+  return '';
+}
+function smsOperation(result,id,line) {
+  const value=result?.operation || result;
+  if (!smsId.test(value?.id || '') || (id && value.id!==id) || !smsStates.includes(value.state) ||
+      !Number.isSafeInteger(value.line) || value.line<=0 || (line!==undefined && value.line!==line))
+    throw Error('短信回执不匹配，请查询原操作');
+  return value;
+}
+
 export class DeviceIntegration {
-  constructor({ api, toast, openModal, closeModal, onAuthenticated, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
-    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
+  constructor({ api, toast, openModal, closeModal, onAuthenticated, onSmsChange, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
+    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, onSmsChange, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
     let savedLimit;
@@ -113,6 +132,7 @@ export class DeviceIntegration {
     this.callsTotal = null;
     this.listsBusy = false;
     this.pendingOperation = null;
+    this.smsReview = null;
     this.messageDetailGeneration = 0;
     this.airsimPairing = null;
     this.airsimPairingTimer = null;
@@ -198,7 +218,13 @@ export class DeviceIntegration {
       blocked:() => this.testRunning || this.smsBusy || this.wifiBusy || this.apWifi.working || this.apWifi.managing,
       setLease:() => {}
     });
-    window.addEventListener('pagehide', () => this.phone.reset());
+    window.addEventListener('pagehide', () => {
+      this.phone.reset();
+      this.smsReview = null;
+    });
+    window.addEventListener('pageshow', event => {
+      if (event.persisted) this.renderPendingOperation();
+    });
     window.addEventListener('pageshow', event => { if (event.persisted && this.real) this.phone.start(); });
     this.smsManager = new SmsManager({
       document, request:command => {
@@ -363,6 +389,7 @@ export class DeviceIntegration {
       if (active || !this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.smsReview = null;
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
@@ -553,10 +580,23 @@ export class DeviceIntegration {
     this.requireCurrent(epoch);
     this.persistedOperation = next && {...next};
   }
-  async persistOperation() {
-    if (!this.pendingOperation) return;
-    await this.writeOperation({...this.pendingOperation});
+  async saveSmsOperation(next,previous,check=()=>{}) {
+    await this.writeOperation(next,()=>{
+      if (this.pendingOperation!==previous) throw Error('当前操作已经变更，请查询原操作');
+      check();
+    });
+    this.pendingOperation=next;
     this.renderPendingOperation();
+  }
+  async archiveSmsOperation(op,epoch) {
+    await this.api.atomicStored('sms-operation-receipts',saved=>{
+      this.requireCurrent(epoch);
+      const records=saved || [];
+      if (!Array.isArray(records)) throw Error('短信回执存储不可用');
+      if (records.some(item=>item.id===op.id)) return records;
+      return [...records,{...op,local_discarded:op.state==='prepared'}].slice(-64);
+    });
+    this.requireCurrent(epoch);
   }
   canCloseOperation(op) {
     return op && (['submitted','cancelled','failed'].includes(op.state) || (op.state === 'prepared' && op.submit_started === false));
@@ -568,10 +608,14 @@ export class DeviceIntegration {
     $('pendingPhoneLink').hidden = op?.type !== 'call';
     $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
     $('phone-sms-pending').hidden = op?.type !== 'sms';
+    $('pendingSmsReview').hidden = !this.reviewableSms();
+    this.onSmsChange?.();
     if (!op) return;
     $('pendingOperationState').textContent = ['submitted', 'cancelled', 'failed', 'unknown'].includes(op.state) ? ({ submitted:'已提交', cancelled:'已取消', failed:'已失败', unknown:'状态未知' }[op.state]) : op.submit_started ? '结果待确认' : '已准备';
     $('pendingOperationDetail').textContent = `类型：${op.type === 'sms' ? '短信发送' : '通话操作'}\n操作 ID：${op.id}\n动作：${op.action}\n状态：${op.state}\n创建时间：${new Date(op.created_at).toLocaleString('zh-CN')}\n\n此记录只含操作编号，不含短信正文、密码或会话令牌。`;
-    $('pendingOperationClear').disabled = !this.canCloseOperation(op);
+    $('pendingOperationQuery').disabled = !!this.smsBusy;
+    $('pendingOperationClear').disabled = !!this.smsBusy || !this.canCloseOperation(op);
+    $('pendingOperationClear').textContent=op.state==='prepared'?'放弃未发送操作':'归档并关闭';
     $('receiptType').value = op.type === 'sms' ? 'sms_operation' : 'call_operation';
     $('receiptId').value = op.id;
   }
@@ -582,27 +626,28 @@ export class DeviceIntegration {
     if (this.pendingOperation?.submit_started) this.toast('发现上次未确认的操作，请在“工具与诊断”查询原操作，不要重复发送', 'info');
   }
   async queryPendingOperation() {
-    this.requireLogin();
-    const op = this.pendingOperation;
-    if (!op) throw new Error('没有待查询操作');
-    const result = await this.api.auth({ op:op.type === 'sms' ? 'sms_operation' : 'call_operation', operation_id:op.id });
-    this.requireCurrent();
-    const receipt = result.operation || result;
-    if (this.pendingOperation !== op || receipt.id !== op.id || typeof receipt.state !== 'string') throw Error('原操作或回执已变化，请重新核对');
-    op.state = receipt.state;
-    await this.persistOperation();
-    this.renderPendingOperation();
-    $('receiptResult').textContent = JSON.stringify(result, null, 2);
-    this.toast('已查询原操作；没有重新提交');
+    await this.withSmsTask(async () => {
+      const op=this.pendingOperation, epoch=this.viewEpoch;
+      if (op?.type!=='sms') throw Error('没有待查询的短信操作');
+      const result=await this.api.auth({op:'sms_operation',operation_id:op.id});
+      this.requireCurrent(epoch);
+      const receipt=smsOperation(result,op.id,op.line);
+      if (receipt.state!=='prepared') this.smsReview=null;
+      await this.saveSmsOperation({...op,line:receipt.line,state:receipt.state},op);
+      $('receiptResult').textContent=JSON.stringify({id:receipt.id,line:receipt.line,state:receipt.state},null,2);
+      this.toast('已查询原操作，未重新提交');
+    });
   }
   async clearPendingOperation() {
-    const op = this.pendingOperation;
-    if (!this.canCloseOperation(op) || this.testRunning || this.smsBusy || this.phoneBusy()) throw Error('请先核对当前操作，再关闭回执');
-    if (op.state === 'prepared' && !confirm('关闭这笔尚未提交的操作？')) return;
-    await this.writeOperation(null);
-    this.pendingOperation = null;
-    this.renderPendingOperation();
-    this.toast('操作记录已清空');
+    await this.withSmsTask(async () => {
+      const op=this.pendingOperation,epoch=this.viewEpoch;
+      if (op?.type!=='sms' || !this.canCloseOperation(op)) throw Error('请先核对当前短信操作，再关闭回执');
+      if (op.state==='prepared' && !confirm('放弃未发送的短信？编辑器内容会保留。')) return;
+      await this.archiveSmsOperation(op,epoch);
+      this.smsReview=null;
+      await this.saveSmsOperation(null,op);
+      this.toast(op.state==='prepared'?'已关闭未发送操作，草稿已保留':'短信回执已归档');
+    });
   }
 
   async afterLogin() {
@@ -1033,38 +1078,81 @@ export class DeviceIntegration {
     }
   }
 
-  async sendSms(recipient, body, test = false) {
-    if (this.smsBusy || this.phoneBusy() || (this.testRunning && !test)) throw Error('当前通信操作正在进行');
-    this.smsBusy = true;
-    try { return await this.prepareAndSendSms(recipient,body); }
-    finally { this.smsBusy = false; }
+  canStartSms() {
+    const op=this.pendingOperation;
+    return !op || terminalSms(op) ||
+      (op.type==='call' && ['submitted','cancelled','failed'].includes(op.state) && !op.prior_operation);
   }
-  async prepareAndSendSms(recipient, body) {
+  reviewableSms() {
+    const op=this.pendingOperation,review=this.smsReview;
+    return this.real && op?.type==='sms' && op.state==='prepared' && !op.submit_started &&
+      review?.id===op.id ? review : null;
+  }
+  async withSmsTask(run,test=false) {
     this.requireLogin();
-    if (this.pendingOperation && !['submitted', 'cancelled', 'failed'].includes(this.pendingOperation.state)) throw new Error('上次操作结果尚未确认，请先查询原操作，不要重复发送');
-    const epoch = this.viewEpoch;
-    const line = await this.api.auth({ op:'line_status' }); this.requireCurrent(epoch);
-    if (line.status !== 'ready' || !Number.isSafeInteger(line.line)) throw new Error('SIM 尚未就绪');
-    const idempotencyKey = crypto.randomUUID();
-    const prepared = await this.api.auth({ op:'prepare_sms', line_epoch:line.line, idempotency_key:idempotencyKey, recipient, text:body }); this.requireCurrent(epoch);
-    const operation = prepared.operation || prepared;
-    if (!operation.id || operation.state !== 'prepared') throw new Error('设备未确认准备短信');
-    this.smsPending = { type:'sms', action:'send', id:operation.id, state:operation.state || 'prepared', submit_started:false, created_at:new Date().toISOString() };
-    this.pendingOperation = this.smsPending;
-    await this.persistOperation();
-    this.smsPending.submit_started = true; this.smsPending.state = 'submitting';
-    await this.persistOperation();
-    const result = await this.api.auth({ op:'submit_sms', operation_id:operation.id }); this.requireCurrent(epoch);
-    const receipt = result.operation || result;
-    if (receipt.id !== operation.id || typeof receipt.state !== 'string') throw Error('短信回执不匹配，请查询原操作');
-    this.smsPending.state = receipt.state;
-    await this.persistOperation();
-    if (this.smsPending.state !== 'submitted') throw Error('短信提交尚未确认，请查询原操作');
-    this.emit(`短信操作 ${operation.id.slice(0,8)}… 已提交`, 'g');
-    this.toast('短信已提交；是否送达需以运营商回执为准');
-    return this.smsPending;
+    if (this.smsBusy || this.phoneBusy() || (this.testRunning && !test)) throw Error('当前通信操作正在进行');
+    this.smsBusy=true;
+    this.renderPendingOperation();
+    try { return await run(); }
+    finally { this.smsBusy=false; this.renderPendingOperation(); }
   }
-  async querySms() { if (!this.smsPending) throw new Error('没有待查询的短信操作'); const result = await this.api.auth({ op:'sms_operation', operation_id:this.smsPending.id }); this.smsPending.state = (result.operation || result).state; await this.persistOperation(); return result; }
+  async prepareSms(recipient,body,check) {
+    const issue=smsDraftIssue(recipient,body);
+    if (issue) throw Error(issue);
+    const previous=this.pendingOperation,epoch=this.viewEpoch;
+    if (!this.canStartSms()) throw Error('请先核对或关闭当前通信操作');
+    if (previous?.type==='sms') await this.archiveSmsOperation(previous,epoch);
+    if (previous?.type==='call') await this.archivePhoneOperation(previous,false);
+    this.requireCurrent(epoch); check();
+    const line=await this.api.auth({op:'line_status'});
+    this.requireCurrent(epoch); check();
+    if (line.status!=='ready' || !Number.isSafeInteger(line.line) || line.line<=0) throw Error('SIM 尚未就绪');
+    const result=await this.api.auth({op:'prepare_sms',line_epoch:line.line,idempotency_key:crypto.randomUUID(),recipient,text:body});
+    this.requireCurrent(epoch);
+    const operation=smsOperation(result,null,line.line);
+    if (operation.state!=='prepared') throw Error('设备未确认准备短信');
+    const next={type:'sms',action:'send',id:operation.id,line:line.line,state:'prepared',submit_started:false,created_at:new Date().toISOString()};
+    this.smsReview={id:operation.id,recipient,body};
+    await this.saveSmsOperation(next,previous);
+    return next;
+  }
+  async submitSms(op,check) {
+    const epoch=this.viewEpoch;
+    check();
+    if (!op || this.pendingOperation!==op || op.state!=='prepared' || op.submit_started || !this.reviewableSms())
+      throw Error('应先核对原操作，不能再次提交');
+    const line=await this.api.auth({op:'line_status'});
+    this.requireCurrent(epoch); check();
+    if (line.status!=='ready'||line.line!==op.line) throw Error('SIM 线路已变化，尚未发送。请放弃后重新准备。');
+    const started={...op,state:'submitting',submit_started:true};
+    await this.saveSmsOperation(started,op,check);
+    this.smsReview=null;
+    this.requireCurrent(epoch); check();
+    const result=await this.api.auth({op:'submit_sms',operation_id:started.id});
+    this.requireCurrent(epoch);
+    const receipt=smsOperation(result,started.id,started.line);
+    await this.saveSmsOperation({...started,state:receipt.state},started);
+    if (receipt.state!=='submitted') throw Error('短信提交尚未确认，请查询原操作');
+    this.emit('短信操作 '+started.id.slice(0,8)+'… 已提交','g');
+    this.toast('短信已提交，送达状态以运营商回执为准');
+    return this.pendingOperation;
+  }
+  async sendSms(recipient,body,test=false,check=()=>{}) {
+    return this.withSmsTask(async ()=>{
+      const op=await this.prepareSms(recipient,body,check);
+      return this.submitSms(op,check);
+    },test);
+  }
+  async reviewSms(recipient,body,check) {
+    return this.withSmsTask(async ()=>{
+      await this.prepareSms(recipient,body,check);
+    });
+  }
+  async sendReviewedSms(check) {
+    return this.withSmsTask(async ()=>{
+      return this.submitSms(this.pendingOperation,check);
+    });
+  }
   async openTrash() {
     this.requireLogin();
     if (this.records.job) return;
