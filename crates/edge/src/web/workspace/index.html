@@ -267,6 +267,14 @@
             <div class="inline-actions"><button class="button secondary" id="phone-connect">连接声音</button><button class="button secondary" id="phone-play">播放声音</button><label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label></div>
             <div class="inline-actions phone-tone"><label class="field-label">通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send">发送按键</button></div>
             <button class="button secondary danger-text" id="phone-hangup">挂断 / 停止准备</button>
+            <details class="phone-manual"><summary>手动准备通话操作</summary>
+              <div class="phone-manual-fields"><label class="field-label">操作<select id="phone-manual-kind">
+                <option value="dial">拨号</option><option value="accept">接听</option><option value="reject">拒接</option><option value="hangup">挂断</option><option value="dtmf">发送按键</option>
+              </select></label><label class="field-label" id="phone-manual-tone-field" hidden>按键<input id="phone-manual-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label></div>
+              <p class="muted-copy" id="phone-manual-state" role="status"></p>
+              <div class="inline-actions"><button class="button secondary" id="phone-manual-prepare">仅准备</button>
+                <button class="button primary" id="phone-manual-submit" hidden>确认提交一次</button><button class="button secondary" id="phone-manual-cancel" hidden>取消准备</button></div>
+            </details>
             <details><summary>操作回执</summary><div class="inline-actions"><button class="button secondary" id="phone-query">查询原通话操作</button><button class="button secondary" id="phone-close">保存回执并关闭</button></div></details>
             <a id="phone-sms-pending" href="#tools" hidden>到工具页处理当前短信回执</a>
           </article>

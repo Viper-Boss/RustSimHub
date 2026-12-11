@@ -210,6 +210,8 @@ export class DeviceIntegration {
     this.phone = new DailyPhone({
       document, audio:this.audio, audioReady:() => this.mediaAvailable,
       keypadInputId:'phone-number', pollWhen:() => this.activePage === 'phone' || this.phone.managing,
+      reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
+      confirmManual:message=>confirm(message),
       ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
       request:command => this.api.auth(command), getPending:() => this.pendingOperation,
       setPending:(value,check) => this.savePhoneOperation(value,check),

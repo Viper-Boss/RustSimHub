@@ -315,6 +315,32 @@ def verify_bulk_records(page):
     }''')
     print('PASS workspace record ranges, mismatch reconciliation and active call exclusion at 390px')
 
+def verify_manual_phone(page):
+    before=len(fixture()['calls'])
+    fixture('phone-review')
+    page.locator('#phone-number').fill('5550100')
+    page.locator('.phone-manual > summary').click()
+    page.locator('#phone-manual-prepare').click()
+    page.wait_for_function("() => !document.getElementById('phone-manual-submit').disabled")
+    assert '5550100' in page.locator('#phone-manual-state').text_content()
+    assert not any(c['op']=='submit_call' for c in fixture()['calls'][before:])
+    page.locator('#phone-manual-cancel').click()
+    page.wait_for_function("() => document.getElementById('phone-manual-cancel').hidden")
+    page.locator('#phone-manual-prepare').click()
+    page.wait_for_function("() => !document.getElementById('phone-manual-submit').disabled")
+    page.reload()
+    page.locator('#page-phone.active').wait_for()
+    page.locator('.phone-manual > summary').click()
+    page.get_by_text('已恢复准备回执，可查询或取消。',exact=True).wait_for()
+    assert page.locator('#phone-manual-submit').is_disabled()
+    page.locator('#phone-manual-cancel').click()
+    page.wait_for_function("() => document.getElementById('phone-manual-cancel').hidden")
+    mutations=[c['op'] for c in fixture()['calls'][before:] if c['op'] in ('prepare_call','submit_call','cancel_prepared_call')]
+    assert mutations==['prepare_call','cancel_prepared_call','prepare_call','cancel_prepared_call']
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('ready')
+    print('PASS workspace manual phone prepare, cancel and same-operation recovery')
+
 def verify_phone(page):
     page.locator('#phone-number').fill('')
     page.locator('#c-ph-keys [data-key="+"]').click()
@@ -445,6 +471,7 @@ def verify_workspace(browser):
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
             if name == 'phone' and width == 390:
                 verify_phone(page)
+                verify_manual_phone(page)
             if name == 'sim':
                 toggle = page.locator('#data-roaming-toggle')
                 page.wait_for_function("() => !document.querySelector('#data-roaming-toggle').disabled")

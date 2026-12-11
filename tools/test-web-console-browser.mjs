@@ -196,7 +196,7 @@ replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_byte
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:null,memory_total_bytes:mode==='network-samples'?4000:null,memory_available_bytes:mode==='network-samples'?3000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
-let monitorTick=0;const manualSms=new Map();
+let monitorTick=0;const manualSms=new Map();const manualPhone=new Map();
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[]};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
@@ -261,12 +261,22 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   }
   assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':'ringing_in',modem_state:phoneRejected?7:3};
  case 'prepare_call':
+  if(mode==='phone-review'){
+   assert.equal(c.action,'dial');assert.equal(c.call_id,null);assert.equal(c.payload,'5550100');
+   const id=fwId(60+manualPhone.size),op={id,call_id:null,line:consoleData.line,state:'prepared'};
+   manualPhone.set(id,op);return {operation:op};
+  }
   assert.equal(c.call_id,fwId(20));assert.equal(c.action,'hangup');assert.equal(c.line_epoch,consoleData.line);
   return {operation:{id:fwId(21),call_id:c.call_id,line:c.line_epoch,state:'prepared'}};
  case 'submit_call':
   assert.equal(c.operation_id,fwId(21));assert.equal(c.lease,null);assert.equal(c.urgent,true);assert(!phoneRejected);phoneRejected=true;
   return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
+ case 'cancel_prepared_call':{
+  const op=manualPhone.get(c.operation_id);assert.equal(mode,'phone-review');assert.equal(op.state,'prepared');
+  op.state='cancelled';return {operation:op};
+ }
  case 'call_operation':
+  if(manualPhone.has(c.operation_id))return {operation:manualPhone.get(c.operation_id)};
   assert.equal(c.operation_id,fwId(21));assert(phoneRejected);
   return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
 `);

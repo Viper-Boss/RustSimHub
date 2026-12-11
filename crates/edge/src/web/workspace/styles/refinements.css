@@ -596,3 +596,8 @@ html { scroll-padding-block: 5rem; }
 
 #smsBody { padding-bottom:2.15rem }
 #composeModal .modal-actions { margin-top:1rem }
+
+.phone-manual { margin-block:1rem; padding:1rem; border:1px solid var(--border); border-radius:var(--radius-md) }
+.phone-manual summary { cursor:pointer; font-weight:650 }
+.phone-manual-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:.75rem; margin-top:.75rem }
+#phone-manual-state { overflow-wrap:anywhere }
