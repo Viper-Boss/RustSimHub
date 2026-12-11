@@ -279,13 +279,14 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     $('#smsCount').textContent=String(size);
     const review=integration.reviewableSms(), busy=!!integration.smsBusy;
     const unresolved=!integration.canStartSms();
+    const hold=integration.communicationHold();
     recipient.readOnly=body.readOnly=!!review || busy;
     const issue=smsDraftIssue(recipient.value.trim(),body.value);
-    $('#prepareSmsReview').disabled=!!issue || !!unresolved || busy;
+    $('#prepareSmsReview').disabled=!!hold || !!issue || unresolved || busy;
     $('#prepareSmsReview').hidden=!!review;
-    $('#sendSms').disabled=busy || (review ? false : !!issue || !!unresolved);
+    $('#sendSms').disabled=!!hold || busy || (!review && (!!issue || unresolved));
     $('#sendSmsLabel').textContent=review?'确认提交一次':'发送短信';
-    $('#composeModeNote').textContent=busy?'正在核对设备操作…':review?
+    $('#composeModeNote').textContent=busy?'正在核对设备操作…':hold?hold+'，可继续编辑草稿。':review?
       '设备已准备这条短信。核对号码与正文后，可确认提交一次。':unresolved?
       '请到工具与诊断查询或关闭当前操作。':size>SMS_MAX_BYTES?
       '短信超过设备支持的 4096 字节。':'短信将由已连接的设备发送。';

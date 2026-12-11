@@ -272,7 +272,7 @@ export class DailyPhone {
   const ready=this.enabled&&!!this.token()&&!this.blocked()&&!this.working;
   const incoming=this.calls.length===1&&this.calls[0].direction===1&&this.calls[0].modem_state===3&&!this.lease;
   const own=this.calls.find(call=>call.id===this.lease?.call_id);
-  const valid={dial:!this.calls.length&&!this.lease&&!this.managing,accept:incoming,reject:incoming,
+  const valid={dial:this.canDial?.()!==false&&!this.calls.length&&!this.lease&&!this.managing,accept:incoming,reject:incoming,
    hangup:!!own,dtmf:!!own&&own.modem_state===4&&this.confirmedControl};
   const pending=op?.type==='call'&&op.manual&&op.state==='prepared'&&!op.submit_started;
   const draft=pending&&this.manualDraft?.id===op.id?this.manualDraft:null;
@@ -359,7 +359,7 @@ export class DailyPhone {
   if(this.$('c-ph-keypad-title').textContent!==keypadTitle)this.$('c-ph-keypad-title').textContent=keypadTitle;
   this.$(this.keypadInputId||'c-ph-num').readOnly=inCall;
   this.$('c-ph-back').disabled=inCall;
-  this.$('phone-dial').disabled=!online||blocked||this.working||this.managing||!!this.calls.length;
+  this.$('phone-dial').disabled=!online||blocked||this.working||this.managing||!!this.calls.length||this.canDial?.()===false;
   this.$('phone-hangup').disabled=!online||!this.lease&&!this.working;
   this.$('phone-query').disabled=!online||blocked||this.working||pending?.type!=='call';
   this.$('phone-close').disabled=!online||blocked||this.working||this.managing||pending?.type!=='call';

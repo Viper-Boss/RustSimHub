@@ -62,7 +62,7 @@ function drawSeries(line,area,samples,bounds) {
 const uptime = value => { const n = finite(value); if (n === null || n < 0) return '—'; const p = x => String(x).padStart(2, '0'); return `${Math.floor(n / 86400)} 天 ${p(Math.floor(n / 3600) % 24)}:${p(Math.floor(n / 60) % 60)}:${p(Math.floor(n) % 60)}`; };
 const escapeHtml = value => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;' }[c]));
 const icon = name => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', unavailable:'SIM 不可用' };
+const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', observing:'正在确认 SIM', absent:'未插 SIM', unavailable:'SIM 不可用' };
 
 export const SMS_MAX_BYTES = 4096;
 const smsId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -212,6 +212,7 @@ export class DeviceIntegration {
     this.phone = new DailyPhone({
       document, audio:this.audio, audioReady:() => this.mediaAvailable,
       keypadInputId:'phone-number', pollWhen:() => this.activePage === 'phone' || this.phone.managing,
+      canDial:() => !this.communicationHold(),
       reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
       confirmManual:message=>confirm(message),
       ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
@@ -932,8 +933,19 @@ export class DeviceIntegration {
       haveCpu || haveMemory?'本次会话采样':'等待更多样本';
   }
 
+  communicationHold() {
+    const state=this.line?.status;
+    return state && state!=='ready' && Object.hasOwn(LINE,state) ? LINE[state] : '';
+  }
+
   renderLine(line) {
+    const previous=this.communicationHold();
     this.line = line;
+    if (previous!==this.communicationHold()) {
+      this.onSmsChange?.();
+      this.phone.render();
+      this.updateTestButtons();
+    }
     const label = LINE[line.status] || 'SIM 状态未知';
     $('simLineState').textContent = label;
     $('.device-tags span:first-child').innerHTML = `${icon('signal')}${label}`;
@@ -1612,9 +1624,10 @@ export class DeviceIntegration {
   }
   updateTestButtons() {
     for (const button of $$('[data-test]')) {
-      const phone = ['outgoing','incoming'].includes(button.dataset.test);
-      button.disabled = this.testRunning || (phone && !this.mediaAvailable);
-      if (phone) button.title = this.mediaAvailable ? '' : '设备暂未提供浏览器通话音频';
+      const kind=button.dataset.test, phone=['outgoing','incoming'].includes(kind);
+      const hold=phone||kind==='sms'?this.communicationHold():'';
+      button.disabled=this.testRunning || !!hold || (phone&&!this.mediaAvailable);
+      if (phone||kind==='sms') button.title=hold||(phone&&!this.mediaAvailable?'设备暂未提供浏览器通话音频':'');
     }
     $('testStop').disabled = !['outgoing','incoming'].includes(this.testTask);
   }
