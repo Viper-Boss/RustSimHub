@@ -25,6 +25,11 @@ export function checkedWifiCatalogue(result,scanned){
  }
  return result;
 }
+export function isNetworkTestLink(device) {
+ return typeof device?.interface === 'string' && /^[a-zA-Z0-9_-]{1,15}$/.test(device.interface) &&
+   typeof device.state === 'string' && device.state.startsWith('100 ') &&
+   list(device.ipv4).length > 0 && list(device.dns_ipv4).length > 0;
+}
 export class NetworkPanel {
  constructor({document,request,getToken,runTest,onSample=()=>{},transientReadError=()=>false}){this.doc=document;this.request=request;this.getToken=getToken;this.runTest=runTest;this.onSample=onSample;this.transientReadError=transientReadError;this.epoch=0;this.running=false;this.timer=null;this.sample=null;this.editing=false;this.history=[];this.pending=null;this.testing=false;
   this.$=id=>document.getElementById(id);
@@ -52,7 +57,7 @@ export class NetworkPanel {
  render(s){
   const devices=Array.isArray(s.devices)?s.devices.filter(d=>d!==null&&typeof d==='object'&&!Array.isArray(d)).slice(0,16):[];const parent=this.$('network-devices');parent.replaceChildren();const select=this.$('network-interface'),selected=select.value;select.replaceChildren();
   for(const d of devices){const box=this.doc.createElement('article'),h=this.doc.createElement('h3'),dl=this.doc.createElement('dl');dl.className='network-grid';h.textContent=`${({cellular:'蜂窝数据',wifi:'Wi-Fi',ethernet:'有线 / USB',loopback:'本机'})[d.kind]||text(d.kind)} · ${text(d.interface||d.device)}`;this.rows(dl,[['状态',d.state],['IPv4',join(d.ipv4)],['IPv6',join(d.ipv6)],['IPv4 网关',d.gateway_ipv4],['IPv6 网关',d.gateway_ipv6],['DNS',join([...list(d.dns_ipv4),...list(d.dns_ipv6)])],['APN',d.kind==='cellular'?d.apn:'不适用'],...(d.kind==='cellular'?[]:[['本接口接收',bytes(d.rx_bytes)],['本接口发送',bytes(d.tx_bytes)]])]);box.append(h,dl);parent.append(box);
-   if(typeof d.interface==='string'&&String(d.state).startsWith('100 ')&&list(d.ipv4).length&&list(d.dns_ipv4).length){const option=this.doc.createElement('option');option.value=d.interface;option.textContent=`${d.interface}${d.kind==='cellular'?' · 使用流量':''}`;select.append(option);}
+   if(isNetworkTestLink(d)){const option=this.doc.createElement('option');option.value=d.interface;option.textContent=`${d.interface}${d.kind==='cellular'?' · 使用流量':''}`;select.append(option);}
   }
   if([...select.options].some(o=>o.value===selected))select.value=selected;
   this.rows(this.$('network-radio'),radioRows(s.cellular));const u=record(s.usage),p=record(s.policy);

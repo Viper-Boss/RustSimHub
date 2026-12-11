@@ -3,7 +3,7 @@ import { bindBluetooth } from '/bluetooth.js';
 import { bindUsageCounts } from '/usage-stats.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
-import { checkedWifiCatalogue, servingFrequencies } from '/network.js';
+import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
 import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
@@ -337,6 +337,11 @@ export class DeviceIntegration {
     });
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
+    $('networkTestInterface').onchange = () => {
+      $('networkTestCellular').checked = false;
+      this.updateNetworkTestControls();
+    };
+    $('networkTestCellular').onchange = () => this.updateNetworkTestControls();
     click('copyClientKey', () => this.copyClientKey());
     click('airsimRead', () => this.readAirsim());
     click('airsimEnable', () => this.configureAirsim(true));
@@ -407,6 +412,7 @@ export class DeviceIntegration {
       clearInterval(this.configurationTimer);
       this.configurationEnabled = false;
       this.configurationState.reset();
+      this.cancelNetworkTest();
       this.networkPolicy.reset();
       this.smsManager.reset();
       this.eventSync.reset();
@@ -739,6 +745,7 @@ export class DeviceIntegration {
     if (page === 'messages') void this.smsManager.permissions();
     if (this.activePage === 'history' && page !== 'history') this.archive.reset();
     if (page === 'history') void this.archive.open();
+    if (this.activePage === 'network' && page !== 'network') this.cancelNetworkTest();
     if (this.activePage === 'sim' && page !== 'sim') this.roaming.reset();
     if (page === 'sim') void this.roaming.read();
     if (page === 'settings') void this.usbShare.read();
@@ -1016,6 +1023,7 @@ export class DeviceIntegration {
   renderNetwork(sample,basic) {
     this.network = sample;
     renderNetworkLinks(sample,basic);
+    this.renderNetworkTestLinks(sample);
     void this.networkPolicy.observe(sample);
     this.drawTraffic(sample);
     if (sample.available === false && this.systemPrev?.wifi) this.renderWifiLink(this.systemPrev.wifi);
@@ -1439,20 +1447,92 @@ export class DeviceIntegration {
     $('phoneActivity').textContent = label+' · 打开电话';
   }
 
+  renderNetworkTestLinks(sample) {
+    const links = sample?.available === true && Array.isArray(sample.devices) ?
+      sample.devices.slice(0,16).filter(isNetworkTestLink) : [];
+    const select = $('networkTestInterface'), previous = select.value;
+    const optionsChanged = JSON.stringify(links.map(d => [d.interface,d.kind])) !==
+      JSON.stringify(this.networkTestLinks?.map(d => [d.interface,d.kind]));
+    this.networkTestLinks = links;
+    if (optionsChanged) {
+      select.replaceChildren(...links.map(({interface:name,kind}) =>
+        new Option(name + (kind === 'cellular' ? ' · 蜂窝数据' : ''), name)));
+      if (!links.length) select.append(new Option('暂无可测试链路', ''));
+      if (links.some(link => link.interface === previous)) select.value = previous;
+      else $('networkTestCellular').checked = false;
+    }
+    const state = $('networkTestState');
+    if (!this.networkTestJob && !links.length) {
+      state.textContent = '不可用';
+      $('networkTestResult').textContent = '等待设备报告已连接且具备 IPv4 和 DNS 的接口。';
+    } else if (links.length && state.textContent === '不可用') {
+      state.textContent = '待命';
+      $('networkTestResult').textContent = '选择链路后开始测试。';
+    }
+    this.updateNetworkTestControls();
+  }
+
+  selectedNetworkTestLink() {
+    return this.networkTestLinks?.find(link => link.interface === $('networkTestInterface').value);
+  }
+
+  updateNetworkTestControls() {
+    const link = this.selectedNetworkTestLink(), busy = !!this.networkTestJob;
+    const consent = $('networkTestCellular'), cellular = link?.kind === 'cellular';
+    $('networkTestInterface').disabled = busy || !link;
+    consent.closest('label').hidden = !cellular;
+    consent.disabled = busy || !cellular;
+    const canStart = !busy && !!link && (!cellular || consent.checked);
+    $('networkConnectivity').disabled = $('networkDownload').disabled = !canStart;
+  }
+
+  cancelNetworkTest() {
+    if (this.networkTestJob) {
+      this.networkTestJob.obsolete = true;
+      this.networkTestJob.controller.abort();
+      $('networkTestState').textContent = '待命';
+      $('networkTestResult').textContent = '已离开测试页，结果未显示。';
+    }
+    $('networkTestCellular').checked = false;
+    this.updateNetworkTestControls();
+  }
+
   async runNetworkTest(profile) {
     this.requireLogin();
-    const iface = $('networkTestInterface').value;
-    if (!iface) throw new Error('请选择测试链路');
-    $('networkTestState').textContent = '测试中'; $('networkTestResult').textContent = '正在测试所选链路，最多 15 秒…';
-    const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 35000);
+    const link = this.selectedNetworkTestLink();
+    if (this.networkTestJob || !link || this.activePage !== 'network') return;
+    const cellular = link.kind === 'cellular';
+    if (cellular && !$('networkTestCellular').checked) return;
+    const epoch = this.viewEpoch, controller = new AbortController(), job = {controller,obsolete:false};
+    this.networkTestJob = job;
+    const current = () => this.current(epoch) && !job.obsolete;
+    this.updateNetworkTestControls();
+    $('networkTestState').textContent = '测试中';
+    $('networkTestResult').textContent = '正在测试所选链路，最多 15 秒…';
+    const timer = setTimeout(() => controller.abort(), 35000);
     try {
-      const response = await fetch('/api/network/v1/test', { method:'POST', headers:{ 'Content-Type':'application/json', 'X-RustSimHub-Request':'2' }, body:JSON.stringify({ interface:iface, profile, allow_cellular:$('networkTestCellular').checked, token:this.api.token }), credentials:'omit', cache:'no-store', redirect:'error', signal:controller.signal });
-      if (!response.ok) throw new Error(response.status === 429 ? '测试正在运行或需间隔 15 秒' : '网络测试请求未获确认');
+      const response = await fetch('/api/network/v1/test', {
+        method:'POST', headers:{'Content-Type':'application/json','X-RustSimHub-Request':'2'},
+        body:JSON.stringify({interface:link.interface,profile,allow_cellular:cellular,token:this.api.token}),
+        credentials:'omit', cache:'no-store', redirect:'error', signal:controller.signal
+      });
+      if (!response.ok) throw Error(response.status === 429 ? '测试正在运行或需间隔 15 秒' : '网络测试请求未获确认');
       const result = await response.json();
+      if (!current()) return;
       $('networkTestResult').textContent = result.ok ? `通过 · ${result.target}\nDNS ${result.dns_ms} ms / TCP ${result.tcp_ms} ms / TLS ${result.tls_ms} ms / 首字节 ${result.first_byte_ms} ms\n接收 ${bytes(result.received_bytes)} · 本次样本 ${Number(result.sample_download_mbps).toFixed(2)} Mbps` : `未通过：${result.reason || '请求失败'}；未自动重试或切换链路`;
       $('networkTestState').textContent = result.ok ? '通过' : '未通过';
-    } catch (error) { $('networkTestState').textContent = '未完成'; $('networkTestResult').textContent = `${error.message}；未自动重试`; }
-    finally { clearTimeout(timer); }
+    } catch (error) {
+      if (current()) {
+        $('networkTestState').textContent = '未完成';
+        const reason = controller.signal.aborted ? '等待测试回执超时' : error.message;
+        $('networkTestResult').textContent = `${reason}；未自动重试`;
+      }
+    } finally {
+      clearTimeout(timer);
+      this.networkTestJob = null;
+      $('networkTestCellular').checked = false;
+      this.updateNetworkTestControls();
+    }
   }
 
   async loadSecurityPage() {

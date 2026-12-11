@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T19:10:22.503985+00:00",
+  "updated_at": "2026-12-11T19:15:19.282200+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7049,6 +7049,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "167 棒子已集中部署签名应用 167。NKN 和 AirSIM 通过真实 HTTPS 浏览器只读验证，真实通信与配对仍待验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T19:15:19.282200+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "新版网络测试启用真实接口选择和单次蜂窝确认，已有模拟浏览器结果。167 保持应用 167，真机高级网络待条件。",
       "task_ids": [
         "WEB-01"
       ],

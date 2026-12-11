@@ -76,7 +76,8 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   if(!mode.startsWith('network-'))return {available:false};
   const applied=mode==='network-applied'&&policyWrite;
   const report=mode==='network-samples';
-  return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']}],
+  const mobile=mode==='network-test-links'?[{interface:'wwan2',kind:'cellular',state:'100 (connected)',ipv4:['10.0.0.5/30'],dns_ipv4:['192.0.2.53']},{interface:'wifi-new',kind:'wifi',state:'30 (disconnected)',ipv4:['192.168.1.7/24'],dns_ipv4:['192.168.1.1']}]:[];
+  return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']},...mobile],
     rx_bytes_per_second:report?1250000:-1,tx_bytes_per_second:report?625000:null,
     cellular:report?{signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
       serving_cell:{bandwidth_mhz:10,earfcn:1650,channel_derived:{band:3,downlink_mhz:1850,uplink_mhz:1755}}}:null,

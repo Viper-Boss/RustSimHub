@@ -728,6 +728,32 @@ def verify_workspace(browser):
                     page.locator('#networkLinks').get_by_text('当前显示基础网络状态。详细计量与流量限额暂不可用。',exact=True).wait_for()
                     page.locator('#networkLinks').get_by_text('192.168.1.9',exact=True).wait_for()
                     assert page.locator('#limitButton').is_disabled()
+                    assert page.locator('#networkConnectivity').is_disabled()
+                    fixture('network-test-links')
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => !document.querySelector('#networkConnectivity').disabled")
+                    selector = page.locator('#networkTestInterface')
+                    assert selector.locator('option').evaluate_all("options => options.map(o => o.value)") == ['wlan0','wwan2']
+                    selector.select_option('wwan2')
+                    assert page.locator('#networkConnectivity').is_disabled()
+                    page.locator('#networkTestCellular').check()
+                    pending = []
+                    page.route('**/api/network/v1/test', lambda route: pending.append(route))
+                    page.locator('#networkConnectivity').click()
+                    page.wait_for_function("() => document.querySelector('#networkTestState').textContent === '测试中'")
+                    assert page.locator('#networkDownload').is_disabled()
+                    assert selector.is_disabled()
+                    page.locator('#networkDownload').evaluate("(button) => button.click()")
+                    assert len(pending)==1
+                    payload = pending[0].request.post_data_json
+                    assert payload['interface']=='wwan2' and payload['profile']=='connectivity' and payload['allow_cellular'] is True
+                    pending[0].fulfill(json={'ok':False,'reason':'模拟接口断开'})
+                    page.wait_for_function("() => document.querySelector('#networkTestResult').textContent.includes('模拟接口断开')")
+                    assert not page.locator('#networkTestCellular').is_checked()
+                    assert page.locator('#networkConnectivity').is_disabled()
+                    assert len(pending)==1
+                    page.unroute('**/api/network/v1/test')
+                    print('PASS selected network link, one-shot cellular consent and no duplicate test')
                     fixture('network-samples')
                     page.locator('#networkDetailsRefresh').click()
                     page.wait_for_function("() => document.querySelector('#networkReceiveRate').textContent==='10.00 Mbps'")
@@ -969,7 +995,7 @@ def verify_workspace(browser):
 
 
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
+    browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
         verify_workspace(browser)
         for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" else [320,390,960,1440]):
