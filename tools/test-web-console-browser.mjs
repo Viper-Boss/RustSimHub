@@ -19,10 +19,14 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'usb_share_status':return {enabled:true,dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'usb_share_set':return {enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};
- case 'forwarding_status':return {enabled:false};
- case 'forwarding_rules':return {targets:[],rules:[]};
+ case 'forwarding_status':return {available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
+ case 'forwarding_log_page':return {records:[],through:'0',removable:0};
+ case 'forwarding_history_prepare':assert.deepEqual(c.range.targets,[fwId(2)]);historyPlan={state:'prepared',expires_in_seconds:300,receipts:[],missing_receipts:false,not_found_is_not_proof:true,preview:{id:c.request_id,confirmation_id:fwId(4),generation:1,line:1,range:c.range,cursor:{db_epoch:fwId(1),seq:'1'},scanned:1,skipped_messages:0,already_queued_or_recorded:0,deliveries:[{id:fwId(5),message_id:fwId(6),target_id:fwId(2),rule_id:fwId(3),share:'notice'}]}};return historyPlan;
+ case 'forwarding_history_request':assert.equal(c.request_id,historyPlan.preview.id);return {request_id:c.request_id,known:true,receipt:historyPlan,not_found_is_not_proof:true};
+ case 'forwarding_history_cancel':assert.equal(c.confirmation_id,historyPlan.preview.confirmation_id);assert.equal(c.request_id,historyPlan.preview.id);historyPlan.state='cancelled';historyPlan.expires_in_seconds=0;return historyPlan;
+ case 'forwarding_rules':return {enabled:false,generation:1,targets:[{id:fwId(2),kind:'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
  case 'pending_pairings':case 'clients':return [];`);
-replace("async function handle(c){", "let updateReceipt=null;async function handle(c){");
+replace("async function handle(c){", "let updateReceipt=null,historyPlan=null;const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
 replace("if(value.reset){calls=[];", "if(value.reset){updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));

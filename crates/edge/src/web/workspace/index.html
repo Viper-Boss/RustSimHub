@@ -232,12 +232,61 @@
 
     <!-- FORWARDING -->
     <section class="page" id="page-forwarding">
-      <div class="page-heading"><div><div class="eyebrow">消息自动化</div><h1>短信转发<span class="heading-dot">.</span></h1><p>让重要通知，出现在你常用的地方。</p></div><button class="switch large-switch" data-toggle="forwarding" role="switch" aria-checked="false" aria-label="短信转发总开关"></button></div>
-      <div class="forward-banner card"><span class="forward-banner-icon"><svg class="i"><use href="#i-forward"/></svg></span><div><h3>等待读取设备配置</h3><p>开启后，新短信将按规则发送到你授权的渠道。凭据仅保存在设备本地。</p></div><button class="button primary" id="enableForwarding">启用转发</button></div>
-      <div class="section-title"><h2>通知渠道</h2><div class="inline-actions"><button class="button secondary" id="forwardingRead">读取设备配置</button><button class="button secondary" id="addChannel"><svg class="i"><use href="#i-plus"/></svg>添加渠道</button></div></div>
-      <div class="channel-grid"></div>
-      <article class="card rules-card"><div class="card-head"><div><h3>转发规则</h3><p>按优先级匹配，命中后停止</p></div><button class="button secondary" id="addRule"><svg class="i"><use href="#i-plus"/></svg>新建规则</button></div><div id="rulesList"></div></article>
-          <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=forwarding">编辑现有规则与查询投递回执<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      <div class="page-heading"><div><div class="eyebrow">消息自动化</div><h1>短信转发<span class="heading-dot">.</span></h1><p>管理通知渠道、匹配规则与投递回执。</p></div></div>
+<section id="forwarding-section" class="forwarding-workspace">
+<header class="fw-bar">
+ <nav class="fw-nav" aria-label="短信转发管理">
+  <button type="button" id="fw-nav-records" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>转发记录</button>
+  <button type="button" id="fw-nav-channels"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg>发送通道</button>
+  <button type="button" id="fw-nav-rules"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>转发规则</button>
+  <button type="button" id="fw-nav-settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>设置与补发</button>
+ </nav>
+ <div class="fw-session"><span class="fw-status" id="forwarding-status-badge">未读取</span></div>
+</header>
+<p id="forwarding-state" class="fw-feedback" role="status" aria-live="polite"></p>
+<div class="fw-recovery" id="fw-recovery" hidden>
+ <p id="forwarding-pending"></p>
+ <div class="actions"><button type="button" id="forwarding-query">核对上次请求</button><button type="button" id="forwarding-archive">保留记录并继续</button></div>
+</div>
+<div class="fw-page card" id="fw-page-records" aria-labelledby="fw-records-title">
+ <div class="fw-page-head"><h2 id="fw-records-title">转发记录</h2><div class="fw-actions">
+  <button type="button" class="fw-remove" id="fw-log-clear">清空记录</button>
+  <button type="button" id="forwarding-receipts-refresh">刷新记录</button>
+ </div></div>
+ <div class="fw-log-filters">
+  <label class="fw-filter"><span class="fw-sr-only">筛选记录状态</span><select id="fw-record-filter"><option value="all">全部状态</option><option value="confirmed">已确认</option><option value="failed">失败</option><option value="pending">待核对</option><option value="cancelled">已取消</option></select></label>
+  <label class="fw-filter"><span class="fw-sr-only">筛选记录类型</span><select id="fw-log-kind"><option value="all">全部类型</option><option value="sms">短信转发</option><option value="test">合成测试</option></select></label>
+  <label class="fw-filter"><span class="fw-sr-only">筛选发送通道</span><select id="fw-log-target"><option value="all">全部通道</option></select></label>
+  <button type="button" id="fw-log-reset" hidden>重置筛选</button>
+ </div>
+ <div id="fw-record-empty" class="fw-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg></span><strong id="forwarding-receipts-empty">还未读取转发记录</strong><p id="fw-record-hint"></p><button type="button" class="fw-primary" id="fw-next" hidden></button></div>
+ <ul class="fw-list" id="forwarding-receipts"></ul>
+ <div class="fw-page-foot"><button type="button" id="forwarding-receipts-more" hidden>加载更早记录</button></div>
+</div>
+<div class="fw-page card" id="fw-page-channels" aria-labelledby="fw-channels-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-channels-title">发送通道 <small id="forwarding-target-count"></small></h2><button type="button" class="fw-primary" id="forwarding-add-target" disabled>＋ 添加通道</button></div>
+ <div class="fw-empty" id="forwarding-target-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg></span><strong>还没有发送通道</strong><p>添加 Bark、Webhook 或机器人等接收方式。</p></div>
+ <ul class="fw-list" id="forwarding-targets"></ul>
+</div>
+<div class="fw-page card" id="fw-page-rules" aria-labelledby="fw-rules-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-rules-title">转发规则 <small id="forwarding-rule-count"></small></h2><button type="button" class="fw-primary" id="forwarding-add-rule" disabled>＋ 添加规则</button></div>
+ <div class="fw-empty" id="forwarding-rule-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg></span><strong>还没有转发规则</strong><p id="fw-rule-hint"></p><button type="button" id="fw-rule-channel" hidden>去添加通道</button></div>
+ <ul class="fw-list" id="forwarding-rules"></ul>
+</div>
+<div class="fw-page card" id="fw-page-settings" aria-labelledby="fw-settings-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-settings-title">转发设置</h2><button type="button" id="forwarding-refresh">刷新配置</button></div>
+ <div class="fw-setting"><div><h3>短信转发总开关</h3><p id="fw-toggle-hint">开启后只处理新收到的短信。</p></div><button type="button" class="fw-primary" id="forwarding-toggle" disabled>开启转发</button></div>
+ <details id="forwarding-history-panel"><summary>历史短信补发</summary><p>先预览符合现有规则的短信。每批最多 32 条短信，已发送或状态不明的记录会跳过。</p><button id="forwarding-history-refresh" type="button">读取补发配置</button><label>本批从哪里开始<select id="forwarding-history-after"><option value="0">从最早保存的短信开始</option></select></label><label>本批最多查看条数<input id="forwarding-history-limit" type="number" min="1" max="32" value="16"></label><label>补发到（可多选）<select id="forwarding-history-targets" multiple size="3" disabled></select></label><button id="forwarding-history-prepare" disabled>预览这批短信</button><p id="forwarding-history-state" role="status" aria-live="polite"></p><div id="forwarding-history-preview"></div><details><summary>本机已保存的补发摘要</summary><div id="forwarding-history-saved"></div></details><label><input id="forwarding-history-full" type="checkbox" disabled>我同意本批预览中标明的完整正文和发送方外发</label><div class="actions"><button id="forwarding-history-commit" disabled>确认补发一次</button><button id="forwarding-history-cancel" disabled>取消未提交预览</button><button id="forwarding-history-query" disabled>核对本批回执</button><button id="forwarding-history-archive" disabled>保存回执并归档本批</button></div><p>五分钟或设备服务重启后，未确认预览会失效；刷新只核对，不会重新发送。存在在途或Unknown时不能归档，先保留并核对。归档只清理批次索引，递送回执仍在设备上；浏览器先保留本批摘要。</p></details>
+</div>
+<dialog class="fw-dialog" id="fw-dialog" aria-labelledby="fw-dialog-title">
+ <form id="fw-dialog-form" autocomplete="off">
+  <header class="fw-dialog-head"><h2 id="fw-dialog-title"></h2><button type="button" class="fw-close" id="fw-dialog-close" aria-label="关闭">×</button></header>
+  <div class="fw-dialog-body" id="fw-dialog-body"></div>
+  <p class="fw-dialog-error" id="fw-dialog-error" role="alert" hidden></p>
+  <footer class="fw-dialog-foot"><button type="button" class="fw-remove" id="fw-dialog-remove" hidden>删除</button><div class="fw-actions"><button type="button" id="fw-dialog-cancel">取消</button><button type="submit" class="fw-primary" id="forwarding-save">保存</button></div></footer>
+ </form>
+</dialog>
+</section>
     </section>
 
     <!-- SECURITY -->
@@ -354,25 +403,6 @@
 
 <!-- Wi-Fi trial -->
 <div class="modal-backdrop" id="wifiModal" role="dialog" aria-modal="true" aria-labelledby="wifiTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">先试连，再保存</span><h2 id="wifiTitle">配置 Wi-Fi</h2></div><button class="icon-button" data-close="wifiModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">网络名称<input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="也支持隐藏网络"></label><label class="field-label">WPA2 密码<input id="wifiPassphrase" type="password" maxlength="64" autocomplete="off"></label><p class="preview-note" id="wifiTrialState">切换网络可能使当前页面暂时断开，请准备备用维护连接。</p><div class="modal-actions wifi-actions"><button class="button secondary" data-close="wifiModal">取消</button><button class="button secondary" id="wifiTrialQuery">查询进度</button><button class="button primary" id="wifiBegin">开始试连</button><button class="button primary" id="wifiConfirm" hidden>确认保存</button><button class="button secondary danger-text" id="wifiCancelTrial" hidden>取消并恢复</button></div></div></div>
-
-<!-- Forwarding editor -->
-<div class="modal-backdrop" id="forwardingModal" role="dialog" aria-modal="true" aria-labelledby="forwardingTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">设备本地配置</span><h2 id="forwardingTitle">添加转发目标与规则</h2></div><button class="icon-button" data-close="forwardingModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">渠道类型<select id="forwardKind"><option value="bark">Bark</option><option value="telegram">Telegram</option><option value="webhook">Webhook</option><option value="gotify">Gotify</option><option value="dingtalk">钉钉</option><option value="wecom">企业微信</option><option value="feishu">飞书</option><option value="serverchan">Server 酱</option><option value="pushplus">PushPlus</option></select></label><label class="field-label">服务地址（Webhook / Bark / Gotify 必填）<input id="forwardEndpoint" type="password" placeholder="HTTPS 地址，不回显"></label><label class="field-label">Key / Token<input id="forwardKey" type="password" placeholder="渠道凭据，不回显"></label><label class="field-label">Chat ID / 加签密钥（可选）<input id="forwardChat" type="password" placeholder="仅保存在设备"></label><label class="field-label">Bearer（Webhook 可选）<input id="forwardBearer" type="password" placeholder="可选"></label><hr class="form-divider"><label class="field-label">发送方完全等于<input id="forwardSender" maxlength="256" placeholder="留空不限"></label><label class="field-label">正文包含<input id="forwardContains" maxlength="256" placeholder="留空不限"></label><label class="field-label">内容隐私<select id="forwardShare"><option value="notice">仅通知，不发送正文</option><option value="masked_text">正文隐藏英数字</option><option value="full_text">完整正文与发送方</option></select></label><p class="preview-note">保存需要所有者最近 5 分钟内登录。结果不确定时不会自动重发。</p><div class="modal-actions"><button class="button secondary" data-close="forwardingModal">取消</button><button class="button primary" id="forwardSave">保存到设备</button></div></div></div>
-
-<!-- Channel settings -->
-<div class="modal-backdrop" id="channelModal" role="dialog" aria-modal="true" aria-labelledby="channelTitle">
-  <div class="modal">
-    <div class="modal-head">
-      <h2 id="channelTitle">通知渠道</h2>
-      <button class="icon-button" data-close="channelModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button>
-    </div>
-    <p class="muted-copy" id="channelSummary"></p>
-    <p class="preview-note" id="channelNote"></p>
-    <div class="modal-actions">
-      <button class="button secondary" data-close="channelModal">关闭</button>
-      <button class="button primary" id="channelConnect">连接设备</button>
-    </div>
-  </div>
-</div>
 
 <!-- Network policy -->
 <div class="modal-backdrop" id="policyModal" role="dialog" aria-modal="true" aria-labelledby="policyTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">蜂窝计量</span><h2 id="policyTitle">流量限额</h2></div><button class="icon-button" data-close="policyModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="switch-row"><span><strong>启用月限额</strong><small>到量后断开普通蜂窝数据</small></span><input type="checkbox" id="policyEnabled"></label><label class="field-label">每月额度（GB）<input id="policyGb" type="number" min="0.000001" step="any" value="5"></label><label class="field-label">每月重置日<input id="policyResetDay" type="number" min="1" max="31" value="1"></label><p class="preview-note">关闭限额不会自动打开蜂窝数据。保存需要所有者最近 5 分钟内登录。</p><div class="modal-actions"><button class="button secondary" data-close="policyModal">取消</button><button class="button primary" id="policySave">保存限额</button></div></div></div>

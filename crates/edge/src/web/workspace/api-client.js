@@ -90,6 +90,21 @@ export class RustSimHubAPI {
     return true;
   }
 
+  atomicStored(name, change) {
+    return new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE, 'readwrite');
+      const table = tx.objectStore(STORE);
+      const read = table.get(name);
+      let failure;
+      read.onsuccess = () => {
+        try { table.put(change(read.result), name); }
+        catch (error) { failure = error; tx.abort(); }
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(failure || Error('浏览器存储不可用'));
+    });
+  }
+
   stored(name) { return idbRequest(this.db.transaction(STORE, 'readonly').objectStore(STORE).get(name)); }
   // Operation receipts contain no session token, passphrase or message body.
   // They are written before submission so a lost response can be queried later.

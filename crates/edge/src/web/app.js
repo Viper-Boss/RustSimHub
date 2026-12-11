@@ -9,7 +9,7 @@ import { EventSync } from './event-sync.js';
 import { SmsManager, smsListText, smsDetailText } from './sms-management.js';
 import { DailyPhone } from './phone.js';
 import { SessionKeeper, forgetTabSession, readTabSession, saveTabSession } from './session.js';
-import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, historyPendingInput, pendingInput as forwardingPendingInput } from './forwarding.js';
+import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, forwardingJournals } from './forwarding.js';
 import { ApConfigurator, pendingInput as apPendingInput } from './ap-wifi.js';
 import { deriveSeed, importKeyPair, publicKey as seedPublicKey, tryIdentity } from './password.js';
 import { ClientsPanel } from './clients.js';
@@ -76,31 +76,10 @@ async function archivePending(value){
  if(receipts.length>=64)throw Error('旧操作记录已满，已停止测试');
  await save('ended-hangup-receipts',[...receipts,value]);
 }
-const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-pending'),savePending:(value,expected)=>atomicStored('forwarding-pending',saved=>{
-  const current=forwardingPendingInput(saved);if((current?.id??null)!==expected)throw Error('转发保存记录已由另一页面更新');return value;
- }),archivePending:async value=>{
-  const epoch=viewEpoch,record=forwardingPendingInput({format:value.format,id:value.id,kind:value.kind,expected_generation:value.expected_generation,...(['test','quick_test'].includes(value.kind)?{target_id:value.target_id}:{})});
-  if(value.applied_generation!==null&&(!Number.isSafeInteger(value.applied_generation)||(['test','quick_test'].includes(record.kind)?value.applied_generation!==record.expected_generation:value.applied_generation<=record.expected_generation)))throw Error('转发回执无效');
-  await atomicStored('forwarding-config-receipts',saved=>{current(epoch);let receipts=saved||[];
-  if(!Array.isArray(receipts)||receipts.length>64)throw Error('转发回执不可用');
-  const previous=receipts.find(r=>r.id===record.id);if(previous?.applied_generation!==null&&previous?.applied_generation!==undefined&&value.applied_generation===null)return receipts;
-  receipts=receipts.filter(r=>r.id!==record.id);
-  if(receipts.length>=64){const known=receipts.findIndex(r=>Number.isSafeInteger(r.applied_generation));if(known<0)throw Error('未确认回执已满，请使用维护入口导出处理');receipts.splice(known,1);}
-  return [...receipts,{...record,applied_generation:value.applied_generation,uncertain:value.applied_generation===null}];});current(epoch);
- }});
+const forwardingStores=forwardingJournals({stored,atomicStored,getEpoch:()=>viewEpoch,current});
+const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.config});
 const forwardingQuick=new ForwardingQuickTest({login:()=>token?Promise.resolve():login(),request:command=>auth(command),loadPending:forwardingPanel.loadPending,savePending:forwardingPanel.savePending,archivePending:forwardingPanel.archivePending,notify:testMessage,crypto});
-const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-history-pending'),savePending:(value,expected)=>atomicStored('forwarding-history-pending',saved=>{
-  const actual=historyPendingInput(saved);if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error('补发记录已由另一页面更新；请重新读取');return historyPendingInput(value);
- }),loadArchives:async()=>await stored('forwarding-history-receipts')||[],archivePending:async entry=>{
-  const epoch=viewEpoch,record=historyPendingInput(entry.record);if(!record||!['submitted','cancelled','expired','not_found'].includes(entry.state)||typeof entry.uncertain!=='boolean')throw Error('补发摘要无效');
-  await atomicStored('forwarding-history-receipts',saved=>{current(epoch);let rows=saved||[];
-   if(!Array.isArray(rows)||rows.length>64||rows.some(r=>!historyPendingInput(r.record)||typeof r.uncertain!=='boolean'||!['submitted','cancelled','expired','not_found'].includes(r.state)))throw Error('补发摘要不可用');
-   rows=rows.filter(r=>r.record.id!==record.id||r.record.confirmation_id!==record.confirmation_id);
-   if(rows.length>=64){const index=rows.findIndex(r=>r.uncertain===false);if(index<0)throw Error('未决摘要已满，请保留并通过维护入口导出');rows.splice(index,1);}
-   return [...rows,{record,state:entry.state,uncertain:entry.uncertain}];});current(epoch);
- }});
+const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.history});
 async function api(command,epoch=viewEpoch){
  current(epoch);
  const id=crypto.randomUUID();const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),18000);requests.add(controller);

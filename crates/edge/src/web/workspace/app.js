@@ -12,7 +12,7 @@ import { DeviceIntegration } from './integration.js';
   const narrowLayout = matchMedia('(max-width: 760px)');
   const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
-  const messages = [], calls = [], wifiNetworks = [], rules = [];
+  const messages = [], calls = [], wifiNetworks = [];
   let activeMessageId = null;
   let dialValue = '';
 
@@ -30,8 +30,8 @@ import { DeviceIntegration } from './integration.js';
   }
 
   const integration = new DeviceIntegration({
-    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi, renderRules, renderSessions,
-    getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks, getRules: () => rules
+    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi, renderSessions,
+    getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks
   });
 
   function messageRow(message, compact = false) {
@@ -85,20 +85,6 @@ import { DeviceIntegration } from './integration.js';
       row.addEventListener('click', choose);
       row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); choose(); } });
     });
-  }
-
-  function renderRules() {
-    $('#rulesList').innerHTML = rules.map((r, i) => `<div class="rule-row"><span class="rule-number">${String(i + 1).padStart(2, '0')}</span><div class="rule-main"><strong>${escapeHtml(r.name)}</strong><p>${escapeHtml(r.match)} → ${escapeHtml(r.channel)}</p></div><span class="pill ${r.enabled ? 'success' : 'neutral'}">${r.enabled ? '已启用' : '已停用'}</span><button class="icon-button" data-rule="${i}" aria-label="规则设置">${icon('more')}</button></div>`).join('');
-    $$('[data-rule]').forEach(btn => btn.addEventListener('click', () => {
-      const r = rules[Number(btn.dataset.rule)];
-      if (integration.real) {
-        showChannelInfo(r.name, `${r.match} → ${r.channel}`, '现有规则可在设备控制台中管理。');
-        return;
-      }
-      r.enabled = !r.enabled;
-      renderRules();
-      toast(`${r.name}已${r.enabled ? '启用' : '停用'}（预览）`);
-    }));
   }
 
   function renderSessions() {
@@ -275,41 +261,9 @@ import { DeviceIntegration } from './integration.js';
     if (action === 'delete') integration.deleteSms(activeMessageId).catch(error => toast(error.message, 'info'));
   });
 
-  $('[data-toggle="forwarding"]').addEventListener('click', () => integration.toggleForwarding().catch(error => toast(error.message, 'info')));
   $('[data-toggle="cellular"]').addEventListener('click', () => location.assign('/classic?view=network'));
   $('[data-toggle="remote"]').addEventListener('click', () => location.assign('/classic?view=network'));
   $('[data-toggle="ownerOnly"]').addEventListener('click', () => location.assign('/classic?view=security'));
-  $('#enableForwarding').addEventListener('click', e => {
-    if (e.currentTarget.dataset.action === 'read') return $('#forwardingRead').click();
-    $('[data-toggle="forwarding"]').click();
-  });
-  function showChannelInfo(title, summary, note) {
-    $('#channelTitle').textContent = title;
-    $('#channelSummary').textContent = summary;
-    $('#channelNote').textContent = note;
-    $('#channelConnect').hidden = integration.real;
-    openModal('channelModal');
-  }
-  function addForwarding(title) {
-    if (integration.real) integration.openForwardingEditor();
-    else showChannelInfo(title, '连接设备后可选择通知渠道、匹配条件和正文分享范围。', '转发配置保存在设备中。');
-  }
-  $('#addChannel').addEventListener('click', () => addForwarding('添加通知渠道'));
-  $('#addRule').addEventListener('click', () => addForwarding('添加匹配规则'));
-  $('#channelConnect').addEventListener('click', () => {
-    closeModal('channelModal');
-    integration.openLogin();
-  });
-  $('.channel-grid').addEventListener('click', e => {
-    if (e.target.closest('[data-channel-action="add"]')) return addForwarding('添加通知渠道');
-    if (e.target.closest('[data-channel-action="read"]')) return $('#forwardingRead').click();
-    const button = e.target.closest('[data-channel-kind]');
-    if (!button) return;
-    const { channelKind, channelId } = button.dataset;
-    const name = $('#forwardKind').querySelector(`option[value="${CSS.escape(channelKind)}"]`)?.textContent || channelKind;
-    showChannelInfo(name, `目标 ID：${channelId}`, '设备已保存此渠道。凭据由设备保管。');
-  });
-
   $('#scanWifi').addEventListener('click', () => integration.scanWifi().catch(error => toast(error.message, 'info')));
   $('#limitButton').addEventListener('click', () => { try { integration.openPolicy(); } catch (error) { toast(error.message, 'info'); } });
   $('#allCalls').addEventListener('click', () => integration.loadMoreCalls().catch(error => toast(error.message, 'info')));
@@ -368,7 +322,7 @@ import { DeviceIntegration } from './integration.js';
   $('#diagnosticsButton').addEventListener('click', () => { location.hash = 'tools'; });
 
   function renderEventsSafe(){ integration.renderEvents(); }
-  renderMessages(); renderCalls(); renderWifi(); renderRules(); renderSessions(); renderEventsSafe(); navigate();
+  renderMessages(); renderCalls(); renderWifi(); renderSessions(); renderEventsSafe(); navigate();
   await integration.init();
 
 })();

@@ -1,6 +1,7 @@
 import { bindUsbShare } from '/usb-share.js';
 import { clientsInput, pendingInput, scopeText } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ForwardingPanel, ForwardingHistory, forwardingJournals } from '/forwarding.js';
 import { UpdatePackage } from '/update-package.js';
 import { diagnosticText } from '/diagnostics.js';
 import { AudioLink } from '/media.js';
@@ -18,8 +19,8 @@ const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', 
 const CALL_STATES = { outgoing_pending:'准备拨出', dialing:'正在拨号', ringing_out:'对方振铃', ringing_in:'来电振铃', active:'通话中', held:'保持中', waiting:'等待中', ended:'已结束', reconciling:'状态核对中' };
 
 export class DeviceIntegration {
-  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules }) {
-    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules });
+  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderSessions, getMessages, getCalls, getWifiNetworks }) {
+    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderSessions, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
     this.systemPrev = null;
@@ -34,8 +35,6 @@ export class DeviceIntegration {
     this.poll = null;
     this.listPoll = null;
     this.wifiTrial = null;
-    this.forwarding = null;
-    this.forwardingView = null;
     this.bluetoothTarget = null;
     this.testRunning = false;
     this.testToken = 0;
@@ -66,6 +65,14 @@ export class DeviceIntegration {
       }
     });
     this.api.awaitingUpdate = () => this.firmware.waiting() && Date.now() < this.firmware.watchUntil;
+    const forwardingStores = forwardingJournals({
+      stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change),
+      getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
+    });
+    const common = { document, getToken:() => this.api.token, request:command => this.api.auth(command), confirm:message => window.confirm(message) };
+    this.forwardPanel = new ForwardingPanel({...common, ...forwardingStores.config});
+    this.forwardHistory = new ForwardingHistory({...common, ...forwardingStores.history});
+    $('forwarding-history-refresh').onclick = () => this.forwardHistory.action(g => this.forwardHistory.read(g));
     this.bind();
   }
 
@@ -103,8 +110,6 @@ export class DeviceIntegration {
     click('policySave', () => this.savePolicy());
     click('trashButton', () => this.openTrash());
     click('trashRefresh', () => this.loadTrash());
-    click('forwardingRead', () => this.readForwarding());
-    click('forwardSave', () => this.saveForwardingEditor());
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
     click('openPairing', () => this.openPairing());
@@ -155,7 +160,8 @@ export class DeviceIntegration {
   }
 
   async init() {
-    this.resetForwardingView();
+    this.forwardPanel.reset();
+    this.forwardHistory.reset();
     try {
       await this.api.init();
       $('clientPublicKey').textContent = Array.from(this.api.publicKey, b => b.toString(16).padStart(2, '0')).join('').match(/.{1,32}/g).join('\n');
@@ -262,7 +268,8 @@ export class DeviceIntegration {
     this.renderMessages(); this.renderCalls();
     this.getWifiNetworks().splice(0); this.renderWifi();
     this.prepareRealModeView();
-    this.resetForwardingView();
+    this.forwardPanel.reset();
+    this.forwardHistory.reset();
     $('sessionList').innerHTML = '<div class="empty-note">正在读取真实客户端授权…</div>';
     this.emit('所有者登录成功', 'g');
     await this.restorePendingOperation();
@@ -288,13 +295,17 @@ export class DeviceIntegration {
 
   onPage(page) {
     if (page === 'settings') void this.usbShare.read();
+    if (this.activePage === 'forwarding' && page !== 'forwarding') {
+      this.forwardPanel.suspend();
+      this.forwardHistory.reset();
+    }
     this.activePage = page;
     if (page !== 'security') this.clearAirsimTicket();
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
     if (page === 'bluetooth') this.readBluetooth().catch(error => this.toast(error.message, 'info'));
     if (page === 'security') { this.readPairing().catch(() => { $('sessionList').textContent = '当前会话无法读取授权列表'; }); this.readAirsim().catch(() => {}); }
     if (page === 'events') this.renderEvents();
-    if (page === 'forwarding') this.readForwarding().catch(error => this.toast(error.message, 'info'));
+    if (page === 'forwarding') void this.forwardPanel.enter();
     if (page === 'processes') this.readProcesses().catch(error => { $('processState').textContent = error.message; });
     if (page === 'tools') this.emit('打开工具与诊断', 'b');
   }
@@ -770,40 +781,6 @@ export class DeviceIntegration {
   startCallPolling() { this.stopCallPolling(); const epoch = this.viewEpoch; this.callPoll = setInterval(async () => { if (!this.current(epoch)) return this.stopCallPolling(); try { const status = await this.api.auth({ op:'call_status' }); if (!this.current(epoch)) return; this.renderCallStatus(status); if (this.callLease && Date.now() - this.lastLeaseRenew > 8000) { const old = this.callLease; const r = await this.api.auth({ op:'renew_call', lease:old }); if (this.current(epoch) && r.lease) { this.callLease = r.lease; this.lastLeaseRenew = Date.now(); } } } catch { /* A later poll reconciles; no automatic call action. */ } }, 2000); this.lastLeaseRenew = Date.now(); }
   stopCallPolling() { clearInterval(this.callPoll); this.callPoll = null; this.audioAttempted = false; }
 
-  openForwardingEditor() {
-    this.requireLogin();
-    for (const id of ['forwardEndpoint','forwardKey','forwardChat','forwardBearer','forwardSender','forwardContains']) $(id).value = '';
-    this.openModal('forwardingModal');
-  }
-  async saveForwardingEditor() {
-    this.requireLogin();
-    if (!this.forwarding || !this.forwardingView) await this.readForwarding();
-    const status = this.forwarding, view = this.forwardingView;
-    const kind = $('forwardKind').value, endpoint = $('forwardEndpoint').value.trim(), key = $('forwardKey').value.trim(), chat = $('forwardChat').value.trim(), bearer = $('forwardBearer').value.trim();
-    if (!key) throw new Error('请填写渠道 Key / Token');
-    if (['bark','webhook','gotify'].includes(kind) && !endpoint) throw new Error('请填写 HTTPS 服务地址');
-    if (kind === 'telegram' && !chat) throw new Error('请填写 Telegram chat ID');
-    const newId = crypto.randomUUID();
-    let destination;
-    if (kind === 'webhook') destination = { kind:'webhook', url:endpoint, bearer:bearer || null };
-    else if (kind === 'bark') destination = { kind:'bark', server:endpoint, key };
-    else if (kind === 'telegram') destination = { kind:'telegram', bot_token:key, chat_id:chat };
-    else if (kind === 'gotify') destination = { kind:'gotify', server:endpoint, token:key };
-    else if (kind === 'dingtalk') destination = { kind:'dingtalk', access_token:key, secret:chat || null };
-    else if (kind === 'wecom') destination = { kind:'wecom', key };
-    else if (kind === 'feishu') destination = { kind:'feishu', hook:key, secret:chat || null };
-    else if (kind === 'serverchan') destination = { kind:'serverchan', send_key:key };
-    else destination = { kind:'pushplus', token:key };
-    const targets = [...(view.targets || []).map(t => ({ id:t.id, destination:{ kind:'keep' } })), { id:newId, destination }];
-    const rules = [...(view.rules || []).map(r => ({ id:r.id, targets:r.targets.slice(), sender_equals:r.sender_equals || null, body_contains:r.body_contains || null, line:r.line ?? null, share:r.share, ...(r.conditions ? { conditions:r.conditions } : {}) })), { id:crypto.randomUUID(), targets:[newId], sender_equals:$('forwardSender').value.trim() || null, body_contains:$('forwardContains').value.trim() || null, line:null, share:$('forwardShare').value }];
-    const requestId = crypto.randomUUID();
-    const result = await this.api.auth({ op:'forwarding_configure', expected_generation:status.generation, request_id:requestId, policy:{ enabled:status.enabled === true, targets, rules, ...(status.rules_revision ? { rules_revision:status.rules_revision } : {}) } });
-    for (const id of ['forwardEndpoint','forwardKey','forwardChat','forwardBearer']) $(id).value = '';
-    this.closeModal('forwardingModal');
-    this.toast(result.configuration_applied ? '转发目标与规则已保存' : '保存结果尚未确认，请读取设备配置核对');
-    await this.readForwarding();
-  }
-
   async runNetworkTest(profile) {
     this.requireLogin();
     const iface = $('networkTestInterface').value;
@@ -818,50 +795,6 @@ export class DeviceIntegration {
       $('networkTestState').textContent = result.ok ? '通过' : '未通过';
     } catch (error) { $('networkTestState').textContent = '未完成'; $('networkTestResult').textContent = `${error.message}；未自动重试`; }
     finally { clearTimeout(timer); }
-  }
-
-  async readForwarding() {
-    this.requireLogin();
-    const epoch = this.viewEpoch;
-    const [status, view] = await Promise.all([this.api.auth({ op:'forwarding_status' }), this.api.auth({ op:'forwarding_rules' })]);
-    this.requireCurrent(epoch);
-    this.forwarding = status; this.forwardingView = view;
-    const toggle = $('[data-toggle="forwarding"]'); toggle.classList.toggle('on', status.enabled === true); toggle.setAttribute('aria-checked', String(status.enabled === true));
-    toggle.disabled = false;
-    delete $('enableForwarding').dataset.action;
-    $('.forward-banner h3').textContent = `短信转发当前已${status.enabled ? '开启' : '关闭'}`; $('enableForwarding').textContent = status.enabled ? '停用转发' : '启用转发';
-    const targets = view.targets || [];
-    const targetNames = new Map(targets.map(t => [t.id, t.kind]));
-    const rules = this.getRules(); rules.splice(0, rules.length, ...(view.rules || []).map(r => ({ name:r.sender_equals || r.body_contains || '匹配规则', match:[r.sender_equals && `发送方 ${r.sender_equals}`, r.body_contains && `包含 ${r.body_contains}`].filter(Boolean).join(' · ') || '全部新短信', channel:(r.targets || []).map(id => targetNames.get(id)).filter(Boolean).join(' + ') || '未配置', enabled:status.enabled === true })));
-    this.renderRules();
-    $('.channel-grid').innerHTML = targets.map(t => `<article class="card channel-card"><span class="channel-icon ${t.kind === 'bark' ? 'bark' : 'telegram'}" aria-hidden="true">${escapeHtml(t.kind.slice(0,1).toUpperCase())}</span><div><h3>${escapeHtml(t.kind)}</h3><p>凭据由设备保管</p></div><span class="pill success">已配置</span><div class="channel-footer"><span class="status-dot"></span>目标 ${escapeHtml(t.id.slice(0,8))}<button type="button" class="icon-button" data-channel-kind="${escapeHtml(t.kind)}" data-channel-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.kind)} 渠道详情">${icon('settings')}</button></div></article>`).join('') + `<button type="button" class="card channel-card add-channel" data-channel-action="add"><span>${icon('plus')}</span><strong>添加通知渠道</strong><small>支持 Webhook 等渠道</small></button>`;
-    this.toast('已读取设备转发配置；凭据不会回显');
-  }
-  resetForwardingView() {
-    this.forwarding = this.forwardingView = null;
-    this.getRules().splice(0);
-    this.renderRules();
-    const toggle = $('[data-toggle="forwarding"]');
-    toggle.classList.remove('on');
-    toggle.setAttribute('aria-checked', 'false');
-    toggle.disabled = true;
-    $('.forward-banner h3').textContent = '等待读取设备转发状态';
-    $('enableForwarding').textContent = '读取状态';
-    $('enableForwarding').dataset.action = 'read';
-    $('.channel-grid').innerHTML = `<button type="button" class="card channel-card add-channel" data-channel-action="read"><span>${icon('forward')}</span><strong>读取设备配置</strong><small>查看已配置的渠道</small></button>`;
-  }
-  async toggleForwarding() {
-    this.requireLogin(); if (!this.forwarding) await this.readForwarding();
-    const enabled = !this.forwarding.enabled;
-    if (enabled && (!this.forwardingView?.targets?.length || !this.forwardingView?.rules?.length)) throw new Error('请先保存至少一个目标和一条规则');
-    await this.api.auth({ op:'set_forwarding_enabled', enabled }); await this.readForwarding();
-  }
-  async testForwarding() {
-    this.requireLogin(); await this.readForwarding();
-    if (!this.forwarding?.synthetic_test_api || !this.forwarding.enabled || !this.forwarding.process_state_verified || this.forwarding.state !== 'running') throw new Error('转发尚未确认运行');
-    const target = this.forwardingView.targets[0]; if (!target) throw new Error('没有测试目标');
-    await this.api.auth({ op:'forwarding_test', expected_generation:this.forwarding.generation, request_id:crypto.randomUUID(), target_id:target.id });
-    this.toast('合成测试通知已提交；递送结果请读取回执');
   }
 
   async readPairing() {

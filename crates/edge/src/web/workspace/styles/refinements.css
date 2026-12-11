@@ -408,3 +408,53 @@
 .usb-share-card .field-label { max-width: 26rem; }
 .usb-share-card .inline-actions { margin: 16px 0 0; }
 #usb-share-state { color: var(--text-2); font-size: var(--font-control); line-height: 1.6; margin: 8px 0 0; }
+
+/* Forwarding management shares the workspace palette in every theme. */
+.forwarding-workspace { display: grid; gap: 16px; min-width: 0; }
+.forwarding-workspace [hidden] { display: none; }
+.fw-bar, .fw-nav, .fw-actions, .fw-log-filters, .fw-page-head, .fw-setting, .fw-dialog-head, .fw-dialog-foot, .fw-dialog-foot .fw-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.fw-bar, .fw-page-head, .fw-setting, .fw-dialog-head, .fw-dialog-foot { justify-content: space-between; gap: 12px; }
+.fw-nav { padding: 4px; gap: 3px; background: var(--surface-2); border-radius: 12px; }
+.forwarding-workspace button { min-height: 38px; padding: 7px 12px; font: inherit; font-size: var(--font-control); font-weight: 550; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
+.forwarding-workspace button:disabled { cursor: default; opacity: .55; }
+.fw-nav button { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: transparent; }
+.fw-nav button[aria-current], .fw-status.is-on { color: var(--lime); background: var(--lime-dim); }
+.forwarding-workspace :is(.fw-primary, #forwarding-history-commit) { background: var(--lime); color: var(--on-accent); border-color: var(--lime); }
+.fw-status { color: var(--text-2); background: var(--surface-2); font-size: var(--font-secondary); border-radius: 8px; padding: 6px 10px; }
+.fw-page, .fw-recovery { padding: clamp(16px, 2.2vw, 28px); min-width: 0; }
+.fw-page-head { padding-bottom: 16px; border-bottom: 1px solid var(--border-soft); }
+.fw-page-head h2, .fw-dialog-head h2 { margin: 0; font-size: 20px; }
+.fw-page-head h2 small, .fw-row-body small, .fw-empty p { color: var(--text-2); font-size: var(--font-secondary); }
+.fw-feedback:empty, .fw-empty p:empty { display: none; }
+.fw-feedback, .fw-recovery { background: var(--surface); padding: 12px 16px; border: 1px solid var(--border); border-radius: 10px; margin: 0; }
+.fw-empty { padding: 28px 12px; display: grid; gap: 8px; justify-items: center; text-align: center; }
+.fw-empty p, .fw-setting p { margin: 0; }
+.fw-list { list-style: none; padding: 0; margin: 0; }
+.fw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border-soft); }
+.fw-row:last-child { border: 0; }
+.fw-row-body { display: grid; gap: 4px; min-width: 0; flex: 1 1 160px; overflow-wrap: anywhere; }
+.fw-empty-icon, .fw-row-icon { display: grid; place-items: center; border-radius: 10px; width: 38px; height: 38px; background: var(--lime-dim); color: var(--lime); }
+.fw-log-filters, .fw-setting, #forwarding-history-panel { margin-top: 18px; }
+.fw-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.forwarding-workspace :is(input:not([type=checkbox]),select,textarea) { max-width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; font-size: var(--font-field); }
+.forwarding-workspace :is(input[type=checkbox],input[type=radio]) { accent-color: var(--lime); }
+.forwarding-workspace summary { cursor: pointer; font-weight: 600; }
+#forwarding-history-panel { border-top: 1px solid var(--border-soft); padding-top: 16px; line-height: 1.65; overflow-wrap: anywhere; }
+#forwarding-history-panel label, .fw-dialog-body label { display: grid; gap: 5px; margin: 12px 0; }
+#forwarding-history-panel label:has(input[type=checkbox]), .fw-dialog-body label:has(input[type=checkbox]) { display: flex; align-items: center; gap: 8px; }
+#forwarding-history-panel .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.fw-dialog { position: fixed; inset: 0; margin: auto; padding: 0; width: min(34rem, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 16px; color: var(--text); background: var(--surface); }
+.fw-dialog::backdrop { background: rgb(8 16 16 / .65); }
+.fw-dialog form { display: flex; flex-direction: column; max-height: calc(100dvh - 32px); }
+.fw-dialog-head, .fw-dialog-foot { padding: 14px 18px; }
+.fw-dialog-body { padding: 0 18px; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
+.fw-dialog-foot { border-top: 1px solid var(--border-soft); }
+.fw-dialog-error { margin: 0 18px 10px; color: var(--text); }
+.fw-dialog-body :is(select,input:not([type=checkbox]),textarea) { width: 100%; }
+@media (max-width: 600px) {
+  .fw-nav { display: grid; width: 100%; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .fw-nav button { justify-content: center; }
+  .fw-log-filters label { flex: 1 1 125px; }
+  .fw-log-filters select { width: 100%; }
+  .fw-row .fw-actions { width: 100%; }
+}
