@@ -242,6 +242,34 @@ def verify_workspace(browser):
                 page.locator('#processHideSleeping').check()
                 assert page.locator('#processRows tr').count() == 1
             if name == 'tools':
+                report = page.locator('#testReport')
+                page.locator('[data-test=check]').click()
+                page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('设备健康检查通过')")
+                assert page.locator('[data-test=outgoing]').is_disabled()
+                page.locator('#smsBody').evaluate("(el) => el.value='保留模拟草稿'")
+                page.once('dialog',lambda dialog:dialog.dismiss())
+                page.locator('[data-test=sms]').click()
+                assert not any(c['op']=='prepare_sms' for c in fixture()['calls'])
+                page.once('dialog',lambda dialog:dialog.accept())
+                page.locator('[data-test=sms]').click()
+                page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('测试短信已提交一次')")
+                assert page.locator('#smsBody').input_value()=='保留模拟草稿'
+                page.locator('#pendingOperationQuery').click()
+                page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('submitted')")
+                assert sum(c['op']=='submit_sms' for c in fixture()['calls'])==1
+                page.once('dialog',lambda dialog:dialog.accept())
+                page.locator('[data-test=forwarding]').click()
+                page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('尚未支持')")
+                assert page.url.endswith('#tools')
+                assert not any(c['op']=='forwarding_quick_test' for c in fixture()['calls'])
+                fixture('quick-test')
+                page.once('dialog',lambda dialog:dialog.accept())
+                page.locator('[data-test=forwarding]').click()
+                page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('Bark 已确认')")
+                assert sum(c['op']=='forwarding_quick_test' for c in fixture()['calls'])==1
+                fixture('ready')
+
+
                 nkn=page.locator('#nknControls')
                 nkn.get_by_role('button',name='只读核对引擎状态').click()
                 page.wait_for_function("() => document.querySelector('#nknControls').textContent.includes('已只读核对')")
