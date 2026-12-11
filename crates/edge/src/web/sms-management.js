@@ -12,8 +12,8 @@ export function smsDetailText(detail){
  return `来自：${detail.sender}\n时间：${detail.timestamp||'未知'}\n\n${detail.text||'（没有文字正文）'}`+(detail.data.length?`\n\n二进制内容：${detail.data.length} 字节`:'');
 }
 export class SmsManager {
- constructor({document,request,reloadInbox,confirm,onTrashRows=()=>{},clearDetail=()=>{document.getElementById('sms-detail').textContent='';},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
-  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.clearDetail=clearDetail;this.onTrashRows=onTrashRows;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
+ constructor({document,request,reloadInbox,confirm,onTrashRows=()=>{},onRead=()=>{},clearDetail=()=>{document.getElementById('sms-detail').textContent='';},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.clearDetail=clearDetail;this.onTrashRows=onTrashRows;this.onRead=onRead;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
   this.$('delete-sms').onclick=()=>void this.deleteSelected();
   this.$('trash-refresh').onclick=()=>void this.loadTrash(true);
   this.$('more-trash').onclick=()=>void this.loadTrash();
@@ -42,8 +42,8 @@ export class SmsManager {
    for(const id of ids){
     const mark=()=>this.request({op:'notification_read',entity:'sms',record_id:id});
     if(done)await this.sleep(1000);this.current(g);
-    try{await mark();}catch{this.current(g);state.textContent=`已标记 ${done}/${ids.length} 条，请求过于频繁，1 分钟后自动继续…`;await this.sleep(61000);this.current(g);await mark();}
-    this.current(g);done++;state.textContent=`正在标记 ${done}/${ids.length}…`;
+    let ack;try{ack=await mark();}catch{this.current(g);state.textContent=`已标记 ${done}/${ids.length} 条，请求过于频繁，1 分钟后自动继续…`;await this.sleep(61000);this.current(g);ack=await mark();}
+    this.current(g);if(ack?.ok===true)this.onRead(id);done++;state.textContent=`正在标记 ${done}/${ids.length}…`;
    }
    state.textContent=ids.length?`已将 ${done} 条短信标为已读，短信提示会停止`:'收件箱没有短信';
   }catch(error){if(g===this.generation)state.textContent=`没有全部完成（已标记 ${done} 条，保持已读）：${error.message}`;}

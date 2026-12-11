@@ -601,3 +601,6 @@ html { scroll-padding-block: 5rem; }
 .phone-manual summary { cursor:pointer; font-weight:650 }
 .phone-manual-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr)); gap:.75rem; margin-top:.75rem }
 #phone-manual-state { overflow-wrap:anywhere }
+
+.summary-tabs { padding:.15rem 1rem .65rem; flex-wrap:wrap }
+#recentMessages .history-detail-button { padding-inline:1rem }

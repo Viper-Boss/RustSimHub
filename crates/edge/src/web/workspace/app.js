@@ -11,6 +11,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   const messages = [], calls = [], wifiNetworks = [];
   let activeMessageId = null;
   let messageFilter = 'all';
+  let summaryFilter = 'sms';
   let composerGeneration = 0;
 
   function escapeHtml(value) {
@@ -34,7 +35,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   function messageRow(message, compact = false) {
     return `<div class="message-row ${!compact && message.id === activeMessageId ? 'selected' : ''}" data-message="${escapeHtml(message.id)}" tabindex="0" role="button">
       <span class="avatar ${message.color}" aria-hidden="true">${escapeHtml(message.from.slice(0, 1))}</span>
-      <div class="message-main"><div class="message-title-line"><span class="message-from">${escapeHtml(message.from)}</span>${''}</div><div class="message-preview">${escapeHtml(message.preview)}</div></div>
+      <div class="message-main"><div class="message-title-line"><span class="message-from">${escapeHtml(message.from)}</span>${message.read===false?'<i class="unread-dot" role="img" aria-label="未读"></i>':''}</div><div class="message-preview">${escapeHtml(message.preview)}</div></div>
       <time class="message-time">${escapeHtml(message.time)}</time>
     </div>`;
   }
@@ -48,26 +49,33 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
 
   function renderMessages() {
     const query=$('#messageSearch').value.toLowerCase();
-    const filtered=messages.filter(m => (messageFilter==='all' || m.code) && (!query || `${m.from} ${m.body}`.toLowerCase().includes(query)));
+    const filtered=messages.filter(m => (messageFilter==='all' || (messageFilter==='otp' ? m.code : m.read===false)) && (!query || `${m.from} ${m.body}`.toLowerCase().includes(query)));
     const selection=integration.records;
     const selectionEnabled=selection?.modes.sms === true;
-    $('#recentMessages').innerHTML = messages.slice(0,4).map(m=>messageRow(m,true)).join('');
     $('#messageList').innerHTML = filtered.length ? filtered.map(m=>selectionEnabled
       ? `<label class="record-choice"><input type="checkbox" data-sms-select="${escapeHtml(m.id)}" ${selection.selected.sms.has(m.id)?'checked':''} ${selection.job || selection.needsReview('sms')?'disabled':''}><span><strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.preview)}</small></span></label>`
       : (messageFilter==='otp' ? `<div class="otp-message">${messageRow(m)}<button class="button secondary otp-copy" data-otp="${escapeHtml(m.id)}" aria-label="复制验证码">${escapeHtml(m.code)}</button></div>` : messageRow(m))).join('')
-      : `<div class="empty-state">${messageFilter==='otp'?'当前已加载短信中没有匹配的验证码':'没有找到匹配的短信'}</div>`;
+      : `<div class="empty-state">${messageFilter==='otp'?'当前已加载短信中没有匹配的验证码': messageFilter==='unread' ?
+          (messages.some(message=>message.read!==null)?'已加载短信中没有匹配的未读记录':'暂未读到短信的已读状态'):'没有找到匹配的短信'}</div>`;
     $('#otpClear').hidden = messageFilter!=='otp';
     const active = messages.find(m => m.id === activeMessageId);
     if (!active) {
       $('#messageDetail').innerHTML = '<div class="empty-state">请选择一条短信</div>';
       $('#smsSelectionActions').hidden = true;
     }
-    if (!messages.length) $('#recentMessages').innerHTML = '<div class="empty-state">暂无短信</div>';
-    bindMessageRows();
+    const unread=messages.filter(message=>message.read===false).length;
+    const nav=$('[data-page="messages"] .nav-count');
+    nav.hidden=!unread;
+    nav.textContent=String(unread);
+    nav.title='已加载短信中的未读数';
+    $('#page-overview .metric-card:first-child .metric-change').textContent=unread?
+      '已加载 '+unread+' 条未读':messages.some(message=>message.read!==null)?'已加载短信无未读':'本机收件箱';
+    renderSummary();
+    bindMessageRows($('#messageList'));
   }
 
-  function bindMessageRows() {
-    $$('[data-message]').forEach(row => {
+  function bindMessageRows(list) {
+    list.querySelectorAll('[data-message]').forEach(row => {
       const open = () => {
         if (row.closest('#recentMessages')) {
           location.hash = 'messages';
@@ -84,6 +92,21 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     });
   }
 
+  function renderSummary() {
+    const node=$('#recentMessages');
+    $('#summaryLink').setAttribute('href',summaryFilter==='call'?'#phone':'#messages');
+    if (summaryFilter==='call') {
+      node.innerHTML=calls.slice(0,4).map(call=>`<button class="history-row history-detail-button" type="button" data-summary-call="${escapeHtml(call.id)}"><span class="history-icon ${call.live?'live':''}">${icon('phone')}</span><span><strong>${escapeHtml(call.number)}</strong><small>${escapeHtml(call.label)}</small></span></button>`).join('') ||
+        '<div class="empty-state">暂无通话记录</div>';
+      return;
+    }
+    const rows=summaryFilter==='otp'?messages.filter(message=>message.code):messages;
+    node.innerHTML=rows.slice(0,4).map(message=>summaryFilter==='otp'?
+      `<div class="otp-message">${messageRow(message,true)}<button class="button secondary otp-copy" type="button" data-otp="${escapeHtml(message.id)}" aria-label="复制验证码">${escapeHtml(message.code)}</button></div>`:
+      messageRow(message,true)).join('') || `<div class="empty-state">${summaryFilter==='otp'?'已加载短信中没有验证码':'暂无短信'}</div>`;
+    bindMessageRows(node);
+  }
+
   function renderCalls() {
     const selection=integration.records;
     $('#callHistory').innerHTML = calls.length ? calls.map(c => {
@@ -91,6 +114,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (selection?.modes.call && c.ended) return `<label class="history-row record-choice"><input type="checkbox" data-call-select="${escapeHtml(c.id)}" ${selection.selected.call.has(c.id)?'checked':''} ${selection.job || selection.needsReview('call')?'disabled':''}>${body}</label>`;
       return `<button class="history-row history-detail-button" type="button" data-call-detail="${escapeHtml(c.id)}">${body}</button>`;
     }).join('') : '<p class="muted-copy">没有通话记录</p>';
+    if (summaryFilter==='call') renderSummary();
   }
 
   function renderWifi() {
@@ -330,10 +354,31 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       $(`[data-sms-select="${CSS.escape(input.dataset.smsSelect)}"]`)?.focus();
     }
   });
-  $('#messageList').addEventListener('click', event => {
+  $$('.summary-tabs [data-summary]').forEach(button=>button.addEventListener('click',()=>{
+    summaryFilter=button.dataset.summary;
+    $$('.summary-tabs [data-summary]').forEach(option=>{
+      option.classList.toggle('active',option===button);
+      option.setAttribute('aria-pressed',String(option===button));
+    });
+    renderSummary();
+  }));
+  $('#summaryLink').addEventListener('click',()=>{
+    if (summaryFilter==='otp') $('[data-filter="otp"]').click();
+  });
+  function copyOtp(event) {
     const button=event.target.closest('[data-otp]');
     const message=button && messages.find(row=>row.id===button.dataset.otp);
     if (message?.code) void integration.copyText(message.code,'验证码已复制');
+  }
+  $('#messageList').addEventListener('click',copyOtp);
+  $('#recentMessages').addEventListener('click', event=>{
+    copyOtp(event);
+    const button=event.target.closest('[data-summary-call]');
+    if (button) {
+      location.hash='phone';
+      setPage('phone');
+      void integration.openCallDetail(button.dataset.summaryCall).catch(error=>toast(error.message,'info'));
+    }
   });
   $('#callHistory').addEventListener('change', event => {
     const input=event.target.closest('[data-call-select]');

@@ -234,6 +234,52 @@ def verify_sms_review(page):
     fixture('ready')
     print('PASS reviewed SMS, UTF-8 size and whitespace, no submission on reload, unknown-result protection')
 
+def verify_comms_summary(page):
+    def wait_unread(count):
+        page.wait_for_function("n => Number(document.querySelector('[data-page=messages] .nav-count').textContent)===n",arg=count)
+
+    fixture('comms-summary',consoleData=dict(head=40,visibility='70',summaryRead=[]))
+    click(page,'refreshButton')
+    wait_unread(1)
+    page.locator('#moreMessages').click()
+    page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length===32")
+    fixture('comms-summary',consoleData=dict(head=41))
+    click(page,'refreshButton')
+    wait_unread(2)
+    assert page.locator('#messageList [data-message]').count()==33
+
+    page.locator('[data-filter="unread"]').click()
+    assert page.locator('#messageList [data-message]').count()==2
+    assert page.locator('#messageList [data-message="38"]').count()==0
+    fixture('comms-summary-denied')
+    page.locator('#messageList [data-message="39"]').click()
+    page.get_by_text('标记已读失败：设备拒绝此操作或当前模块不可用',exact=True).wait_for()
+    wait_unread(2)
+    page.locator('[data-message-back]').click()
+    fixture('comms-summary')
+    page.locator('#messageList [data-message="39"]').click()
+    wait_unread(1)
+
+    page.evaluate("location.hash='overview'")
+    page.locator('#page-overview.active').wait_for()
+    page.locator('[data-summary="otp"]').click()
+    assert page.locator('#recentMessages [data-otp]').text_content()=='482610'
+    page.locator('[data-summary="call"]').click()
+    assert page.locator('#recentMessages [data-summary-call]').count()==3
+    assert page.locator('#summaryLink').get_attribute('href')=='#phone'
+    page.locator('#recentMessages [data-summary-call]').first.click()
+    page.locator('#page-phone.active').wait_for()
+    page.locator('#callDetailOutput').get_by_text('0100000000',exact=False).wait_for()
+    page.locator('#callDetailClose').click()
+    page.evaluate("location.hash='messages'")
+    page.locator('#page-messages.active').wait_for()
+    page.locator('[data-filter="all"]').click()
+    fixture('ready',consoleData=dict(head=40,visibility='71'))
+    click(page,'refreshButton')
+    wait_unread(0)
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    print('PASS unread flags, unknown state, acknowledged reads, new arrivals with older pages and overview summaries')
+
 def verify_bulk_records(page):
     def status(kind, text):
         page.wait_for_function(
@@ -514,6 +560,7 @@ def verify_workspace(browser):
         page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
         if width == 390:
             verify_sms_management(page)
+            verify_comms_summary(page)
             verify_bulk_records(page)
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)

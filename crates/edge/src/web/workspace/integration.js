@@ -127,6 +127,7 @@ export class DeviceIntegration {
     this.listGeneration = 0;
     this.inboxCursor = null;
     this.inboxVisibility = null;
+    this.smsRead = new Set();
     this.callsCursor = null;
     this.inboxTotal = null;
     this.callsTotal = null;
@@ -233,7 +234,7 @@ export class DeviceIntegration {
         if ((this.records?.job || this.records?.needsReview('sms')) && ['delete_sms','restore_sms'].includes(command.op)) throw Error('正在执行批量操作');
         return this.api.auth(command);
       }, reloadInbox:() => this.refreshLists(true),
-      confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions()
+      confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions(), onRead:id => this.markSmsRead(id)
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
     this.networkPolicy = new NetworkPolicy({
@@ -392,6 +393,7 @@ export class DeviceIntegration {
       this.viewEpoch++;
       this.real = false;
       this.smsReview = null;
+      this.smsRead.clear();
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
@@ -831,7 +833,8 @@ export class DeviceIntegration {
     try {
       const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent(epoch);
       if (generation !== this.listGeneration) return;
-      if (page.visibility_seq !== this.inboxVisibility) {
+      if (page.visibility_seq !== this.inboxVisibility || !page.cursor ||
+          page.cursor.db_epoch !== this.inboxCursor?.db_epoch) {
         await this.refreshLists(true);
         return;
       }
@@ -1011,24 +1014,36 @@ export class DeviceIntegration {
   mapMessage(m) {
     const preview=text(m.display?.preview,'（正文为空）'), time=smsTime(m.display?.timestamp);
     return {id:m.id,from:text(m.display?.sender,'未知发件人'),preview,body:preview,time:time.short,date:time.full,
-      code:otpOf(preview),color:'green',real:true};
+      code:otpOf(preview),read:this.smsRead.has(m.id)||m.read===true?true:m.read===false?false:null,color:'green',real:true};
   }
   mapCall(c) {
     const view=callView(c);
     return {id:view.id,number:view.number,label:view.label,ended:view.ended,live:view.live};
   }
   applyInbox(page,force = false) {
-    const list = Array.isArray(page.messages) ? page.messages : [];
-    if (!force && this.getMessages().length > 16 && page.visibility_seq === this.inboxVisibility) return;
-    this.inboxVisibility = page.visibility_seq;
-    this.getMessages().splice(0, this.getMessages().length, ...list.map(m => this.mapMessage(m)));
-    this.inboxCursor = page.cursor; this.inboxTotal = page.total;
+    const rows=this.getMessages(),list=Array.isArray(page.messages)?page.messages.map(message=>this.mapMessage(message)):[];
+    const latestIds=new Set(list.map(message=>message.id));
+    const preserve=!force && rows.length>16 && list.length===16 && typeof page.visibility_seq==='string' &&
+      page.visibility_seq===this.inboxVisibility && typeof page.cursor?.db_epoch==='string' &&
+      page.cursor.db_epoch===this.inboxCursor?.db_epoch &&
+      rows.some(row=>latestIds.has(row.id));
+    const combined=preserve?[...list,...rows.filter(row=>!latestIds.has(row.id))]:list;
+    rows.splice(0,rows.length,...combined);
+    this.inboxVisibility=page.visibility_seq;
+    if (!preserve) this.inboxCursor=page.cursor;
+    this.inboxTotal=page.total;
     this.renderRecordActions();
-    $('moreMessages').hidden = !page.cursor || this.getMessages().length >= Number(page.total);
-    const summary = $('#page-overview .metric-card:first-child');
-    summary.querySelector('.metric-value').textContent = '收件箱短信';
-    summary.querySelector('.metric-bottom strong').textContent = Number.isSafeInteger(page.total) ? String(page.total) : '—';
-    summary.querySelector('.metric-change').textContent = '本机收件箱';
+    $('moreMessages').hidden=!this.inboxCursor || rows.length>=Number(this.inboxTotal);
+    $('#page-overview .metric-card:first-child .metric-bottom strong').textContent=Number.isSafeInteger(page.total)?String(page.total):'—';
+  }
+  markSmsRead(id) {
+    if (this.smsRead.size>=1024) this.smsRead.delete(this.smsRead.values().next().value);
+    this.smsRead.add(id);
+    const message=this.getMessages().find(row=>row.id===id);
+    if (message && message.read!==true) {
+      message.read=true;
+      this.renderMessages();
+    }
   }
   appendInbox(page) {
     const ids = new Set(this.getMessages().map(m => m.id));
@@ -1065,7 +1080,7 @@ export class DeviceIntegration {
     }
     if (!this.current(epoch) || generation !== this.messageDetailGeneration) return;
     const message = this.getMessages().find(m => m.id === id);
-    const body = text(detail.text, '（没有文字正文）');
+    const body = typeof detail.text==='string'&&detail.text ? detail.text : '（没有文字正文）';
     const date = smsTime(detail.timestamp).full;
     const sender = text(detail.sender, message?.from || '短信');
     if (message) Object.assign(message, { body, date, from:sender });
@@ -1077,7 +1092,9 @@ export class DeviceIntegration {
     this.smsManager.select(id,detail);
     $('smsSelectionActions').hidden = false;
     try {
-      await this.api.auth({ op:'notification_read', entity:'sms', record_id:id });
+      const ack=await this.api.auth({ op:'notification_read', entity:'sms', record_id:id });
+      if (ack?.ok!==true) throw Error('设备未确认');
+      if (this.current(epoch)) this.markSmsRead(id);
     } catch (error) {
       if (this.current(epoch) && generation === this.messageDetailGeneration) this.toast(`标记已读失败：${error.message}`, 'info');
     }

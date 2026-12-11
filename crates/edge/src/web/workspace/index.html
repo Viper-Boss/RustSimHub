@@ -198,7 +198,12 @@
         </article>
 
         <article class="card messages-card">
-          <div class="card-head"><div><h3>最近短信</h3><p>来自设备收件箱</p></div><a href="#messages" class="text-link">查看全部 <svg class="i"><use href="#i-arrow"/></svg></a></div>
+          <div class="card-head"><h3>通信摘要</h3><a href="#messages" class="text-link" id="summaryLink">查看全部 <svg class="i"><use href="#i-arrow"/></svg></a></div>
+          <div class="filter-tabs summary-tabs" role="group" aria-label="通信摘要">
+            <button type="button" data-summary="sms" class="active" aria-pressed="true">最近短信</button>
+            <button type="button" data-summary="otp" aria-pressed="false">验证码</button>
+            <button type="button" data-summary="call" aria-pressed="false">最近通话</button>
+          </div>
           <div class="message-list compact" id="recentMessages"></div>
         </article>
       </div>
@@ -216,7 +221,7 @@
       <div class="sms-management-status"><p id="sms-read-state" role="status"></p>
         <p id="sms-management-state" role="status"></p><button class="button secondary" id="sms-login">验证所有者身份</button></div>
       <div class="messages-workspace card" id="messagesWorkspace">
-        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar inline-actions"><button class="button secondary" id="smsSelect" type="button">选择多条</button>
+        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="unread" aria-pressed="false">未读</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar inline-actions"><button class="button secondary" id="smsSelect" type="button">选择多条</button>
   <button class="button secondary" id="smsAllShown" hidden>选择当前列表</button><button class="button secondary" id="smsBatch" type="button" hidden>移到回收站</button>
   <button class="button secondary danger-text" id="smsClear" type="button">移走全部短信</button>
   <button class="button secondary" id="smsReconcile" type="button" hidden>刷新核对</button></div>
