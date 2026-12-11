@@ -18,8 +18,8 @@ const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', 
 const CALL_STATES = { outgoing_pending:'准备拨出', dialing:'正在拨号', ringing_out:'对方振铃', ringing_in:'来电振铃', active:'通话中', held:'保持中', waiting:'等待中', ended:'已结束', reconciling:'状态核对中' };
 
 export class DeviceIntegration {
-  constructor({ api, toast, openModal, closeModal, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules }) {
-    Object.assign(this, { api, toast, openModal, closeModal, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules });
+  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules }) {
+    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderRules, renderSessions, getMessages, getCalls, getWifiNetworks, getRules });
     this.real = false;
     this.events = [];
     this.systemPrev = null;
@@ -71,13 +71,14 @@ export class DeviceIntegration {
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
-    click('connectDevice', () => this.openLogin());
+    click('endSession', () => this.api.logout());
+    click('connectDevice', () => this.real ? location.hash = 'security' : this.openLogin());
     click('checkUpdate', () => {
       this.requireLogin();
       this.openModal('firmwareModal');
       return this.firmware.query();
     });
-    click('passwordLogin', () => this.loginPassword());
+    $('deviceLoginForm').addEventListener('submit', event => { event.preventDefault(); void this.loginPassword(); });
     click('browserLogin', () => this.loginApproved());
     click('setupOwner', () => this.setupOwner());
     click('sendTone', async () => {
@@ -144,6 +145,9 @@ export class DeviceIntegration {
       if (active || !this.real) return;
       this.viewEpoch++;
       this.real = false;
+      document.documentElement.dataset.session = 'signed-out';
+      $('.app-shell').hidden = $('.mobile-nav').hidden = true;
+      $('loginPage').hidden = false;
       this.firmware.reset();
       this.stopPolling(); this.stopCallPolling(); this.audio.stop();
       window.location.reload();
@@ -162,26 +166,31 @@ export class DeviceIntegration {
     } catch (error) {
       $('loginStatus').textContent = error.message;
       if (!this.api.identity) $('connectionLabel').textContent = '设备暂不可用';
+    } finally {
+      $('passwordLogin').disabled = $('browserLogin').disabled = !this.api.db;
     }
   }
 
-  openLogin() { this.openModal('loginModal'); }
+  openLogin() { $('loginUsername').focus(); }
   requireLogin() { if (!this.real) { this.openLogin(); throw new Error('请先连接并登录设备'); } }
 
   async loginPassword() {
     const username = $('loginUsername').value.trim(), password = $('loginPassword').value;
-    if (!username || !password) return this.toast('请输入用户名和密码', 'info');
-    $('passwordLogin').disabled = true; $('passwordLogin').textContent = '正在验证…';
+    if ($('passwordLogin').disabled || !username || !password) return;
+    $('passwordLogin').disabled = $('browserLogin').disabled = true; $('passwordLogin').textContent = '正在验证…';
     try {
       await this.api.loginPassword(username, password);
       $('loginPassword').value = '';
       await this.afterLogin();
-    } catch (error) { this.toast(error.message, 'info'); }
-    finally { $('passwordLogin').disabled = false; $('passwordLogin').textContent = '登录设备'; }
+    } catch (error) { $('loginStatus').textContent = error.message; }
+    finally { $('passwordLogin').disabled = $('browserLogin').disabled = false; $('passwordLogin').textContent = '登录设备'; }
   }
   async loginApproved() {
+    if ($('browserLogin').disabled) return;
+    $('passwordLogin').disabled = $('browserLogin').disabled = true;
     try { await this.api.loginApproved(); await this.afterLogin(); }
-    catch (error) { this.toast(error.message, 'info'); }
+    catch (error) { $('loginStatus').textContent = error.message; }
+    finally { $('passwordLogin').disabled = $('browserLogin').disabled = false; }
   }
   async setupOwner() {
     try { await this.api.setupOwner($('setupCode').value.trim()); $('setupCode').value = ''; await this.afterLogin(); }
@@ -243,7 +252,11 @@ export class DeviceIntegration {
     document.documentElement.dataset.session = 'signed-in';
     $('.security-metrics .card:first-child strong').textContent = '设备身份已验证';
     $('.fingerprint strong').textContent = this.api.pin.toUpperCase();
-    this.closeModal('loginModal');
+    $('loginPage').hidden = true;
+    $('.app-shell').hidden = $('.mobile-nav').hidden = false;
+    $('.workspace-card').setAttribute('href', '#settings');
+    this.onAuthenticated();
+
     this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
@@ -360,9 +373,9 @@ export class DeviceIntegration {
     $('.hero-footer span:nth-child(2) strong').textContent = finite(s.uptime_seconds) === null ? '—' : new Date(Date.now() - s.uptime_seconds * 1000).toLocaleString('zh-CN');
     const cpu = this.cpuPercent(previous, s);
     const memTotal = finite(s.memory_total_bytes), memAvailable = finite(s.memory_available_bytes);
-    const memUsed = memTotal && memAvailable !== null && memAvailable <= memTotal ? Math.round((memTotal - memAvailable) / memTotal * 100) : null;
+    const memUsed = memTotal > 0 && memAvailable !== null && memAvailable >= 0 && memAvailable <= memTotal ? Math.round((memTotal - memAvailable) / memTotal * 100) : null;
     const diskTotal = finite(s.storage_total_bytes), diskFree = finite(s.storage_free_bytes);
-    const diskUsed = diskTotal && diskFree !== null && diskFree <= diskTotal ? Math.round((diskTotal - diskFree) / diskTotal * 100) : null;
+    const diskUsed = diskTotal > 0 && diskFree !== null && diskFree >= 0 && diskFree <= diskTotal ? Math.round((diskTotal - diskFree) / diskTotal * 100) : null;
     const temp = finite(s.temperature_c);
     const model = text(s.model, '型号未知'), version = text(s.firmware_version, '未知版本');
     const pairs = {
@@ -379,6 +392,9 @@ export class DeviceIntegration {
     const settingsValues = { '设备型号':model, '处理器':Number.isSafeInteger(s.cpu_cores) ? `Snapdragon 410 · ${s.cpu_cores} 核` : '—', '系统架构':text(s.os), '内核版本':text(s.kernel), '存储空间':`${bytes(diskTotal && diskFree !== null ? diskTotal - diskFree : null)} / ${bytes(diskTotal)}`, '运行时间':uptime(s.uptime_seconds) };
     $$('#page-settings .info-list>div').forEach(row => { const label = row.querySelector('span')?.textContent; if (settingsValues[label]) row.querySelector('strong').textContent = settingsValues[label]; });
     const resources = $$('#page-settings .resource-list>div');
+    [cpu, memUsed, diskUsed].forEach((percent, index) => {
+      resources[index].querySelector('.progress-track i').style.width = (percent ?? 0) + '%';
+    });
     if (resources[0]) resources[0].querySelector('strong').textContent = cpu === null ? '采样中' : `${cpu}%`;
     if (resources[1]) resources[1].querySelector('strong').textContent = memTotal && memAvailable !== null ? `${bytes(memTotal - memAvailable)} / ${bytes(memTotal)}` : '—';
     if (resources[2]) resources[2].querySelector('strong').textContent = diskTotal && diskFree !== null ? `${bytes(diskTotal - diskFree)} / ${bytes(diskTotal)}` : '—';

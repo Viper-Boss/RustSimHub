@@ -69,20 +69,33 @@ def verify_workspace(browser):
         page.add_init_script("window.cspErrors=[];addEventListener('securitypolicyviolation',e=>cspErrors.push(e.effectiveDirective))")
         page.route('**/*', lambda route: route.continue_() if route.request.url.startswith(origin+'/') else route.abort())
         page.goto(origin)
-        page.wait_for_function("() => document.querySelector('#connectionLabel').textContent.includes('点击登录')")
-        assert page.locator('#page-overview h1').text_content() == '你的通信中枢.'
+        page.wait_for_url('**/#login')
+        assert page.locator('#loginPage').is_visible()
+        assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        page.goto(origin + '/#settings')
+        page.wait_for_url('**/#login?next=settings')
+        page.reload()
+        page.keyboard.press('Escape')
+        assert page.get_by_role('heading', name='登录设备').is_visible()
+        assert not page.locator('#page-settings').is_visible()
+        page.locator('#browserLogin').click()
+        page.wait_for_url('**/#settings')
+        page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
+        assert page.locator('#loginPage').is_hidden()
+        assert page.locator('#page-settings .usb-share-card').is_visible()
+        assert page.locator('.workspace-card').get_attribute('href') == '#settings'
+        assert page.locator('#page-settings .resource-list .progress-track i').evaluate_all(
+            "els => els.every(e => e.getBoundingClientRect().width === 0)")
+        card = page.locator('.usb-share-card').bounding_box()
+        title = page.locator('#usb-share-heading').bounding_box()
+        assert title['x'] >= card['x'] + 14 and title['y'] >= card['y'] + 14
+        page.evaluate("location.hash = 'overview'")
+        page.wait_for_function("() => document.querySelectorAll('#recentMessages [data-message]').length === 4")
         assert page.locator('#page-overview .device-hero').is_visible()
-        assert page.locator('.gauge-number strong').text_content() == '—'
         assert page.locator('#page-overview .metric-card').count() == 4
-        assert page.locator('.dashboard-lower .traffic-card + .messages-card').count() == 1
-        assert page.locator('#recentMessages [data-message]').count() == 0
         page.locator('#themeButton').click()
         page.locator('[data-theme-choice=porcelain]').click()
         page.keyboard.press('Escape')
-        assert page.locator('html').get_attribute('data-theme') == 'porcelain'
-        page.locator('#ownerButton').click()
-        page.locator('#browserLogin').click()
-        page.wait_for_function("() => document.querySelectorAll('#recentMessages [data-message]').length === 4")
         assert page.locator('#page-overview .metric-card:nth-child(4) strong').text_content() == '39'
         assert page.locator('.chart-total strong').text_content() == '设备暂未提供网络监测'
         if width >= 1440:
@@ -163,6 +176,11 @@ def verify_workspace(browser):
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
         assert page.locator('html').get_attribute('data-theme') == 'porcelain'
         assert page.evaluate('window.cspErrors') == [], width
+        page.evaluate("location.hash = 'security'")
+        page.locator('#endSession').click()
+        page.wait_for_url('**/#login?next=security')
+        page.reload()
+        assert page.locator('#loginPage').is_visible() and not page.locator('.app-shell').is_visible()
         assert not errors, (width, errors)
         ctx.close()
         print(f'PASS workspace layout, signed session, lists, tools and legacy access {width}px')

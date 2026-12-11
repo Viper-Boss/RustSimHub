@@ -30,7 +30,7 @@ import { DeviceIntegration } from './integration.js';
   }
 
   const integration = new DeviceIntegration({
-    api: new RustSimHubAPI(), toast, openModal, closeModal, renderMessages, renderCalls, renderWifi, renderRules, renderSessions,
+    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi, renderRules, renderSessions,
     getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks, getRules: () => rules
   });
 
@@ -104,8 +104,8 @@ import { DeviceIntegration } from './integration.js';
   function renderSessions() {
     $('#sessionList').textContent = '登录后读取客户端授权';
   }
-  function setPage(page) {
-    const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'settings'];
+  const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'settings'];
+  function setPage(page, refresh = true) {
     if (!valid.includes(page)) page = 'overview';
     $$('.page').forEach(p => p.classList.toggle('active', p.id === `page-${page}`));
     $$('[data-page]').forEach(a => {
@@ -127,11 +127,24 @@ import { DeviceIntegration } from './integration.js';
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (page === 'messages') renderMessages();
     if (page !== 'messages') $('#messagesWorkspace').classList.remove('show-detail');
-    if (integration.real) integration.onPage(page);
+    if (refresh) integration.onPage(page);
   }
 
-  function navigate() { setPage(location.hash.replace('#', '')); }
-  window.addEventListener('hashchange', navigate);
+  function navigate(refresh = true) {
+    const route = location.hash.slice(1);
+    const loginRoute = route === 'login' || route.startsWith('login?');
+    const requested = loginRoute ? new URLSearchParams(route.split('?')[1]).get('next') : route;
+    const page = valid.includes(requested) ? requested : 'overview';
+    if (!integration.real) {
+      const hash = page === 'overview' ? '#login' : '#login?next=' + page;
+      if (location.hash !== hash) history.replaceState(null, '', hash);
+      document.title = '登录设备 · RustSimHub';
+      return;
+    }
+    if (loginRoute) history.replaceState(null, '', '#' + page);
+    setPage(page, refresh);
+  }
+  window.addEventListener('hashchange', () => navigate());
 
   const overlays = new Map();
   const topOverlay = () => $('#callOverlay.open') || [...overlays.keys()].at(-1);
@@ -357,5 +370,5 @@ import { DeviceIntegration } from './integration.js';
   function renderEventsSafe(){ integration.renderEvents(); }
   renderMessages(); renderCalls(); renderWifi(); renderRules(); renderSessions(); renderEventsSafe(); navigate();
   await integration.init();
-  if (integration.real) integration.onPage($('.page.active').id.slice(5));
+
 })();

@@ -9,7 +9,7 @@ export function bindUsbShare({ $, auth, signedIn, sessionEpoch }) {
   toggle.disabled=!signedIn()||!usbShare||!!usbShareJob;
   $('usb-share-read').disabled=!signedIn()||!!usbShareJob;
   $('usb-share-dns').disabled=!signedIn()||!usbShare||!!usbShareJob;
-  if(usbShare)$('usb-share-dns').value=usbShare.dns;
+  $('usb-share-dns').value=usbShare?.dns ?? '';
   $('usb-share-ipv6').textContent=!usbShare?'—':!enabled?'已关闭':
    usbShare.ipv6_ready===true?'可自动获取地址和路由':
    usbShare.ipv6_ready===false?'等待 USB 或 Wi-Fi IPv6':'系统组件待更新';

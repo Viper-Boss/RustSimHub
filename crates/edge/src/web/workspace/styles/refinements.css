@@ -393,3 +393,18 @@
 .firmware-panel li { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
 .firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
 .firmware-panel [hidden] { display: none; }
+
+.app-shell[hidden], .mobile-nav[hidden], .login-page[hidden] { display: none; }
+.login-page { min-height: 100vh; min-height: 100dvh; display: grid; align-items: center; justify-items: center; padding: 24px 16px; }
+.login-card { width: min(100%, 26rem); padding: clamp(24px, 4vw, 36px); }
+.login-brand { display: flex; align-items: center; gap: 8px; color: var(--text); font-size: 18px; font-weight: 700; }
+.login-brand svg { width: 32px; height: 32px; color: var(--lime); }
+.login-card h1 { font-size: 28px; margin: 24px 0 8px; }
+.login-card #loginStatus { color: var(--text-2); font-size: 14px; line-height: 1.6; margin: 0; }
+.login-card input { width: 100%; }
+.login-card form .button { margin: 22px 0 10px; }
+#page-settings .resource-list .progress-track i { width: 0; }
+.usb-share-card .card-head { flex-wrap: wrap; gap: 12px; }
+.usb-share-card .field-label { max-width: 26rem; }
+.usb-share-card .inline-actions { margin: 16px 0 0; }
+#usb-share-state { color: var(--text-2); font-size: var(--font-control); line-height: 1.6; margin: 8px 0 0; }
