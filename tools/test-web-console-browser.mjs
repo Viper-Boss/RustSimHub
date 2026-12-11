@@ -75,9 +75,13 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'network_diagnostics':{
   if(!mode.startsWith('network-'))return {available:false};
   const applied=mode==='network-applied'&&policyWrite;
+  const report=mode==='network-samples';
   return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']}],
+    rx_bytes_per_second:report?1250000:-1,tx_bytes_per_second:report?625000:null,
+    cellular:report?{signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
+      serving_cell:{bandwidth_mhz:10,earfcn:1650,channel_derived:{band:3,downlink_mhz:1850,uplink_mhz:1755}}}:null,
     policy:applied?policyWrite:{enabled:false,limit_bytes:5000000000,reset_day:1},
-    usage:{uncertain:!applied,period_start:'2026-12-01',period_end:'2027-01-01',total_bytes:1000,remaining_bytes:1000000},
+    usage:{uncertain:!applied,period_start:'2026-12-01',period_end:'2027-01-01',total_bytes:1000,rx_bytes:700,tx_bytes:300,remaining_bytes:1000000},
     policy_applied:true,last_request_id:applied?policyWrite.request_id:'old'};
  }
  case 'set_network_policy':
@@ -170,8 +174,11 @@ replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path===
   }
   if(path==='/fixture'){`);
 replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),wifi_provisioning_api:false};");
+replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,",
+ "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:null,memory_total_bytes:mode==='network-samples'?4000:null,memory_available_bytes:mode==='network-samples'?3000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
+let monitorTick=0;
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[]};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;

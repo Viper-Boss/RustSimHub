@@ -96,9 +96,12 @@ export class NetworkPolicy {
       ? expired ? '设备尚未确认这笔设置。请核对当前设备状态后处理回执。' : '正在核对设备是否已应用这笔设置…'
       : this.message || (!available ? '当前无法读取设备流量政策。' : u?.uncertain === true ? '当前计量不确定。可核对已保存的统计值。' : '');
     $('policySummary').replaceChildren(...(available ? [rows([
-      ['计量周期',u?.period_start && u?.period_end ? u.period_start+' 至 '+u.period_end : '—'],
-      ['剩余额度',u?.uncertain === true ? '计量不确定' : bytes(u?.remaining_bytes)],
-      ['限额状态',p.enabled ? (u?.limit_reached === true ? '已阻断普通蜂窝数据' : '已开启') : '已关闭']
+      ['计量周期',u?.period_start && u?.period_end ? u.period_start+' 至 '+u.period_end+'（不含结束日，UTC+8）' : '—'],
+      ['本期接收',bytes(u?.rx_bytes)],['本期发送',bytes(u?.tx_bytes)],
+      ['剩余额度',u?.uncertain === false ? bytes(u.remaining_bytes) : u?.uncertain === true ? '计量不确定' : '—'],
+      ['限额状态',p.enabled === false ? '已关闭' : p.enabled === true && u?.limit_reached === true ? '已阻断普通蜂窝数据' :
+        p.enabled === true && u?.limit_reached === false ? '已开启' : '—'],
+      ['计量状态',u?.uncertain === true ? '上次计量中断' : u?.uncertain === false ? '正常' : '—']
     ])] : []));
   }
   show() {

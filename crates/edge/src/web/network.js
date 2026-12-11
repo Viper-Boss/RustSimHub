@@ -8,10 +8,15 @@ const list=value=>Array.isArray(value)?value.filter(v=>typeof v==='string'&&v.tr
 const join=value=>list(value).length?list(value).join('、'):'暂无';
 const measurement=(value,unit,positive=false)=>Number.isFinite(value)&&(!positive||value>0)?`${value.toFixed(1)} ${unit}`:null;
 const chartRate=value=>Number.isFinite(value)&&value>=0?value:null;
+export function servingFrequencies(servingCell){
+ const c=record(servingCell),f=record(c.channel_derived);
+ const frequency=value=>measurement(value,'MHz',true)===null?null:`${measurement(value,'MHz',true)}（按信道计算）`;
+ return {downlink:frequency(f.downlink_mhz),uplink:frequency(f.uplink_mhz),bandwidth:measurement(c.bandwidth_mhz,'MHz',true)};
+}
 export function radioRows(cellular={}){
  cellular=record(cellular);const c=record(cellular.serving_cell),f=record(c.channel_derived);
- const frequency=value=>measurement(value,'MHz',true)===null?null:`${measurement(value,'MHz',true)}（按信道计算）`;
- return [['运营商',text(cellular.operator)],['注册状态',({home:'本地注册',roaming:'漫游',searching:'搜索网络',denied:'注册被拒绝'})[cellular.registration]||text(cellular.registration)],['接入制式',join(cellular.access_technologies)],['信号质量',Number.isFinite(cellular.signal_percent)&&cellular.signal_percent>=0&&cellular.signal_percent<=100?`${cellular.signal_percent}%`:null],['当前驻留频段',Number.isInteger(f.band)&&f.band>0?`LTE B${f.band}`:null],['下行频率',frequency(f.downlink_mhz)],['上行频率',frequency(f.uplink_mhz)],['当前带宽',measurement(c.bandwidth_mhz,'MHz',true)||'设备暂未提供'],['小区 ID',typeof c.cell_id==='string'&&/^[0-9a-f]+$/i.test(c.cell_id)?`0x${c.cell_id}`:null],['物理小区 ID',text(c.physical_cell_id)],['TAC',typeof c.tracking_area_code==='string'&&/^[0-9a-f]+$/i.test(c.tracking_area_code)?`0x${c.tracking_area_code}`:null],['EARFCN 信道',Number.isInteger(c.earfcn)&&c.earfcn>=0?c.earfcn:null],['RSRP',measurement(c.rsrp,'dBm')],['RSRQ',measurement(c.rsrq,'dB')],['SINR',measurement(c.sinr,'dB')],['允许使用的频段（不是当前驻留）',join(cellular.configured_bands)]];
+ const {downlink,uplink,bandwidth}=servingFrequencies(c);
+ return [['运营商',text(cellular.operator)],['注册状态',({home:'本地注册',roaming:'漫游',searching:'搜索网络',denied:'注册被拒绝'})[cellular.registration]||text(cellular.registration)],['接入制式',join(cellular.access_technologies)],['信号质量',Number.isFinite(cellular.signal_percent)&&cellular.signal_percent>=0&&cellular.signal_percent<=100?`${cellular.signal_percent}%`:null],['当前驻留频段',Number.isInteger(f.band)&&f.band>0?`LTE B${f.band}`:null],['下行频率',downlink],['上行频率',uplink],['当前带宽',bandwidth||'设备暂未提供'],['小区 ID',typeof c.cell_id==='string'&&/^[0-9a-f]+$/i.test(c.cell_id)?`0x${c.cell_id}`:null],['物理小区 ID',text(c.physical_cell_id)],['TAC',typeof c.tracking_area_code==='string'&&/^[0-9a-f]+$/i.test(c.tracking_area_code)?`0x${c.tracking_area_code}`:null],['EARFCN 信道',Number.isInteger(c.earfcn)&&c.earfcn>=0?c.earfcn:null],['RSRP',measurement(c.rsrp,'dBm')],['RSRQ',measurement(c.rsrq,'dB')],['SINR',measurement(c.sinr,'dB')],['允许使用的频段（不是当前驻留）',join(cellular.configured_bands)]];
 }
 export function checkedWifiCatalogue(result,scanned){
  if(result?.schema!==1||result.source!==(scanned?'station_scan':'networkmanager_cache')||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');

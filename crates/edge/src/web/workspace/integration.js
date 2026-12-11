@@ -2,7 +2,7 @@ import { RecordActions } from './record-actions.js';
 import { bindBluetooth } from '/bluetooth.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
-import { checkedWifiCatalogue } from '/network.js';
+import { checkedWifiCatalogue, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
 import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
@@ -27,7 +27,37 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const text = (value, fallback = '—') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const bytes = value => { let n = finite(value); if (n === null || n < 0) return '—'; const units = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; } return `${n.toFixed(i ? 2 : 0)} ${units[i]}`; };
-const rate = value => { const n = finite(value); return n === null || n < 0 ? '—' : `${(n * 8 / 1e6).toFixed(2)} Mbps`; };
+const rate = value => value === null ? '—' : (value * 8 / 1e6).toFixed(2) + ' Mbps';
+const networkRate = value => Number.isFinite(value) && value >= 0 ? value : null;
+
+// Leave a gap wherever the device did not provide a sample.
+function plot(samples,{width,top,bottom,min,max}) {
+  const segments=[];
+  let points=[];
+  for (let i=0;i<samples.length;i++) {
+    const value=samples[i];
+    if (value===null) {
+      if (points.length>1) segments.push(points);
+      points=[];
+      continue;
+    }
+    const x=i/Math.max(1,samples.length-1)*width;
+    const y=bottom-(value-min)/(max-min)*(bottom-top);
+    points.push([x.toFixed(1),y.toFixed(1)]);
+  }
+  if (points.length>1) segments.push(points);
+  const line=segment=>segment.map(([x,y],index)=>(index?'L':'M')+x+' '+y).join(' ');
+  return {
+    line:segments.map(line).join(' '),
+    area:segments.map(segment=>line(segment)+' L'+segment.at(-1)[0]+' '+bottom+' L'+segment[0][0]+' '+bottom+'Z').join(' ')
+  };
+}
+function drawSeries(line,area,samples,bounds) {
+  const path=plot(samples,bounds);
+  $(line).setAttribute('d',path.line);
+  if (area) $(area).setAttribute('d',path.area);
+  return !!path.line;
+}
 const uptime = value => { const n = finite(value); if (n === null || n < 0) return '—'; const p = x => String(x).padStart(2, '0'); return `${Math.floor(n / 86400)} 天 ${p(Math.floor(n / 3600) % 24)}:${p(Math.floor(n / 60) % 60)}:${p(Math.floor(n) % 60)}`; };
 const escapeHtml = value => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;' }[c]));
 const icon = name => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -60,7 +90,8 @@ export class DeviceIntegration {
     });
     this.systemPrev = null;
     this.temps = [];
-    this.trend = [];
+    this.resources = [];
+    this.traffic = [];
     this.network = null;
     this.line = null;
     this.poll = null;
@@ -710,13 +741,16 @@ export class DeviceIntegration {
     const failures = [];
     $('healthLabel').textContent = system.status === 'fulfilled' ? '设备在线' : '设备状态待确认';
     $('heroConnection').textContent = system.status === 'fulfilled' ? '设备在线' : '状态待确认';
-    if (system.status === 'fulfilled') { try { this.renderSystem(system.value); } catch { failures.push('硬件'); } } else failures.push('硬件');
+    if (system.status === 'fulfilled') {
+      try { this.renderSystem(system.value); } catch { failures.push('硬件'); }
+    } else {
+      this.drawHardwareTrend(null,null,null);
+      failures.push('硬件');
+    }
     if (line.status === 'fulfilled') this.renderLine(line.value); else failures.push('SIM');
     if (network.status === 'fulfilled') { try { this.renderNetwork(network.value,basic); } catch { failures.push('网络'); } }
     else {
-      const unavailable = {available:false,reason:network.reason.message};
-      renderNetworkLinks(unavailable,basic);
-      void this.networkPolicy.observe(unavailable);
+      this.renderNetwork({available:false,reason:network.reason?.message},basic);
       failures.push('网络');
     }
     if (call.status === 'fulfilled') this.renderCallStatus(call.value); else failures.push('通话');
@@ -807,24 +841,31 @@ export class DeviceIntegration {
     const overviewTemp = $('#page-overview .metric-card:nth-child(4)');
     overviewTemp.querySelector('.metric-bottom strong').textContent = temp === null ? '—' : String(Math.round(temp));
     overviewTemp.querySelector('.pill').textContent = temp === null ? '未提供' : '实时';
-    if (temp !== null) { this.temps.push(temp); this.temps = this.temps.slice(-30); this.drawHardwareTrend(); }
-    this.trend.push(cpu); this.trend = this.trend.slice(-60);
+    this.drawHardwareTrend(cpu,memUsed,temp);
   }
   cpuPercent(prev, next) {
     const values = [prev?.cpu_busy_ticks, prev?.cpu_total_ticks, next?.cpu_busy_ticks, next?.cpu_total_ticks];
     if (!prev || values.some(v => !Number.isSafeInteger(v) || v < 0) || next.cpu_total_ticks <= prev.cpu_total_ticks || next.cpu_busy_ticks < prev.cpu_busy_ticks) return null;
     return Math.max(0, Math.min(100, Math.round((next.cpu_busy_ticks - prev.cpu_busy_ticks) / (next.cpu_total_ticks - prev.cpu_total_ticks) * 100)));
   }
-  drawHardwareTrend() {
-    if (this.temps.length < 2) return;
-    const lo = Math.min(...this.temps) - 1, hi = Math.max(...this.temps) + 1;
-    const points = this.temps.map((v, i) => `${i ? 'L' : 'M'}${(i / (this.temps.length - 1) * 100).toFixed(1)} ${(26 - (v - lo) / (hi - lo) * 24).toFixed(1)}`).join(' ');
-    $('hwTempLine').setAttribute('d', points);
-    $('overviewTempLine').setAttribute('d', points);
-    const trend = this.trend.length > 1 ? this.trend : this.temps;
-    const low = Math.min(...trend) - 2, high = Math.max(...trend) + 2;
-    const path = trend.map((v, i) => `${i ? 'L' : 'M'}${(i / (trend.length - 1) * 600).toFixed(1)} ${(200 - (v - low) / (high - low) * 170).toFixed(1)}`).join(' ');
-    $('hwTrendPath').setAttribute('d', path); $('hwAreaPath').setAttribute('d', `${path} L600 210 L0 210Z`);
+  drawHardwareTrend(cpu,memory,temp) {
+    this.temps=[...this.temps,temp].slice(-30);
+    const validTemps=this.temps.filter(value=>value!==null);
+    const spark=validTemps.length>1 ? plot(this.temps,{
+      width:100,top:2,bottom:26,min:Math.min(...validTemps)-1,max:Math.max(...validTemps)+1
+    }).line : '';
+    $('hwTempLine').setAttribute('d',spark);
+    $('overviewTempLine').setAttribute('d',spark);
+    const tempState=$('hwTempState');
+    tempState.textContent=temp===null?'等待采样':'实时';
+    tempState.classList.toggle('success',temp!==null);
+
+    this.resources=[...this.resources,[cpu,memory]].slice(-60);
+    const bounds={width:600,top:6,bottom:154,min:0,max:100};
+    const haveCpu=drawSeries('hwTrendPath','hwAreaPath',this.resources.map(pair=>pair[0]),bounds);
+    const haveMemory=drawSeries('hwMemoryTrendPath',null,this.resources.map(pair=>pair[1]),bounds);
+    $('hwTrendState').textContent=cpu===null && memory===null?'当前采样缺失':
+      haveCpu || haveMemory?'本次会话采样':'等待更多样本';
   }
 
   renderLine(line) {
@@ -855,29 +896,37 @@ export class DeviceIntegration {
     const connected = link.connected === true;
     $('.network-primary h2').textContent = text(link.interface, 'Wi-Fi');
     $('.network-primary p').textContent = connected ? `局域网 · ${text(link.ipv4, '地址未提供')}` : '当前 Wi-Fi 未连接';
-    $('.network-primary .pill').textContent = connected ? '已连接' : '未连接';
+    const badge=$('.network-primary .pill');
+    badge.textContent=connected?'已连接':'未连接';
+    badge.classList.toggle('success',connected);
+    badge.classList.toggle('neutral',!connected);
     $('.connection-flow .flow-node:nth-child(3) small').textContent = text(link.ipv4, location.hostname);
   }
 
   drawTraffic(sample) {
-    const rx = finite(sample.rx_bytes_per_second), tx = finite(sample.tx_bytes_per_second);
-    $('.chart-total strong').textContent = rx === null && tx === null ? '设备暂未提供网络监测' : `${rate(rx)} / ${rate(tx)}`;
-    if (rx === null && tx === null) return;
-    this.traffic = [...(this.traffic || []), [rx, tx]].slice(-60);
-    const max = Math.max(125000, ...this.traffic.flat().filter(value => value !== null));
-    $$('.chart-y span').forEach((row, index) => { row.textContent = index === 4 ? '0' : rate(max * (4 - index) / 4); });
-    if (this.traffic.length < 2) return;
-    for (const [index, line, area] of [[0, 'lineCell', 'areaCell'], [1, 'lineWifi', 'areaWifi']]) {
-      const segments = [];
-      let segment = [];
-      this.traffic.forEach((pair, i) => {
-        if (pair[index] === null) { if (segment.length) segments.push(segment); segment = []; return; }
-        segment.push([(i * 700 / (this.traffic.length - 1)).toFixed(1), (158 - pair[index] * 148 / max).toFixed(1)]);
+    const available=sample.available===true;
+    const rx=available?networkRate(sample.rx_bytes_per_second):null;
+    const tx=available?networkRate(sample.tx_bytes_per_second):null;
+    $('.chart-total strong').textContent=rx===null&&tx===null?
+      (sample.available===true?'等待蜂窝采样':'设备暂未提供网络监测'):rate(rx)+' / '+rate(tx);
+    $('networkReceiveRate').textContent=rate(rx);
+    $('networkSendRate').textContent=rate(tx);
+    this.traffic=[...this.traffic,[rx,tx]].slice(-60);
+    const measured=this.traffic.flat().filter(value=>value!==null);
+    const max=Math.max(125000,...measured);
+    const bounds={width:700,top:10,bottom:158,min:0,max};
+    $$('.traffic-chart .chart-y span').forEach((axis,index)=>{
+      axis.textContent=index===4?'0':measured.length?rate(max*(4-index)/4):'—';
+    });
+    for (const [index,line,area,barSeries] of [[0,'lineCell','areaCell','networkReceiveBars'],[1,'lineWifi','areaWifi','networkSendBars']]) {
+      const series=this.traffic.map(pair=>pair[index]);
+      drawSeries(line,area,series,bounds);
+      const recent=series.slice(-8);
+      const values=[...Array(8-recent.length).fill(null),...recent];
+      [...$(barSeries).children].forEach((bar,i)=>{
+        const value=values[i];
+        bar.style.setProperty('--sample-height',value>0?Math.max(4,100*value/max)+'%':'0%');
       });
-      if (segment.length) segments.push(segment);
-      const command = points => points.map(([x, y], i) => `${i ? 'L' : 'M'}${x} ${y}`).join(' ');
-      $(line).setAttribute('d', segments.map(command).join(' '));
-      $(area).setAttribute('d', segments.map(points => `${command(points)} L${points.at(-1)[0]} 158 L${points[0][0]} 158Z`).join(' '));
     }
   }
 
@@ -892,8 +941,6 @@ export class DeviceIntegration {
     const modem = devices.find(d => d.kind === 'cellular' && String(d.state).startsWith('100 '));
     const ip = d => Array.isArray(d?.ipv4) ? String(d.ipv4[0] || '').split('/')[0] : '';
     if (wifi) this.renderWifiLink({ connected:true, interface:wifi.interface, ipv4:ip(wifi) });
-    $('.small-stat:nth-child(2) strong').innerHTML = `${finite(sample.rx_bytes_per_second) === null ? '—' : (sample.rx_bytes_per_second * 8 / 1e6).toFixed(1)} <small>Mbps</small>`;
-    $('.small-stat:nth-child(3) strong').innerHTML = `${finite(sample.tx_bytes_per_second) === null ? '—' : (sample.tx_bytes_per_second * 8 / 1e6).toFixed(1)} <small>Mbps</small>`;
     const usage = sample.usage || {}, policy = sample.policy || {};
     const total = finite(usage.total_bytes), limit = policy.enabled ? finite(policy.limit_bytes) : null;
     const metric = $$('.metric-card')[2];
@@ -902,7 +949,8 @@ export class DeviceIntegration {
     const quality = this.applySignal(signal);
     $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
     $('.signal-meta>div:first-child strong').textContent = Array.isArray(c.access_technologies) ? c.access_technologies.join(' / ').toUpperCase() : '—';
-    const values = { simOperator:text(c.operator), simTech:Array.isArray(c.access_technologies) ? c.access_technologies.join(' / ').toUpperCase() : '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:Array.isArray(c.configured_bands) ? c.configured_bands.join(', ') : '—', simData:modem ? '已连接' : '未连接' };
+    const frequencies=servingFrequencies(cell);
+    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:Array.isArray(c.access_technologies) ? c.access_technologies.join(' / ').toUpperCase() : '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:Array.isArray(c.configured_bands) ? c.configured_bands.join(', ') : '—', simData:sample.available===true ? (modem?'已连接':'未连接') : '状态未确认' };
     Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
     const summary = $('.usage-summary');
     summary.querySelector('strong').textContent = total === null ? '—' : bytes(total);

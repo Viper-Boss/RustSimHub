@@ -584,3 +584,12 @@ html { scroll-padding-block: 5rem; }
 .history-detail-button:hover { color:var(--lime); background:var(--surface-2) }
 .history-icon.live { color:var(--lime) }
 #callDetailCard { margin:.8rem 0 }
+
+/* Live resource and network series. */
+.resource-plot { display:grid; grid-template-columns:2.75rem minmax(0,1fr); align-items:stretch }
+.resource-plot .chart-y { font-size:var(--font-caption); padding-block:.15rem }
+.resource-plot svg { min-width:0; width:100% }
+.resource-plot~.chart-x { margin-left:2.75rem }
+#hwTrendPath,#hwMemoryTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
+#hwMemoryTrendPath { stroke:var(--teal) }
+#simDownlink,#simUplink,#simBandwidth { text-align:right; overflow-wrap:anywhere }

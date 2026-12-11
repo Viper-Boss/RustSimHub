@@ -454,6 +454,39 @@ def verify_workspace(browser):
                     page.locator('#networkLinks').get_by_text('当前显示基础网络状态。详细计量与流量限额暂不可用。',exact=True).wait_for()
                     page.locator('#networkLinks').get_by_text('192.168.1.9',exact=True).wait_for()
                     assert page.locator('#limitButton').is_disabled()
+                    fixture('network-samples')
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => document.querySelector('#networkReceiveRate').textContent==='10.00 Mbps'")
+                    assert page.locator('#networkSendRate').text_content()=='5.00 Mbps'
+                    bars=page.locator('#networkReceiveBars i')
+                    assert bars.last.evaluate("(bar)=>bar.style.getPropertyValue('--sample-height')")=='100%'
+                    assert '700 B' in page.locator('#policySummary').inner_text()
+                    assert '300 B' in page.locator('#policySummary').inner_text()
+                    assert 'UTC+8' in page.locator('#policySummary').inner_text()
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => document.querySelector('#lineCell').getAttribute('d')?.includes('L')")
+                    page.evaluate("location.hash='sim'")
+                    page.locator('#page-sim.active').wait_for()
+                    assert page.locator('#simDownlink').text_content()=='1850.0 MHz（按信道计算）'
+                    assert page.locator('#simUplink').text_content()=='1755.0 MHz（按信道计算）'
+                    assert page.locator('#simBandwidth').text_content()=='10.0 MHz'
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                    page.evaluate("location.hash='hardware'")
+                    page.locator('#page-hardware.active').wait_for()
+                    page.locator('[data-refresh-page="hardware"]').click()
+                    page.wait_for_function("() => document.querySelector('#hwTrendPath').getAttribute('d')?.includes('L')")
+                    assert page.locator('#hwCpu').text_content()=='25%'
+                    assert page.locator('#hwMemory').text_content()=='25%'
+                    assert '117.0' in page.locator('#hwMemoryTrendPath').get_attribute('d')
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                    fixture('network-sample-gap')
+                    page.evaluate("location.hash='network'")
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => document.querySelector('#networkReceiveRate').textContent==='—'")
+                    assert page.locator('#networkSendRate').text_content()=='—'
+                    assert bars.last.evaluate("(bar)=>bar.style.getPropertyValue('--sample-height')")=='0%'
+                    fixture('ready')
+                    print('PASS workspace radio frequencies, receive/transmit samples, quota counters and no-signal projection')
             if name == 'forwarding':
                 page.wait_for_function("() => !document.querySelector('#forwarding-add-target').disabled")
                 page.locator('#fw-nav-channels').click()
