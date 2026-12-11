@@ -65,6 +65,11 @@ const server=createServer(async(req,res)=>{
    if(value.reset){calls=[];assets=[];failures=[];sequence=0;challenges=new Map();}
    if(held){const release=held;held=null;release();}json(res,{ok:true});return;
   }
+  if(path==='/api/usage-count/v1'){
+   assert.equal(req.headers['x-rustsimhub-request'],'2');
+   assert.deepEqual(JSON.parse(raw),{});
+   json(res,{source:'domestic',counts:[1,2,3]});return;
+  }
   assert.equal(path,'/api/v2');assert.equal(req.headers['x-rustsimhub-request'],'2');
   const body=JSON.parse(raw);assert.equal(body.protocol,2);assert.equal(typeof body.id,'string');
   const result=await handle(body.command);

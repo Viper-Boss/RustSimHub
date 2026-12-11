@@ -83,12 +83,6 @@ replace("const result=await handle(body.command);",`if(body.command.op==='airsim
   if((body.command.op==='inbox_recent'&&mode==='denied')||(body.command.op==='challenge'&&(mode==='deny-login'||ownerKey&&JSON.stringify(body.command.public_key)!==JSON.stringify(ownerKey)))||(body.command.op==='setup_challenge'&&body.command.setup_code!=='1'.repeat(64))){res.writeHead(403);res.end();return;}
   const result=await handle(body.command);`);
 replace("if(body.command.op==='nkn_status'&&mode==='held')await new Promise(resolve=>{held=resolve;});","if(body.command.op==='inbox_recent'&&body.command.before&&mode==='held')await new Promise(resolve=>{held=resolve;});");
-replace("assert.equal(path,'/api/v2');",`if(path==='/api/usage-count/v1'){
-   assert.equal(req.headers['x-rustsimhub-request'],'2');
-   assert.deepEqual(JSON.parse(raw),{});
-   json(res,{source:'domestic',counts:[1,2,3]});return;
-  }
-  assert.equal(path,'/api/v2');`);
 replace("./fixtures/web3-web/assembly-browser.py","./test-web-console-browser.py");
 const temporary=new URL('./test-web-console-fixture-'+process.pid+'.mjs',import.meta.url);
 try{await writeFile(temporary,fixture);const child=spawn(process.execPath,[fileURLToPath(temporary)],{stdio:'inherit',env:process.env});assert.equal(await new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',resolve);}),0);}finally{await unlink(temporary).catch(()=>{});}
