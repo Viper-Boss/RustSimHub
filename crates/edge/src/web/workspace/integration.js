@@ -58,7 +58,7 @@ export class DeviceIntegration {
     });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
-      document, getToken: () => this.api.token, request: command => this.api.auth(command),
+      document, requireStatus:true, getToken: () => this.api.token, request: command => this.api.auth(command),
       reconnect: () => {
         this.requireLogin();
         if (this.callLease) throw Error('当前有通话占用设备');

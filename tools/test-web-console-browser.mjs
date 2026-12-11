@@ -15,7 +15,7 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'wifi_connect_status':assert(c.idempotency_key);return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:59};
  case 'wifi_cancel':assert.equal(c.trial_id,'d'.repeat(64));return {trial_id:c.trial_id,state:'rolled_back',expires_in_seconds:0};
  case 'airsim_open_pairing':return {code:'123456',expires_at:Math.floor(Date.now()/1000)+119,pairing_port:8765};
- case 'update_upload_status':return {available:true,can_submit:true,receipt:updateReceipt,retention:{format:1,current:{epoch:updateReceipt?144:143,manifest_sha256:(updateReceipt?'b':'a').repeat(64)},backups:[]}};
+ case 'update_upload_status':if(mode==='no-update-provider')return {error:'unsupported'};return {available:true,can_submit:true,receipt:updateReceipt,retention:{format:1,current:{epoch:updateReceipt?144:143,manifest_sha256:(updateReceipt?'b':'a').repeat(64)},backups:[]}};
  case 'usb_share_status':return {enabled:true,dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'usb_share_set':return {enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};

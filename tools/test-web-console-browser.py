@@ -149,6 +149,11 @@ def verify_workspace(browser):
         page.wait_for_function("() => document.querySelector('#update-package-receipt').textContent.includes('通过健康检查')")
         assert page.locator('#update-package-submit').is_disabled()
         assert page.locator('#update-package-current').inner_text() == '当前 144'
+        fixture('no-update-provider')
+        page.locator('#update-package-query').click()
+        page.wait_for_function("() => document.querySelector('#update-package-state').textContent.includes('未启用网页安装服务')")
+        assert page.locator('#update-package-submit').is_disabled()
+        fixture('ready')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         page.keyboard.press('Escape')
         page.locator('#page-settings .workspace-maintenance a').click()
