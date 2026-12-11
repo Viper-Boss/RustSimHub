@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+167 已确认应用 157。新版账户页、登录前配对、设备身份及配置状态已接入。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
+
 167 已确认应用 156。网络监测停用时，新版网络页通过已有的基础状态接口显示连接和 IPv4。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
 
 167 已确认应用 155。新版网络页提供接口详情、蜂窝连接状态、流量限额回执、Wi-Fi 扫描与试连。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
