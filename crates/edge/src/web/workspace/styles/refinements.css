@@ -523,3 +523,17 @@ html { scroll-padding-block: 5rem; }
 #trash-section .sms-row span { flex:1; min-width:8rem; white-space:pre-line; overflow-wrap:anywhere }
 #trash-section .sms-row button { background:var(--surface-2); border:1px solid var(--border-soft); border-radius:8px; padding:.5rem .7rem }
 @media(max-width:600px) { .sms-comparison-grid { grid-template-columns:1fr } #trash-section .sms-row { flex-wrap:wrap } }
+
+
+.phone-activity { flex-shrink:0; margin-right:.65rem; font-weight:650 }
+.dialer-display input { width:100%; min-width:0; color:var(--text); border:0; background:transparent; font:inherit; font-size:clamp(1.5rem,4vw,2.5rem); text-align:center }
+.dialer-grid[data-mode="dial"] .dtmf-extra { display:none }
+.dialer-grid[data-mode="call"] [data-key="+"] { display:none }
+.live-phone-card .phone-call { display:flex; flex-wrap:wrap; align-items:center; gap:.6rem; margin:.6rem 0; padding:.75rem; background:var(--surface-2); border-radius:10px; overflow-wrap:anywhere }
+.live-phone-card .phone-call button { background:var(--surface); color:var(--text); padding:.45rem .65rem; border-radius:8px }
+.live-phone-card .inline-actions,.live-phone-card details,#phone-missed-ack { margin-top:.7rem }
+.phone-tone { align-items:end }
+.phone-tone input { width:9rem; max-width:100% }
+#phone-audio-state:empty { display:none }
+
+@media(max-width:760px) { .phone-activity:not([hidden]) + .breadcrumb { display:none } }

@@ -152,6 +152,36 @@ def verify_sms_management(page):
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     fixture('ready',consoleData=dict(deleted=[],visibility='3'))
 
+def verify_phone(page):
+    page.locator('#phone-number').fill('')
+    page.locator('#c-ph-keys [data-key="+"]').click()
+    page.locator('#c-ph-keys [data-key="8"]').click()
+    assert page.locator('#phone-number').input_value()=='+8'
+    page.locator('#c-ph-back').click()
+    assert page.locator('#phone-number').input_value()=='+'
+    page.locator('#dialClear').click()
+    fixture('phone-incoming')
+    page.locator('#phone-refresh').click()
+    live=page.locator('#phone-live')
+    live.get_by_text('0100000000',exact=False).wait_for()
+    assert page.locator('#c-ph-keys').get_attribute('data-mode')=='call'
+    assert page.locator('#phone-tone-send').is_disabled()
+    assert page.locator('#phone-number').get_attribute('readonly') is not None
+    assert live.get_by_role('button',name='接听',exact=True).is_visible()
+    live.get_by_role('button',name='拒接',exact=True).click()
+    page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('来电已拒接')")
+    assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
+    page.reload()
+    page.wait_for_url('**/#phone')
+    page.locator('.live-phone-card summary').click()
+    page.locator('#phone-query').click()
+    page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('操作状态：已提交')")
+    assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
+    page.locator('#phone-close').click()
+    page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('已保存回执')")
+    assert page.locator('#phone-query').is_disabled()
+    fixture('ready')
+
 def verify_workspace(browser):
     for width in (320, 390, 960, 1440, 2400):
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
@@ -191,7 +221,7 @@ def verify_workspace(browser):
         page.locator('[data-theme-choice=porcelain]').click()
         page.keyboard.press('Escape')
         assert page.locator('#page-overview .metric-card:nth-child(4) strong').text_content() == '39'
-        assert page.locator('.chart-total strong').text_content() == '设备暂未提供网络监测'
+        page.wait_for_function("() => document.querySelector('.chart-total strong').textContent === '设备暂未提供网络监测'")
         if width >= 1440:
             device = page.locator('.device-hero').bounding_box()
             signal = page.locator('#page-overview .signal-card').bounding_box()
@@ -211,6 +241,8 @@ def verify_workspace(browser):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
+            if name == 'phone' and width == 390:
+                verify_phone(page)
             if name == 'sim':
                 toggle = page.locator('#data-roaming-toggle')
                 page.wait_for_function("() => !document.querySelector('#data-roaming-toggle').disabled")

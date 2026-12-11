@@ -44,7 +44,7 @@ export class DailyPhone {
   this.enabled=false;++this.generation;++this.action;this.working=false;this.managing=false;this.confirmedControl=false;this.lease=null;this.setLease(null);this.calls=[];this.snapshot=null;this.polling=null;this.audioAttempted=false;this.observedFingerprint=null;this.number=null;
   this.env.clearInterval(this.timer);void this.closeMedia();this.say('请先登录，来电会在这里显示。');this.render();
  }
- start(){this.reset();this.enabled=true;this.say('已登录，等待来电或输入号码拨号。');this.timer=this.env.setInterval(()=>{void this.refresh().catch(error=>this.say(error.message));},2000);void this.refresh().catch(error=>this.say(error.message));this.render();}
+ start(){this.reset();this.enabled=true;this.say('已登录，等待来电或输入号码拨号。');this.timer=this.env.setInterval(()=>{if(this.pollWhen?.()!==false)void this.refresh().catch(error=>this.say(error.message));},2000);if(this.pollWhen?.()!==false)void this.refresh().catch(error=>this.say(error.message));this.render();}
  async run(fn){
   if(this.working)return;
   if(!this.enabled||!this.token()){this.say('请先登录');return;}
@@ -54,7 +54,7 @@ export class DailyPhone {
   finally{if(g===this.generation&&a===this.action){this.working=false;this.render();}}
  }
  async requestCurrent(command,g,a){this.current(g,a);const result=await this.request(command);this.current(g,a);return result;}
- async persist(value,g,a){this.current(g,a);await this.setPending(value);this.current(g,a);}
+ async persist(value,g,a){this.current(g,a);await this.setPending(value,()=>this.current(g,a));this.current(g,a);}
  async snapshotNow(g,a){
   const line=await this.requestCurrent({op:'line_status'},g,a);
   if(line.status!=='ready'||!Number.isSafeInteger(line.line)||line.line<=0)throw Error('SIM 尚未就绪');
@@ -260,7 +260,7 @@ export class DailyPhone {
   keypad.dataset.mode=inCall?'call':'dial';
   keypad.setAttribute('aria-label',inCall?'通话按键':'拨号键盘');
   if(this.$('c-ph-keypad-title').textContent!==keypadTitle)this.$('c-ph-keypad-title').textContent=keypadTitle;
-  this.$('c-ph-num').readOnly=inCall;
+  this.$(this.keypadInputId||'c-ph-num').readOnly=inCall;
   this.$('c-ph-back').disabled=inCall;
   this.$('phone-dial').disabled=!online||blocked||this.working||this.managing||!!this.calls.length;
   this.$('phone-hangup').disabled=!online||!this.lease&&!this.working;

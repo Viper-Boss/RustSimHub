@@ -10,7 +10,6 @@ import { DeviceIntegration } from './integration.js';
 
   const messages = [], calls = [], wifiNetworks = [];
   let activeMessageId = null;
-  let dialValue = '';
 
   function escapeHtml(value) {
     return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
@@ -143,7 +142,7 @@ import { DeviceIntegration } from './integration.js';
   });
 
   const overlays = new Map();
-  const topOverlay = () => $('#callOverlay.open') || [...overlays.keys()].at(-1);
+  const topOverlay = () => [...overlays.keys()].at(-1);
   function focusableIn(overlay, selector) {
     return $$(selector, overlay).filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
   }
@@ -158,13 +157,12 @@ import { DeviceIntegration } from './integration.js';
     if (!overlay || overlays.has(overlay)) return;
     overlays.set(overlay, document.activeElement);
     overlay.classList.add('open');
-    if (id === 'callOverlay') overlay.setAttribute('aria-hidden', 'false');
     updateOverlays();
     if (topOverlay() !== overlay) return;
     overlay.tabIndex = -1;
     const [field] = focusableIn(overlay, 'input:not(:disabled), textarea:not(:disabled), select:not(:disabled)');
     const [button] = focusableIn(overlay, 'button:not(:disabled)');
-    (id === 'callOverlay' ? overlay : field || button || overlay).focus();
+    (field || button || overlay).focus();
   }
   function closeModal(id) {
     const overlay = document.getElementById(id);
@@ -177,7 +175,6 @@ import { DeviceIntegration } from './integration.js';
     }
     overlay.classList.remove('open');
     overlay.inert = false;
-    if (id === 'callOverlay') overlay.setAttribute('aria-hidden', 'true');
     updateOverlays();
     if (wasTop) {
       const top = topOverlay();
@@ -188,36 +185,33 @@ import { DeviceIntegration } from './integration.js';
   $$('[data-close]').forEach(btn => btn.addEventListener('click', () => closeModal(btn.dataset.close)));
   $$('.modal-backdrop, .drawer-backdrop').forEach(backdrop => backdrop.addEventListener('click', e => { if (e.target === backdrop) closeModal(backdrop.id); }));
 
-  function updateDial() {
-    $('#dialNumber').textContent = dialValue || '—';
-    $('#dialStatus').textContent = dialValue ? '准备拨号' : '输入电话号码';
-  }
+  const numberInput = $('#phone-number');
+  const keypad = $('#c-ph-keys');
   function pressDialKey(key) {
-    const button = $(`[data-key="${key}"]`);
-    if (button) { button.classList.remove('key-pressed'); void button.offsetWidth; button.classList.add('key-pressed'); setTimeout(() => button.classList.remove('key-pressed'), 130); }
-    if (!key || dialValue.length >= 16) return;
-    dialValue += key;
-    updateDial();
+    if (keypad.dataset.mode === 'call') {
+      if ($('#phone-tone-send').disabled || !/^[0-9ABCD*#]$/.test(key)) return;
+      $('#phone-tone').value = key;
+      $('#phone-tone-send').click();
+      return;
+    }
+    if (!/^[0-9+]$/.test(key) || key === '+' && numberInput.value || numberInput.value.length >= numberInput.maxLength) return;
+    numberInput.value += key;
   }
-  $('#dialerGrid').addEventListener('click', e => {
-    const key = e.target.closest('[data-key]')?.dataset.key;
+  keypad.addEventListener('click', event => {
+    const key = event.target.closest('[data-key]')?.dataset.key;
     if (key) pressDialKey(key);
   });
-  $('#dialDelete').addEventListener('click', () => { dialValue = dialValue.slice(0, -1); updateDial(); });
-  $('#dialClear').addEventListener('click', () => { dialValue = ''; updateDial(); });
-  $('#callButton').addEventListener('click', () => {
-    integration.dial(dialValue).catch(error => toast(error.message, 'info'));
+  $('#c-ph-back').addEventListener('click', () => { if (!numberInput.readOnly) numberInput.value = numberInput.value.slice(0,-1); });
+  $('#dialClear').addEventListener('click', () => { if (!numberInput.readOnly) numberInput.value = ''; });
+  numberInput.addEventListener('keydown', event => {
+    if (event.key === 'Enter') { event.preventDefault(); $('#phone-dial').click(); }
   });
-  function hangup() {
-    integration.hangup();
-  }
-  $('#hangupButton').addEventListener('click', hangup);
   document.addEventListener('keydown', e => {
     const overlay = topOverlay();
     if (overlay) {
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (overlay.id !== 'callOverlay') closeModal(overlay.id);
+        closeModal(overlay.id);
       }
       if (e.key === 'Tab') {
         const focusable = focusableIn(overlay, 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]');
@@ -232,10 +226,10 @@ import { DeviceIntegration } from './integration.js';
     if (e.key === 'Escape') closeSidebar(true);
     if (e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!$('#page-phone').classList.contains('active')) return;
-    if (/^[0-9*#]$/.test(e.key)) { e.preventDefault(); pressDialKey(e.key); }
-    else if (e.key === 'Backspace') { e.preventDefault(); dialValue = dialValue.slice(0, -1); updateDial(); }
-    else if (e.key === 'Delete') { e.preventDefault(); dialValue = ''; updateDial(); }
-    else if (e.key === 'Enter' && !e.target.closest('button, a, [role="button"]')) { e.preventDefault(); $('#callButton').click(); }
+    if (/^[0-9ABCD*#+]$/i.test(e.key)) { e.preventDefault(); pressDialKey(e.key.toUpperCase()); }
+    else if (e.key === 'Backspace') { e.preventDefault(); $('#c-ph-back').click(); }
+    else if (e.key === 'Delete') { e.preventDefault(); $('#dialClear').click(); }
+    else if (e.key === 'Enter' && !e.target.closest('button, a, [role="button"]')) { e.preventDefault(); $('#phone-dial').click(); }
   });
 
   $('#composeButton').addEventListener('click', () => openModal('composeModal'));

@@ -99,8 +99,8 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
-replace("if(value.reset){calls=[];", "if(value.reset){eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
+replace("async function handle(c){", "let phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
    assert.equal(req.headers['x-rustsimhub-request'],'2');
@@ -145,6 +145,21 @@ replace("case 'identity':return {public_key:device,owner_setup_available:false};
  `);
 replace("const value=JSON.parse(raw);mode=value.mode||'ready';","const value=JSON.parse(raw);mode=value.mode||'ready';if(value.reset){setupAvailable=mode==='setup-required';ownerKey=null;}if(value.consoleData)Object.assign(consoleData,value.consoleData);if(value.airsimData)Object.assign(airsimData,value.airsimData);");
 replace("case 'inbox_recent':return {messages:[],cursor:null,total:0};","case 'inbox_recent':return inboxPage(c);\n case 'sms_detail':{if(mode==='sms-management')return {summary:{id:c.sms_id,line:7,duplicate_candidate:c.sms_id===fwId(40)?fwId(39):null},sender:'测试发件人',timestamp:'2026-12-11',text:c.sms_id===fwId(40)?'模拟当前短信':'模拟候选旧短信',data:[]};const data=sms(Number(c.sms_id)).display;return {sender:data.sender,timestamp:data.timestamp,text:data.preview,data:[]};}\n case 'notification_read':return {ok:true};");
+replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]};",`case 'call_status':{
+  const live=mode==='phone-incoming'&&!phoneRejected;
+  return {available:true,active_calls:live?1:0,live_calls:live?[{id:fwId(20),line:consoleData.line,availability:'observed',direction:1,state:'ringing_in',modem_state:3}]:[]};
+ }
+ case 'call_detail':assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':'ringing_in',modem_state:phoneRejected?7:3};
+ case 'prepare_call':
+  assert.equal(c.call_id,fwId(20));assert.equal(c.action,'hangup');assert.equal(c.line_epoch,consoleData.line);
+  return {operation:{id:fwId(21),call_id:c.call_id,line:c.line_epoch,state:'prepared'}};
+ case 'submit_call':
+  assert.equal(c.operation_id,fwId(21));assert.equal(c.lease,null);assert.equal(c.urgent,true);assert(!phoneRejected);phoneRejected=true;
+  return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
+ case 'call_operation':
+  assert.equal(c.operation_id,fwId(21));assert(phoneRejected);
+  return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
+`);
 replace("case 'calls_recent':return {calls:[],cursor:null,total:0};","case 'calls_recent':return {calls:[{id:'ended-fixture',direction:1,state:'ended',availability:'reconciling'},{id:'unknown-fixture',direction:99,state:'unknown'}],total:2,cursor:{db_epoch:consoleData.realm,seq:'1'}};");
 replace("const result=await handle(body.command);",`if(body.command.op==='airsim_status'&&mode==='airsim-denied'){res.writeHead(503);res.end();return;}
   if((body.command.op==='inbox_recent'&&mode==='denied')||(body.command.op==='challenge'&&(mode==='deny-login'||ownerKey&&JSON.stringify(body.command.public_key)!==JSON.stringify(ownerKey)))||(body.command.op==='setup_challenge'&&body.command.setup_code!=='1'.repeat(64))){res.writeHead(403);res.end();return;}

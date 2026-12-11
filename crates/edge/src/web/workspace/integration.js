@@ -1,3 +1,4 @@
+import { DailyPhone } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
@@ -57,10 +58,6 @@ export class DeviceIntegration {
     this.trend = [];
     this.network = null;
     this.line = null;
-    this.call = null;
-    this.callLease = null;
-    this.callPending = null;
-    this.callPoll = null;
     this.poll = null;
     this.listPoll = null;
     this.wifiTrial = null;
@@ -83,16 +80,15 @@ export class DeviceIntegration {
     this.airsimPairing = null;
     this.airsimPairingTimer = null;
     this.audio = new AudioLink($('callAudio'), (message, state) => {
-      if ($('callPreviewNote')) $('callPreviewNote').textContent = message;
-      if (state === 'active') $('callPreviewNote').classList.add('call-audio-status');
-      else $('callPreviewNote').classList.remove('call-audio-status');
+      $('phone-audio-state').textContent = message;
+      $('phone-audio-state').classList.toggle('call-audio-status',state === 'active');
     });
     this.roaming = bindDataRoaming({
       $, auth:command => this.api.auth(command), signedIn:() => this.real, sessionEpoch:() => this.viewEpoch,
       run:action => action().catch(error => this.toast(error.message,'info')),
       login:async() => {
         this.requireLogin();
-        if (this.callLease) throw Error('请结束当前通话后再验证身份');
+        if (this.phoneBusy()) throw Error('请结束当前通话后再验证身份');
         await this.api.loginApproved();
       }
     });
@@ -101,7 +97,7 @@ export class DeviceIntegration {
       document, requireStatus:true, getToken: () => this.api.token, request: command => this.api.auth(command),
       reconnect: () => {
         this.requireLogin();
-        if (this.callLease) throw Error('当前有通话占用设备');
+        if (this.phoneBusy()) throw Error('当前有通话占用设备');
         return this.api.loginApproved();
       }
     });
@@ -114,7 +110,7 @@ export class DeviceIntegration {
     const storage = { stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change) };
     this.apWifi = new ApConfigurator({
       ...common, ...apWifiJournal(storage), login:() => this.api.loginApproved(),
-      blocked:() => !this.real || this.testRunning || !!this.callLease || !!this.callActionBusy || this.wifiBusy || !!this.wifiReceipt() ||
+      blocked:() => !this.real || this.testRunning || this.phoneBusy() || this.wifiBusy || !!this.wifiReceipt() ||
         (!!this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
     });
     window.addEventListener('pagehide', () => this.apWifi.suspend());
@@ -154,6 +150,19 @@ export class DeviceIntegration {
       ...forwardingStores.config, login:() => this.requireCurrent(this.testEpoch), request:testRequest, notify
     });
     window.addEventListener('pagehide', () => { void this.callTest.stop(false); });
+    this.phone = new DailyPhone({
+      document, audio:this.audio, audioReady:() => this.mediaAvailable,
+      keypadInputId:'phone-number', pollWhen:() => this.activePage === 'phone' || this.phone.managing,
+      ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
+      request:command => this.api.auth(command), getPending:() => this.pendingOperation,
+      setPending:(value,check) => this.savePhoneOperation(value,check),
+      archiveKnown:record => this.archivePhoneOperation(record,false),
+      archivePending:record => this.archivePhoneOperation(record,true),
+      blocked:() => this.testRunning || this.smsBusy || this.wifiBusy || this.apWifi.working || this.apWifi.managing,
+      setLease:() => {}
+    });
+    window.addEventListener('pagehide', () => this.phone.reset());
+    window.addEventListener('pageshow', event => { if (event.persisted && this.real) this.phone.start(); });
     this.smsManager = new SmsManager({
       document, request:command => this.api.auth(command), reloadInbox:() => this.refreshLists(true),
       confirm:message => confirm(message), clearDetail:() => this.clearMessage()
@@ -174,20 +183,10 @@ export class DeviceIntegration {
     $('deviceLoginForm').addEventListener('submit', event => { event.preventDefault(); void this.loginPassword(); });
     click('browserLogin', () => this.loginApproved());
     click('setupOwner', () => this.setupOwner());
-    click('sendTone', async () => {
-      const call = this.call, tone = $('callTone').value;
-      if (!call || call.state !== 'active' || call.modem_state !== 4 || this.callLease?.call_id !== call.id || !/^[0-9*#]$/.test(tone)) throw new Error('请等待当前通话接通并取得控制权');
-      await this.submitCallAction('dtmf', call, tone);
-      this.toast('通话按键已发送');
-    });
-    click('incomingAccept', () => this.acceptCall());
-    click('incomingReject', () => this.rejectCall());
     click('moreMessages', () => this.loadMoreMessages());
     click('moreCalls', () => this.loadMoreCalls());
     click('pendingOperationQuery', () => this.queryPendingOperation());
     click('pendingOperationClear', () => this.clearPendingOperation());
-    $('audioMuteButton').addEventListener('click', () => { this.audio.mute(!this.audio.muted); this.toast(this.audio.muted ? '麦克风已静音' : '麦克风已取消静音'); });
-    $('audioPlayButton').addEventListener('click', () => this.audio.play().catch(() => this.toast('浏览器暂停了声音播放', 'info')));
     click('manualWifi', () => this.openWifi());
     click('wifiBegin', () => this.beginWifi());
     click('wifiTrialQuery', () => this.wifiAction('wifi_status'));
@@ -197,7 +196,7 @@ export class DeviceIntegration {
     click('trashButton', () => this.openTrash());
     click('trashBack', () => this.closeTrash());
     click('sms-login', async () => {
-      if (this.callLease || this.callTest.running || this.smsManager.active) throw Error('请先结束正在执行的操作');
+      if (this.phoneBusy() || this.callTest.running || this.smsManager.active) throw Error('请先结束正在执行的操作');
       const epoch = this.viewEpoch;
       await this.api.loginApproved();
       this.requireCurrent(epoch);
@@ -267,7 +266,7 @@ export class DeviceIntegration {
       this.clientsPanel.reset();
       this.firmware.reset();
       this.nasPanel.reset(); this.nknPanel.reset();
-      this.stopPolling(); this.stopCallPolling(); this.audio.stop();
+      this.stopPolling(); this.phone.reset();
       window.location.reload();
     };
   }
@@ -318,11 +317,31 @@ export class DeviceIntegration {
   current(epoch = this.viewEpoch) { return this.real && epoch === this.viewEpoch; }
   requireCurrent(epoch = this.viewEpoch) { if (!this.current(epoch)) throw new Error('设备会话已变化，请刷新后重试'); }
 
-  async writeOperation(next) {
+  phoneBusy() { return this.phone?.working || this.phone?.managing; }
+  async savePhoneOperation(value, check) {
+    const old = this.pendingOperation;
+    const next = value && {...value,created_at:old?.id === value.id ? old.created_at : new Date().toISOString()};
+    await this.writeOperation(next,check);
+    this.pendingOperation = next;
+    this.renderPendingOperation();
+  }
+  async archivePhoneOperation(record, uncertain) {
+    const epoch = this.viewEpoch;
+    await this.api.atomicStored(uncertain ? 'ended-hangup-receipts' : 'phone-operation-receipts', stored => {
+      this.requireCurrent(epoch);
+      const rows = stored || [];
+      if (!Array.isArray(rows)) throw Error('电话回执存储不可用');
+      if (rows.some(row => row.id === record.id)) return rows;
+      if (uncertain && rows.length >= 64) throw Error('不确定回执已满，请保留并核对当前操作');
+      return [...rows,record].slice(-64);
+    });
+  }
+  async writeOperation(next, check = () => {}) {
     const epoch = this.viewEpoch;
     const previous = this.persistedOperation;
     await this.api.atomicStored('operation:current', saved => {
       this.requireCurrent(epoch);
+      check();
       if ((saved?.id ?? null) !== (previous?.id ?? null) || saved?.state !== previous?.state ||
           saved?.submit_started !== previous?.submit_started) throw Error('另一操作已更新回执，请刷新并核对');
       return next;
@@ -339,8 +358,12 @@ export class DeviceIntegration {
     return op && (['submitted','cancelled','failed'].includes(op.state) || (op.state === 'prepared' && op.submit_started === false));
   }
   renderPendingOperation() {
+    this.phone?.render();
     const op = this.pendingOperation;
     $('pendingOperationCard').hidden = !op;
+    $('pendingPhoneLink').hidden = op?.type !== 'call';
+    $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
+    $('phone-sms-pending').hidden = op?.type !== 'sms';
     if (!op) return;
     $('pendingOperationState').textContent = ['submitted', 'cancelled', 'failed', 'unknown'].includes(op.state) ? ({ submitted:'已提交', cancelled:'已取消', failed:'已失败', unknown:'状态未知' }[op.state]) : op.submit_started ? '结果待确认' : '已准备';
     $('pendingOperationDetail').textContent = `类型：${op.type === 'sms' ? '短信发送' : '通话操作'}\n操作 ID：${op.id}\n动作：${op.action}\n状态：${op.state}\n创建时间：${new Date(op.created_at).toLocaleString('zh-CN')}\n\n此记录只含操作编号，不含短信正文、密码或会话令牌。`;
@@ -370,7 +393,7 @@ export class DeviceIntegration {
   }
   async clearPendingOperation() {
     const op = this.pendingOperation;
-    if (!this.canCloseOperation(op) || this.testRunning || this.smsBusy || this.callActionBusy) throw Error('请先核对当前操作，再关闭回执');
+    if (!this.canCloseOperation(op) || this.testRunning || this.smsBusy || this.phoneBusy()) throw Error('请先核对当前操作，再关闭回执');
     if (op.state === 'prepared' && !confirm('关闭这笔尚未提交的操作？')) return;
     await this.writeOperation(null);
     this.pendingOperation = null;
@@ -408,6 +431,7 @@ export class DeviceIntegration {
     this.emit('所有者登录成功', 'g');
     await this.restorePendingOperation();
     await this.refreshAll();
+    this.phone.start();
     this.startPolling();
     this.onPage(document.querySelector('.page.active').id.slice(5));
     this.toast('已连接真实设备');
@@ -454,6 +478,10 @@ export class DeviceIntegration {
     if (this.activePage === 'tools' && page !== 'tools') this.nknPanel.reset();
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     this.activePage = page;
+    if (page === 'phone') {
+      void this.readTestCapabilities();
+      void this.phone.refresh();
+    }
     if (page === 'wifi-setup') void this.apWifi.open().catch(error => this.toast(error.message, 'info'));
     if (page !== 'security') this.clearAirsimTicket();
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
@@ -602,7 +630,7 @@ export class DeviceIntegration {
     const label = LINE[line.status] || 'SIM 状态未知';
     $('simLineState').textContent = label;
     $('.device-tags span:first-child').innerHTML = `${icon('signal')}${label}`;
-    $('#page-phone .large-pill').textContent = label;
+    $('phoneLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
   }
@@ -748,7 +776,7 @@ export class DeviceIntegration {
   }
 
   async sendSms(recipient, body, test = false) {
-    if (this.smsBusy || this.callActionBusy || (this.testRunning && !test)) throw Error('当前通信操作正在进行');
+    if (this.smsBusy || this.phoneBusy() || (this.testRunning && !test)) throw Error('当前通信操作正在进行');
     this.smsBusy = true;
     try { return await this.prepareAndSendSms(recipient,body); }
     finally { this.smsBusy = false; }
@@ -884,84 +912,17 @@ export class DeviceIntegration {
     return result;
   }
 
-  async submitCallAction(action, call, number = '') {
-    if (this.testRunning || this.smsBusy || this.callActionBusy) throw new Error('通话操作正在处理，请等待回执');
-    this.callActionBusy = true;
-    try { return await this.prepareAndSubmitCall(action, call, number); }
-    finally { this.callActionBusy = false; }
-  }
-  async prepareAndSubmitCall(action, call, number) {
-    this.requireLogin();
-    if (!call) throw new Error('当前没有进行中的通话');
-    if (this.pendingOperation?.submit_started && !['submitted', 'cancelled', 'failed'].includes(this.pendingOperation.state)) throw new Error('上次通话操作结果尚未确认，请先查询原操作');
-    const epoch = this.viewEpoch;
-    const prepared = await this.api.auth({ op:'prepare_call', line_epoch:call.line, idempotency_key:crypto.randomUUID(), action:action === 'reject' ? 'hangup' : action, call_id:call.id, payload:number }); this.requireCurrent(epoch);
-    const operation = prepared.operation || prepared;
-    if (!operation.id || operation.state !== 'prepared' || operation.line !== call.line ||
-        (action !== 'dial' && operation.call_id !== call.id)) throw new Error('设备未确认准备此通话操作');
-    this.callPending = { type:'call', action, id:operation.id, call_id:call.id, state:operation.state || 'prepared', submit_started:false, created_at:new Date().toISOString() };
-    this.pendingOperation = this.callPending;
-    await this.persistOperation();
-    this.callPending.submit_started = true; this.callPending.state = 'submitting';
-    await this.persistOperation();
-    const result = await this.api.auth({ op:'submit_call', operation_id:operation.id, lease:action === 'reject' ? null : this.callLease || null, urgent:['reject','hangup'].includes(action) }); this.requireCurrent(epoch);
-    if (result.operation?.id !== operation.id || result.operation.line !== call.line) throw new Error('通话回执不匹配，请查询原操作');
-    this.callPending.state = result.operation.state;
-    this.pendingOperation = this.callPending;
-    if (result.lease) this.callLease = result.lease;
-    await this.persistOperation();
-    if (this.callPending.state !== 'submitted') throw new Error('设备尚未确认通话操作，请查询原回执');
-    return result;
-  }
-  async dial(number) {
-    this.requireLogin();
-    if (!/^\+?[0-9]{3,32}$/.test(number)) throw new Error('请输入有效电话号码');
-    const epoch = this.viewEpoch;
-    const line = await this.api.auth({ op:'line_status' }); this.requireCurrent(epoch);
-    if (line.status !== 'ready') throw new Error('SIM 尚未就绪');
-    const result = await this.submitCallAction('dial', { id:null, line:line.line }, number);
-    this.callPending = result.operation || this.callPending;
-    this.showCall(number, '正在呼叫…', false); this.startCallPolling(); this.emit(`拨出 ${number}`, 'b');
-  }
-  async acceptCall() { const result = await this.submitCallAction('accept', this.call); this.callPending = result.operation || this.callPending; $('incomingAccept').hidden = true; $('incomingReject').hidden = true; $('callState').textContent = '正在接听…'; }
-  async rejectCall() { await this.submitCallAction('reject', this.call); this.toast('拒绝来电操作已提交'); }
-  async hangup() {
-    if (!this.real) return;
-    if (!this.call || !this.callLease || this.callLease.call_id !== this.call.id) {
-      this.toast('当前通话控制权待确认，请查询原操作', 'info');
-      return;
-    }
-    try {
-      await this.submitCallAction('hangup', this.call);
-      this.audio.stop();
-      $('callState').textContent = '已提交挂断，正在核对通话状态';
-      await this.refreshStatus();
-    } catch (error) { this.toast(error.message, 'info'); }
-  }
-  showCall(number, state, incoming) { $('callNumber').textContent = number; $('callState').textContent = state; $('callPreviewNote').textContent = '电话状态与浏览器声音分别显示'; $('callPreviewNote').classList.remove('call-audio-status'); $('incomingAccept').hidden = !incoming; $('incomingReject').hidden = !incoming; this.openModal('callOverlay'); }
   renderCallStatus(status) {
     const metric = $('#page-overview .metric-card:nth-child(2)');
-    const active = (status.live_calls || []).some(call => call.modem_state !== 7);
-    metric.querySelector('.metric-bottom strong').textContent = active ? '通话中' : this.line?.status === 'ready' ? '可接听' : LINE[this.line?.status] || '状态未知';
+    const calls = Array.isArray(status.live_calls) ? status.live_calls.filter(call => call.modem_state !== 7) : [];
+    const incoming = calls.some(call => call.modem_state === 3 && call.state === 'ringing_in');
+    const active = calls.length > 0;
+    const label = incoming ? '有来电' : active ? '通话中' : this.line?.status === 'ready' ? '可接听' : LINE[this.line?.status] || '状态未知';
+    metric.querySelector('.metric-bottom strong').textContent = label;
     metric.querySelector('.pill').textContent = active ? '活动通话' : '当前空闲';
-    const calls = Array.isArray(status.live_calls) ? status.live_calls.filter(c => c.modem_state !== 7) : [];
-    if (this.callTest.running) return;
-    if (!calls.length) { if (this.call) { this.stopCallPolling(); this.audio.stop(); this.call = null; this.callLease = null; this.closeModal('callOverlay'); $('callOverlay').setAttribute('aria-hidden','true'); } return; }
-    const incoming = calls.find(c => c.modem_state === 3 && c.state === 'ringing_in');
-    const own = this.callLease ? calls.find(c => c.id === this.callLease.call_id) : null;
-    $('toneControls').hidden = !own || own.state !== 'active' || own.modem_state !== 4;
-    const selected = own || incoming || calls[0];
-    const changed = !this.call || this.call.id !== selected.id;
-    this.call = selected;
-    if (changed || !$('callOverlay').classList.contains('open')) this.showCall(text(selected.number, '未知号码'), CALL_STATES[selected.state] || '通话中', !!incoming && !own);
-    else $('callState').textContent = CALL_STATES[selected.state] || '通话中';
-    if (own && selected.state === 'active' && selected.modem_state === 4 && this.audio.state === 'closed' && !this.audioAttempted) {
-      this.audioAttempted = true;
-      this.audio.start({ token:this.api.token, lease:this.callLease }).catch(error => { $('callPreviewNote').textContent = `声音未连接：${error.message}`; });
-    }
+    $('phoneActivity').hidden = !active || this.callTest.running;
+    $('phoneActivity').textContent = label+' · 打开电话';
   }
-  startCallPolling() { this.stopCallPolling(); const epoch = this.viewEpoch; this.callPoll = setInterval(async () => { if (!this.current(epoch)) return this.stopCallPolling(); try { const status = await this.api.auth({ op:'call_status' }); if (!this.current(epoch)) return; this.renderCallStatus(status); if (this.callLease && Date.now() - this.lastLeaseRenew > 8000) { const old = this.callLease; const r = await this.api.auth({ op:'renew_call', lease:old }); if (this.current(epoch) && r.lease) { this.callLease = r.lease; this.lastLeaseRenew = Date.now(); } } } catch { /* A later poll reconciles; no automatic call action. */ } }, 2000); this.lastLeaseRenew = Date.now(); }
-  stopCallPolling() { clearInterval(this.callPoll); this.callPoll = null; this.audioAttempted = false; }
 
   async runNetworkTest(profile) {
     this.requireLogin();
@@ -1203,6 +1164,7 @@ export class DeviceIntegration {
     } catch {}
     if (!this.current(epoch)) return;
     this.mediaAvailable = available;
+    $('phone-media').textContent = available ? '拨号或接听前需允许麦克风。' : '设备暂未提供浏览器通话音频。';
     $('testMediaState').textContent = available ? '设备支持浏览器通话音频' : '设备暂未提供浏览器通话音频，拨出和来电测试不可用。';
     this.updateTestButtons();
   }
@@ -1211,7 +1173,7 @@ export class DeviceIntegration {
     if (this.testRunning) return;
     const phone = ['outgoing','incoming'].includes(kind);
     if (phone && !this.mediaAvailable) throw Error('设备暂未提供浏览器通话音频');
-    if (kind !== 'check' && (this.callLease || this.call || this.callActionBusy || this.smsBusy ||
+    if (kind !== 'check' && (this.phoneBusy() || this.phone.calls.length || this.smsBusy ||
         this.apWifi.working || this.apWifi.managing || this.wifiBusy || this.wifiReceipt())) throw Error('请先结束正在进行的通话或配网操作');
     if (kind === 'sms' && !confirm('向 10010 发送一次 CXYE 查询余额？')) return;
     if (kind === 'forwarding' && !confirm('向已配置的 Bark 目标发送一次合成测试通知？')) return;
@@ -1221,6 +1183,7 @@ export class DeviceIntegration {
     this.stopTestRequested = false;
     this.testTask = kind;
     this.testRunning = true;
+    this.phone.render();
     this.updateTestButtons();
     $('testState').textContent = '进行中';
     $('testReport').textContent = '正在读取设备状态…';
@@ -1257,6 +1220,7 @@ export class DeviceIntegration {
     } finally {
       this.testRunning = false;
       this.testTask = null;
+      this.phone.render();
       this.updateTestButtons();
     }
   }
