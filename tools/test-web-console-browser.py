@@ -305,6 +305,26 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('1 条短信事件')")
                 assert page.locator('#smsDeviceEvents li').count()==1
             if name == 'bluetooth':
+                if width == 390:
+                    fixture('bluetooth-unconfigured')
+                    page.locator('#bt-mode-read').click()
+                    page.get_by_text('当前使用 AirSIM 手机蓝牙。NasSimHub 需要先配置 N1 配对。').wait_for()
+                    assert page.locator('#bt-mode-nassimhub').is_disabled()
+                    fixture('ready')
+                    page.locator('#bt-mode-read').click()
+                    page.wait_for_function("() => document.querySelector('#bt-nas-state').textContent === '使用中'")
+                    page.locator('#bt-nas-binding-read').click()
+                    page.get_by_text('尚未绑定。',exact=True).wait_for()
+                    page.locator('#bt-nas-binding-code').click()
+                    page.get_by_text('一次性配对码 000042。请在 N1 输入。',exact=True).wait_for()
+                    assert page.locator('#bt-nas-binding-code').is_disabled()
+                    page.locator('#bt-mode-airsim').click()
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    page.locator('#bt-mode-apply').click()
+                    page.wait_for_function("() => document.querySelector('#bt-airsim-state').textContent === '使用中'")
+                    assert sum(c['op']=='bluetooth_mode_set' for c in fixture()['calls'])==1
+                    assert '000042' not in page.locator('#bt-nas-binding-status').inner_text()
+
                 page.locator('#apWifiOpen').click()
                 page.wait_for_url('**/#wifi-setup')
                 page.locator('#ap-wifi-begin').click()

@@ -1,3 +1,4 @@
+import { bindBluetooth } from '/bluetooth.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue } from '/network.js';
@@ -65,7 +66,6 @@ export class DeviceIntegration {
     this.poll = null;
     this.listPoll = null;
     this.wifiTrial = null;
-    this.bluetoothTarget = null;
     this.testRunning = false;
     this.testTask = null;
     this.testEpoch = null;
@@ -252,13 +252,25 @@ export class DeviceIntegration {
     click('airsimDisable', () => this.configureAirsim(false));
     click('airsimPair', () => this.openAirsimPairing());
     click('airsimSaveRate', () => this.configureAirsim(true));
-    click('bluetoothRead', () => this.readBluetooth());
-    $$('[data-bt-mode]').forEach(button => button.addEventListener('click', () => { this.bluetoothTarget = button.dataset.btMode; this.renderBluetooth(); }));
-    click('bluetoothApply', () => this.applyBluetooth());
     click('apWifiOpen', () => { location.hash = 'wifi-setup'; });
-    click('nasBluetoothRead', () => this.readNasBluetooth());
-    click('nasBluetoothCode', () => this.nasBluetoothCode());
-    click('nasBluetoothRevoke', () => this.nasBluetoothRevoke());
+    const busy = () => this.phoneBusy() || this.callTest.running || this.apWifi.working || this.wifiBusy;
+    this.bluetoothPanel = bindBluetooth({
+      $, signedIn:() => this.real && this.activePage === 'bluetooth', sessionEpoch:() => this.viewEpoch,
+      auth:command => {
+        if (command.op === 'bluetooth_mode_set' && busy()) throw Error('请先结束通话或配网');
+        return this.api.auth(command);
+      },
+      nasAuth:(op,fields) => {
+        if (op !== 'airsim_status' && busy()) throw Error('请先结束通话或配网');
+        return this.api.request({op:'nas_bluetooth',request:{...fields,op,token:this.api.token}},false);
+      },
+      login:() => {
+        if (busy()) throw Error('请先结束通话或配网');
+        return this.api.loginApproved();
+      }
+    });
+    window.addEventListener('pagehide', () => this.bluetoothPanel.reset());
+    window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'bluetooth') void this.bluetoothPanel.read(); });
     click('eventsRefresh', () => this.readDeviceEvents());
     click('eventsRestart', () => {
       if (this.eventSync.active) return;
@@ -296,6 +308,7 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.archive.reset();
+      this.bluetoothPanel.reset();
       clearInterval(this.configurationTimer);
       this.configurationEnabled = false;
       this.configurationState.reset();
@@ -622,8 +635,8 @@ export class DeviceIntegration {
     }
     if (page === 'wifi-setup') void this.apWifi.open().catch(error => this.toast(error.message, 'info'));
     if (page !== 'security') this.clearAirsimTicket();
-    if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
-    if (page === 'bluetooth') this.readBluetooth().catch(error => this.toast(error.message, 'info'));
+    if (page === 'bluetooth') void this.bluetoothPanel.read();
+    else this.bluetoothPanel.reset();
     if (page === 'security') void this.loadSecurityPage();
     if (page === 'events') { this.renderEvents(); this.renderDeviceEvents(); void this.readDeviceEvents(); }
     if (page === 'forwarding') void this.forwardPanel.enter();
@@ -1177,50 +1190,6 @@ export class DeviceIntegration {
     tick(); this.airsimPairingTimer = setInterval(tick, 1000);
     this.toast('配对窗口已打开；请核对页面中的配对码', 'info');
     this.readAirsim().catch(error => this.toast(error.message, 'info'));
-  }
-
-  async readBluetooth() { this.requireLogin(); const state = await this.api.auth({ op:'bluetooth_mode_status' }); this.bluetooth = state; this.bluetoothTarget = state.pending || state.mode; this.renderBluetooth(); }
-  renderBluetooth() {
-    const s = this.bluetooth; if (!s) return;
-    $('bluetoothState').textContent = s.pending ? `切换到 ${s.pending}` : s.healthy ? `当前 ${s.mode}` : '服务未运行';
-    $$('[data-bt-mode]').forEach(b => b.classList.toggle('selected', b.dataset.btMode === this.bluetoothTarget));
-    $('btAirsim').textContent = s.mode === 'airsim' ? '使用中' : '未使用'; $('btNas').textContent = s.mode === 'nassimhub' ? '使用中' : s.nas_configured ? '可用' : '需绑定';
-  }
-  async applyBluetooth() { this.requireLogin(); if (!this.bluetooth || !this.bluetoothTarget) return; if (this.bluetoothTarget === 'nassimhub' && !this.bluetooth.nas_configured) throw new Error('NasSimHub 需要先配置 N1 配对'); if (!confirm('切换业务蓝牙模式？当前连接会断开。')) return; await this.api.auth({ op:'bluetooth_mode_set', expected:this.bluetooth.mode, mode:this.bluetoothTarget }); this.toast('切换已提交，请读取状态确认'); this.readBluetooth(); }
-  nasBluetooth(op, fields = {}) {
-    this.requireLogin();
-    if (this.bluetooth?.effective !== 'nassimhub' || this.bluetooth.pending) throw new Error('请先读取状态并切换到 NasSimHub 蓝牙');
-    return this.api.auth({ op:'nas_bluetooth', request:{ op, ...fields, token:this.api.token } });
-  }
-
-  async readNasBluetooth() {
-    const status = await this.nasBluetooth('airsim_status');
-    if (typeof status.enabled !== 'boolean' || !Array.isArray(status.pairings) || status.pairings.length > 1 ||
-        status.pairings.some(item => !/^[a-f0-9]{24}$/.test(item.id))) throw new Error('绑定状态无效');
-    clearTimeout(this.nasCodeTimer);
-    $('nasBluetoothDetails').textContent = status.pairings.length ? '已绑定一台 NasSimHub' : '尚未绑定';
-    $('nasBluetoothCode').disabled = status.pairings.length !== 0;
-    $('nasBluetoothRevoke').disabled = status.pairings.length !== 1;
-    return status;
-  }
-
-  async nasBluetoothCode() {
-    const status = await this.readNasBluetooth();
-    if (status.pairings.length) throw new Error('更换 NasSimHub 前请先解除现有绑定');
-    if (!status.enabled) await this.nasBluetooth('airsim_configure', { enabled:true, pcm_rate:8000 });
-    const result = await this.nasBluetooth('airsim_open_pairing');
-    if (!/^[0-9]{6}$/.test(result.code) || !Number.isSafeInteger(result.expires_at)) throw new Error('配对码结果无效');
-    $('nasBluetoothDetails').textContent = `一次性配对码 ${result.code}。请在 N1 输入。`;
-    this.nasCodeTimer = setTimeout(() => { $('nasBluetoothDetails').textContent = '配对码已过期，请刷新绑定状态'; }, Math.min(120000, Math.max(0, result.expires_at * 1000 - Date.now())));
-  }
-
-  async nasBluetoothRevoke() {
-    const status = await this.readNasBluetooth();
-    const pairing = status.pairings[0];
-    if (!pairing || !confirm('解除当前 NasSimHub 绑定？原连接将失效。')) return;
-    const result = await this.nasBluetooth('airsim_revoke', { pairing_id:pairing.id });
-    if (result.revoked !== true) throw new Error('设备尚未确认解除绑定');
-    await this.readNasBluetooth();
   }
 
   async readProcesses() {

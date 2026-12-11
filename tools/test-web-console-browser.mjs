@@ -75,7 +75,19 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'v'+roamingWrites,last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
  case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'v'+roamingWrites,confirmation:'a'.repeat(32)};
  case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
- case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};
+ case 'bluetooth_mode_status':{
+  if(mode==='bluetooth-unconfigured')return {mode:'airsim',effective:'airsim',healthy:true,nas_configured:false,can_switch:true};
+  const selected=blueWanted||'nassimhub';
+  return {mode:selected,effective:selected,healthy:true,nas_configured:true,can_switch:true};
+ }
+ case 'bluetooth_mode_set':
+  assert.equal(c.expected,blueWanted||'nassimhub');assert.notEqual(c.expected,c.mode);blueWanted=c.mode;
+  return {mode:c.expected,effective:null,pending:c.mode,nas_configured:true};
+ case 'nas_bluetooth':
+  assert.equal(c.token,undefined);assert.equal(c.request.token,token);
+  if(c.request.op==='airsim_status')return {enabled:true,pairings:[]};
+  if(c.request.op==='airsim_open_pairing')return {code:'000042',expires_at:Math.floor(Date.now()/1000)+119};
+  throw Error('Unexpected NAS Bluetooth fixture operation');
  case 'forwarding_status':return {service_action:mode==='configuration-evidence'?'completed':null,quick_test_api:mode==='quick-test',quick_test_active:false,available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
  case 'forwarding_log_page':return {records:[],through:'0',removable:0};
  case 'forwarding_history_prepare':assert.deepEqual(c.range.targets,[fwId(2)]);historyPlan={state:'prepared',expires_in_seconds:300,receipts:[],missing_receipts:false,not_found_is_not_proof:true,preview:{id:c.request_id,confirmation_id:fwId(4),generation:1,line:1,range:c.range,cursor:{db_epoch:fwId(1),seq:'1'},scanned:1,skipped_messages:0,already_queued_or_recorded:0,deliveries:[{id:fwId(5),message_id:fwId(6),target_id:fwId(2),rule_id:fwId(3),share:'notice'}]}};return historyPlan;
@@ -114,8 +126,8 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
-replace("if(value.reset){calls=[];", "if(value.reset){policyWrite=null;phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
+replace("async function handle(c){", "let blueWanted=null,policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){blueWanted=null;policyWrite=null;phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
    assert.equal(req.headers['x-rustsimhub-request'],'2');
@@ -139,7 +151,7 @@ const sms=n=>({id:mode==='sms-management'?fwId(n):String(n),line:n%2?7:6,binary:
 function inboxPage(c){const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
 replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");
 replace("case 'line_status':return {status:'ready',line:7};","case 'line_status':return {status:'ready',line:consoleData.line};\n case 'airsim_status':return airsimData;");
-replace("if(!['identity','challenge','authenticate'].includes(c.op))", "if(!['identity','challenge','authenticate','setup_challenge','setup_finish','pair_challenge','pair_proof'].includes(c.op))");
+replace("if(!['identity','challenge','authenticate'].includes(c.op))", "if(!['identity','challenge','authenticate','setup_challenge','setup_finish','pair_challenge','pair_proof','nas_bluetooth'].includes(c.op))");
 replace("case 'identity':return {public_key:device,owner_setup_available:false};",`case 'identity':return {public_key:device,owner_setup_available:setupAvailable};
  case 'pair_challenge':{
   assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);assert.equal(c.kind,'client');assert.equal(c.token,undefined);

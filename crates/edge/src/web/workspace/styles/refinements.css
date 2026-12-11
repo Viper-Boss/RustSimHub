@@ -562,3 +562,10 @@ html { scroll-padding-block: 5rem; }
 #pairResult { overflow-wrap:anywhere }
 #browserPairForm .check-label { margin:.65rem 0 }
 #browserPairForm input[type="checkbox"] { width:auto }
+
+
+.bluetooth-mode:disabled { cursor:default }
+.bluetooth-mode[aria-pressed="true"] { border-color:var(--lime) }
+#page-bluetooth .settings-grid article { gap:.7rem }
+#page-bluetooth .settings-grid details p { margin-top:.45rem }
+#bt-mode-status,#bt-nas-binding-status { overflow-wrap:anywhere }

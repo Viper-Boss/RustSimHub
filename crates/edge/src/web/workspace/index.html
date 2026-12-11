@@ -410,11 +410,28 @@
       </article>
     </section>
     <section class="page" id="page-bluetooth">
-      <div class="page-heading"><div><div class="eyebrow">本地连接</div><h1>蓝牙与配网<span class="heading-dot">.</span></h1><p>业务蓝牙与首次 Wi-Fi 配置，分开管理。</p></div><button class="button secondary" id="bluetoothRead"><svg class="i"><use href="#i-refresh"/></svg>读取状态</button></div>
-      <article class="card bluetooth-hero"><div class="bluetooth-symbol"><svg class="i"><use href="#i-bt"/></svg></div><div><h2>一次只启用一种业务蓝牙模式</h2><p>切换会断开当前蓝牙连接，已保存的配对会保留。</p></div><span class="pill neutral" id="bluetoothState">未读取</span><button class="button primary" id="bluetoothApply">应用模式</button></article>
-      <div class="bluetooth-modes"><button class="card bluetooth-mode" data-bt-mode="airsim"><span class="metric-icon lime"><svg class="i"><use href="#i-phone"/></svg></span><div><h3>AirSIM 手机蓝牙</h3><p>用 iPhone 上的 AirSIM 直接连接棒子通话</p></div><span class="pill neutral" id="btAirsim">未读取</span></button><button class="card bluetooth-mode" data-bt-mode="nassimhub"><span class="metric-icon teal"><svg class="i"><use href="#i-nas"/></svg></span><div><h3>NasSimHub 蓝牙</h3><p>向 N1 传输短信、通话记录和实时语音</p></div><span class="pill neutral" id="btNas">未读取</span></button></div>
-      <div class="settings-grid"><article class="card"><div class="card-head"><h3>Wi-Fi 首次配网</h3><span class="pill neutral">AP 模式</span></div><div class="setup-steps"><div><em>01</em><h3>打开热点</h3><p>开启设备配置热点。</p></div><div><em>02</em><h3>填写网络</h3><p>输入 Wi-Fi 名称与密码。</p></div><div><em>03</em><h3>试连并保存</h3><p>连接成功后明确确认。</p></div></div><div class="card-actions-footer"><button class="button primary full-width" id="apWifiOpen"><svg class="i"><use href="#i-wifi"/></svg>开始 Wi-Fi 配网</button></div></article><article class="card"><div class="card-head"><h3>NasSimHub 绑定</h3></div><p class="muted-copy">NasSimHub 模式需要先完成 N1 配对。绑定码只显示一次，请勿分享给无关人员。</p><pre id="nasBluetoothDetails" class="raw-output">尚未读取</pre><div class="inline-actions card-actions-footer"><button class="button secondary" id="nasBluetoothRead">读取绑定</button><button class="button primary" id="nasBluetoothCode" disabled>显示一次性配对码</button><button class="button secondary danger-text" id="nasBluetoothRevoke" disabled>解除绑定</button></div></article></div>
-          <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=ble">蓝牙与首次配网维护<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      <div class="page-heading"><div><h1>蓝牙与配网<span class="heading-dot">.</span></h1><p>切换业务蓝牙会断开当前蓝牙连接，已保存的配对会保留。</p></div><button class="button secondary" id="bt-mode-read" disabled><svg class="i"><use href="#i-refresh"/></svg>读取状态</button></div>
+      <article class="card bluetooth-hero"><div class="bluetooth-symbol"><svg class="i"><use href="#i-bt"/></svg></div><div><h2>业务蓝牙模式</h2><p id="bt-mode-status" role="status">未读取</p></div><div class="inline-actions"><button class="button secondary" id="bt-mode-login" hidden>重新验证所有者</button><button class="button primary" id="bt-mode-apply" disabled>切换模式</button></div></article>
+      <div class="bluetooth-modes">
+        <button class="card bluetooth-mode" type="button" id="bt-mode-airsim" aria-pressed="false" disabled><span class="metric-icon lime"><svg class="i"><use href="#i-phone"/></svg></span><div><h3>AirSIM 手机蓝牙</h3><p>用 iPhone 上的 AirSIM 直接连接棒子通话</p></div><span class="pill neutral" id="bt-airsim-state">待查询</span></button>
+        <button class="card bluetooth-mode" type="button" id="bt-mode-nassimhub" aria-pressed="false" disabled><span class="metric-icon teal"><svg class="i"><use href="#i-nas"/></svg></span><div><h3>NasSimHub 蓝牙</h3><p>向 N1 传输短信、通话记录和实时语音</p></div><span class="pill neutral" id="bt-nas-state">待查询</span></button>
+      </div>
+      <div class="settings-grid">
+        <article class="card"><div class="card-head"><h3>Wi-Fi 首次配网</h3><span class="pill neutral">热点配网</span></div>
+          <p class="muted-copy">连接设备的配置热点，填写目标 Wi-Fi，试连成功后再保存。</p>
+          <button class="button primary" id="apWifiOpen"><svg class="i"><use href="#i-wifi"/></svg>开始热点配网</button>
+          <details><summary>使用手机蓝牙配网</summary><p>打开手机配置工具并允许蓝牙权限。靠近棒子后选择设备，按工具提示填写 Wi-Fi，试连成功后保存。</p></details>
+          <a class="button secondary" href="#network">前往网络管理</a>
+        </article>
+        <article class="card"><div class="card-head"><h3>NasSimHub 绑定</h3></div>
+          <p class="muted-copy">先配置 N1 蓝牙，再在 N1 上输入配对码。</p>
+          <p id="bt-nas-binding-status" role="status">尚未读取</p>
+          <div class="inline-actions card-actions-footer"><button class="button secondary" id="bt-nas-toggle" aria-pressed="false" disabled>开启 NasSimHub 蓝牙</button>
+            <button class="button secondary" id="bt-nas-binding-read" disabled>读取绑定</button>
+            <button class="button primary" id="bt-nas-binding-code" disabled>显示一次性配对码</button>
+            <button class="button secondary danger-text" id="bt-nas-binding-revoke" disabled>解除绑定</button></div>
+        </article>
+      </div>
     </section>
 
     <!-- EVENTS -->

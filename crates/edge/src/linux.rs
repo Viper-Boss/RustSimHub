@@ -604,6 +604,15 @@ fn router(app: App) -> Router {
             }),
         )
         .route(
+            "/bluetooth.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/bluetooth.js"),
+                )
+            }),
+        )
+        .route(
             "/data-roaming.js",
             get(|| async {
                 (

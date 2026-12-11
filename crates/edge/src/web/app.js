@@ -1,3 +1,4 @@
+import { bindBluetooth } from './bluetooth.js';
 import { bindDataRoaming } from './data-roaming.js';
 import { bindUsbShare } from './usb-share.js';
 // SPDX-License-Identifier: AGPL-3.0-only
@@ -707,173 +708,17 @@ async function restoreTestDraft(){
 function smsLength(){$('sms-length').textContent=`正文 ${new TextEncoder().encode($('text').value).length} / 4096 字节`;} $('text').oninput=smsLength;
 async function act(fn){if(busy)return;if(apConfigurator?.working||apConfigurator?.managing){notice('请先在 Wi-Fi 配置区查询或结束当前配置');return;}if(dailyPhone?.working||dailyPhone?.managing){notice('请先在电话区结束当前操作或通话');return;}const generation=++actionGeneration,epoch=viewEpoch;busy=true;showPending();try{await fn();}catch(error){if(epoch===viewEpoch&&generation===actionGeneration)notice(error.message||'操作失败');}finally{if(generation===actionGeneration){busy=false;showPending();}}}
 function bind(id,fn){$(id).onclick=()=>act(fn);}
-const bluetoothLabels={airsim:'AirSIM 手机蓝牙',nassimhub:'NasSimHub 蓝牙'};
-const bluetoothErrors={
- bluetooth_call_busy:'有通话进行中，挂断后再切换。',
- bluetooth_switch_failed:'切换失败，请刷新状态核对。',
- bluetooth_recovery_required:'蓝牙服务需要维护恢复。',
- bluetooth_nas_not_ready:'请先在维护端配置 N1 蓝牙配对。',
- bluetooth_mode_stale:'设备模式已变化，请刷新状态。',
- bluetooth_mode_unavailable:'蓝牙模式服务暂不可用，请稍后刷新。'
-};
-let bluetoothState=null,bluetoothTarget=null,bluetoothMessage='';
-let bluetoothRead=null,bluetoothChange=null,bluetoothNeedsLogin=false,bluetoothVerified=false;
-let nasBinding=null,nasCodeTimer=null;
-function nasModeReady(){return !!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;}
-function clearNasCode(){
- clearTimeout(nasCodeTimer);nasCodeTimer=null;
- $('bt-nas-binding-status').textContent=nasBinding?.pairings?.length?'已绑定一台 NasSimHub。':nasBinding?'尚未绑定。':'请读取绑定状态。';
-}
-function drawNasBinding(){
- const ready=nasModeReady();
- $('bt-nas-binding').hidden=!ready;
- if(!ready&&nasCodeTimer)clearNasCode();
- $('bt-nas-binding-read').disabled=!ready;
- $('bt-nas-binding-code').disabled=!ready||!nasBinding||nasBinding.pairings.length!==0;
- $('bt-nas-binding-revoke').hidden=!ready||nasBinding?.pairings?.length!==1;
-}
-function nasBindingCommand(op,fields={}){
- if(!nasModeReady())throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
- return api({op:'nas_bluetooth',request:{...fields,token,op}});
-}
-async function readNasBinding(){
- const status=await nasBindingCommand('airsim_status');
- if(!status||typeof status.enabled!=='boolean'||!Array.isArray(status.pairings)||
-  status.pairings.length>1||status.pairings.some(item=>!/^[a-f0-9]{24}$/.test(item?.id)))throw Error('绑定状态无效。');
- nasBinding=status;clearNasCode();drawNasBinding();
-}
-async function showNasCode(){
- await readNasBinding();
- if(nasBinding.pairings.length)throw Error('已绑定。更换 NasSimHub 前需先解除绑定。');
- if(!nasBinding.enabled)await nasBindingCommand('airsim_configure',{enabled:true,pcm_rate:8000});
- const result=await nasBindingCommand('airsim_open_pairing');
- if(!nasModeReady())return;
- if(!/^[0-9]{6}$/.test(result?.code)||!Number.isSafeInteger(result?.expires_at))throw Error('配对码结果无效。');
- $('bt-nas-binding-status').textContent='一次性配对码 '+result.code+'。在 N1 输入，2 分钟内有效。';
- nasCodeTimer=setTimeout(clearNasCode,120000);
-}
-async function revokeNasBinding(){
- await readNasBinding();
- const pairing=nasBinding.pairings[0];
- if(!pairing||!confirm('解除当前 NasSimHub 绑定？原连接将失效。'))return;
- const result=await nasBindingCommand('airsim_revoke',{pairing_id:pairing.id});
- if(result?.revoked!==true)throw Error('未确认解除绑定，请刷新核对。');
- await readNasBinding();
-}
-function resetBluetoothMode(){
- bluetoothState=null;bluetoothTarget=null;bluetoothMessage='';
- bluetoothRead=null;bluetoothChange=null;bluetoothNeedsLogin=false;bluetoothVerified=false;
- nasBinding=null;clearNasCode();
- drawBluetoothMode();
-}
-function drawBluetoothMode(){
- const state=bluetoothState;
- const waiting=!!(bluetoothRead||bluetoothChange||state?.pending);
- drawNasBinding();
- const locked=!token||!bluetoothVerified||waiting||bluetoothNeedsLogin||state?.can_switch!==true;
- for(const name of Object.keys(bluetoothLabels)){
-  const button=$('bt-mode-'+name);
-  button.disabled=locked||(name==='nassimhub'&&!state.nas_configured);
-  button.setAttribute('aria-pressed',String(!!state&&bluetoothTarget===name));
+const bluetooth=bindBluetooth({
+ $,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,
+ nasAuth:(op,fields)=>api({op:'nas_bluetooth',request:{...fields,token,op}}),
+ login:async()=>{
+  if(!token){dashboard.go('login');return;}
+  if(lease)throw Error('请先结束通话');
+  await login({destination:'ble'});
  }
- $('bt-airsim-state').textContent=!state?'待查询':state.effective==='airsim'?'使用中':'未启用';
- $('bt-nas-state').textContent=!state?'待查询':state.effective==='nassimhub'?'使用中':state.nas_configured?'已配置':'未配置 N1';
- $('bt-mode-read').disabled=!token||!!(bluetoothRead||bluetoothChange);
- const loginButton=$('bt-mode-login');
- loginButton.hidden=!!token&&!bluetoothNeedsLogin;
- loginButton.disabled=!!(bluetoothRead||bluetoothChange);
- loginButton.textContent=token?'重新验证所有者':'所有者登录';
- const apply=$('bt-mode-apply');
- apply.disabled=locked||!bluetoothTarget||(bluetoothTarget==='nassimhub'&&!state.nas_configured)||
-  (state.healthy&&bluetoothTarget===state.mode);
- const toggle=$('bt-nas-toggle'),nasSelected=state?.mode==='nassimhub';
- toggle.disabled=locked||(!nasSelected&&!state.nas_configured);
- toggle.textContent=nasSelected?'关闭 NasSimHub 蓝牙':'开启 NasSimHub 蓝牙';
- toggle.setAttribute('aria-pressed',String(nasSelected));
- apply.textContent=apply.disabled?'切换模式':'切换到 '+bluetoothLabels[bluetoothTarget];
- $('bt-mode-status').textContent=bluetoothMessage||
-  (!token?'请先用所有者身份登录。':!state?'正在读取设备状态…':
-   state.pending?'正在切换到 '+bluetoothLabels[state.pending]+'…':
-   (state.effective?'当前使用 '+bluetoothLabels[state.effective]:'蓝牙服务未运行')+
-   (state.last_error?'。'+(bluetoothErrors[state.last_error]||'切换未确认，请刷新状态。'):
-    state.nas_configured?'。':'。NasSimHub 需要先配置 N1 配对。'));
-}
-function showBluetoothMode(info,keepSelection=false){
- if(!info||!Object.hasOwn(bluetoothLabels,info.mode)||typeof info.nas_configured!=='boolean'||
-  (info.pending!=null&&!Object.hasOwn(bluetoothLabels,info.pending)))throw Error('蓝牙模式响应无效');
- const kept=keepSelection&&bluetoothState?.mode===info.mode&&bluetoothTarget;
- bluetoothState=info;bluetoothVerified=true;
- bluetoothTarget=info.pending||(kept&&(kept!=='nassimhub'||info.nas_configured)?kept:info.mode);
-}
-async function readOwnerStatus(op,valid){
- for(const delay of [0,180,550,1100]){
-  if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-  if(!valid())return null;
-  try{return await auth({op});}
-  catch(error){if(!transientReadError(error)||delay===1100)throw error;}
- }
-}
-function explainBluetoothError(error,fallback){
- const code=error?.coreCode;
- if(code==='denied'||code==='owner_reauthentication_required'){
-  bluetoothNeedsLogin=true;
-  return code==='denied'?'当前会话无法管理蓝牙，请用所有者身份登录。':'请重新验证所有者身份。';
- }
- return bluetoothErrors[code]||fallback;
-}
-async function readBluetoothMode(){
- if(!token){drawBluetoothMode();return;}
- if(bluetoothRead||bluetoothChange)return;
- const epoch=viewEpoch,job={};
- const valid=()=>bluetoothRead===job&&epoch===viewEpoch&&!!token;
- bluetoothRead=job;bluetoothMessage='正在读取设备状态…';drawBluetoothMode();
- try{
-  const state=await readOwnerStatus('bluetooth_mode_status',valid);
-  if(!valid())return;
-  showBluetoothMode(state,true);bluetoothNeedsLogin=false;bluetoothMessage='';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'暂时读不到蓝牙状态，请稍后刷新。');
-  if(bluetoothNeedsLogin){bluetoothState=null;bluetoothTarget=null;}
- }finally{
-  if(bluetoothRead===job){bluetoothRead=null;drawBluetoothMode();}
- }
-}
-async function applyBluetoothMode(mode=bluetoothTarget){
- const state=bluetoothState,expected=state?.mode,epoch=viewEpoch;
- if(!token||!bluetoothVerified||bluetoothRead||bluetoothChange||bluetoothNeedsLogin||
-  state?.pending||state?.can_switch!==true||!Object.hasOwn(bluetoothLabels,mode)||
-  (mode==='nassimhub'&&!state.nas_configured)||(state.healthy&&expected===mode))return;
- if(!confirm('切换到 '+bluetoothLabels[mode]+'？当前蓝牙连接将断开。'))return;
- const job={},valid=()=>bluetoothChange===job&&epoch===viewEpoch&&!!token;
- bluetoothChange=job;bluetoothMessage='正在提交切换…';drawBluetoothMode();
- try{
-  const initial=await auth({op:'bluetooth_mode_set',expected,mode});
-  if(!valid())return;
-  showBluetoothMode(initial);bluetoothMessage='';drawBluetoothMode();
-  if(!initial.pending)return;
-  for(let i=0;i<50;i++){
-   await new Promise(resolve=>setTimeout(resolve,800));
-   if(!valid())return;
-   const state=await readOwnerStatus('bluetooth_mode_status',valid);
-   if(!valid())return;
-   showBluetoothMode(state);drawBluetoothMode();
-   if(!state.pending)return;
-  }
-  bluetoothMessage='切换仍在进行，请刷新状态确认。';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'切换结果未确认，请刷新状态。');
- }finally{
-  if(bluetoothChange===job){bluetoothChange=null;drawBluetoothMode();}
- }
-}
-for(const name of Object.keys(bluetoothLabels)){
- const button=$('bt-mode-'+name);
- button.onclick=()=>{if(!button.disabled){bluetoothTarget=name;drawBluetoothMode();}};
-}
+});
+function readBluetoothMode(){return bluetooth.read();}
+function resetBluetoothMode(){return bluetooth.reset();}
 const { read:readUsbShare, reset:resetUsbShare } = bindUsbShare({ $, auth, signedIn:()=>!!token, sessionEpoch:()=>viewEpoch });
 
 const roamingPanel=bindDataRoaming({$,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,run:act,login:async()=>{
@@ -884,18 +729,6 @@ const roamingPanel=bindDataRoaming({$,auth,signedIn:()=>!!token,sessionEpoch:()=
 function readDataRoaming(){return roamingPanel.read();}
 function resetDataRoaming(){roamingPanel.reset();}
 setInterval(()=>{if(dashboard.page==='sim'&&token&&!document.hidden)void roamingPanel.poll();},10000);
-$('bt-mode-read').onclick=()=>void readBluetoothMode();
-bind('bt-mode-login',async()=>{
- if(!token){dashboard.go('login');return;}
- try{await login({destination:'ble'});await readBluetoothMode();}
- catch(error){drawBluetoothMode();throw error;}
-});
-bind('bt-mode-apply',()=>applyBluetoothMode());
-bind('bt-nas-toggle',()=>applyBluetoothMode(bluetoothState?.mode==='nassimhub'?'airsim':'nassimhub'));
-bind('bt-nas-binding-read',readNasBinding);
-bind('bt-nas-binding-code',showNasCode);
-bind('bt-nas-binding-revoke',revokeNasBinding);
-drawBluetoothMode();
 function clearConsoleSession(message){
  viewEpoch++;actionGeneration++;busy=false;
  for(const controller of requests)controller.abort();
