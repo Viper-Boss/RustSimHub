@@ -129,8 +129,7 @@ def verify_workspace(browser):
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM','/usr/bin/chromium'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
-        if os.getenv("RSH_WORKSPACE_ONLY") == "1":
-            verify_workspace(browser)
+        verify_workspace(browser)
         for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" else [320,390,960,1440]):
             fixture('ready',reset=True,consoleData=dict(head=40,deleted=[],visibility='0',realm='fixture',line=7))
             context=browser.new_context(viewport=dict(width=width,height=900),timezone_id='Asia/Shanghai')
