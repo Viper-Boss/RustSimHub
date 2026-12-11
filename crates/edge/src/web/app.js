@@ -17,11 +17,11 @@ import { TestCenter } from './test-center.js';
 import { OperationReceipt } from './operation-receipt.js';
 import { DiagnosticPanel } from './diagnostics.js';
 import { ConfigurationState } from './configuration-state.js';
-import { NknProductPanel, pendingInput as nknPendingInput, archiveInput as nknArchiveInput } from './nkn-product.js';
+import { NknProductPanel, nknJournal } from './nkn-product.js';
 import { UsageStatsPanel, bindUsageCounts } from './usage-stats.js';
 import { UpdatePackage } from './update-package.js';
 import { ConsoleDashboard, transientReadError } from './console.js';
-import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput, readJournal as readNasJournal, clearJournal as clearNasJournal } from './nas-bridge.js';
+import { NasBridgePanel, nasJournal } from './nas-bridge.js';
 const $=id=>document.getElementById(id);
 const scopes=['status.read','sms.read','calls.read'];
 let key, publicKey, token=null, busy=false, pending=null, lease=null;
@@ -1104,15 +1104,7 @@ addEventListener('pageshow',event=>{
 });
 const clientsPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{clientsPanel.reset();clientsPreviousLogout();};
 nasBridgePanel=new NasBridgePanel({document,request:command=>auth(command),confirm:message=>confirm(message),crypto,getDevicePin:()=>authenticatedDevicePin,
- loadPending:()=>stored('nas-binding-pending'),savePending:(value,expected)=>atomicStored('nas-binding-pending',saved=>{
-  if(JSON.stringify(nasPendingInput(saved))!==JSON.stringify(nasPendingInput(expected)))throw Error('NAS记录已由另一页面更新');return nasPendingInput(value);
- }),archivePending:async entry=>{
-  const epoch=viewEpoch,record=nasReceiptInput(entry);await atomicStored('nas-binding-receipts',saved=>{current(epoch);const rows=saved??[];
-   if(!Array.isArray(rows)||rows.length>64)throw Error('NAS核对回执不可用');const receipts=rows.map(nasReceiptInput);
-   const previous=receipts.find(r=>r.intent.id===record.intent.id);if(previous){if(JSON.stringify(previous)!==JSON.stringify(record))throw Error('NAS回执与原记录冲突');return receipts;}
-    if(receipts.length>=64)throw Error('NAS核对回执已满，请先导出并清理已留存回执');return [...receipts,record];});current(epoch);
-  },loadJournal:guard=>{const epoch=viewEpoch;return readNasJournal(db,()=>{current(epoch);guard();});},
-  clearJournal:(exported,guard)=>{const epoch=viewEpoch;return clearNasJournal(db,exported,authenticatedDevicePin,()=>{current(epoch);guard();});}});
+ ...nasJournal({stored, atomicStored, getDb:()=>db, getDevicePin:()=>authenticatedDevicePin, getEpoch:()=>viewEpoch, current})});
 const nasPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{authenticatedDevicePin=null;nasBridgePanel.reset();nasPreviousLogout();};
 addEventListener('pagehide',()=>nasBridgePanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nasBridgePanel.reset();});
@@ -1181,17 +1173,7 @@ addEventListener('pageshow',()=>publishSupportState());
 document.addEventListener('visibilitychange',()=>{if(document.hidden){supportPanels.configuration.read=null;supportPanels.configuration.reset();}else publishSupportState();});
 
 const nknProductPanel=new NknProductPanel({document,root:$('support-nkn'),request:command=>auth(command),getToken:()=>token,login:()=>login(),confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('nkn-control-pending'),
- savePending:async(value,expected)=>{
-  const record=nknPendingInput(value);await atomicStored('nkn-control-pending',saved=>{const old=nknPendingInput(saved);if((old?.id??null)!==expected)throw Error('引擎操作记录已由另一页面更新，请先核对');return record;});
-  if(JSON.stringify(nknPendingInput(await stored('nkn-control-pending')))!==JSON.stringify(record))throw Error('引擎记录未能读回，本次不提交');
- },
- archivePending:async value=>{
-  const entry=nknArchiveInput(value),record=entry.record;
-  await atomicStored('nkn-control-receipts',saved=>{const raw=saved??[];if(!Array.isArray(raw)||raw.length>64)throw Error('引擎回执不可用');const rows=raw.map(nknArchiveInput);const old=rows.find(r=>r.record?.id===record.id);if(old?.state==='accepted'&&entry.state==='unknown')throw Error('已确认回执不能覆盖为不确定');const next=rows.filter(r=>r.record?.id!==record.id);if(next.length>=64){const index=next.findIndex(r=>r.state==='accepted');if(index<0)throw Error('不确定回执已满，请保留并通过维护入口导出');next.splice(index,1);}return [...next,entry];});
-  const rows=await stored('nkn-control-receipts');if(!Array.isArray(rows)||!rows.some(r=>JSON.stringify(r)===JSON.stringify(entry)))throw Error('引擎归档未能读回；原待核对记录保留');
- }
-});
+ ...nknJournal({stored, atomicStored})});
 const nknPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{nknPreviousLogout();nknProductPanel.reset();};
 addEventListener('pagehide',()=>nknProductPanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nknProductPanel.reset();});

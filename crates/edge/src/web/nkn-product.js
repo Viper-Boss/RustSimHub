@@ -59,8 +59,12 @@ export class NknProductPanel {
  }
  async action(fn){if(this.busy)return;const g=this.epoch;this.busy=true;this.update();try{await fn(g);}catch{if(g===this.epoch)this.state.textContent='操作或读取未获确认，原回执保留；不会自动再次提交。';}finally{if(g===this.epoch){this.busy=false;this.render();this.update();}}}
  async read(g){
-  this.current(g);clearTimeout(this.timer);this.sample=null;this.output.textContent='引擎状态未知；正在只读核对。';this.update();this.pending=pendingInput(await this.loadPending());this.current(g);
-  const start=this.clock(),wallStart=this.wallClock();const data=reportInput(await this.request({op:'nkn_status'}));this.current(g);
+  this.current(g);clearTimeout(this.timer);this.sample=null;this.output.textContent='引擎状态未知；正在只读核对。';this.update();
+  const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
+  const start=this.clock(),wallStart=this.wallClock();let data;
+  try{data=reportInput(await this.request({op:'nkn_status'}));}
+  catch(error){this.current(g);this.output.textContent='设备未返回可核验的引擎状态。';throw error;}
+  this.current(g);
   const received=this.clock(),wallReceived=this.wallClock(),a=received-start,b=wallReceived-wallStart;
   requireValue([a,b].every(n=>Number.isFinite(n)&&n>=0&&n<3000),'读取超时或时钟变化，状态保持未知');
   const s=data.provider.status,old=this.order;
@@ -98,4 +102,37 @@ export class NknProductPanel {
   if(!this.confirm('保留本次不确定记录并解除本页阻止？这不撤销设备操作，也不证明进程已停止。'))return;
   await this.archivePending({record,state:'unknown',admitted_revision:null});this.current(g);await this.savePending(null,record.id);this.current(g);requireValue(pendingInput(await this.loadPending())===null);this.pending=null;await this.read(g);
  }
+}
+
+export function nknJournal({stored, atomicStored}) {
+ return {
+  loadPending: () => stored('nkn-control-pending'),
+  async savePending(value, expected) {
+   const record = pendingInput(value);
+   await atomicStored('nkn-control-pending', saved => {
+    if ((pendingInput(saved)?.id ?? null) !== expected) throw Error('引擎操作记录已由另一页面更新，请先核对');
+    return record;
+   });
+   if (JSON.stringify(pendingInput(await stored('nkn-control-pending'))) !== JSON.stringify(record)) throw Error('引擎记录未能读回，本次不提交');
+  },
+  async archivePending(value) {
+   const entry = archiveInput(value), id = entry.record.id;
+   await atomicStored('nkn-control-receipts', saved => {
+    const raw = saved ?? [];
+    if (!Array.isArray(raw) || raw.length > 64) throw Error('引擎回执不可用');
+    const rows = raw.map(archiveInput);
+    const old = rows.find(row => row.record.id === id);
+    if (old?.state === 'accepted' && entry.state === 'unknown') throw Error('已确认回执不能覆盖为不确定');
+    const next = rows.filter(row => row.record.id !== id);
+    if (next.length >= 64) {
+     const index = next.findIndex(row => row.state === 'accepted');
+     if (index < 0) throw Error('不确定回执已满，请保留并通过维护入口导出');
+     next.splice(index, 1);
+    }
+    return [...next, entry];
+   });
+   const rows = await stored('nkn-control-receipts');
+   if (!Array.isArray(rows) || !rows.some(row => JSON.stringify(row) === JSON.stringify(entry))) throw Error('引擎归档未能读回；原待核对记录保留');
+  }
+ };
 }

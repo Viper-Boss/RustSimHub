@@ -262,8 +262,10 @@ import { DeviceIntegration } from './integration.js';
   });
 
   $('[data-toggle="cellular"]').addEventListener('click', () => location.assign('/classic?view=network'));
-  $('[data-toggle="remote"]').addEventListener('click', () => location.assign('/classic?view=network'));
-  $('[data-toggle="ownerOnly"]').addEventListener('click', () => location.assign('/classic?view=security'));
+  $$('[data-open-nkn]').forEach(link => link.addEventListener('click', () => {
+    window.addEventListener('hashchange', () => $('#nknControls').focus(), { once:true });
+  }));
+  $('#reviewClients').addEventListener('click', () => $('#pairingRefresh').focus());
   $('#scanWifi').addEventListener('click', () => integration.scanWifi().catch(error => toast(error.message, 'info')));
   $('#limitButton').addEventListener('click', () => { try { integration.openPolicy(); } catch (error) { toast(error.message, 'info'); } });
   $('#allCalls').addEventListener('click', () => integration.loadMoreCalls().catch(error => toast(error.message, 'info')));

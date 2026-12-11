@@ -458,3 +458,17 @@
   .fw-log-filters select { width: 100%; }
   .fw-row .fw-actions { width: 100%; }
 }
+
+.access-panel { min-width: 0; overflow-wrap: anywhere; }
+.access-panel p { color: var(--text-2); line-height: 1.6; }
+.access-panel p:empty { display: none; }
+.access-panel summary { cursor: pointer; font-weight: 600; }
+.access-panel details { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border-soft); }
+.access-panel .inline-actions { flex-wrap: wrap; }
+#nknControls { display: flex; flex-wrap: wrap; gap: 8px; }
+#nknControls p { flex: 1 1 100%; margin: 4px 0; }
+#nknControls button { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; }
+#nknControls button:disabled { opacity: .55; }
+
+.session-row > div { min-width: 0; overflow-wrap: anywhere; }
+.session-row .button, .session-device { flex-shrink: 0; }

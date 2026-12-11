@@ -114,7 +114,7 @@ def verify_workspace(browser):
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
-            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width, name)
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
             if name == 'network':
                 assert '192.168.1.9' in page.locator('.network-primary p').text_content()
                 page.locator('#scanWifi').click()
@@ -159,6 +159,21 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#forwarding-history-state').textContent.includes('取消')")
                 assert page.url == origin+'/#forwarding'
             if name == 'security':
+                page.locator('#nas-refresh').click()
+                page.wait_for_function("() => !document.querySelector('#nas-bind').disabled")
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.locator('#nas-bind').click()
+                page.wait_for_function("() => document.querySelector('#nas-state').textContent.includes('已保存')")
+                page.locator('#nas-bridge-panel details').last.locator('summary').click()
+                page.locator('#nas-export').click()
+                page.wait_for_function("() => !document.querySelector('#nas-download').hidden")
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.locator('#nas-revoke').click()
+                page.wait_for_function("() => document.querySelector('#nas-state').textContent.includes('已撤销')")
+                page.locator('#openNknControls').click()
+                page.wait_for_function("() => document.activeElement.id==='nknControls'")
+                assert page.url == origin+'/#tools'
+                page.evaluate("location.hash='security'")
                 page.locator('#airsimPair').click()
                 page.wait_for_function("() => document.querySelector('#airsimPairingMeta').textContent.includes('8765')")
                 assert '已失效' not in page.locator('#airsimPairingMeta').text_content()
@@ -168,6 +183,11 @@ def verify_workspace(browser):
                 page.locator('#processHideSleeping').check()
                 assert page.locator('#processRows tr').count() == 1
             if name == 'tools':
+                nkn=page.locator('#nknControls')
+                nkn.get_by_role('button',name='只读核对引擎状态').click()
+                page.wait_for_function("() => document.querySelector('#nknControls').textContent.includes('已只读核对')")
+                assert nkn.get_by_role('button',name='请求运行引擎').is_enabled()
+                assert nkn.get_by_role('button',name='请求开启远程功能').is_disabled()
                 page.locator('#usageQuery').click()
                 page.wait_for_function("() => document.querySelector('#usageDetails').textContent.includes('国内节点')")
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")

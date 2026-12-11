@@ -1,4 +1,6 @@
 import { bindUsbShare } from '/usb-share.js';
+import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
+import { NknProductPanel, nknJournal } from '/nkn-product.js';
 import { clientsInput, pendingInput, scopeText } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ForwardingPanel, ForwardingHistory, forwardingJournals } from '/forwarding.js';
@@ -70,6 +72,15 @@ export class DeviceIntegration {
       getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
     });
     const common = { document, getToken:() => this.api.token, request:command => this.api.auth(command), confirm:message => window.confirm(message) };
+    const storage = { stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change) };
+    const getDevicePin = () => this.real && this.api.token ? this.api.pin : null;
+    this.nasPanel = new NasBridgePanel({ ...common, getDevicePin, ...nasJournal({
+      ...storage, getDevicePin, getDb:() => this.api.db, getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
+    }) });
+    this.nknPanel = new NknProductPanel({ ...common, root:$('nknControls'), ...nknJournal(storage) });
+    const resetAccess = () => { this.nasPanel.reset(); this.nknPanel.reset(); };
+    window.addEventListener('pagehide', resetAccess);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) resetAccess(); });
     this.forwardPanel = new ForwardingPanel({...common, ...forwardingStores.config});
     this.forwardHistory = new ForwardingHistory({...common, ...forwardingStores.history});
     $('forwarding-history-refresh').onclick = () => this.forwardHistory.action(g => this.forwardHistory.read(g));
@@ -121,9 +132,6 @@ export class DeviceIntegration {
     click('airsimDisable', () => this.configureAirsim(false));
     click('airsimPair', () => this.openAirsimPairing());
     click('airsimSaveRate', () => this.configureAirsim(true));
-    click('nasRead', () => this.readNas());
-    click('nasBind', () => location.assign('/classic?view=security'));
-    click('nasRevoke', () => location.assign('/classic?view=security'));
     click('bluetoothRead', () => this.readBluetooth());
     $$('[data-bt-mode]').forEach(button => button.addEventListener('click', () => { this.bluetoothTarget = button.dataset.btMode; this.renderBluetooth(); }));
     click('bluetoothApply', () => this.applyBluetooth());
@@ -140,8 +148,6 @@ export class DeviceIntegration {
     $('testStop').addEventListener('click', () => { this.testToken++; this.testRunning = false; $$('[data-test]').forEach(b => b.disabled = false); $('testState').textContent = '已停止'; this.toast('已停止当前测试编排；不会撤销设备上已提交的操作', 'info'); });
     click('receiptQuery', () => this.queryReceipt());
     click('diagnosticsCopy', () => this.copyDiagnostics());
-    click('nknRead', () => this.readNkn());
-    click('nknToggle', () => location.assign('/classic?view=network'));
     click('usageQuery', () => this.readUsage());
     click('usageParticipation', () => this.readParticipation());
     click('historyRead', () => this.readHistory());
@@ -154,6 +160,7 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.firmware.reset();
+      this.nasPanel.reset(); this.nknPanel.reset();
       this.stopPolling(); this.stopCallPolling(); this.audio.stop();
       window.location.reload();
     };
@@ -249,6 +256,7 @@ export class DeviceIntegration {
   async afterLogin() {
     this.viewEpoch++;
     this.real = true;
+    this.nknPanel.reset();
     this.firmware.reset();
     $('connectionLabel').textContent = '已连接设备';
     $('connectDevice').classList.add('connected');
@@ -299,6 +307,8 @@ export class DeviceIntegration {
       this.forwardPanel.suspend();
       this.forwardHistory.reset();
     }
+    if (this.activePage === 'security' && page !== 'security') this.nasPanel.reset();
+    if (this.activePage === 'tools' && page !== 'tools') this.nknPanel.reset();
     this.activePage = page;
     if (page !== 'security') this.clearAirsimTicket();
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
@@ -810,8 +820,6 @@ export class DeviceIntegration {
     $('pairingClients').innerHTML = clients.filter(c => c.active && c.kind !== 'owner').map(c => `<div class="pair-row"><div><strong>${escapeHtml(c.kind)} · 第 ${c.generation} 代</strong><code>${c.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code></div><button class="button secondary" data-revoke-client="${escapeHtml(c.id)}">撤销</button></div>`).join('') || '<div class="empty-note">没有已授权客户端</div>';
     $$('[data-approve]').forEach(b => b.addEventListener('click', () => this.approvePairing(b.dataset.approve, pending)));
     $$('[data-revoke-client]').forEach(b => b.addEventListener('click', () => this.revokeClient(b.dataset.revokeClient, clients)));
-    const nas = clients.filter(c => c.active && c.kind === 'nas');
-    $('nasClient').innerHTML = nas.map(c => `<option value="${escapeHtml(c.public_key.map(v => v.toString(16).padStart(2,'0')).join(''))}">NAS ${c.public_key.slice(0,6).map(v => v.toString(16).padStart(2,'0')).join('')}…</option>`).join('');
   }
   async openPairing() { this.requireLogin(); if (!confirm('允许新设备配对 5 分钟？重新开放会作废尚未批准的申请。')) return; await this.api.auth({ op:'open_pairing' }); this.toast('已允许配对 5 分钟，请刷新列表核对申请'); this.readPairing(); }
   async approvePairing(id, pending) {
@@ -860,7 +868,6 @@ export class DeviceIntegration {
     this.readAirsim().catch(error => this.toast(error.message, 'info'));
   }
 
-  async readNas() { this.requireLogin(); await this.readPairing(); const alias = $('nasAlias').value.trim() || `nas-${$('nasClient').value.slice(0,8)}`; if (!alias) return this.toast('请选择已批准的 NAS 并填写别名', 'info'); const result = await this.api.auth({ op:'legacy_binding_status', core_id:alias }); $('nasDetails').textContent = JSON.stringify(result, null, 2); }
   async readBluetooth() { this.requireLogin(); const state = await this.api.auth({ op:'bluetooth_mode_status' }); this.bluetooth = state; this.bluetoothTarget = state.pending || state.mode; this.renderBluetooth(); }
   renderBluetooth() {
     const s = this.bluetooth; if (!s) return;
@@ -974,19 +981,6 @@ export class DeviceIntegration {
       business:this.systemPrev ? 'available' : 'unknown', operation:this.pendingOperation
     });
     await this.copyText(report, '脱敏诊断已复制');
-  }
-  async readNkn() {
-    this.requireLogin();
-    const state = $('nknState');
-    try {
-      const value = await this.api.auth({ op:'nkn_status' });
-      const enabled = value.provider?.status?.enabled;
-      state.textContent = enabled === 'on' ? '已启用' : enabled === 'off' ? '未启用' : '状态未知';
-      $('nknDetails').textContent = JSON.stringify(value, null, 2);
-    } catch (error) {
-      state.textContent = '当前不可用';
-      $('nknDetails').textContent = error.message;
-    }
   }
 
   async readUsage() {

@@ -25,8 +25,14 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'forwarding_history_request':assert.equal(c.request_id,historyPlan.preview.id);return {request_id:c.request_id,known:true,receipt:historyPlan,not_found_is_not_proof:true};
  case 'forwarding_history_cancel':assert.equal(c.confirmation_id,historyPlan.preview.confirmation_id);assert.equal(c.request_id,historyPlan.preview.id);historyPlan.state='cancelled';historyPlan.expires_in_seconds=0;return historyPlan;
  case 'forwarding_rules':return {enabled:false,generation:1,targets:[{id:fwId(2),kind:'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
- case 'pending_pairings':case 'clients':return [];`);
-replace("async function handle(c){", "let updateReceipt=null,historyPlan=null;const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+ case 'pending_pairings':return [];
+ case 'clients':return [{id:'fixture-nas',kind:'nas',public_key:Array(32).fill(1),generation:1,scopes:11,active:true}];
+ case 'legacy_binding_status':return nasBinding?{known:true,binding:nasBinding,principal_current:true}:{known:false};
+ case 'bind_legacy_checked':
+  assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
+  nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
+ case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
+replace("async function handle(c){", "let updateReceipt=null,historyPlan=null,nasBinding=null;const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
 replace("if(value.reset){calls=[];", "if(value.reset){updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
