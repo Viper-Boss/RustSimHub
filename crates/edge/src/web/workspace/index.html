@@ -331,7 +331,16 @@
       <div class="page-heading"><div><div class="eyebrow">无线连接</div><h1>SIM 与调制解调器<span class="heading-dot">.</span></h1><p>注册、信号与当前小区，一屏核对。</p></div><span class="pill success large-pill" id="simLineState">未读取</span></div>
       <div class="sim-layout"><article class="card sim-profile"><div class="sim-chip-large"><span></span></div><div><span class="eyebrow">当前 SIM</span><h2 id="simOperator">—</h2><p id="simTech">—</p></div><span class="pill success" id="simRegistration">—</span></article><article class="card signal-card"><div class="card-head"><h3>信号质量</h3><span class="pill success" id="simQuality">未知</span></div><div class="radio-metrics"><div><span>RSRP</span><strong id="simRsrp">—</strong><small>信号强度</small></div><div><span>RSRQ</span><strong id="simRsrq">—</strong><small>信号质量</small></div><div><span>SINR</span><strong id="simSinr">—</strong><small>信噪比</small></div></div></article></div>
       <div class="settings-grid sim-details"><article class="card"><div class="card-head"><h3>当前小区</h3></div><div class="info-list"><div><span>频段</span><strong id="simBand">—</strong></div><div><span>EARFCN</span><strong id="simEarfcn">—</strong></div><div><span>物理小区 ID</span><strong id="simPci">—</strong></div><div><span>小区 ID</span><strong id="simCell">—</strong></div><div><span>TAC</span><strong id="simTac">—</strong></div><div><span>注册状态</span><strong id="simReg">—</strong></div></div></article><article class="card"><div class="card-head"><h3>调制解调器</h3></div><div class="info-list"><div><span>状态</span><strong id="simModem">—</strong></div><div><span>运营商代码</span><strong id="simPlmn">—</strong></div><div><span>信号百分比</span><strong id="simPercent">—</strong></div><div><span>允许频段</span><strong id="simBands">—</strong></div><div><span>移动数据</span><strong id="simData">—</strong></div><div><span>线路代次</span><strong id="simEpoch">—</strong></div></div></article></div>
-          <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=sim">数据漫游设置<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+          <article class="card access-panel roaming-card">
+        <div class="card-head"><div><h3 id="roaming-heading">国际数据漫游</h3><p>控制境外蜂窝数据。通话和短信按运营商规则计费。</p></div>
+          <button id="data-roaming-toggle" type="button" class="button secondary" role="switch" aria-checked="false" aria-labelledby="roaming-heading" aria-describedby="data-roaming-state" disabled><span id="data-roaming-label">未读取</span></button></div>
+        <p id="data-roaming-state" role="status" aria-live="polite"></p><button type="button" class="button secondary" id="data-roaming-login" hidden>验证所有者身份</button>
+      </article>
+      <dialog class="fw-dialog" id="data-roaming-dialog" aria-labelledby="data-roaming-confirm-title">
+        <form method="dialog"><div class="fw-dialog-head"><h3 id="data-roaming-confirm-title">开启国际数据漫游？</h3></div>
+          <div class="fw-dialog-body"><p>境外蜂窝数据可能产生高额费用，具体以运营商账单为准。</p><label><input type="checkbox" id="data-roaming-ack">我已了解可能产生的费用</label></div>
+          <div class="fw-dialog-foot inline-actions"><button class="button secondary" value="cancel" autofocus>取消</button><button class="button primary" id="data-roaming-submit" value="enable" disabled>确认开启</button></div>
+        </form></dialog>
     </section>
 
     <!-- BLUETOOTH -->
@@ -360,9 +369,16 @@
 
     <!-- EVENTS -->
     <section class="page" id="page-events">
-      <div class="page-heading"><div><div class="eyebrow">设备动态</div><h1>事件记录<span class="heading-dot">.</span></h1><p>本次会话中的状态变化与操作结果。</p></div><button class="button secondary" id="eventsRefresh"><svg class="i"><use href="#i-refresh"/></svg>刷新事件</button></div>
-      <article class="card events-card"><div id="eventsList" class="events-list"></div></article>
-          <div class="workspace-maintenance"><a class="button secondary" href="/classic?view=logs">设备事件流与日志历史<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      <div class="page-heading"><div><h1>事件记录<span class="heading-dot">.</span></h1><p>查看设备记录的短信和通话变化，以及当前浏览器的操作日志。</p></div></div>
+      <article class="card events-card"><div class="card-head"><div><h3>设备事件</h3><p>每类显示最近读到的 256 条，按设备记录序号倒序排列。</p></div></div>
+        <div class="inline-actions"><button class="button primary" id="eventsRefresh">读取后续事件</button><button class="button secondary" id="eventsRestart">从头读取</button></div>
+        <p id="eventSyncState" role="status" aria-live="polite">等待读取。</p>
+        <div class="device-event-columns"><section><h4>短信事件</h4><ol id="smsDeviceEvents"></ol></section><section><h4>通话事件</h4><ol id="callsDeviceEvents"></ol></section></div>
+      </article>
+      <article class="card events-card session-events"><div class="card-head"><div><h3>本次会话日志</h3><p>记录当前标签页的操作和状态。</p></div></div>
+        <div class="inline-actions"><label class="field-label">保留条数<input id="sessionLogLimit" type="number" min="1" max="500" step="1"></label><button id="sessionLogSave" class="button secondary">保存上限</button><button id="sessionLogClear" class="button secondary">清空日志</button></div>
+        <div id="eventsList" class="events-list"></div>
+      </article>
     </section>
 
     <!-- TOOLS -->

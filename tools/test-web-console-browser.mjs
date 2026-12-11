@@ -18,6 +18,15 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'update_upload_status':if(mode==='no-update-provider')return {error:'unsupported'};return {available:true,can_submit:true,receipt:updateReceipt,retention:{format:1,current:{epoch:updateReceipt?144:143,manifest_sha256:(updateReceipt?'b':'a').repeat(64)},backups:[]}};
  case 'usb_share_status':return {enabled:true,dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false};
  case 'usb_share_set':return {enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
+ case 'inbox_events':case 'call_events':{
+  assert.equal(c.limit,32);
+  const seq=c.after?.seq??'0';
+  const events=seq==='0'?[{seq:'1',kind:c.op==='inbox_events'?'sms_received':'observed'}]:[];
+  return {events,cursor:{db_epoch:fwId(1),seq:'1'}};
+ }
+ case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'v'+roamingWrites,last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
+ case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'v'+roamingWrites,confirmation:'a'.repeat(32)};
+ case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
  case 'bluetooth_mode_status':return {mode:'nassimhub',effective:'nassimhub',healthy:true,nas_configured:true};
  case 'forwarding_status':return {available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
  case 'forwarding_log_page':return {records:[],through:'0',removable:0};
@@ -55,8 +64,8 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
-replace("if(value.reset){calls=[];", "if(value.reset){apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
+replace("async function handle(c){", "let roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
    assert.equal(req.headers['x-rustsimhub-request'],'2');

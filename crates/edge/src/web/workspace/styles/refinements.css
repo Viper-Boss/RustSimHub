@@ -486,3 +486,15 @@ html { scroll-padding-block: 5rem; }
 .ap-steps [aria-current="step"] { color: var(--lime); font-weight: 650; }
 
 #clients-state { overflow-wrap: anywhere; }
+
+.roaming-card, .session-events { margin-top: 18px; }
+.roaming-card { padding: clamp(16px, 2vw, 26px); }
+.roaming-card [aria-checked="true"] { background: var(--lime); color: var(--bg); }
+.device-event-columns { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(15rem,100%),1fr)); gap: 16px; }
+.device-event-columns ol { list-style: none; padding: 0; max-height: 22rem; overflow: auto; }
+.device-event-columns li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--border-soft); overflow-wrap: anywhere; }
+.device-event-columns li span { color: var(--text-2); }
+.session-events .inline-actions { align-items: end; flex-wrap: wrap; margin-bottom: 12px; }
+.session-events .field-label { max-width: 8rem; margin: 0; }
+.session-events .event-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.session-events .event-row strong { flex: 1 1 160px; overflow-wrap: anywhere; }

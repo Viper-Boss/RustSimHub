@@ -1,3 +1,5 @@
+import { EventSync } from '/event-sync.js';
+import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
@@ -26,6 +28,15 @@ export class DeviceIntegration {
     Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
+    let savedLimit;
+    try { savedLimit = Number(localStorage.getItem('rustsimhub-log-limit')); } catch {}
+    this.logLimit = Number.isInteger(savedLimit) && savedLimit >= 1 && savedLimit <= 500 ? savedLimit : 100;
+    $('sessionLogLimit').value = String(this.logLimit);
+    this.deviceEvents = { sms:[], calls:[] };
+    this.eventSync = new EventSync({
+      request:command => this.api.auth(command),
+      reload:{ sms:batch => this.appendDeviceEvents('sms',batch), calls:batch => this.appendDeviceEvents('calls',batch) }
+    });
     this.systemPrev = null;
     this.temps = [];
     this.trend = [];
@@ -57,6 +68,15 @@ export class DeviceIntegration {
       if ($('callPreviewNote')) $('callPreviewNote').textContent = message;
       if (state === 'active') $('callPreviewNote').classList.add('call-audio-status');
       else $('callPreviewNote').classList.remove('call-audio-status');
+    });
+    this.roaming = bindDataRoaming({
+      $, auth:command => this.api.auth(command), signedIn:() => this.real, sessionEpoch:() => this.viewEpoch,
+      run:action => action().catch(error => this.toast(error.message,'info')),
+      login:async() => {
+        this.requireLogin();
+        if (this.callLease) throw Error('请结束当前通话后再验证身份');
+        await this.api.loginApproved();
+      }
     });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
@@ -148,7 +168,21 @@ export class DeviceIntegration {
     click('nasBluetoothRead', () => this.readNasBluetooth());
     click('nasBluetoothCode', () => this.nasBluetoothCode());
     click('nasBluetoothRevoke', () => this.nasBluetoothRevoke());
-    click('eventsRefresh', () => this.refreshAll());
+    click('eventsRefresh', () => this.readDeviceEvents());
+    click('eventsRestart', () => {
+      if (this.eventSync.active) return;
+      this.eventSync.reset();
+      this.deviceEvents = {sms:[], calls:[]};
+      this.renderDeviceEvents();
+      return this.readDeviceEvents();
+    });
+    click('sessionLogSave', () => this.saveLogLimit());
+    click('sessionLogClear', () => {
+      if (this.events.length && confirm('清空当前浏览器会话的操作日志？')) {
+        this.events = [];
+        this.renderEvents();
+      }
+    });
     click('processRefresh', () => this.readProcesses());
     $('processFilter').addEventListener('input', () => this.renderProcesses());
     $('processHideSleeping').addEventListener('change', () => this.renderProcesses());
@@ -168,6 +202,8 @@ export class DeviceIntegration {
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
+      this.eventSync.reset();
+      this.roaming.reset();
       this.apWifi.suspend();
       this.clientsPanel.reset();
       this.firmware.reset();
@@ -309,11 +345,17 @@ export class DeviceIntegration {
   startPolling() {
     this.stopPolling();
     this.poll = setInterval(() => { if (!document.hidden) this.refreshStatus(); }, 5000);
-    this.listPoll = setInterval(() => { if (!document.hidden) this.refreshLists(); }, 12000);
+    this.listPoll = setInterval(() => {
+      if (document.hidden) return;
+      this.refreshLists();
+      if (this.activePage === 'sim') void this.roaming.poll();
+    }, 12000);
   }
   stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
+    if (this.activePage === 'sim' && page !== 'sim') this.roaming.reset();
+    if (page === 'sim') void this.roaming.read();
     if (page === 'settings') void this.usbShare.read();
     if (this.activePage === 'forwarding' && page !== 'forwarding') {
       this.forwardPanel.suspend();
@@ -328,7 +370,7 @@ export class DeviceIntegration {
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
     if (page === 'bluetooth') this.readBluetooth().catch(error => this.toast(error.message, 'info'));
     if (page === 'security') void this.loadSecurityPage();
-    if (page === 'events') this.renderEvents();
+    if (page === 'events') { this.renderEvents(); this.renderDeviceEvents(); void this.readDeviceEvents(); }
     if (page === 'forwarding') void this.forwardPanel.enter();
     if (page === 'processes') this.readProcesses().catch(error => { $('processState').textContent = error.message; });
     if (page === 'tools') this.emit('打开工具与诊断', 'b');
@@ -955,9 +997,68 @@ export class DeviceIntegration {
   }
 
   emit(message, tone = 'g') {
-    this.events.unshift({ message, tone, at:new Date() }); this.events = this.events.slice(0, 100); this.renderEvents();
+    this.events.unshift({ message, tone, at:new Date() }); this.events = this.events.slice(0, this.logLimit); this.renderEvents();
   }
-  renderEvents() { $('eventsList').innerHTML = this.events.length ? this.events.map(e => `<div class="event-row ${e.tone === 'b' ? 'info' : e.tone === 'n' ? 'warn' : ''}"><span class="event-dot"></span><div><strong>${escapeHtml(e.message)}</strong><p>RustSimHub 设备本地事件</p></div><time>${e.at.toLocaleTimeString('zh-CN')}</time></div>`).join('') : '<div class="empty-state">本次会话还没有事件</div>'; }
+  saveLogLimit() {
+    const limit = $('sessionLogLimit').valueAsNumber;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw Error('请输入 1 至 500 之间的整数');
+    if (limit < this.events.length && !confirm('降低上限会移除较早的会话日志，继续保存？')) return;
+    localStorage.setItem('rustsimhub-log-limit', String(limit));
+    this.logLimit = limit; this.events = this.events.slice(0,limit); this.renderEvents();
+    this.toast('会话日志上限已保存');
+  }
+  renderEvents() {
+    const rows = this.events.map(entry => {
+      const row = document.createElement('div');
+      row.className = 'event-row ' + (entry.tone === 'b' ? 'info' : entry.tone === 'n' ? 'warn' : '');
+      const dot = document.createElement('span'), label = document.createElement('strong');
+      const time = document.createElement('time'), remove = document.createElement('button');
+      dot.className = 'event-dot'; label.textContent = entry.message; time.textContent = entry.at.toLocaleTimeString('zh-CN');
+      remove.type = 'button'; remove.className = 'button secondary'; remove.textContent = '删除';
+      remove.onclick = () => { this.events = this.events.filter(item => item !== entry); this.renderEvents(); };
+      row.append(dot,label,time,remove); return row;
+    });
+    $('eventsList').replaceChildren(...rows);
+    if (!rows.length) $('eventsList').textContent = '本次会话还没有日志';
+    $('sessionLogClear').disabled = !rows.length;
+    this.renderNotifications();
+  }
+  appendDeviceEvents(stream, batch) {
+    const items = batch.map(event => {
+      if (typeof event.kind !== 'string' || !event.kind || event.kind.length > 128) throw Error('设备事件类型无效');
+      return { seq:event.seq, kind:event.kind };
+    });
+    this.deviceEvents[stream] = items.reverse().concat(this.deviceEvents[stream]).slice(0,256);
+    this.renderDeviceEvents();
+  }
+  renderDeviceEvents() {
+    const names = { sms_received:'收到短信', sms_deleted:'删除短信', sms_restored:'恢复短信', observed:'发现通话', changed:'通话状态变化', unavailable:'通话状态不可用' };
+    for (const stream of ['sms','calls']) {
+      const list = $(stream+'DeviceEvents');
+      list.replaceChildren(...this.deviceEvents[stream].map(entry => {
+        const row = document.createElement('li'), sequence = document.createElement('span');
+        row.textContent = Object.hasOwn(names,entry.kind) ? names[entry.kind] : entry.kind;
+        sequence.textContent = '#'+entry.seq;row.append(sequence);return row;
+      }));
+      if (!list.children.length) list.textContent = '暂无已读取的事件';
+    }
+  }
+  async readDeviceEvents() {
+    if (!this.real || this.eventSync.active) return;
+    const epoch = this.viewEpoch;
+    $('eventsRefresh').disabled = $('eventsRestart').disabled = true;
+    $('eventSyncState').textContent = '正在读取设备事件…';
+    try {
+      const {sms,calls} = await this.eventSync.run();
+      this.requireCurrent(epoch);
+      $('eventSyncState').textContent = `本次读取 ${sms.count} 条短信事件、${calls.count} 条通话事件。`+
+        (sms.more || calls.more ? '可继续读取下一批。' : '已读到当前末尾。');
+    } catch (error) {
+      if (this.current(epoch)) $('eventSyncState').textContent = `读取未完成：${error.message}。可继续读取；设备事件库变更后请从头读取。`;
+    } finally {
+      if (this.current(epoch)) $('eventsRefresh').disabled = $('eventsRestart').disabled = false;
+    }
+  }
 
   async runTest(kind) {
     this.requireLogin();

@@ -7,7 +7,7 @@ import { transientReadError } from '../crates/edge/src/web/console.js';
 const start = new URL('../crates/edge/src/web/app.js', import.meta.url);
 const source = await readFile(start, 'utf8');
 const startAt = source.indexOf('const bluetoothLabels=');
-const endAt = source.indexOf('let dataRoaming=', startAt);
+const endAt = source.indexOf('const { read:readUsbShare', startAt);
 assert.ok(startAt >= 0 && endAt > startAt);
 
 function harness(initialToken, server, confirmation = true) {

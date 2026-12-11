@@ -115,6 +115,29 @@ def verify_workspace(browser):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
+            if name == 'sim':
+                toggle = page.locator('#data-roaming-toggle')
+                page.wait_for_function("() => !document.querySelector('#data-roaming-toggle').disabled")
+                page.once('dialog', lambda dialog: dialog.dismiss())
+                toggle.click()
+                assert not page.locator('#data-roaming-dialog').is_visible()
+                page.once('dialog', lambda dialog: dialog.accept())
+                toggle.click()
+                assert page.locator('#data-roaming-submit').is_disabled()
+                page.locator('#data-roaming-ack').check()
+                page.locator('#data-roaming-submit').click()
+                page.wait_for_function("() => document.querySelector('#data-roaming-toggle').getAttribute('aria-checked') === 'true'")
+                toggle.click()
+                page.wait_for_function("() => !document.querySelector('#data-roaming-toggle').disabled && document.querySelector('#data-roaming-label').textContent === '关闭'")
+            if name == 'events':
+                page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('已读到当前末尾')")
+                assert '收到短信' in page.locator('#smsDeviceEvents li').inner_text()
+                assert '发现通话' in page.locator('#callsDeviceEvents li').inner_text()
+                page.locator('#eventsRefresh').click()
+                page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('0 条短信事件')")
+                page.locator('#eventsRestart').click()
+                page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('1 条短信事件')")
+                assert page.locator('#smsDeviceEvents li').count()==1
             if name == 'bluetooth':
                 page.locator('#apWifiOpen').click()
                 page.wait_for_url('**/#wifi-setup')
@@ -127,6 +150,8 @@ def verify_workspace(browser):
                 page.locator('#ap-wifi-begin').click()
                 page.wait_for_function("() => !document.querySelector('#ap-wifi-confirm').hidden")
                 page.locator('#page-wifi-setup a[href="#bluetooth"]').click()
+                page.locator('#page-bluetooth.active').wait_for()
+                assert page.locator('#ap-wifi-passphrase').input_value()==''
                 page.goto(origin+'/#ap-wifi-panel')
                 page.wait_for_url('**/#wifi-setup')
                 assert page.locator('#ap-wifi-passphrase').input_value()==''

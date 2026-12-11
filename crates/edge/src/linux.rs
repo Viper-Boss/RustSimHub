@@ -596,6 +596,15 @@ fn router(app: App) -> Router {
             }),
         )
         .route(
+            "/data-roaming.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/data-roaming.js"),
+                )
+            }),
+        )
+        .route(
             "/usb-share.js",
             get(|| async {
                 (

@@ -124,7 +124,13 @@ import { DeviceIntegration } from './integration.js';
     if (loginRoute || apEntry) history.replaceState(null, '', '#' + page);
     setPage(page, refresh);
   }
-  window.addEventListener('hashchange', () => navigate());
+  window.addEventListener('hashchange', event => {
+    // A second navigation can update location before this event is dispatched.
+    if (new URL(event.oldURL).hash === '#wifi-setup' &&
+        new URL(event.newURL).hash !== '#wifi-setup' &&
+        event.newURL !== location.href) integration.apWifi.suspend();
+    navigate();
+  });
 
   const overlays = new Map();
   const topOverlay = () => $('#callOverlay.open') || [...overlays.keys()].at(-1);
