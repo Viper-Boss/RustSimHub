@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T17:41:08.499221+00:00",
+  "updated_at": "2026-12-11T18:33:59.626369+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6977,6 +6977,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "应用 163 已在 167 确认，浏览器旧公钥情况下可直接密码登录。真机已通过恢复登录验证，真实通信仍待 SIM。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T18:33:59.626369+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "167 已统一部署应用 165。顶栏 NKN 实机统计、未读短信、通信摘要及桌面和移动端回归都通过。真实通信和需外部服务的验收仍在进行。",
       "task_ids": [
         "WEB-01"
       ],
