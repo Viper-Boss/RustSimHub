@@ -26,7 +26,7 @@ import { DeviceIntegration } from './integration.js';
   }
 
   const integration = new DeviceIntegration({
-    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi,
+    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), clearMessage, renderMessages, renderCalls, renderWifi,
     getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks
   });
 
@@ -38,12 +38,22 @@ import { DeviceIntegration } from './integration.js';
     </div>`;
   }
 
+  function clearMessage() {
+    activeMessageId = null;
+    $('#smsSelectionActions').hidden = true;
+    $('#messagesWorkspace').classList.remove('show-detail');
+    renderMessages();
+  }
+
   function renderMessages() {
     const filtered = messages.filter(m => !$('#messageSearch').value || `${m.from} ${m.body}`.toLowerCase().includes($('#messageSearch').value.toLowerCase()));
     $('#recentMessages').innerHTML = messages.slice(0, 4).map(m => messageRow(m, true)).join('');
     $('#messageList').innerHTML = filtered.length ? filtered.map(m => messageRow(m)).join('') : '<div class="empty-state">没有找到匹配的短信</div>';
     const active = messages.find(m => m.id === activeMessageId);
-    if (!active) $('#messageDetail').innerHTML = '<div class="empty-state">请选择一条短信</div>';
+    if (!active) {
+      $('#messageDetail').innerHTML = '<div class="empty-state">请选择一条短信</div>';
+      $('#smsSelectionActions').hidden = true;
+    }
     if (!messages.length) $('#recentMessages').innerHTML = '<div class="empty-state">暂无短信</div>';
     bindMessageRows();
   }
@@ -258,7 +268,6 @@ import { DeviceIntegration } from './integration.js';
     const action = e.target.closest('[data-detail-action]')?.dataset.detailAction;
     if (!action) return;
     if (action === 'reply') { $('#smsRecipient').value = messages.find(m => m.id === activeMessageId)?.from || ''; openModal('composeModal'); $('#smsBody').focus(); }
-    if (action === 'delete') integration.deleteSms(activeMessageId).catch(error => toast(error.message, 'info'));
   });
 
   $('[data-toggle="cellular"]').addEventListener('click', () => location.assign('/classic?view=network'));

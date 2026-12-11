@@ -120,6 +120,38 @@ def verify_archive(page, width):
     page.locator('#page-history a[href="#tools"]').click()
     page.wait_for_url('**/#tools')
 
+def verify_sms_management(page):
+    fixture('sms-management',consoleData=dict(deleted=list(range(1,18)),visibility='2'))
+    page.locator('#trashButton').click()
+    page.wait_for_function("() => document.querySelectorAll('#trash-list .sms-row').length===16")
+    page.locator('#more-trash').click()
+    page.wait_for_function("() => document.querySelectorAll('#trash-list .sms-row').length===17")
+    trash = page.locator('#trash-list .sms-row').last
+    trash.get_by_role('button',name='查看').click()
+    page.get_by_text('模拟回收站正文',exact=False).wait_for()
+    page.once('dialog',lambda dialog:dialog.dismiss())
+    trash.get_by_role('button',name='恢复').click()
+    assert not any(c['op']=='restore_sms' for c in fixture()['calls'])
+    page.once('dialog',lambda dialog:dialog.accept())
+    trash.get_by_role('button',name='恢复').click()
+    page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('已恢复')")
+    page.locator('#trashBack').click()
+    assert page.locator('#trashCard').is_hidden() and page.locator('#messagesWorkspace').is_visible()
+    row = page.locator('#messageList [data-message="00000000-0000-4000-8000-000000000040"]')
+    row.click()
+    page.locator('#sms-compare').click()
+    page.get_by_text('模拟候选旧短信',exact=False).wait_for()
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.locator('#delete-sms').click()
+    page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('已移到')")
+    assert row.count()==0
+    assert sum(c['op']=='delete_sms' for c in fixture()['calls'])==1
+    assert sum(c['op']=='restore_sms' for c in fixture()['calls'])==1
+    page.locator('#sms-read-all').click()
+    page.get_by_text('收件箱没有短信',exact=True).wait_for()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('ready',consoleData=dict(deleted=[],visibility='3'))
+
 def verify_workspace(browser):
     for width in (320, 390, 960, 1440, 2400):
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
@@ -173,6 +205,8 @@ def verify_workspace(browser):
             page.locator('[data-message-back]').click()
         page.locator('#moreMessages').click()
         page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
+        if width == 390:
+            verify_sms_management(page)
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)

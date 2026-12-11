@@ -1,3 +1,4 @@
+import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
 import { transientReadError } from '/console.js';
@@ -27,8 +28,8 @@ const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', 
 const CALL_STATES = { outgoing_pending:'准备拨出', dialing:'正在拨号', ringing_out:'对方振铃', ringing_in:'来电振铃', active:'通话中', held:'保持中', waiting:'等待中', ended:'已结束', reconciling:'状态核对中' };
 
 export class DeviceIntegration {
-  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
-    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
+  constructor({ api, toast, openModal, closeModal, onAuthenticated, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
+    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
     let savedLimit;
@@ -72,6 +73,7 @@ export class DeviceIntegration {
     this.statusGeneration = 0;
     this.listGeneration = 0;
     this.inboxCursor = null;
+    this.inboxVisibility = null;
     this.callsCursor = null;
     this.inboxTotal = null;
     this.callsTotal = null;
@@ -152,6 +154,11 @@ export class DeviceIntegration {
       ...forwardingStores.config, login:() => this.requireCurrent(this.testEpoch), request:testRequest, notify
     });
     window.addEventListener('pagehide', () => { void this.callTest.stop(false); });
+    this.smsManager = new SmsManager({
+      document, request:command => this.api.auth(command), reloadInbox:() => this.refreshLists(true),
+      confirm:message => confirm(message), clearDetail:() => this.clearMessage()
+    });
+    window.addEventListener('pagehide', () => this.smsManager.reset());
     this.bind();
   }
 
@@ -188,7 +195,17 @@ export class DeviceIntegration {
     click('wifiCancelTrial', () => this.wifiAction('wifi_cancel'));
     click('policySave', () => this.savePolicy());
     click('trashButton', () => this.openTrash());
-    click('trashRefresh', () => this.loadTrash());
+    click('trashBack', () => this.closeTrash());
+    click('sms-login', async () => {
+      if (this.callLease || this.callTest.running || this.smsManager.active) throw Error('请先结束正在执行的操作');
+      const epoch = this.viewEpoch;
+      await this.api.loginApproved();
+      this.requireCurrent(epoch);
+      const ready = await this.smsManager.permissions();
+      this.requireCurrent(epoch);
+      $('sms-management-state').textContent = ready ? '已验证所有者身份。' : '当前设备或账号暂未提供短信管理权限。';
+      if (ready && !$('trashCard').hidden) await this.smsManager.loadTrash(true);
+    });
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
     click('requestPairing', () => this.requestPairing());
@@ -242,6 +259,7 @@ export class DeviceIntegration {
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.archive.reset();
+      this.smsManager.reset();
       this.eventSync.reset();
       this.roaming.reset();
       void this.callTest.stop(false);
@@ -378,7 +396,7 @@ export class DeviceIntegration {
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
 
-    this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
+    this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
     this.getWifiNetworks().splice(0); this.renderWifi();
@@ -414,6 +432,15 @@ export class DeviceIntegration {
   stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
+    if (this.activePage === 'messages' && page !== 'messages') {
+      this.messageDetailGeneration++;
+      if (!this.smsManager.active) {
+        this.smsManager.select(null);
+        this.clearMessage();
+      }
+      this.closeTrash(false);
+    }
+    if (page === 'messages') void this.smsManager.permissions();
     if (this.activePage === 'history' && page !== 'history') this.archive.reset();
     if (page === 'history') void this.archive.open();
     if (this.activePage === 'sim' && page !== 'sim') this.roaming.reset();
@@ -470,15 +497,15 @@ export class DeviceIntegration {
     $('syncTime').textContent = failures.length ? `${failures.join('、')}更新失败` : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
     if (failures.length) this.emit(`状态更新失败：${failures.join('、')}；保留上次数据`, 'n');
   }
-  async refreshLists() {
+  async refreshLists(force = false) {
     if (!this.real) return;
-    if (this.listsBusy) return;
+    if (this.listsBusy && !force) return;
     this.listsBusy = true;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
     try {
       const [inbox, calls] = await Promise.allSettled([this.api.auth({ op:'inbox_recent', before:null, limit:16 }), this.api.auth({ op:'calls_recent', before:null, limit:16 })]);
       if (!this.current(epoch) || generation !== this.listGeneration) return;
-      if (inbox.status === 'fulfilled') this.applyInbox(inbox.value);
+      if (inbox.status === 'fulfilled') this.applyInbox(inbox.value,force);
       else this.emit(`短信列表更新失败：${inbox.reason?.message || '请求失败'}`, 'n');
       if (calls.status === 'fulfilled') this.applyCalls(calls.value);
       else this.emit(`通话列表更新失败：${calls.reason?.message || '请求失败'}`, 'n');
@@ -487,9 +514,15 @@ export class DeviceIntegration {
   async loadMoreMessages() {
     this.requireLogin();
     if (!this.inboxCursor || this.listsBusy) return;
+    const epoch = this.viewEpoch, generation = this.listGeneration;
     $('moreMessages').disabled = true; $('moreMessages').textContent = '加载中…';
     try {
-      const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent();
+      const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent(epoch);
+      if (generation !== this.listGeneration) return;
+      if (page.visibility_seq !== this.inboxVisibility) {
+        await this.refreshLists(true);
+        return;
+      }
       this.appendInbox(page); this.inboxCursor = page.cursor; this.inboxTotal = page.total;
       $('moreMessages').hidden = this.getMessages().length >= Number(page.total);
     } catch (error) { this.toast(error.message, 'info'); }
@@ -647,9 +680,10 @@ export class DeviceIntegration {
 
   mapMessage(m) { return { id:m.id, from:text(m.display?.sender, '未知发件人'), preview:text(m.display?.preview, '（正文为空）'), body:text(m.display?.preview, '点击查看完整正文'), time:this.shortTime(m.display?.timestamp), date:text(m.display?.timestamp, '时间未知'), unread:false, color:'green', real:true }; }
   mapCall(c) { return { id:c.id, name:text(c.number, '未知号码'), number:text(c.number, '—'), type:c.direction === 1 ? '呼入' : c.direction === 2 ? '呼出' : '方向未知', time:CALL_STATES[c.state] || text(c.state, '状态未知'), missed:['missed','rejected'].includes(c.state), real:true }; }
-  applyInbox(page) {
+  applyInbox(page,force = false) {
     const list = Array.isArray(page.messages) ? page.messages : [];
-    if (this.getMessages().length > 16) return;
+    if (!force && this.getMessages().length > 16 && page.visibility_seq === this.inboxVisibility) return;
+    this.inboxVisibility = page.visibility_seq;
     this.getMessages().splice(0, this.getMessages().length, ...list.map(m => this.mapMessage(m)));
     this.inboxCursor = page.cursor; this.inboxTotal = page.total;
     this.renderMessages();
@@ -683,6 +717,8 @@ export class DeviceIntegration {
   async openMessage(id) {
     const epoch = this.viewEpoch, generation = ++this.messageDetailGeneration;
     const panel = $('messageDetail');
+    this.smsManager.select(null);
+    $('smsSelectionActions').hidden = true;
     panel.innerHTML = '<div class="detail-top"><button class="button secondary message-back" data-message-back>返回列表</button></div><div class="empty-state" role="status">正在读取短信正文…</div>';
     let detail;
     try {
@@ -701,7 +737,9 @@ export class DeviceIntegration {
     const header = panel.querySelector('.detail-top');
     if (!status || !header) return;
     header.insertAdjacentHTML('beforeend', `<div class="detail-person"><span class="avatar ${message?.color || 'green'}" aria-hidden="true">${escapeHtml(sender.slice(0,1))}</span><div><h2>${escapeHtml(sender)}</h2><p>设备 SIM 1 · 收件箱</p></div></div><span class="detail-date">${escapeHtml(date)}</span>`);
-    status.outerHTML = `<div class="message-body">${escapeHtml(body)}</div><div class="message-meta"><span>${icon('sim')} SIM 1</span><span>${icon('check')} 已保存到设备</span><span>本地存储</span></div><div class="detail-actions"><button class="button secondary" data-detail-action="delete">${icon('close')}移到回收站</button><button class="button primary" data-detail-action="reply">${icon('message')}回复</button></div>`;
+    status.outerHTML = `<div class="message-body">${escapeHtml(body)}</div><div class="message-meta"><span>${icon('sim')} SIM 1</span><span>${icon('check')} 已保存到设备</span><span>本地存储</span></div><div class="detail-actions"><button class="button primary" data-detail-action="reply">${icon('message')}回复</button></div>`;
+    this.smsManager.select(id,detail);
+    $('smsSelectionActions').hidden = false;
     try {
       await this.api.auth({ op:'notification_read', entity:'sms', record_id:id });
     } catch (error) {
@@ -741,26 +779,29 @@ export class DeviceIntegration {
     return this.smsPending;
   }
   async querySms() { if (!this.smsPending) throw new Error('没有待查询的短信操作'); const result = await this.api.auth({ op:'sms_operation', operation_id:this.smsPending.id }); this.smsPending.state = (result.operation || result).state; await this.persistOperation(); return result; }
-  async deleteSms(id) {
-    this.requireLogin();
-    if (!confirm('将这条短信移到棒子本地回收站？SIM 存储保持不变。')) return;
-    const result = await this.api.auth({ op:'delete_sms', sms_id:id });
-    if (result.sms_id !== id || result.deleted !== true) throw new Error('设备响应不匹配');
-    await this.refreshLists(); this.toast('已移到本地回收站');
-  }
   async openTrash() {
     this.requireLogin();
-    $('messagesWorkspace').hidden = true; $('trashCard').hidden = false;
-    await this.loadTrash();
+    this.messageDetailGeneration++;
+    this.smsManager.select(null);
+    this.clearMessage();
+    $('messagesWorkspace').hidden = true;
+    $('trashCard').hidden = false;
+    $('sms-management-state').textContent = '正在核对短信管理权限…';
+    const ready = await this.smsManager.permissions();
+    if ($('trashCard').hidden) return;
+    if (!ready) {
+      $('sms-management-state').textContent = '当前会话无法读取回收站，请验证所有者身份。';
+      return;
+    }
+    await this.smsManager.loadTrash(true);
   }
-  async loadTrash() {
-    this.requireLogin();
-    const status = await this.api.auth({ op:'sms_management_status' });
-    if (!status.available) return this.toast('当前会话不能管理回收站，请重新登录所有者', 'info');
-    const page = await this.api.auth({ op:'deleted_inbox', after:null, limit:16 });
-    $('trashList').innerHTML = (page.messages || []).map(m => `<div class="trash-row"><div><strong>${escapeHtml(m.display?.sender || '未知发件人')}</strong><small>${escapeHtml(m.display?.preview || '')}</small></div><button class="button secondary" data-trash-view="${escapeHtml(m.id)}">查看</button><button class="button primary" data-trash-restore="${escapeHtml(m.id)}">恢复</button></div>`).join('') || '<div class="empty-note">回收站为空</div>';
-    $$('[data-trash-view]').forEach(b => b.addEventListener('click', async () => { const d = await this.api.auth({ op:'deleted_sms_detail', sms_id:b.dataset.trashView }); $('trashDetail').textContent = `${d.sender}\n${d.timestamp}\n\n${d.text}`; }));
-    $$('[data-trash-restore]').forEach(b => b.addEventListener('click', async () => { await this.api.auth({ op:'restore_sms', sms_id:b.dataset.trashRestore }); this.toast('短信已恢复'); this.loadTrash(); this.refreshLists(); }));
+  closeTrash(returnFocus = true) {
+    const wasVisible = !$('trashCard').hidden;
+    $('trashCard').hidden = true;
+    $('messagesWorkspace').hidden = false;
+    this.smsManager.preview++;
+    $('trash-detail').textContent = '';
+    if (wasVisible && returnFocus) $('trashButton').focus();
   }
 
   async scanWifi() {

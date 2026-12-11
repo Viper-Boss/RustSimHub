@@ -202,13 +202,32 @@
 
     <!-- MESSAGES -->
     <section class="page" id="page-messages">
-      <div class="page-heading"><div><div class="eyebrow">设备收件箱</div><h1>短信<span class="heading-dot">.</span></h1><p>重要消息，一条都不会错过。</p></div><div class="heading-actions"><button class="button secondary" id="trashButton"><svg class="i"><use href="#i-history"/></svg>回收站</button><button class="button primary" id="composeButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div></div>
+      <div class="page-heading"><div><div class="eyebrow">设备收件箱</div><h1>短信<span class="heading-dot">.</span></h1><p>重要消息，一条都不会错过。</p></div><div class="heading-actions"><button class="button secondary" id="sms-read-all">全部标为已读</button><button class="button secondary" id="trashButton"><svg class="i"><use href="#i-history"/></svg>回收站</button><button class="button primary" id="composeButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div></div>
+      <div class="sms-management-status"><p id="sms-read-state" role="status"></p>
+        <p id="sms-management-state" role="status"></p><button class="button secondary" id="sms-login">验证所有者身份</button></div>
       <div class="messages-workspace card" id="messagesWorkspace">
         <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all">全部</button></div></div><div class="message-list" id="messageList"></div><button class="button secondary full-width list-more" id="moreMessages" hidden>加载更多短信</button></aside>
-        <article class="message-detail" id="messageDetail"></article>
+        <article class="message-detail"><div id="messageDetail"></div>
+          <div id="smsSelectionActions" hidden>
+            <div id="sms-comparison" hidden>
+              <h3>相似短信核对</h3><p id="sms-comparison-state" role="status"></p>
+              <div class="inline-actions"><button class="button secondary" id="sms-compare">读取候选旧记录</button>
+                <button class="button secondary" id="sms-compare-trash">从回收站读取候选</button></div>
+              <div class="sms-comparison-grid"><div><h4>当前记录</h4><pre class="raw-output" id="sms-comparison-current"></pre></div>
+                <div><h4>候选记录</h4><pre class="raw-output" id="sms-comparison-prior"></pre></div></div>
+            </div>
+            <button class="button secondary danger-text" id="delete-sms" disabled>移到回收站</button>
+          </div>
+        </article>
       </div>
-      <article class="card trash-card" id="trashCard" hidden><div class="card-head"><div><h3>本地短信回收站</h3><p>删除标记保存在棒子上，不会清理 SIM 存储，也不是安全擦除。</p></div><button class="button secondary" id="trashRefresh">刷新回收站</button></div><div id="trashList" class="trash-list"></div><pre id="trashDetail" class="raw-output"></pre></article>
-          <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a><a class="button secondary" href="/classic?view=comms">高级短信管理<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+      <article class="card trash-card" id="trashCard" hidden>
+        <div class="card-head"><div><h3>本地短信回收站</h3><p>回收站保留原文供恢复。SIM 存储保持原样。</p></div>
+          <button class="button secondary" id="trashBack">返回收件箱</button></div>
+        <div id="trash-section" hidden><div class="inline-actions"><button class="button secondary" id="trash-refresh">刷新回收站</button>
+          <button class="button secondary" id="more-trash" disabled>读取下一页</button></div>
+          <div id="trash-list" class="trash-list"></div><pre id="trash-detail" class="raw-output"></pre></div>
+      </article>
+      <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>
     </section>
 
     <!-- PHONE -->

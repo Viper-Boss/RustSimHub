@@ -12,8 +12,8 @@ export function smsDetailText(detail){
  return `来自：${detail.sender}\n时间：${detail.timestamp||'未知'}\n\n${detail.text||'（没有文字正文）'}`+(detail.data.length?`\n\n二进制内容：${detail.data.length} 字节`:'');
 }
 export class SmsManager {
- constructor({document,request,reloadInbox,confirm,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
-  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
+ constructor({document,request,reloadInbox,confirm,clearDetail=()=>{document.getElementById('sms-detail').textContent='';},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.clearDetail=clearDetail;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
   this.$('delete-sms').onclick=()=>void this.deleteSelected();
   this.$('trash-refresh').onclick=()=>void this.loadTrash(true);
   this.$('more-trash').onclick=()=>void this.loadTrash();
@@ -73,7 +73,7 @@ export class SmsManager {
   const g=this.generation,marker={};let confirmed=false,submitted=false;this.active=marker;this.update();
   try{const allowed=await this.permissions();this.current(g);if(!allowed){this.$('sms-management-state').textContent='操作未提交：无法确认最近5分钟内的所有者登录。请点击“重新登录管理短信”，再选择记录操作。';return;}
    if(deleted&&this.selected!==id){this.$('sms-management-state').textContent='当前短信选择已变化，操作未提交；请重新核对记录。';return;}
-   submitted=true;const result=await this.request({op:deleted?'delete_sms':'restore_sms',sms_id:id});this.current(g);if(result.sms_id!==id||result.deleted!==deleted)throw Error('操作响应不匹配');confirmed=true;this.selected=null;this.review.reset();this.$('sms-detail').textContent='';this.$('trash-detail').textContent='';this.preview++;
+   submitted=true;const result=await this.request({op:deleted?'delete_sms':'restore_sms',sms_id:id});this.current(g);if(result.sms_id!==id||result.deleted!==deleted)throw Error('操作响应不匹配');confirmed=true;this.selected=null;this.review.reset();this.clearDetail();this.$('trash-detail').textContent='';this.preview++;
    await this.reloadInbox();this.current(g);if(!await this.loadTrash(true,true))throw Error('回收站刷新未完成');this.current(g);this.$('sms-management-state').textContent=deleted?'已移到本地回收站；其他客户端补同步后会隐藏该记录':'已恢复；其他客户端补同步后可重新查看';
   }catch(error){if(g===this.generation){this.uncertain=submitted&&!confirmed;this.$('sms-management-state').textContent=confirmed?'操作已确认，列表刷新未完成；请刷新核对':submitted?`操作结果未确认：${error.message||'连接中断'}。请刷新状态核对；不会自动重试`:'操作未提交，请重新登录后核对记录。';}}
   finally{if(this.active===marker){this.active=null;this.update();}}

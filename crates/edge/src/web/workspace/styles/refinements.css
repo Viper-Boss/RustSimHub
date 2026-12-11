@@ -512,3 +512,14 @@ html { scroll-padding-block: 5rem; }
 #historyDetail dt { color:var(--text-2) }
 #historyDetail dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap }
 @media(max-width:760px) { .archive-controls,.archive-grid { grid-template-columns:minmax(0,1fr) } }
+
+
+.sms-management-status { display:flex; align-items:center; flex-wrap:wrap; gap:.65rem; margin-bottom:1rem; color:var(--text-2) }
+.sms-management-status p:empty,#trash-detail:empty { display:none }
+#smsSelectionActions,#sms-comparison,.sms-comparison-grid { margin-top:1rem }
+#sms-comparison p { margin:.65rem 0; color:var(--text-2) }
+.sms-comparison-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1rem }
+#trash-section .sms-row { display:flex; align-items:center; gap:.6rem; padding:.75rem 0; border-bottom:1px solid var(--border-soft) }
+#trash-section .sms-row span { flex:1; min-width:8rem; white-space:pre-line; overflow-wrap:anywhere }
+#trash-section .sms-row button { background:var(--surface-2); border:1px solid var(--border-soft); border-radius:8px; padding:.5rem .7rem }
+@media(max-width:600px) { .sms-comparison-grid { grid-template-columns:1fr } #trash-section .sms-row { flex-wrap:wrap } }
