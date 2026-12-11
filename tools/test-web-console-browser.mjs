@@ -25,15 +25,38 @@ replace("case 'network_status':case 'network_diagnostics':case 'sms_management_s
  case 'forwarding_history_request':assert.equal(c.request_id,historyPlan.preview.id);return {request_id:c.request_id,known:true,receipt:historyPlan,not_found_is_not_proof:true};
  case 'forwarding_history_cancel':assert.equal(c.confirmation_id,historyPlan.preview.confirmation_id);assert.equal(c.request_id,historyPlan.preview.id);historyPlan.state='cancelled';historyPlan.expires_in_seconds=0;return historyPlan;
  case 'forwarding_rules':return {enabled:false,generation:1,targets:[{id:fwId(2),kind:'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
- case 'pending_pairings':return [];
- case 'clients':return [{id:'fixture-nas',kind:'nas',public_key:Array(32).fill(1),generation:1,scopes:11,active:true}];
+ case 'setup_ap_status':case 'setup_ap_operation_status':
+  return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true};
+ case 'setup_ap_wifi_begin':
+  assert.equal(apTrial,null);assert.equal(c.ssid,'Fixture-LAN');assert.equal(c.passphrase,'synthetic-password');apTrial=c.trial_id;
+  // Fall through to the same ready receipt returned by a later read.
+ case 'setup_ap_wifi_status':
+  assert.equal(c.trial_id,apTrial);assert.equal(c.operation_id,fwId(7));
+  return {known:true,operation_id:c.operation_id,trial_id:apTrial,state:'ready',authoritative_result:true,ap_return_verified:true,requires_confirmation:true,settings_saved:false,credentials_returned:false,cellular_activation:false};
+ case 'setup_ap_wifi_confirm':
+  assert.equal(apCommit,null);assert.equal(c.trial_id,apTrial);assert.equal(c.ssid,'Fixture-LAN');assert.equal(c.passphrase,'synthetic-password');apCommit=c.commit_id;
+ case 'setup_ap_wifi_commit_status':
+  assert.equal(c.commit_id,apCommit);assert.equal(c.operation_id,fwId(7));
+  return {known:true,operation_id:c.operation_id,trial_id:apTrial,commit_id:apCommit,state:'saved',settings_saved:true,authoritative_result:true,credentials_returned:false,cellular_activation:false,not_resubmitted:true};
+ case 'pending_pairings':
+  pairingRead=true;await new Promise(resolve=>setTimeout(resolve,120));pairingRead=false;
+  return clientState==='pending'?[{id:'e'.repeat(64),public_key:pairingKey,kind:'client',scopes:1,expires_in_seconds:180}]:[];
+ case 'clients':
+  if(pairingRead)return {error:'denied'};
+  return [{id:'fixture-nas',kind:'nas',public_key:Array(32).fill(1),generation:1,scopes:11,active:true},
+   ...(clientState==='pending'?[]:[{id:'fixture-client',kind:'client',public_key:pairingKey,generation:1,scopes:1,active:clientState==='active'}])];
+ case 'approve':
+  assert.equal(clientState,'pending');assert.equal(c.pairing_id,'e'.repeat(64));assert.deepEqual(c.public_key,pairingKey);assert.deepEqual(c.scopes,['status.read']);assert.equal(c.kind,'client');
+  clientState='active';return {id:'fixture-client',public_key:pairingKey,kind:'client',scopes:1,active:true};
+ case 'revoke':
+  assert.equal(clientState,'active');assert.deepEqual(c.public_key,pairingKey);clientState='revoked';return {ok:true};
  case 'legacy_binding_status':return nasBinding?{known:true,binding:nasBinding,principal_current:true}:{known:false};
  case 'bind_legacy_checked':
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let updateReceipt=null,historyPlan=null,nasBinding=null;const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
-replace("if(value.reset){calls=[];", "if(value.reset){updateReceipt=null;calls=[];");
+replace("async function handle(c){", "let updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("if(value.reset){calls=[];", "if(value.reset){apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
    assert.equal(req.headers['x-rustsimhub-request'],'2');

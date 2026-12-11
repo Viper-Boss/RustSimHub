@@ -10,9 +10,12 @@ const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url
 const routes=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);
 for(const m of bytes.toString().matchAll(/\$\('(ap-wifi-[^']+)'\)/g))assert(ids.includes(m[1]),m[1]);
-assert(app.includes("import { ApConfigurator, pendingInput as apPendingInput } from './ap-wifi.js'"));
+const workspace=await readFile(new URL('../crates/edge/src/web/workspace/index.html',import.meta.url),'utf8');
+const integration=await readFile(new URL('../crates/edge/src/web/workspace/integration.js',import.meta.url),'utf8');
+for(const m of bytes.toString().matchAll(/\$\('(ap-wifi-[^']+)'\)/g))assert(workspace.includes('id="'+m[1]+'"'),m[1]);
+assert(app.includes("apWifiJournal({stored,atomicStored})")&&integration.includes("apWifiJournal(storage)"));
 assert(routes.includes('"/ap-wifi.js"')&&routes.includes('include_str!("web/ap-wifi.js")'));
-assert(app.includes("atomicStored('ap-wifi-pending'")&&app.includes('old?.revision')&&app.includes('apConfigurator?.suspend()'));
+assert(bytes.toString().includes("atomicStored('ap-wifi-pending'")&&bytes.toString().includes('old?.revision')&&app.includes('apConfigurator?.suspend()'));
 const OP='11111111-1111-4111-8111-111111111111',HASH='a'.repeat(64),SSID='合成 <wifi>',PASS='synthetic-password';
 let fixtureCount=0;
 const clone=v=>structuredClone(v),turn=()=>new Promise(r=>setImmediate(r));

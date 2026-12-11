@@ -292,12 +292,12 @@
     <!-- SECURITY -->
     <section class="page" id="page-security">
       <div class="page-heading"><div><div class="eyebrow">设备安全中心</div><h1>访问与安全<span class="heading-dot">.</span></h1><p>你的设备，只有你能控制。</p></div><span class="shield-hero"><svg class="i"><use href="#i-shield"/></svg></span></div>
-      <div class="security-metrics"><article class="card"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><div><strong>设备身份待验证</strong><p>签名配对 · 本地存储</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon teal"><svg class="i"><use href="#i-lock"/></svg></span><div><strong>HTTPS 已启用</strong><p>本地安全连接</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon orange"><svg class="i"><use href="#i-clock"/></svg></span><div><strong>已授权客户端</strong><p>登录后读取</p></div></article></div>
-      <article class="card"><div class="card-head"><div><h3>活跃会话</h3><p>已授权访问此设备的客户端</p></div></div><div id="sessionList"></div></article>
+      <div class="security-metrics"><article class="card"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><div><strong>设备身份待验证</strong><p>签名配对 · 本地存储</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon teal"><svg class="i"><use href="#i-lock"/></svg></span><div><strong>HTTPS 已启用</strong><p>本地安全连接</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon orange"><svg class="i"><use href="#i-clock"/></svg></span><div><strong id="clientCount">—</strong><p>已授权客户端</p></div></article></div>
+      <article class="card"><div class="card-head"><div><h3>已授权的客户端</h3><p>核对公钥和权限，管理设备访问。</p></div></div><div id="clients-list" class="client-entries"></div></article>
       <div class="security-grid"><article class="card"><div class="card-head"><h3>访问策略</h3></div><div class="setting-row"><div><strong>客户端授权</strong><p>按配对时批准的权限访问设备</p></div><button class="button secondary" id="reviewClients">查看授权</button></div><div class="setting-row"><div><strong>远程访问</strong><p>通过 NKNGuard 建立加密隧道</p></div><a class="button secondary" id="openNknControls" href="#tools" data-open-nkn>管理远程访问</a></div></article><article class="card"><div class="card-head"><h3>设备公钥</h3></div><div class="fingerprint"><svg class="i"><use href="#i-shield"/></svg><strong>—</strong><p>Ed25519 · 十六进制</p></div></article></div>
           <div class="security-grid advanced-security">
         <article class="card"><div class="card-head"><div><h3>AirSIM 手机直连</h3><p>本地网络内的 iPhone 通话与短信客户端</p></div><span class="pill neutral" id="airsimState">未读取</span></div><div class="setting-row"><div><strong>通话音质</strong><p>标准 8 kHz 与高清 16 kHz</p></div><select id="airsimRate" aria-label="AirSIM 通话音质"><option value="8000">标准 8 kHz</option><option value="16000">高清 16 kHz</option></select></div><div class="inline-actions"><button class="button secondary" id="airsimRead">读取状态</button><button class="button primary" id="airsimSaveRate" hidden>保存音质</button><button class="button primary" id="airsimEnable">启用</button><button class="button secondary" id="airsimPair">开始配对</button><button class="button secondary danger-text" id="airsimDisable">停用</button></div><div id="airsimPairs"></div><div class="pairing-ticket" id="airsimPairingTicket" hidden><span>iPhone 配对码</span><strong id="airsimPairingCode">------</strong><p id="airsimPairingMeta">等待设备返回配对信息</p></div></article>
-        <article class="card"><div class="card-head"><div><h3>配对审批</h3><p>核对公钥与权限后再批准</p></div><span class="pill neutral" id="pairingState">未读取</span></div><div class="inline-actions"><button class="button secondary" id="openPairing">允许配对 5 分钟</button><button class="button secondary" id="pairingRefresh">刷新列表</button></div><div id="pairingPending"></div><div id="pairingClients"></div></article>
+        <article class="card"><div class="card-head"><div><h3>配对审批</h3><p>核对公钥与权限后再批准</p></div></div><div class="inline-actions"><button class="button secondary" id="clients-open-pairing">允许配对 5 分钟</button><button class="button secondary" id="clients-refresh">刷新列表</button></div><p id="clients-state" class="muted-copy" role="status" aria-live="polite"></p><div id="clients-pending" class="client-entries"></div></article>
         <article class="card access-panel" id="nas-bridge-panel">
           <div class="card-head"><div><h3>NAS 只读接入</h3><p>为已批准的 NAS 授予状态、短信和通话记录读取权限。</p></div></div>
           <button class="button secondary" id="nas-refresh">读取已批准的 NAS</button>
@@ -335,6 +335,21 @@
     </section>
 
     <!-- BLUETOOTH -->
+    <section class="page" id="page-wifi-setup">
+      <div class="page-heading"><div><a href="#bluetooth">返回蓝牙与配网</a><h1>Wi-Fi 热点配网</h1><p>通过配置热点试连目标网络，连接成功后再确认保存。</p></div></div>
+      <article class="card access-panel ap-setup-card">
+        <ol class="ap-steps" aria-label="配置进度"><li id="ap-wifi-step-input">填写网络</li><li id="ap-wifi-step-test">自动试连</li><li id="ap-wifi-step-save">确认保存</li></ol>
+        <fieldset id="ap-wifi-fields"><legend>目标 Wi-Fi</legend>
+          <label class="field-label">Wi-Fi 名称<input id="ap-wifi-ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="field-label">Wi-Fi 密码<input id="ap-wifi-passphrase" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label><input type="checkbox" id="ap-wifi-show"> 显示密码</label><p>支持 WPA2 个人网络（AES）。</p>
+        </fieldset>
+        <div id="ap-wifi-progress"><p id="ap-wifi-state" role="status" aria-live="polite"></p></div>
+        <p id="ap-wifi-reenter" hidden>请重新输入相同的网络名称和密码，核对后再确认保存。</p>
+        <div class="inline-actions"><button class="button secondary" id="ap-wifi-open">开启热点</button><button class="button primary" id="ap-wifi-begin" disabled>开始试连</button><button class="button primary" id="ap-wifi-confirm" hidden>确认保存并连接</button><button class="button secondary" id="ap-wifi-query" hidden>查询进度</button><button class="button secondary" id="ap-wifi-cancel" hidden>结束本次配置</button><button class="button secondary" id="ap-wifi-finish" hidden>完成并保留回执</button></div>
+        <details><summary>操作编号与恢复</summary><p>切换网络时页面可能断开。重新连接设备后，可在这里查询原操作。</p><pre class="raw-output" id="ap-wifi-details"></pre></details>
+      </article>
+    </section>
     <section class="page" id="page-bluetooth">
       <div class="page-heading"><div><div class="eyebrow">本地连接</div><h1>蓝牙与配网<span class="heading-dot">.</span></h1><p>业务蓝牙与首次 Wi-Fi 配置，分开管理。</p></div><button class="button secondary" id="bluetoothRead"><svg class="i"><use href="#i-refresh"/></svg>读取状态</button></div>
       <article class="card bluetooth-hero"><div class="bluetooth-symbol"><svg class="i"><use href="#i-bt"/></svg></div><div><h2>一次只启用一种业务蓝牙模式</h2><p>切换会断开当前蓝牙连接，已保存的配对会保留。</p></div><span class="pill neutral" id="bluetoothState">未读取</span><button class="button primary" id="bluetoothApply">应用模式</button></article>

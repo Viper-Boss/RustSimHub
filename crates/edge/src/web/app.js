@@ -10,7 +10,7 @@ import { SmsManager, smsListText, smsDetailText } from './sms-management.js';
 import { DailyPhone } from './phone.js';
 import { SessionKeeper, forgetTabSession, readTabSession, saveTabSession } from './session.js';
 import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, forwardingJournals } from './forwarding.js';
-import { ApConfigurator, pendingInput as apPendingInput } from './ap-wifi.js';
+import { ApConfigurator, apWifiJournal } from './ap-wifi.js';
 import { deriveSeed, importKeyPair, publicKey as seedPublicKey, tryIdentity } from './password.js';
 import { ClientsPanel } from './clients.js';
 import { TestCenter } from './test-center.js';
@@ -169,12 +169,7 @@ async function initialize(){
  $('client-key').textContent='浏览器公钥：'+hex(publicKey);$('pin').value=await stored('pin')||'';pending=await stored('pending')||null;showPending();
  apConfigurator=new ApConfigurator({document,env:globalThis,crypto,request:command=>auth(command),login:()=>login(),getToken:()=>token,
   blocked:()=>busy||testWorking||callTest.running||!!lease||!!pending||dailyPhone?.working||dailyPhone?.managing,
-  loadPending:()=>stored('ap-wifi-pending'),savePending:(value,expected)=>atomicStored('ap-wifi-pending',saved=>{
-   const old=apPendingInput(saved);if((old?.id??null)!==(expected?.id??null)||(old?.revision??null)!==(expected?.revision??null))throw Error('配网记录已由另一页面更新，请重新查询');return value;
-  }),archivePending:value=>atomicStored('ap-wifi-receipts',saved=>{
-   const record=apPendingInput(value.record);if(!['saved','closed'].includes(value.state))throw Error('配网结果未确认');const records=saved||[];
-   if(!Array.isArray(records)||records.length>32)throw Error('配网回执不可用');const filtered=records.filter(v=>v.record?.id!==record.id);if(filtered.length>=32)filtered.shift();return [...filtered,{record,state:value.state}];
-  })});
+  ...apWifiJournal({stored,atomicStored})});
  await apConfigurator.initialize();
  $('ap-wifi-panel').addEventListener('toggle',()=>{if($('ap-wifi-panel').open)void apConfigurator.open().catch(error=>notice(error.message));else apConfigurator.suspend();});
  if(globalThis.location?.hostname==='192.168.100.1')document.body.classList.add('ap-setup-view');

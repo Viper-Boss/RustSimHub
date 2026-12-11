@@ -1,7 +1,8 @@
+import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
 import { NknProductPanel, nknJournal } from '/nkn-product.js';
-import { clientsInput, pendingInput, scopeText } from '/clients.js';
+import { ClientsPanel } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ForwardingPanel, ForwardingHistory, forwardingJournals } from '/forwarding.js';
 import { UpdatePackage } from '/update-package.js';
@@ -21,8 +22,8 @@ const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', absent:'未插 SIM', 
 const CALL_STATES = { outgoing_pending:'准备拨出', dialing:'正在拨号', ringing_out:'对方振铃', ringing_in:'来电振铃', active:'通话中', held:'保持中', waiting:'等待中', ended:'已结束', reconciling:'状态核对中' };
 
 export class DeviceIntegration {
-  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderSessions, getMessages, getCalls, getWifiNetworks }) {
-    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, renderSessions, getMessages, getCalls, getWifiNetworks });
+  constructor({ api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
+    Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
     this.systemPrev = null;
@@ -73,7 +74,17 @@ export class DeviceIntegration {
     });
     const common = { document, getToken:() => this.api.token, request:command => this.api.auth(command), confirm:message => window.confirm(message) };
     const storage = { stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change) };
+    this.apWifi = new ApConfigurator({
+      ...common, ...apWifiJournal(storage), login:() => this.api.loginApproved(),
+      blocked:() => !this.real || this.testRunning || !!this.callLease || !!this.callActionBusy || this.wifiBusy || !!this.wifiReceipt() ||
+        (!!this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
+    });
+    window.addEventListener('pagehide', () => this.apWifi.suspend());
     const getDevicePin = () => this.real && this.api.token ? this.api.pin : null;
+    this.clientsPanel = new ClientsPanel({
+      ...common,
+      onClients:clients => { $('clientCount').textContent = String(clients.filter(client => client.active && client.kind !== 'owner').length); }
+    });
     this.nasPanel = new NasBridgePanel({ ...common, getDevicePin, ...nasJournal({
       ...storage, getDevicePin, getDb:() => this.api.db, getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
     }) });
@@ -123,8 +134,6 @@ export class DeviceIntegration {
     click('trashRefresh', () => this.loadTrash());
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
-    click('openPairing', () => this.openPairing());
-    click('pairingRefresh', () => this.readPairing());
     click('requestPairing', () => this.requestPairing());
     click('copyClientKey', () => this.copyClientKey());
     click('airsimRead', () => this.readAirsim());
@@ -135,7 +144,7 @@ export class DeviceIntegration {
     click('bluetoothRead', () => this.readBluetooth());
     $$('[data-bt-mode]').forEach(button => button.addEventListener('click', () => { this.bluetoothTarget = button.dataset.btMode; this.renderBluetooth(); }));
     click('bluetoothApply', () => this.applyBluetooth());
-    click('apWifiOpen', () => location.assign('/classic#ap-wifi-panel'));
+    click('apWifiOpen', () => { location.hash = 'wifi-setup'; });
     click('nasBluetoothRead', () => this.readNasBluetooth());
     click('nasBluetoothCode', () => this.nasBluetoothCode());
     click('nasBluetoothRevoke', () => this.nasBluetoothRevoke());
@@ -159,6 +168,8 @@ export class DeviceIntegration {
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
+      this.apWifi.suspend();
+      this.clientsPanel.reset();
       this.firmware.reset();
       this.nasPanel.reset(); this.nknPanel.reset();
       this.stopPolling(); this.stopCallPolling(); this.audio.stop();
@@ -278,7 +289,8 @@ export class DeviceIntegration {
     this.prepareRealModeView();
     this.forwardPanel.reset();
     this.forwardHistory.reset();
-    $('sessionList').innerHTML = '<div class="empty-note">正在读取真实客户端授权…</div>';
+    this.clientsPanel.reset();
+    $('clientCount').textContent = '—';
     this.emit('所有者登录成功', 'g');
     await this.restorePendingOperation();
     await this.refreshAll();
@@ -309,11 +321,13 @@ export class DeviceIntegration {
     }
     if (this.activePage === 'security' && page !== 'security') this.nasPanel.reset();
     if (this.activePage === 'tools' && page !== 'tools') this.nknPanel.reset();
+    if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     this.activePage = page;
+    if (page === 'wifi-setup') void this.apWifi.open().catch(error => this.toast(error.message, 'info'));
     if (page !== 'security') this.clearAirsimTicket();
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
     if (page === 'bluetooth') this.readBluetooth().catch(error => this.toast(error.message, 'info'));
-    if (page === 'security') { this.readPairing().catch(() => { $('sessionList').textContent = '当前会话无法读取授权列表'; }); this.readAirsim().catch(() => {}); }
+    if (page === 'security') void this.loadSecurityPage();
     if (page === 'events') this.renderEvents();
     if (page === 'forwarding') void this.forwardPanel.enter();
     if (page === 'processes') this.readProcesses().catch(error => { $('processState').textContent = error.message; });
@@ -807,28 +821,14 @@ export class DeviceIntegration {
     finally { clearTimeout(timer); }
   }
 
-  async readPairing() {
-    this.requireLogin();
-    const [pending, clients] = await Promise.all([this.api.auth({ op:'pending_pairings' }).then(pendingInput), this.api.auth({ op:'clients' }).then(clientsInput)]);
-    $('pairingState').textContent = `${pending.length} 待审批 · ${clients.filter(c => c.active).length} 已授权`;
-    const activeClients = clients.filter(c => c.active && c.kind !== 'owner');
-    $('.security-metrics>.card:nth-child(3) strong').textContent = `${activeClients.length} 个活跃客户端`;
-    $('sessionList').innerHTML = activeClients.map(c => `<div class="session-row"><span class="session-device">${icon(c.kind === 'nas' ? 'nas' : 'globe')}</span><div><strong>${escapeHtml(c.kind)} · 第 ${c.generation} 代</strong><small>${c.public_key.map(b => b.toString(16).padStart(2,'0')).join('').slice(0,32)}… · 活跃</small></div><button class="button secondary" data-security-revoke="${escapeHtml(c.id)}">撤销</button></div>`).join('') || '<div class="empty-note">没有已授权客户端</div>';
-    $$('[data-security-revoke]').forEach(b => b.addEventListener('click', () => this.revokeClient(b.dataset.securityRevoke, clients)));
-    if (this.api.pin) $('.fingerprint strong').textContent = this.api.pin.match(/.{1,2}/g).join(':').toUpperCase();
-    $('pairingPending').innerHTML = pending.length ? pending.map(p => `<div class="pair-row"><div><strong>${escapeHtml(p.kind)}</strong><code>${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code><small>权限 ${escapeHtml(scopeText(p.scopes))} · 剩余 ${p.expires_in_seconds} 秒</small></div><button class="button primary" data-approve="${escapeHtml(p.id)}">核对后批准</button></div>`).join('') : '<div class="empty-note">没有待批准的申请</div>';
-    $('pairingClients').innerHTML = clients.filter(c => c.active && c.kind !== 'owner').map(c => `<div class="pair-row"><div><strong>${escapeHtml(c.kind)} · 第 ${c.generation} 代</strong><code>${c.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code></div><button class="button secondary" data-revoke-client="${escapeHtml(c.id)}">撤销</button></div>`).join('') || '<div class="empty-note">没有已授权客户端</div>';
-    $$('[data-approve]').forEach(b => b.addEventListener('click', () => this.approvePairing(b.dataset.approve, pending)));
-    $$('[data-revoke-client]').forEach(b => b.addEventListener('click', () => this.revokeClient(b.dataset.revokeClient, clients)));
+  async loadSecurityPage() {
+    const epoch = this.viewEpoch;
+    const loaded = await this.clientsPanel.refresh();
+    if (loaded && this.current(epoch) && this.activePage === 'security') {
+      await this.readAirsim().catch(() => {});
+    }
   }
-  async openPairing() { this.requireLogin(); if (!confirm('允许新设备配对 5 分钟？重新开放会作废尚未批准的申请。')) return; await this.api.auth({ op:'open_pairing' }); this.toast('已允许配对 5 分钟，请刷新列表核对申请'); this.readPairing(); }
-  async approvePairing(id, pending) {
-    const p = pending.find(x => x.id === id); if (!p) return;
-    if (!confirm(`批准这台 ${p.kind}？\n公钥：${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}\n权限：${scopeText(p.scopes)}\n请逐字核对公钥。`)) return;
-    try { await this.api.auth({ op:'approve', pairing_id:p.id, public_key:p.public_key, kind:p.kind, scopes:p.scopes }); this.toast('已批准'); this.readPairing(); }
-    catch (error) { this.toast(`${error.message}；请刷新列表核对，不会自动重试`, 'info'); }
-  }
-  async revokeClient(id, clients) { const c = clients.find(x => x.id === id); if (!c || !confirm('撤销此客户端？它会立即失效。')) return; try { await this.api.auth({ op:'revoke', public_key:c.public_key }); this.toast('已撤销'); this.readPairing(); } catch (error) { this.toast(`${error.message}；请刷新核对`, 'info'); } }
+
   async requestPairing() { this.requireLogin(); const scopes = ['status.read','sms.read','calls.read']; if (confirm('同时申请短信发送、通话控制和音频权限？')) scopes.push('sms.send','calls.control','media.use'); const r = await this.api.pair(scopes); this.toast(`配对申请已提交：${r.pairing_id}。请所有者在另一页面批准`); }
   async copyClientKey() { await this.copyText($('clientPublicKey').textContent, '浏览器公钥已复制'); }
 

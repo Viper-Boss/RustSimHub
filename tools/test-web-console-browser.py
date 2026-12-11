@@ -115,6 +115,29 @@ def verify_workspace(browser):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
+            if name == 'bluetooth':
+                page.locator('#apWifiOpen').click()
+                page.wait_for_url('**/#wifi-setup')
+                page.locator('#ap-wifi-begin').click()
+                page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('尚未提交')")
+                page.locator('#ap-wifi-ssid').fill('Fixture-LAN')
+                page.locator('#ap-wifi-passphrase').fill('synthetic-password')
+                page.locator('#ap-wifi-show').check()
+                assert page.locator('#ap-wifi-passphrase').get_attribute('type')=='text'
+                page.locator('#ap-wifi-begin').click()
+                page.wait_for_function("() => !document.querySelector('#ap-wifi-confirm').hidden")
+                page.locator('#page-wifi-setup a[href="#bluetooth"]').click()
+                page.goto(origin+'/#ap-wifi-panel')
+                page.wait_for_url('**/#wifi-setup')
+                assert page.locator('#ap-wifi-passphrase').input_value()==''
+                page.wait_for_function("() => !document.querySelector('#ap-wifi-reenter').hidden")
+                page.locator('#ap-wifi-ssid').fill('Fixture-LAN')
+                page.locator('#ap-wifi-passphrase').fill('synthetic-password')
+                page.locator('#ap-wifi-confirm').click()
+                page.locator('#ap-wifi-finish').click()
+                page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('回执已保存')")
+                assert page.locator('#ap-wifi-passphrase').input_value()==''
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if name == 'network':
                 assert '192.168.1.9' in page.locator('.network-primary p').text_content()
                 page.locator('#scanWifi').click()
@@ -159,6 +182,17 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#forwarding-history-state').textContent.includes('取消')")
                 assert page.url == origin+'/#forwarding'
             if name == 'security':
+                page.wait_for_function("() => document.querySelector('#clientCount').textContent === '1'")
+                assert 'status.read' in page.locator('#clients-pending').inner_text()
+                page.once('dialog', lambda dialog: dialog.accept())
+                page.locator('#clients-pending button').click()
+                page.wait_for_function("() => document.querySelector('#clientCount').textContent === '2'")
+                new_client=page.locator('#clients-list .row').filter(has_text='02'*32)
+                page.once('dialog', lambda dialog: dialog.accept())
+                new_client.get_by_role('button', name='撤销').click()
+                page.wait_for_function("() => document.querySelector('#clientCount').textContent === '1'")
+                assert '01'*32 in page.locator('#clients-list').inner_text()
+                assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
                 page.locator('#nas-refresh').click()
                 page.wait_for_function("() => !document.querySelector('#nas-bind').disabled")
                 page.once('dialog', lambda dialog: dialog.accept())

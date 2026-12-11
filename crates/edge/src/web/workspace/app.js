@@ -3,10 +3,6 @@ import { DeviceIntegration } from './integration.js';
 
 (async () => {
   'use strict';
-  if (location.hostname === '192.168.100.1' || location.hash === '#ap-wifi-panel') {
-    location.replace('/classic#ap-wifi-panel');
-    return;
-  }
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const narrowLayout = matchMedia('(max-width: 760px)');
@@ -30,7 +26,7 @@ import { DeviceIntegration } from './integration.js';
   }
 
   const integration = new DeviceIntegration({
-    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi, renderSessions,
+    api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), renderMessages, renderCalls, renderWifi,
     getMessages: () => messages, getCalls: () => calls, getWifiNetworks: () => wifiNetworks
   });
 
@@ -87,20 +83,17 @@ import { DeviceIntegration } from './integration.js';
     });
   }
 
-  function renderSessions() {
-    $('#sessionList').textContent = '登录后读取客户端授权';
-  }
-  const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'settings'];
+  const valid = ['overview', 'messages', 'phone', 'network', 'hardware', 'sim', 'bluetooth', 'wifi-setup', 'gnss', 'forwarding', 'security', 'processes', 'events', 'tools', 'settings'];
   function setPage(page, refresh = true) {
     if (!valid.includes(page)) page = 'overview';
     $$('.page').forEach(p => p.classList.toggle('active', p.id === `page-${page}`));
     $$('[data-page]').forEach(a => {
-      const active = a.dataset.page === page;
+      const active = a.dataset.page === (page === 'wifi-setup' ? 'bluetooth' : page);
       a.classList.toggle('active', active);
       if (active) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
-    const names = { overview: '总览', messages: '短信', phone: '电话', network: '网络', hardware: '硬件状态', sim: 'SIM 与调制解调器', bluetooth: '蓝牙与配网', gnss: 'GNSS 定位', forwarding: '短信转发', security: '访问与安全', processes: '进程管理', events: '事件记录', tools: '工具与诊断', settings: '系统设置' };
+    const names = { overview: '总览', messages: '短信', phone: '电话', network: '网络', hardware: '硬件状态', sim: 'SIM 与调制解调器', bluetooth: '蓝牙与配网', 'wifi-setup':'Wi-Fi 热点配网', gnss: 'GNSS 定位', forwarding: '短信转发', security: '访问与安全', processes: '进程管理', events: '事件记录', tools: '工具与诊断', settings: '系统设置' };
     $('#breadcrumbCurrent').textContent = names[page];
     document.title = `${names[page]} · RustSimHub`;
     const sidebarWasOpen = $('#sidebar').classList.contains('open');
@@ -110,7 +103,7 @@ import { DeviceIntegration } from './integration.js';
       heading.tabIndex = -1;
       heading.focus({ preventScroll:true });
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
     if (page === 'messages') renderMessages();
     if (page !== 'messages') $('#messagesWorkspace').classList.remove('show-detail');
     if (refresh) integration.onPage(page);
@@ -120,14 +113,15 @@ import { DeviceIntegration } from './integration.js';
     const route = location.hash.slice(1);
     const loginRoute = route === 'login' || route.startsWith('login?');
     const requested = loginRoute ? new URLSearchParams(route.split('?')[1]).get('next') : route;
-    const page = valid.includes(requested) ? requested : 'overview';
+    const apEntry = requested === 'ap-wifi-panel' || (!requested && !loginRoute && location.hostname === '192.168.100.1');
+    const page = apEntry ? 'wifi-setup' : valid.includes(requested) ? requested : 'overview';
     if (!integration.real) {
       const hash = page === 'overview' ? '#login' : '#login?next=' + page;
       if (location.hash !== hash) history.replaceState(null, '', hash);
       document.title = '登录设备 · RustSimHub';
       return;
     }
-    if (loginRoute) history.replaceState(null, '', '#' + page);
+    if (loginRoute || apEntry) history.replaceState(null, '', '#' + page);
     setPage(page, refresh);
   }
   window.addEventListener('hashchange', () => navigate());
@@ -265,7 +259,7 @@ import { DeviceIntegration } from './integration.js';
   $$('[data-open-nkn]').forEach(link => link.addEventListener('click', () => {
     window.addEventListener('hashchange', () => $('#nknControls').focus(), { once:true });
   }));
-  $('#reviewClients').addEventListener('click', () => $('#pairingRefresh').focus());
+  $('#reviewClients').addEventListener('click', () => $('#clients-refresh').focus());
   $('#scanWifi').addEventListener('click', () => integration.scanWifi().catch(error => toast(error.message, 'info')));
   $('#limitButton').addEventListener('click', () => { try { integration.openPolicy(); } catch (error) { toast(error.message, 'info'); } });
   $('#allCalls').addEventListener('click', () => integration.loadMoreCalls().catch(error => toast(error.message, 'info')));
@@ -324,7 +318,7 @@ import { DeviceIntegration } from './integration.js';
   $('#diagnosticsButton').addEventListener('click', () => { location.hash = 'tools'; });
 
   function renderEventsSafe(){ integration.renderEvents(); }
-  renderMessages(); renderCalls(); renderWifi(); renderSessions(); renderEventsSafe(); navigate();
+  renderMessages(); renderCalls(); renderWifi(); renderEventsSafe(); navigate();
   await integration.init();
 
 })();

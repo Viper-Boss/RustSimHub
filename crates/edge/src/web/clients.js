@@ -18,7 +18,7 @@ export function clientsInput(rows){
  return rows.map(r=>{if(typeof r?.id!=='string'||!r.id||r.id.length>128||!['owner','client','nas'].includes(r.kind)||typeof r.active!=='boolean'||!Number.isSafeInteger(r.generation)||r.generation<0)throw Error('已授权条目格式无效');return {id:r.id,public_key:[...r.public_key],hex:keyHex(r.public_key),kind:r.kind,scopes:scopeNames(r.scopes),generation:r.generation,active:r.active};});
 }
 export class ClientsPanel {
- constructor({document,request,confirm}){this.doc=document;this.request=request;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
+ constructor({document,request,confirm,onClients=null}){this.doc=document;this.onClients=onClients;this.request=request;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
   this.$('clients-open-pairing').onclick=()=>void this.openPairing();
   this.$('clients-refresh').onclick=()=>void this.refresh();
   this.reset();
@@ -52,6 +52,7 @@ export class ClientsPanel {
  }
  row(parent,lines,label,onClick){const item=this.doc.createElement('div'),text=this.doc.createElement('span');item.className='row';text.className='mono';text.textContent=lines.join('\n');item.append(text);if(onClick){const button=this.doc.createElement('button');button.textContent=label;button.onclick=()=>void onClick();item.append(button);}parent.append(item);}
  render(g,pending,clients){
+  this.onClients?.(clients);
   this.$('clients-pending').replaceChildren();this.$('clients-list').replaceChildren();
   for(const p of pending)this.row(this.$('clients-pending'),[`申请编号：${p.id}`,`类型：${p.kind}（${KINDS[p.kind]}）`,`公钥：${p.hex}`,`权限：${scopeText(p.scopes)}`,`剩余 ${p.expires_in_seconds} 秒`],'核对后批准',()=>this.approve(g,p));
   for(const c of clients.filter(c=>c.active&&c.kind!=='owner'))this.row(this.$('clients-list'),[`类型：${c.kind}（${KINDS[c.kind]}） · 第 ${c.generation} 代`,`公钥：${c.hex}`,`权限：${scopeText(c.scopes)}`],'撤销',()=>this.revoke(g,c));

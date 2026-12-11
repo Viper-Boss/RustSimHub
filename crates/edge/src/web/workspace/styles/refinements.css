@@ -472,3 +472,17 @@
 
 .session-row > div { min-width: 0; overflow-wrap: anywhere; }
 .session-row .button, .session-device { flex-shrink: 0; }
+
+.client-entries .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding-block: 12px; border-bottom: 1px solid var(--border-soft); }
+.client-entries .row:last-child { border-bottom: 0; }
+.client-entries .mono { flex: 1 1 220px; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.65; }
+.client-entries button { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; }
+
+html { scroll-padding-block: 5rem; }
+.ap-setup-card { max-width: 48rem; padding: clamp(16px, 3vw, 32px); }
+.ap-setup-card fieldset { border: 0; min-width: 0; padding: 0; margin: 16px 0; }
+.ap-setup-card legend { font-weight: 650; }
+.ap-steps { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0; margin: 0; list-style-position: inside; color: var(--text-2); }
+.ap-steps [aria-current="step"] { color: var(--lime); font-weight: 650; }
+
+#clients-state { overflow-wrap: anywhere; }
