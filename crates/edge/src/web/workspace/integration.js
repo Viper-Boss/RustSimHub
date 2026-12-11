@@ -1,3 +1,5 @@
+import { bindUsbShare } from '/usb-share.js';
+import { clientsInput, pendingInput, scopeText } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AudioLink } from '/media.js';
 
@@ -52,6 +54,7 @@ export class DeviceIntegration {
       if (state === 'active') $('callPreviewNote').classList.add('call-audio-status');
       else $('callPreviewNote').classList.remove('call-audio-status');
     });
+    this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.bind();
   }
 
@@ -61,6 +64,12 @@ export class DeviceIntegration {
     click('passwordLogin', () => this.loginPassword());
     click('browserLogin', () => this.loginApproved());
     click('setupOwner', () => this.setupOwner());
+    click('sendTone', async () => {
+      const call = this.call, tone = $('callTone').value;
+      if (!call || call.state !== 'active' || call.modem_state !== 4 || this.callLease?.call_id !== call.id || !/^[0-9*#]$/.test(tone)) throw new Error('请等待当前通话接通并取得控制权');
+      await this.submitCallAction('dtmf', call, tone);
+      this.toast('通话按键已发送');
+    });
     click('incomingAccept', () => this.acceptCall());
     click('incomingReject', () => this.rejectCall());
     click('moreMessages', () => this.loadMoreMessages());
@@ -89,7 +98,7 @@ export class DeviceIntegration {
     click('airsimEnable', () => this.configureAirsim(true));
     click('airsimDisable', () => this.configureAirsim(false));
     click('airsimPair', () => this.openAirsimPairing());
-    $('airsimRate').addEventListener('change', () => { if (this.real) this.configureAirsim(true); });
+    click('airsimSaveRate', () => this.configureAirsim(true));
     click('nasRead', () => this.readNas());
     click('nasBind', () => location.assign('/classic?view=security'));
     click('nasRevoke', () => location.assign('/classic?view=security'));
@@ -247,6 +256,9 @@ export class DeviceIntegration {
   stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
+    if (page === 'settings') void this.usbShare.read();
+    this.activePage = page;
+    if (page !== 'security') this.clearAirsimTicket();
     if (page !== 'bluetooth' && this.nasCodeTimer) { clearTimeout(this.nasCodeTimer); this.nasCodeTimer = null; $('nasBluetoothDetails').textContent = '请重新读取绑定状态'; }
     if (page === 'bluetooth') this.readBluetooth().catch(error => this.toast(error.message, 'info'));
     if (page === 'security') { this.readPairing().catch(() => { $('sessionList').textContent = '当前会话无法读取授权列表'; }); this.readAirsim().catch(() => {}); }
@@ -569,20 +581,59 @@ export class DeviceIntegration {
     this.renderWifi();
     $('.wifi-card .pill').textContent = result.wifi_enabled === false ? 'Wi-Fi 已关闭' : result.scan_requested ? `${networks.length} 个网络` : `最近发现 ${networks.length} 个`;
   }
-  openWifi(ssid = '') { this.requireLogin(); $('wifiSsid').value = ssid; $('wifiPassphrase').value = ''; $('wifiTrialState').textContent = '切换网络可能使当前页面暂时断开，请准备备用维护连接。'; $('wifiConfirm').hidden = true; $('wifiCancelTrial').hidden = true; this.openModal('wifiModal'); }
+  wifiReceipt() {
+    const raw = sessionStorage.getItem('rsh-station-wifi');
+    if (!raw) return null;
+    const entry = JSON.parse(raw);
+    return entry?.pin === this.api.pin && /^[a-f0-9-]{36}$/.test(entry.key) &&
+      Number.isSafeInteger(entry.started) && Date.now() - entry.started < 300000 ? entry : null;
+  }
+  openWifi(ssid = '') {
+    this.requireLogin();
+    $('wifiSsid').value = ssid;
+    $('wifiPassphrase').value = '';
+    const receipt = this.wifiReceipt();
+    $('wifiTrialState').textContent = receipt ? '发现上次试连记录，可查询原进度。' : '切换网络可能使当前页面暂时断开，请准备备用维护连接。';
+    $('wifiBegin').disabled = !!receipt;
+    $('wifiTrialQuery').disabled = !receipt;
+    $('wifiConfirm').hidden = $('wifiCancelTrial').hidden = true;
+    this.openModal('wifiModal');
+  }
   async beginWifi() {
     this.requireLogin();
-    const ssid = $('wifiSsid').value.trim(), passphrase = $('wifiPassphrase').value;
-    if (!ssid || !passphrase) return this.toast('请填写网络名称和 WPA2 密码', 'info');
-    const result = await this.api.auth({ op:'wifi_begin', idempotency_key:crypto.randomUUID(), ssid, passphrase });
-    this.wifiTrial = result; $('wifiPassphrase').value = ''; this.renderWifiTrial(result);
+    if (this.wifiBusy || this.wifiReceipt()) return;
+    const ssid = $('wifiSsid').value, passphrase = $('wifiPassphrase').value;
+    if (!ssid || new TextEncoder().encode(ssid).length > 32 || /[\u0000-\u001f\u007f-\u009f]/u.test(ssid)) throw new Error('网络名称须为 1–32 字节');
+    if (!/^[\x20-\x7e]{8,63}$/.test(passphrase) && !/^[a-f0-9]{64}$/i.test(passphrase)) throw new Error('请填写有效的 WPA2 密码');
+    const receipt = { key:crypto.randomUUID(), pin:this.api.pin, started:Date.now() };
+    sessionStorage.setItem('rsh-station-wifi', JSON.stringify(receipt));
+    this.wifiBusy = true;
+    $('wifiPassphrase').value = '';
+    $('wifiBegin').disabled = true;
+    $('wifiTrialQuery').disabled = false;
+    try {
+      this.renderWifiTrial(await this.api.auth({ op:'wifi_begin', idempotency_key:receipt.key, ssid, passphrase }));
+    } finally { this.wifiBusy = false; }
   }
   async wifiAction(op) {
-    this.requireLogin(); if (!this.wifiTrial) throw new Error('没有当前试连接');
-    const result = await this.api.auth({ op, trial_id:this.wifiTrial.trial_id }); this.wifiTrial = result; this.renderWifiTrial(result);
-    if (op === 'wifi_confirm' && result.state === 'saved') this.toast('Wi-Fi 已保存；如页面断开，请在新地址重新打开');
+    this.requireLogin();
+    if (this.wifiBusy) return;
+    const receipt = this.wifiReceipt();
+    if (!receipt) throw new Error('试连记录已到期，请重新打开配网窗口');
+    this.wifiBusy = true;
+    try {
+      const command = op === 'wifi_status' ? { op:'wifi_connect_status', idempotency_key:receipt.key } : { op, trial_id:this.wifiTrial?.trial_id };
+      this.renderWifiTrial(await this.api.auth(command));
+    } finally { this.wifiBusy = false; }
   }
   renderWifiTrial(result) {
+    if (!/^[a-f0-9]{64}$/.test(result?.trial_id)) throw new Error('试连回执无效，请重新查询');
+    this.wifiTrial = result;
+    if (['saved','rolled_back'].includes(result.state)) {
+      sessionStorage.removeItem('rsh-station-wifi');
+      $('wifiBegin').disabled = false;
+      $('wifiTrialQuery').disabled = true;
+    }
     const names = { starting:'正在开始', connecting:'正在连接', ready:'已连接，等待确认', saving:'正在保存', saved:'已保存', rolled_back:'已恢复原连接', unknown:'结果不明，请查询' };
     $('wifiTrialState').textContent = `${names[result.state] || '状态未知'} · 剩余 ${finite(result.expires_in_seconds) || 0} 秒`;
     $('wifiConfirm').hidden = result.state !== 'ready'; $('wifiCancelTrial').hidden = ['saved','rolled_back','unknown'].includes(result.state);
@@ -602,23 +653,32 @@ export class DeviceIntegration {
   }
 
   async submitCallAction(action, call, number = '') {
+    if (this.callActionBusy) throw new Error('通话操作正在处理，请等待回执');
+    this.callActionBusy = true;
+    try { return await this.prepareAndSubmitCall(action, call, number); }
+    finally { this.callActionBusy = false; }
+  }
+  async prepareAndSubmitCall(action, call, number) {
     this.requireLogin();
     if (!call) throw new Error('当前没有进行中的通话');
     if (this.pendingOperation?.submit_started && !['submitted', 'cancelled', 'failed'].includes(this.pendingOperation.state)) throw new Error('上次通话操作结果尚未确认，请先查询原操作');
     const epoch = this.viewEpoch;
-    const prepared = await this.api.auth({ op:'prepare_call', line_epoch:call.line, idempotency_key:crypto.randomUUID(), action, call_id:call.id, payload:number }); this.requireCurrent(epoch);
+    const prepared = await this.api.auth({ op:'prepare_call', line_epoch:call.line, idempotency_key:crypto.randomUUID(), action:action === 'reject' ? 'hangup' : action, call_id:call.id, payload:number }); this.requireCurrent(epoch);
     const operation = prepared.operation || prepared;
-    if (!operation.id) throw new Error('设备没有返回操作编号');
+    if (!operation.id || operation.state !== 'prepared' || operation.line !== call.line ||
+        (action !== 'dial' && operation.call_id !== call.id)) throw new Error('设备未确认准备此通话操作');
     this.callPending = { type:'call', action, id:operation.id, call_id:call.id, state:operation.state || 'prepared', submit_started:false, created_at:new Date().toISOString() };
     this.pendingOperation = this.callPending;
     await this.persistOperation();
     this.callPending.submit_started = true; this.callPending.state = 'submitting';
     await this.persistOperation();
     const result = await this.api.auth({ op:'submit_call', operation_id:operation.id, lease:action === 'reject' ? null : this.callLease || null, urgent:['reject','hangup'].includes(action) }); this.requireCurrent(epoch);
-    this.callPending.state = (result.operation || operation).state || 'submitted';
+    if (result.operation?.id !== operation.id || result.operation.line !== call.line) throw new Error('通话回执不匹配，请查询原操作');
+    this.callPending.state = result.operation.state;
     this.pendingOperation = this.callPending;
     if (result.lease) this.callLease = result.lease;
     await this.persistOperation();
+    if (this.callPending.state !== 'submitted') throw new Error('设备尚未确认通话操作，请查询原回执');
     return result;
   }
   async dial(number) {
@@ -635,10 +695,16 @@ export class DeviceIntegration {
   async rejectCall() { await this.submitCallAction('reject', this.call); this.toast('拒绝来电操作已提交'); }
   async hangup() {
     if (!this.real) return;
+    if (!this.call || !this.callLease || this.callLease.call_id !== this.call.id) {
+      this.toast('当前通话控制权待确认，请查询原操作', 'info');
+      return;
+    }
     try {
-      if (this.call) await this.submitCallAction('hangup', this.call);
+      await this.submitCallAction('hangup', this.call);
+      this.audio.stop();
+      $('callState').textContent = '已提交挂断，正在核对通话状态';
+      await this.refreshStatus();
     } catch (error) { this.toast(error.message, 'info'); }
-    finally { this.stopCallPolling(); this.audio.stop(); this.call = null; this.callLease = null; this.closeModal('callOverlay'); $('callOverlay').setAttribute('aria-hidden','true'); this.emit('通话已结束', 'n'); this.refreshLists(); }
   }
   showCall(number, state, incoming) { $('callNumber').textContent = number; $('callState').textContent = state; $('callPreviewNote').textContent = '电话状态与浏览器声音分别显示'; $('callPreviewNote').classList.remove('call-audio-status'); $('incomingAccept').hidden = !incoming; $('incomingReject').hidden = !incoming; this.openModal('callOverlay'); }
   renderCallStatus(status) {
@@ -650,6 +716,7 @@ export class DeviceIntegration {
     if (!calls.length) { if (this.call) { this.stopCallPolling(); this.audio.stop(); this.call = null; this.callLease = null; this.closeModal('callOverlay'); $('callOverlay').setAttribute('aria-hidden','true'); } return; }
     const incoming = calls.find(c => c.modem_state === 3 && c.state === 'ringing_in');
     const own = this.callLease ? calls.find(c => c.id === this.callLease.call_id) : null;
+    $('toneControls').hidden = !own || own.state !== 'active' || own.modem_state !== 4;
     const selected = own || incoming || calls[0];
     const changed = !this.call || this.call.id !== selected.id;
     this.call = selected;
@@ -759,14 +826,14 @@ export class DeviceIntegration {
 
   async readPairing() {
     this.requireLogin();
-    const [pending, clients] = await Promise.all([this.api.auth({ op:'pending_pairings' }), this.api.auth({ op:'clients' })]);
+    const [pending, clients] = await Promise.all([this.api.auth({ op:'pending_pairings' }).then(pendingInput), this.api.auth({ op:'clients' }).then(clientsInput)]);
     $('pairingState').textContent = `${pending.length} 待审批 · ${clients.filter(c => c.active).length} 已授权`;
     const activeClients = clients.filter(c => c.active && c.kind !== 'owner');
     $('.security-metrics>.card:nth-child(3) strong').textContent = `${activeClients.length} 个活跃客户端`;
     $('sessionList').innerHTML = activeClients.map(c => `<div class="session-row"><span class="session-device">${icon(c.kind === 'nas' ? 'nas' : 'globe')}</span><div><strong>${escapeHtml(c.kind)} · 第 ${c.generation} 代</strong><small>${c.public_key.map(b => b.toString(16).padStart(2,'0')).join('').slice(0,32)}… · 活跃</small></div><button class="button secondary" data-security-revoke="${escapeHtml(c.id)}">撤销</button></div>`).join('') || '<div class="empty-note">没有已授权客户端</div>';
     $$('[data-security-revoke]').forEach(b => b.addEventListener('click', () => this.revokeClient(b.dataset.securityRevoke, clients)));
     if (this.api.pin) $('.fingerprint strong').textContent = this.api.pin.match(/.{1,2}/g).join(':').toUpperCase();
-    $('pairingPending').innerHTML = pending.length ? pending.map(p => `<div class="pair-row"><div><strong>${escapeHtml(p.kind)}</strong><code>${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code><small>权限掩码 ${p.scopes} · 剩余 ${p.expires_in_seconds} 秒</small></div><button class="button primary" data-approve="${escapeHtml(p.id)}">核对后批准</button></div>`).join('') : '<div class="empty-note">没有待批准的申请</div>';
+    $('pairingPending').innerHTML = pending.length ? pending.map(p => `<div class="pair-row"><div><strong>${escapeHtml(p.kind)}</strong><code>${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code><small>权限 ${escapeHtml(scopeText(p.scopes))} · 剩余 ${p.expires_in_seconds} 秒</small></div><button class="button primary" data-approve="${escapeHtml(p.id)}">核对后批准</button></div>`).join('') : '<div class="empty-note">没有待批准的申请</div>';
     $('pairingClients').innerHTML = clients.filter(c => c.active && c.kind !== 'owner').map(c => `<div class="pair-row"><div><strong>${escapeHtml(c.kind)} · 第 ${c.generation} 代</strong><code>${c.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}</code></div><button class="button secondary" data-revoke-client="${escapeHtml(c.id)}">撤销</button></div>`).join('') || '<div class="empty-note">没有已授权客户端</div>';
     $$('[data-approve]').forEach(b => b.addEventListener('click', () => this.approvePairing(b.dataset.approve, pending)));
     $$('[data-revoke-client]').forEach(b => b.addEventListener('click', () => this.revokeClient(b.dataset.revokeClient, clients)));
@@ -776,7 +843,7 @@ export class DeviceIntegration {
   async openPairing() { this.requireLogin(); if (!confirm('允许新设备配对 5 分钟？重新开放会作废尚未批准的申请。')) return; await this.api.auth({ op:'open_pairing' }); this.toast('已允许配对 5 分钟，请刷新列表核对申请'); this.readPairing(); }
   async approvePairing(id, pending) {
     const p = pending.find(x => x.id === id); if (!p) return;
-    if (!confirm(`批准这台 ${p.kind}？\n公钥：${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}\n权限掩码：${p.scopes}\n请逐字核对公钥。`)) return;
+    if (!confirm(`批准这台 ${p.kind}？\n公钥：${p.public_key.map(b => b.toString(16).padStart(2,'0')).join('')}\n权限：${scopeText(p.scopes)}\n请逐字核对公钥。`)) return;
     try { await this.api.auth({ op:'approve', pairing_id:p.id, public_key:p.public_key, kind:p.kind, scopes:p.scopes }); this.toast('已批准'); this.readPairing(); }
     catch (error) { this.toast(`${error.message}；请刷新列表核对，不会自动重试`, 'info'); }
   }
@@ -786,24 +853,34 @@ export class DeviceIntegration {
 
   async readAirsim() {
     this.requireLogin(); const status = await this.api.auth({ op:'airsim_status' });
+    $('airsimSaveRate').hidden = $('airsimPair').hidden = $('airsimDisable').hidden = !status.enabled;
+    $('airsimEnable').hidden = status.enabled;
+    if (!status.enabled) this.clearAirsimTicket();
     $('airsimState').textContent = status.enabled ? '已启用' : '未启用'; $('airsimRate').value = String(status.pcm_rate || 8000);
     $('airsimPairs').innerHTML = (status.pairings || []).map(p => `<div class="airsim-row"><div><strong>iPhone 配对</strong><small>${escapeHtml(p.id)}</small></div><button class="button secondary" data-airsim-revoke="${escapeHtml(p.id)}">解除配对</button></div>`).join('') || '<div class="empty-note">没有已配对的 iPhone</div>';
     $$('[data-airsim-revoke]').forEach(b => b.addEventListener('click', async () => { if (confirm('解除这台 iPhone 的配对？')) { await this.api.auth({ op:'airsim_revoke', pairing_id:b.dataset.airsimRevoke }); this.readAirsim(); } }));
   }
   async configureAirsim(enabled) { this.requireLogin(); if (!enabled && !confirm('停用 AirSIM 直连？所有已配对 iPhone 会立即失效。')) return; await this.api.auth({ op:'airsim_configure', enabled, pcm_rate:Number($('airsimRate').value) }); await this.readAirsim(); this.toast(enabled ? 'AirSIM 已启用' : 'AirSIM 已停用'); }
+  clearAirsimTicket() {
+    clearInterval(this.airsimPairingTimer);
+    this.airsimPairing = null;
+    $('airsimPairingCode').textContent = '—';
+    $('airsimPairingTicket').hidden = true;
+  }
   async openAirsimPairing() {
     this.requireLogin(); const epoch = this.viewEpoch;
     const r = await this.api.auth({ op:'airsim_open_pairing' }); this.requireCurrent(epoch);
     if (!/^[0-9]{6}$/.test(r.code) || !Number.isSafeInteger(r.expires_at) || !Number.isSafeInteger(r.pairing_port)) throw new Error('配对码响应无效');
+    if (this.activePage !== 'security') return;
     this.airsimPairing = r;
     $('airsimPairingTicket').hidden = false; $('airsimPairingCode').textContent = r.code;
     $('airsimPairingMeta').textContent = `端口 ${r.pairing_port} · 请在 AirSIM 中输入配对码`;
     clearInterval(this.airsimPairingTimer);
     const tick = () => {
       if (!this.current(epoch)) { clearInterval(this.airsimPairingTimer); return; }
-      const seconds = Math.max(0, Math.ceil((r.expires_at - Date.now()) / 1000));
-      $('airsimPairingMeta').textContent = seconds ? `端口 ${r.pairing_port} · ${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2,'0')}秒后失效` : '配对码已失效，请重新开始配对';
-      if (!seconds) clearInterval(this.airsimPairingTimer);
+      const seconds = Math.max(0, Math.ceil((r.expires_at * 1000 - Date.now()) / 1000));
+      $('airsimPairingMeta').textContent = seconds ? `${location.hostname} · 端口 ${r.pairing_port} · ${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2,'0')}秒后失效` : '配对码已失效，请重新开始配对';
+      if (!seconds) this.clearAirsimTicket();
     };
     tick(); this.airsimPairingTimer = setInterval(tick, 1000);
     this.toast('配对窗口已打开；请核对页面中的配对码', 'info');
@@ -843,7 +920,7 @@ export class DeviceIntegration {
     const result = await this.nasBluetooth('airsim_open_pairing');
     if (!/^[0-9]{6}$/.test(result.code) || !Number.isSafeInteger(result.expires_at)) throw new Error('配对码结果无效');
     $('nasBluetoothDetails').textContent = `一次性配对码 ${result.code}。请在 N1 输入。`;
-    this.nasCodeTimer = setTimeout(() => { $('nasBluetoothDetails').textContent = '配对码已过期，请刷新绑定状态'; }, Math.min(120000, Math.max(0, result.expires_at - Date.now())));
+    this.nasCodeTimer = setTimeout(() => { $('nasBluetoothDetails').textContent = '配对码已过期，请刷新绑定状态'; }, Math.min(120000, Math.max(0, result.expires_at * 1000 - Date.now())));
   }
 
   async nasBluetoothRevoke() {
