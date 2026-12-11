@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T16:27:25.187078+00:00",
+  "updated_at": "2026-12-11T16:37:04.389626+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6905,6 +6905,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "167 确认 157：账户、登录前配对与设备配置证据接入新版；真实配对写入未执行。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T16:37:04.389626+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "167 确认 158；新版蓝牙与 NasSimHub 原生入口及实机只读回归通过，通信、配对写入与部分设备服务待验收。",
       "task_ids": [
         "WEB-01"
       ],

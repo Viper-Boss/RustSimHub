@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+167 已确认应用 158。新版与经典界面共用蓝牙模式、NasSimHub 配对和解绑控制器；新版工具入口均可直接在工作区打开。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
+
 167 已确认应用 157。新版账户页、登录前配对、设备身份及配置状态已接入。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
 
 167 已确认应用 156。网络监测停用时，新版网络页通过已有的基础状态接口显示连接和 IPv4。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
