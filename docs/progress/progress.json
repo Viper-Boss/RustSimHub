@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-11T13:43:41.522350+00:00",
+  "updated_at": "2026-12-11T13:55:19.260441+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6749,6 +6749,18 @@
       "type": "state",
       "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
       "detail": "167 已确认应用 143。Chrome 登录实机并核对新版 14 页、USB 共享与手机布局。通信实通及高级维护页迁移待验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-11T13:55:19.260441+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名应用 144 已在 167 确认，新版设置实机预览验签成功，明确区分网页安装服务缺失。高级转发和通信实通待验收。",
       "task_ids": [
         "WEB-01"
       ],
