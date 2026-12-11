@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Protocol-2 signing uses the existing IndexedDB identity and tab-scoped session.
 import { prove, hex, unhex } from '/proof.js';
-import { deriveSeed, importKeyPair, publicKey as seedPublicKey, tryIdentity } from '/password.js';
+import { deriveSeed, importKeyPair, publicKey as seedPublicKey } from '/password.js';
 
 import { forgetTabSession, readTabSession, saveTabSession, SessionKeeper } from '/session.js';
 
@@ -18,6 +18,8 @@ export class RustSimHubAPI {
     this.key = null;
     this.publicKey = null;
     this.pin = '';
+    this.savedPin = '';
+    this.identityChanged = false;
     this.db = null;
     this.available = false;
     this.identity = null;
@@ -53,25 +55,28 @@ export class RustSimHubAPI {
       await this.save('key', this.key);
     }
     this.publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', this.key.publicKey));
-    this.pin = await this.stored('pin') || '';
-    await this.discover();
+    this.savedPin = String(await this.stored('pin') || '').trim().toLowerCase();
+    await this.readIdentity();
     return true;
   }
 
-  async discover() {
+  async readIdentity() {
     const identity = await this.request({ op:'identity' }, false);
     if (!Array.isArray(identity.public_key) || identity.public_key.length !== 32 ||
         !identity.public_key.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
       throw new Error('设备身份无效');
     }
-    const pin = hex(new Uint8Array(identity.public_key));
-    if (this.pin && this.pin !== pin) {
-      forgetTabSession();
-      throw new Error('设备身份与浏览器已保存的公钥不一致');
-    }
-    // The challenge proof must verify against this key before it is persisted.
-    this.pin = pin;
+    const detected = hex(new Uint8Array(identity.public_key));
     this.identity = identity;
+    this.identityChanged = Boolean(this.savedPin && this.savedPin !== detected);
+    this.pin = this.identityChanged ? this.savedPin : detected;
+    if (this.identityChanged) forgetTabSession();
+    return detected;
+  }
+
+  async discover() {
+    await this.readIdentity();
+    if (this.identityChanged) throw new Error('请使用用户名和密码重新登录这台设备');
   }
 
   saveTab(remaining = this.session.remaining()) {
@@ -79,6 +84,7 @@ export class RustSimHubAPI {
   }
 
   async restoreSession() {
+    if (this.identityChanged) return false;
     const entry = readTabSession(this.pin, hex(this.publicKey));
     if (!entry) return false;
     const health = await this.request({ op:'health', token:entry.token }, false);
@@ -172,48 +178,96 @@ export class RustSimHubAPI {
     } catch { throw new Error('登录挑战格式无效'); }
   }
 
-  async authenticateWith(key, publicKey) {
-    await this.discover();
-    const challenge = await this.request({ op: 'challenge', public_key: Array.from(publicKey) }, false);
-    const signature = await prove(challenge, unhex(this.pin), publicKey, key.privateKey, 'login', undefined, this.transcriptKind(challenge));
-    const result = await this.request({ op: 'authenticate', challenge_id: challenge.id, signature }, false);
-    if (!/^[a-f0-9]{64}$/.test(result.token)) throw new Error('登录响应无效');
+  async requestLogin(key, publicKey, pin, owner = false) {
+    const challenge = await this.request({ op:'challenge', public_key:Array.from(publicKey) }, false);
+    const kind = this.transcriptKind(challenge);
+    if (owner && kind !== 'owner') throw new Error('此账号没有通过设备的所有者验证');
+    const signature = await prove(challenge, unhex(pin), publicKey, key.privateKey, 'login', undefined, kind);
+    const result = await this.request({ op:'authenticate', challenge_id:challenge.id, signature }, false);
+    if (!/^[a-f0-9]{64}$/.test(result?.token) || !Number.isFinite(result.expires_in_seconds) || result.expires_in_seconds <= 0)
+      throw new Error('登录响应无效');
+    return result;
+  }
+
+  async commitPasswordLogin(pin, key, publicKey, previousPin) {
+    const archiveKey = 'device-archive:' + previousPin + ':' + crypto.randomUUID();
+    await new Promise((resolve, reject) => {
+      const tx = this.db.transaction(STORE, 'readwrite');
+      const table = tx.objectStore(STORE);
+      const read = table.get('pin');
+      let conflict = false;
+      read.onsuccess = () => {
+        if (String(read.result || '').trim().toLowerCase() !== previousPin) {
+          conflict = true; tx.abort(); return;
+        }
+        const saveIdentity = () => {
+          table.put(pin, 'pin');
+          table.put(key, 'key');
+        };
+        if (previousPin && previousPin !== pin) {
+          // Keep earlier local records recoverable without presenting their
+          // operation IDs or authorizations as records of the replacement device.
+          const entries = [];
+          const cursor = table.openCursor();
+          cursor.onsuccess = () => {
+            const row = cursor.result;
+            if (!row) {
+              table.put(entries, archiveKey);
+              saveIdentity();
+              return;
+            }
+            if (!String(row.key).startsWith('device-archive:')) {
+              entries.push([row.key,row.value]);
+              row.delete();
+            }
+            row.continue();
+          };
+        } else {
+          const old = table.get('key-before-password');
+          old.onsuccess = () => {
+            if (!old.result && this.key && hex(publicKey)!==hex(this.publicKey)) table.put(this.key,'key-before-password');
+            saveIdentity();
+          };
+        }
+      };
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(new Error(conflict ? '另一标签页已更新登录，请刷新后再试' : '浏览器无法保存这次登录'));
+    });
+  }
+
+  enterSession(result, key, publicKey, pin) {
     this.session.start(result.token, result.expires_in_seconds);
-    await this.save('pin', this.pin);
-    this.key = key; this.publicKey = publicKey; this.token = result.token;
+    this.key = key;
+    this.publicKey = publicKey;
+    this.pin = this.savedPin = pin;
+    this.identityChanged = false;
+    this.token = result.token;
     this.startRenewal();
+    this.saveTab();
     this.onSessionChange?.(true);
     return result;
   }
 
   async loginApproved() {
-    if (!this.pin) throw new Error('这个浏览器还没有登录过这台设备，请使用用户名密码登录');
-    const result = await this.authenticateWith(this.key, this.publicKey);
-    this.saveTab();
-    return result;
+    if (!this.savedPin && this.identity?.owner_setup_available !== false) throw new Error('请先使用用户名和密码登录这台设备');
+    await this.discover();
+    const key=this.key,publicKey=this.publicKey,pin=this.pin;
+    const result=await this.requestLogin(key,publicKey,pin);
+    await this.save('pin',pin);
+    return this.enterSession(result,key,publicKey,pin);
   }
 
   async loginPassword(username, password) {
-    await this.discover();
-    const pin = unhex(this.pin);
-    const seed = deriveSeed(pin, username, password);
-    const pair = await importKeyPair(seed);
-    const derived = seedPublicKey(seed);
-    seed.fill(0);
-    const previous = { key: this.key, publicKey: this.publicKey };
-    await tryIdentity({
-      use: () => {},
-      login: () => this.authenticateWith(pair, derived),
-      loggedIn: () => !!this.token,
-      commit: async () => {
-        if (!await this.stored('key-before-password')) await this.save('key-before-password', previous.key);
-        await this.save('key', pair);
-        await this.save('pin', this.pin);
-      },
-      rollback: () => { this.key = previous.key; this.publicKey = previous.publicKey; }
-    });
-    this.saveTab();
-    return this.token;
+    const previousPin = this.savedPin;
+    const pin = await this.readIdentity();
+    const seed = deriveSeed(unhex(pin), username, password);
+    try {
+      const key = await importKeyPair(seed);
+      const publicKey = seedPublicKey(seed);
+      const result = await this.requestLogin(key, publicKey, pin, true);
+      await this.commitPasswordLogin(pin,key,publicKey,previousPin);
+      return this.enterSession(result,key,publicKey,pin).token;
+    } finally { seed.fill(0); }
   }
 
   async pair(scopes, expectedPin) {
@@ -230,11 +284,14 @@ export class RustSimHubAPI {
   }
 
   async setupOwner(setupCode) {
+    await this.discover();
     if (!/^[a-f0-9]{64}$/.test(setupCode)) throw new Error('请填写可信维护入口提供的临时设置码');
     const challenge = await this.request({ op: 'setup_challenge', setup_code: setupCode, public_key: Array.from(this.publicKey) }, false);
     const signature = await prove(challenge, unhex(this.pin), this.publicKey, this.key.privateKey, 'bootstrap', undefined, 'owner');
     const result = await this.request({ op: 'setup_finish', setup_code: setupCode, challenge_id: challenge.id, signature }, false);
     if (result.owner_initialized !== true) throw new Error('首次设置结果尚未确认，请尝试正常登录；不要重复初始化');
+    await this.save('pin',this.pin);
+    this.savedPin=this.pin;
     return this.loginApproved();
   }
 

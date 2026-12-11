@@ -423,7 +423,9 @@ export class DeviceIntegration {
       await this.api.init();
       this.renderBrowserKeys();
       $('connectionLabel').textContent = '设备可连接 · 点击登录';
-      $('loginStatus').textContent = '登录后即可读取设备状态。浏览器会本地验证设备签名。';
+      $('loginStatus').textContent = this.api.identityChanged
+        ? '请使用用户名和密码重新登录。'
+        : '请输入这台设备的用户名和密码。';
       this.renderEnrollment();
       if (await this.api.restoreSession()) await this.afterLogin();
     } catch (error) {
@@ -439,14 +441,15 @@ export class DeviceIntegration {
     target.focus();
   }
   renderEnrollment() {
-    const setup = this.api.identity.owner_setup_available === true;
+    const setup = this.api.identity.owner_setup_available === true && !this.api.identityChanged;
     $('firstOwnerUsb').hidden = $('firstOwnerDetails').hidden = !setup;
     $('deviceLoginForm').hidden = $('browserLogin').hidden = $('browserPairDetails').hidden = setup;
     if (setup) $('loginStatus').textContent = '设备尚未初始化所有者。';
   }
   updateLoginButtons(busy) {
     const ready = Boolean(this.api.db && this.api.identity);
-    for (const id of ['passwordLogin','browserLogin','requestPairing','setupOwner']) $(id).disabled = busy || !ready;
+    $('passwordLogin').disabled = busy || !ready;
+    for (const id of ['browserLogin','requestPairing','setupOwner']) $(id).disabled = busy || !ready || this.api.identityChanged;
   }
   browserKey() {
     return Array.from(this.api.publicKey || [],byte => byte.toString(16).padStart(2,'0')).join('');

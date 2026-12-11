@@ -183,7 +183,7 @@ def verify_sms_review(page):
     page.locator('#sendSms').click()
     assert not calls('prepare_sms')
     page.locator('#prepareSmsReview').click()
-    page.get_by_text('确认提交一次',exact=True).wait_for()
+    page.locator('#composeModal').get_by_text('确认提交一次',exact=True).wait_for()
     assert len(calls('prepare_sms'))==1 and not calls('submit_sms')
     assert page.locator('#smsBody').input_value()==oldDraft
     page.locator('#composeModal [aria-label="关闭"]').click()
@@ -202,7 +202,7 @@ def verify_sms_review(page):
     compose()
     page.locator('#smsBody').fill(oldDraft)
     page.locator('#prepareSmsReview').click()
-    page.get_by_text('确认提交一次',exact=True).wait_for()
+    page.locator('#composeModal').get_by_text('确认提交一次',exact=True).wait_for()
     page.reload()
     page.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
     tools()
@@ -315,6 +315,56 @@ def verify_bulk_records(page):
     }''')
     print('PASS workspace record ranges, mismatch reconciliation and active call exclusion at 390px')
 
+def verify_password_reconnect(page):
+    old_pin='b'*64
+
+    def stored_state(write=False):
+        return page.evaluate("""async ({write,pin}) => {
+          const db=await new Promise((resolve,reject)=>{
+            const r=indexedDB.open('rustsimhub-client-v1',1);
+            r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);
+          });
+          return new Promise((resolve,reject)=>{
+            const tx=db.transaction('state',write?'readwrite':'readonly');
+            const table=tx.objectStore('state');
+            if(write){
+              table.put(pin,'pin');
+              table.put({id:'synthetic-op',type:'sms',state:'submitting',submit_started:true},'operation:current');
+            }
+            const p=table.get('pin'),operation=table.get('operation:current'),keys=table.getAllKeys();
+            tx.oncomplete=()=>{
+              db.close();
+              resolve({pin:p.result,operation:operation.result,
+                archived:keys.result.some(key=>String(key).startsWith('device-archive:'+pin+':'))});
+            };
+            tx.onabort=()=>reject(tx.error);
+          });
+        }""",dict(write=write,pin=old_pin))
+
+    def sign_in():
+        page.locator('#loginUsername').fill('fixture-owner')
+        page.locator('#loginPassword').fill('fixture-password')
+        page.locator('#passwordLogin').click()
+
+    stored_state(True)
+    page.reload()
+    page.get_by_text('请使用用户名和密码重新登录。',exact=True).wait_for()
+    assert page.locator('#passwordLogin').is_enabled()
+    assert page.locator('#browserLogin').is_disabled()
+
+    fixture('deny-login')
+    sign_in()
+    page.wait_for_function("() => !document.querySelector('#passwordLogin').disabled")
+    assert page.locator('#loginPage').is_visible()
+    assert stored_state()==dict(pin=old_pin,operation=dict(id='synthetic-op',type='sms',state='submitting',submit_started=True),archived=False)
+    fixture('ready')
+    sign_in()
+    page.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
+    page.wait_for_url('**/#account')
+    assert stored_state()==dict(pin=bytes(fixture()['device']).hex(),operation=None,archived=True)
+    assert page.locator('#pendingOperationCard').is_hidden()
+    print('PASS password-only login after changed device key, failed login preserves identity and old receipt')
+
 def verify_manual_phone(page):
     before=len(fixture()['calls'])
     fixture('phone-review')
@@ -362,7 +412,7 @@ def verify_phone(page):
     assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
     page.reload()
     page.wait_for_url('**/#phone')
-    page.locator('.live-phone-card summary').click()
+    page.get_by_text('操作回执',exact=True).click()
     page.locator('#phone-query').click()
     page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('操作状态：已提交')")
     assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
@@ -767,6 +817,8 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login?next=account')
         page.reload()
         assert page.locator('#loginPage').is_visible() and not page.locator('.app-shell').is_visible()
+        if width==390:
+            verify_password_reconnect(page)
         assert not errors, (width, errors)
         ctx.close()
         print(f'PASS workspace layout, signed session, lists, tools and legacy access {width}px')
