@@ -1011,3 +1011,341 @@ html[data-page=login] .legacy #account-panel {
 }
 
 #c-hw-kernel,#c-ab-kernel{overflow-wrap:anywhere}
+
+/* RustSimHub console presentation */
+:root {
+  --ui-caption: .75rem;
+  --ui-secondary: .8125rem;
+  --ui-control: .875rem;
+  --ui-body: .9375rem;
+  --ui-title: 1rem;
+  font-size: 100%;
+}
+
+:root[data-theme="dark"] {
+  --bg: #090c0d;
+  --card: #121718;
+  --side: #0d1112;
+  --line: #252d2d;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #eef2eb;
+  --ink-2: #9aa69f;
+  --ink-3: #8d9b94;
+  --sub: #171d1e;
+  --tag: #1d2424;
+  --green: #68d9bd;
+  --lime: #c8f56a;
+  --red: #f47d7d;
+  --amber: #f5b971;
+  --blue: #c8f56a;
+  --blue-2: #c8f56a;
+  --ui-hero-start: #161d18;
+  --ui-on-accent: #11170a;
+  color-scheme: dark;
+}
+
+:root[data-theme="arctic"] {
+  --bg: #071015;
+  --card: #0e1a21;
+  --side: #0a151b;
+  --line: #233a44;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #eaf7fb;
+  --ink-2: #92adb8;
+  --ink-3: #87a2ae;
+  --sub: #13232b;
+  --tag: #1a2d36;
+  --green: #73f0c2;
+  --lime: #67e8f9;
+  --red: #ff8e9b;
+  --amber: #ffc078;
+  --blue: #67e8f9;
+  --blue-2: #67e8f9;
+  --ui-hero-start: #0d222b;
+  --ui-on-accent: #052129;
+  color-scheme: dark;
+}
+
+:root[data-theme="ember"] {
+  --bg: #120d09;
+  --card: #1d1510;
+  --side: #17100b;
+  --line: #403025;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #fbf1e7;
+  --ink-2: #b49c88;
+  --ink-3: #aa907c;
+  --sub: #261c15;
+  --tag: #30241b;
+  --green: #7ad7bd;
+  --lime: #ffb15c;
+  --red: #ff7f7f;
+  --amber: #ff8f70;
+  --blue: #ffb15c;
+  --blue-2: #ffb15c;
+  --ui-hero-start: #2a1c11;
+  --ui-on-accent: #2b1806;
+  color-scheme: dark;
+}
+
+:root[data-theme="violet"] {
+  --bg: #0c0a14;
+  --card: #171321;
+  --side: #110e1b;
+  --line: #393047;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #f4efff;
+  --ink-2: #aa9cbd;
+  --ink-3: #a69ab5;
+  --sub: #201a2d;
+  --tag: #2a2239;
+  --green: #69e0c2;
+  --lime: #b69cff;
+  --red: #ff8fa3;
+  --amber: #ff9ec4;
+  --blue: #b69cff;
+  --blue-2: #b69cff;
+  --ui-hero-start: #241b38;
+  --ui-on-accent: #1c1235;
+  color-scheme: dark;
+}
+
+:root[data-theme="rose"] {
+  --bg: #120c10;
+  --card: #20151a;
+  --side: #180f14;
+  --line: #46303a;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #fff1f5;
+  --ink-2: #b99aa5;
+  --ink-3: #ad929e;
+  --sub: #2a1c22;
+  --tag: #35232b;
+  --green: #73dcc6;
+  --lime: #ff9eb5;
+  --red: #ff7f92;
+  --amber: #ffc07a;
+  --blue: #ff9eb5;
+  --blue-2: #ff9eb5;
+  --ui-hero-start: #311d27;
+  --ui-on-accent: #35131e;
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: #eef2f1;
+  --card: #fff;
+  --side: #f8faf9;
+  --line: #d6e0dd;
+  --line-2: color-mix(in srgb, var(--line) 70%, var(--ink-3));
+  --ink: #172724;
+  --ink-2: #4c615b;
+  --ink-3: #4e645f;
+  --sub: #f2f6f5;
+  --tag: #e7eeec;
+  --green: #197557;
+  --lime: #00665e;
+  --red: #a6364b;
+  --amber: #925017;
+  --blue: #00665e;
+  --blue-2: #00665e;
+  --ui-hero-start: #dcece8;
+  --ui-on-accent: #fff;
+}
+
+:root:not([data-theme="light"]) {
+  --banner: linear-gradient(115deg, var(--ui-hero-start), var(--card) 70%, var(--bg));
+  --banner-line: var(--line-2);
+  --blue-soft: color-mix(in srgb, var(--blue) 12%, var(--card));
+  --green-soft: color-mix(in srgb, var(--green) 13%, var(--card));
+  --green-ink: var(--green);
+  --track: var(--line);
+  --sms-h: linear-gradient(90deg, var(--blue-soft), var(--sub));
+  --otp-h: var(--sub);
+  --call-h: var(--green-soft);
+  --more: var(--sub);
+}
+:root[data-theme="light"] {
+  --banner: linear-gradient(115deg, var(--ui-hero-start), var(--card) 82%);
+  --banner-line: var(--line);
+  --blue-soft: color-mix(in srgb, var(--blue) 12%, var(--card));
+  --track: var(--line-2);
+}
+.cs {font-size: var(--ui-body)}
+.cs .side {
+  padding: 24px 14px 16px;
+  scrollbar-width: thin;
+  box-shadow: 1px 0 0 var(--line);
+}
+.cs .console-logo {height: 40px; padding: 0 9px; margin: 0 0 22px; font-size: 1.18rem}
+.cs .console-logo svg {width: 37px; height: 37px; color: var(--blue)}
+.console-logo small {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink-3);
+  font-size: var(--ui-caption);
+  font-weight: 500;
+  letter-spacing: normal;
+}
+.cs .console-device {
+  display: grid;
+  grid-template-columns: 33px minmax(0, 1fr) 14px;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  margin-bottom: 18px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card);
+}
+.cs .console-device:hover {border-color: var(--blue); background: var(--sub)}
+.console-device-icon {
+  display: grid;
+  height: 33px;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--blue-soft);
+  color: var(--blue-2);
+}
+.cs .console-device > .i {width: 14px; height: 14px; color: var(--ink-3)}
+.console-device strong {display: block; overflow-wrap: anywhere; font-size: var(--ui-secondary)}
+.console-device small {display: block; color: var(--ink-3); font-size: var(--ui-caption)}
+.cs .console-nav-label {padding: 0 10px; margin: 0 0 6px; color: var(--ink-3); font-size: var(--ui-caption)}
+.cs .console-nav-system {margin-top: 18px}
+.cs .nav {
+  position: relative;
+  gap: 10px;
+  min-height: 39px;
+  height: auto;
+  padding: 7px 10px;
+  margin-bottom: 2px;
+  color: var(--ink-2);
+  font-size: var(--ui-body);
+  white-space: normal;
+}
+.cs .nav > svg.i {width: 18px; height: 18px}
+.cs .nav[aria-current] {margin-bottom: 2px; color: var(--blue-2)}
+.cs .nav[aria-current]::before {
+  position: absolute;
+  content: "";
+  left: -14px;
+  top: 24%;
+  width: 3px;
+  height: 52%;
+  border-radius: 0 3px 3px 0;
+  background: var(--blue);
+}
+.cs .top {border-bottom: 1px solid var(--line)}
+.top h1 {font-size: clamp(1rem, 2vw, 1.25rem)}
+.top .subtitle {font-size: var(--ui-secondary)}
+.top .online, .top .clock {font-size: var(--ui-caption)}
+.top .online i {width: 6px; height: 6px}
+.cs .top .user {border-radius: 9px}
+.cs .top .user svg.i:first-child {
+  width: 31px;
+  height: 31px;
+  padding: 6px;
+  border-radius: 9px;
+  background: var(--blue);
+  color: var(--ui-on-accent);
+}
+.cs .card, .cs .banner {border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--shadow)}
+.cs .pg-card h2 {font-size: var(--ui-title)}
+.cs .pg-note {font-size: var(--ui-control)}
+.cs .pg-btn, .cs .pg-tabs button {font-size: var(--ui-control)}
+.cs .pg-card input:not([type="checkbox"]):not([type="radio"]),
+.cs .pg-card textarea,
+.cs .pg-card select,
+.cs .legacy input:not([type="checkbox"]):not([type="radio"]),
+.cs .legacy textarea,
+.cs .legacy select {font-size: var(--ui-title)}
+.cs .pg-tabs button[aria-pressed="true"],
+.cs .signin button,
+.cs .pg-btn.main,
+.cs .legacy .primary,
+.cs .legacy .test-center-task button,
+.cs .station-wifi #wifi-begin,
+.cs #c-ph-live button {color: var(--ui-on-accent)}
+.cs .console-theme-options {flex-wrap: wrap; height: auto; gap: 7px}
+.cs .console-theme-options button {white-space: normal; min-height: 38px; padding: 7px 13px}
+
+.cs .console-hero {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-height: 215px;
+  gap: 12px;
+  padding-block: 24px;
+}
+.console-hero::before {
+  position: absolute;
+  content: "";
+  inset: 0;
+  z-index: -1;
+  background-image:
+    linear-gradient(color-mix(in srgb, var(--blue) 5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--blue) 5%, transparent) 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: linear-gradient(to right, #000, transparent 90%);
+}
+.cs .console-hero .bn-device {display: flex; align-items: center; gap: 18px; min-width: 0}
+.console-hero .bn-main {min-width: 0}
+.console-hero .model {font-size: clamp(1.2rem, 2.2vw, 2rem); overflow-wrap: anywhere}
+.console-hero .bn-title, .console-hero .bn-sub {flex-wrap: wrap}
+.console-hero-art {
+  position: relative;
+  isolation: isolate;
+  flex: 0 1 270px;
+  min-width: 120px;
+  height: 164px;
+  display: grid;
+  place-items: center;
+}
+.cs .console-hero-art .console-stick {width: 100%; height: auto; position: relative; z-index: 1}
+.console-hero-art .orbit {
+  position: absolute;
+  z-index: -1;
+  border: 1px solid color-mix(in srgb, var(--blue) 14%, transparent);
+  border-radius: 50%;
+  aspect-ratio: 1;
+}
+.console-hero-art .orbit-1 {width: 54%}
+.console-hero-art .orbit-2 {width: 76%}
+.console-hero-art .orbit-3 {width: 98%}
+.console-hero-art .signal-point {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 10px var(--blue);
+}
+.console-hero-art .point-1 {top: 19%; left: 32%}
+.console-hero-art .point-2 {bottom: 23%; right: 19%}
+.console-hero-art .point-3 {top: 43%; right: 4%}
+.console-accent-fill {fill: var(--blue)}
+.console-teal-fill {fill: var(--green)}
+.console-hero-actions {display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px}
+.cs .console-hero-actions button {display: inline-flex; align-items: center; gap: 6px}
+.cs .console-hero-actions .i {width: 15px; height: 15px}
+.console-gauge {position: relative; width: min(170px, 100%); margin: 9px auto 5px}
+.console-gauge svg {display: block; width: 100%; height: auto; fill: none; stroke-linecap: round; stroke-width: 10}
+.console-gauge-track {stroke: var(--track)}
+#c-gauge-value {stroke: var(--blue)}
+.console-gauge > div {position: absolute; inset: 37% 0 auto; display: flex; justify-content: center; align-items: baseline; gap: 4px}
+.console-gauge strong {font-size: 1.65rem; line-height: 1.25}
+.console-gauge span {color: var(--ink-3); font-size: var(--ui-caption)}
+
+@media (min-width: 1160px) {
+  .cs.app {grid-template-columns: 246px minmax(0, 1fr)}
+}
+@media (max-width: 1170px) {
+  .console-hero-art {flex-basis: 175px}
+  .top .subtitle {display: none}
+}
+@media (max-width: 700px) {
+  .cs .m-nav button {font-size: var(--ui-caption)}
+  .cs .mh-dev-model {font-size: var(--ui-title)}
+  .cs .mh-ct, .cs .mh-h {font-size: var(--ui-body)}
+}

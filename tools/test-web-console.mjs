@@ -59,7 +59,14 @@ function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=ne
  h.renderSystem(sys(150,1200));assert.equal($('c-cpu').textContent,'25%');
  const now=Date.UTC(2026,10,7,12,0,0)/1000;h.network({sample_unix_seconds:now,cellular:{operator:'中国联通',signal_percent:80,serving_cell:{rsrp:-78}},usage:{rx_bytes:1.05e9,tx_bytes:.15e9},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']}]});
  assert.equal($('c-cell-op').textContent,'中国联通');assert.equal($('c-rsrp').textContent,'−78 dBm');assert.equal($('c-sync').hidden,true);assert.equal($('c-wifi-ip').textContent,'192.168.8.1');assert.match($('c-cell-usage').textContent,/1\.05 GB/);assert.equal($('c-rsrp-dots').children.filter(d=>d.classList.contains('on')).length,4);assert.equal($('c-data-pill').firstChild.textContent,'未连接');
- h.network({sample_unix_seconds:now-600});assert.equal($('c-sync').hidden,false,'drift warns');h.network(null);assert.equal($('c-cell-op').textContent,'—');assert.equal($('c-sync').hidden,true);
+ assert.equal($('c-nav-model').textContent,'UFI003');
+ assert.equal($('c-nav-status').textContent,'设备在线');
+ assert.equal($('c-gauge-percent').textContent,'80');
+ assert.equal($('c-gauge-value').attrs['stroke-dasharray'],'80 100');
+ assert.equal($('c-gauge-unit').hidden,false);
+ h.network({sample_unix_seconds:now-600});assert.equal($('c-sync').hidden,false,'drift warns');h.network(null);
+ assert.equal($('c-gauge-unit').hidden,true);
+ assert.equal($('c-gauge-percent').textContent,'—');assert.equal($('c-cell-op').textContent,'—');assert.equal($('c-sync').hidden,true);
  inbox.messages.unshift({id:'z',display:{sender:'10086',preview:'新消息'}});await h.readLists();inbox.messages.shift();assert.ok(h.events.some(e=>e.message.includes('新短信')),'new mail is logged');
  h.reset();assert.equal($('c-cpu').textContent,'—');assert.equal($('c-otp-list').children.length,0);assert.equal($('c-sms-empty').textContent,'登录后显示');}
 {
@@ -190,7 +197,17 @@ assert.equal(PAGES.settings.tabs[3].label,'设备调试');
 }
 for(const bad of [undefined,-1,1.5,'128',null]){const {h,$}=harness(c=>c.op==='inbox_recent'?{messages:[{id:'a',display:{sender:'1',preview:'x'}}],total:bad,cursor:{db_epoch:'e',seq:'1'}}:c.op==='calls_recent'?{calls:[{id:'c',direction:1,state:'ended'}],total:bad}:{});await h.signedIn();assert.equal($('c-mh-q-sms').textContent,'1+');assert.equal($('c-mh-q-call').textContent,'1+');}
 // 主题：优先保存的选择；存储不可用不影响页面
-{const box={};const storage={getItem:k=>box[k]??null,setItem:(k,v)=>{box[k]=v;}};const {doc,$}=harness(()=>({}),{storage,matchDark:()=>true});assert.equal(doc.documentElement.dataset.theme,'dark');$('c-theme').listeners.click();assert.equal(doc.documentElement.dataset.theme,'light');assert.equal(box['rustsimhub-theme'],'light');const b=harness(()=>({}),{storage,matchDark:()=>true});assert.equal(b.doc.documentElement.dataset.theme,'light');}
+{const box={};const storage={getItem:k=>box[k]??null,setItem:(k,v)=>{box[k]=v;}};const {h,doc,$}=harness(()=>({}),{storage,matchDark:()=>true});
+ assert.equal(doc.documentElement.dataset.theme,'dark');
+ $('c-theme').listeners.click();
+ assert.equal(doc.documentElement.dataset.page,'settings');
+ assert.equal(doc.documentElement.dataset.tab,'1');
+ for(const mode of ['light','arctic','ember','violet','rose','dark']){
+  h.setMode(mode);
+  assert.equal(box['rustsimhub-theme'],mode);
+  const reopened=harness(()=>({}),{storage,matchDark:()=>true});
+  assert.equal(reopened.doc.documentElement.dataset.theme,mode);
+ }}
 {
  const box={'rustsimhub-theme':'dark'};
  const storage={getItem:k=>box[k]??null,setItem:(k,v)=>{box[k]=v;}};
@@ -205,7 +222,7 @@ for(const bad of [undefined,-1,1.5,'128',null]){const {h,$}=harness(c=>c.op==='i
  assert.equal(doc.themes[0].attrs['aria-pressed'],'true');
  h.setMode('call');assert.equal(doc.documentElement.dataset.theme,'dark');
 }
-{const storage={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}};const {doc,$}=harness(()=>({}),{storage});assert.equal(doc.documentElement.dataset.theme,'light');$('c-theme').listeners.click();assert.equal(doc.documentElement.dataset.theme,'dark');}
+{const storage={getItem(){throw Error('blocked');},setItem(){throw Error('blocked');}};const {h,doc,$}=harness(()=>({}),{storage});assert.equal(doc.documentElement.dataset.theme,'light');$('c-theme').listeners.click();assert.equal(doc.documentElement.dataset.tab,'1');h.setMode('dark');assert.equal(doc.documentElement.dataset.theme,'dark');}
 assert.ok(!code.includes('fetch(')&&!code.includes('innerHTML'));
 // AirSIM 直连：状态以设备为准；配对码只显示在页面且退出即清除；停用和解除配对需确认；失败不显示成功
 {const seen=[];let state={enabled:false,pcm_rate:8000,window_seconds:null,pairings:[]},confirmAnswer=false,now=1793600000000;
