@@ -498,3 +498,17 @@ html { scroll-padding-block: 5rem; }
 .session-events .field-label { max-width: 8rem; margin: 0; }
 .session-events .event-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .session-events .event-row strong { flex: 1 1 160px; overflow-wrap: anywhere; }
+
+
+.archive-controls,.archive-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:1rem }
+.archive-controls,.archive-grid>.card { padding:clamp(1rem,2vw,1.6rem); min-width:0 }
+.archive-grid { margin-top:1rem; align-items:start }
+.archive-grid .history-row-button { font-size:1rem; padding:.8rem 1rem }
+.archive-grid .history-row-button[aria-current="true"] { border-color:var(--lime); color:var(--text); font-weight:650 }
+#historyMore { margin-top:.9rem }
+#historyState { margin-top:.6rem; color:var(--text-2) }
+#historyDetail dl { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.5rem 1rem; margin-top:1rem }
+#historyDetail .button { margin-top:1rem }
+#historyDetail dt { color:var(--text-2) }
+#historyDetail dd { margin:0; overflow-wrap:anywhere; white-space:pre-wrap }
+@media(max-width:760px) { .archive-controls,.archive-grid { grid-template-columns:minmax(0,1fr) } }

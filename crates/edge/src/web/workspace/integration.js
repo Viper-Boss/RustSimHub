@@ -1,3 +1,4 @@
+import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
 import { transientReadError } from '/console.js';
 import { EventSync } from '/event-sync.js';
@@ -229,7 +230,9 @@ export class DeviceIntegration {
     click('diagnosticsCopy', () => this.copyDiagnostics());
     click('usageQuery', () => this.readUsage());
     click('usageParticipation', () => this.readParticipation());
-    click('historyRead', () => this.readHistory());
+    this.archive = new HistoryArchive({request:command => this.api.auth(command)});
+    window.addEventListener('pagehide', () => this.archive.reset());
+    window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'history') void this.archive.open(); });
     $$('[data-refresh-page]').forEach(button => button.addEventListener('click', () => this.refreshAll().catch(error => this.toast(error.message, 'info'))));
     this.api.onSessionChange = active => {
       if (active || !this.real) return;
@@ -238,6 +241,7 @@ export class DeviceIntegration {
       document.documentElement.dataset.session = 'signed-out';
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
+      this.archive.reset();
       this.eventSync.reset();
       this.roaming.reset();
       void this.callTest.stop(false);
@@ -410,6 +414,8 @@ export class DeviceIntegration {
   stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
+    if (this.activePage === 'history' && page !== 'history') this.archive.reset();
+    if (page === 'history') void this.archive.open();
     if (this.activePage === 'sim' && page !== 'sim') this.roaming.reset();
     if (page === 'sim') void this.roaming.read();
     if (page === 'settings') void this.usbShare.read();
@@ -1252,14 +1258,5 @@ export class DeviceIntegration {
     const value = await this.api.auth({ op:'usage_participation_status' });
     $('usageDetails').textContent = JSON.stringify(value, null, 2);
   }
-  async readHistory() {
-    this.requireLogin(); const sources = await this.api.auth({ op:'history_sources' }); const previous = $('historySource').value;
-    $('historySource').innerHTML = (sources.sources || sources).map(s => `<option value="${escapeHtml(s.source)}">${escapeHtml(s.source)}</option>`).join(''); if (previous) $('historySource').value = previous;
-    const source = $('historySource').value, entity = $('historyEntity').value; if (!source) return;
-    const page = await this.api.auth({ op:'history_page', source, entity, after:null, limit:16 });
-    $('historyList').innerHTML = (page.records || []).map(r => `<button class="history-row-button" data-history-id="${escapeHtml(r.id)}">${escapeHtml(r.id)} · ${r.deleted ? '已删除的历史' : '归档记录'}</button>`).join('') || '<div class="empty-note">没有历史记录</div>';
-    $$('[data-history-id]').forEach(b => b.addEventListener('click', async () => { const detail = await this.api.auth({ op:'history_detail', source, entity, record_id:b.dataset.historyId }); $('historyDetail').textContent = JSON.stringify(detail, null, 2); }));
-  }
-
   async copyText(value, message) { try { await navigator.clipboard.writeText(value); this.toast(message); } catch { this.toast('复制失败，请手动选择文本', 'info'); } }
 }

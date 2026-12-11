@@ -9,6 +9,24 @@ let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
 replace("case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};", `case 'network_status':case 'network_diagnostics':case 'sms_management_status':return {available:false};
+ case 'history_sources':return {archived:true,sources:mode==='archive-empty'?[]:[{source:'a'.repeat(64),entities:['sms','calls']},{source:'b'.repeat(64),entities:['contacts']}]};
+ case 'history_page':{
+  const id=c.source==='a'.repeat(64)?1:2;
+  assert.equal(c.source,(id===1?'a':'b').repeat(64));
+  assert((id===1?['sms','calls']:['contacts']).includes(c.entity));assert.equal(c.limit,16);
+  const start=c.after?Number(c.after.after):0;
+  if(c.after)assert.deepEqual(c.after,{archive_epoch:'c'.repeat(64),audience:'d'.repeat(64),entity:c.entity,source:c.source,after:'16'});
+  const total=c.entity==='sms'?17:c.entity==='contacts'?1:0;
+  const records=Array.from({length:Math.min(16,total-start)},(_,i)=>({id:String(start+i+1),entity:c.entity,archived:true,deleted:i===1,user_state:{favorite:i===0,marked_unread:c.entity==='sms'}}));
+  return {archived:true,records,cursor:{archive_epoch:'c'.repeat(64),audience:(mode==='archive-mismatch'&&c.after?'e':'d').repeat(64),source:c.source,entity:c.entity,after:records.at(-1)?.id??String(start)}};
+ }
+ case 'history_detail':{
+  if(mode==='archive-denied')return {error:'denied'};
+  if(mode==='archive-slow')await new Promise(resolve=>setTimeout(resolve,800));
+  const record={id:c.record_id,entity:c.entity,archived:true,deleted:c.record_id==='2'};
+  if(record.deleted)return {...record,deleted_at:'fixture-time',content:'must stay hidden'};
+  return c.entity==='contacts'?{...record,display_name:'模拟联系人',phones:[{label:'模拟',original_number:'000000',is_primary:1}]}:{...record,content:'模拟历史正文'+c.record_id};
+ }
  case 'process_list':return {processes:[{pid:170,name:'rustsimhub-edge',state:'R',resident_bytes:4096},{pid:171,name:'worker',state:'S',resident_bytes:8192}],truncated:false};
  case 'wifi_scan':return {networks:[{ssid:'Fixture-LAN',frequency_mhz:2412,strength:89,security:'wpa2_personal',connected:true}]};
  case 'wifi_begin':assert(c.idempotency_key && c.passphrase === 'fixture-wifi');return {trial_id:'d'.repeat(64),state:'ready',expires_in_seconds:60};
@@ -85,7 +103,7 @@ replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path===
    res.writeHead(202,{'Content-Type':'application/json'});res.end(JSON.stringify(received));return;
   }
   if(path==='/fixture'){`);
-replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:false,wifi_provisioning_api:false};");
+replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),wifi_provisioning_api:false};");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
 let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7};

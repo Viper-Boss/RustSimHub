@@ -58,6 +58,68 @@ def check_appearance(page, width):
         assert page.locator('html').get_attribute('data-theme')==theme, theme
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'theme overflow {width} {theme}'
 
+def verify_archive(page, width):
+    fixture('archive-ready')
+    page.locator('#page-tools a[href="#history"]').click()
+    page.wait_for_url('**/#history')
+    rows = page.locator('#historyList button')
+    state = page.locator('#historyState')
+    def status(part):
+        page.wait_for_function("(s) => document.querySelector('#historyState').textContent.includes(s)",arg=part)
+    status('16 条')
+    assert rows.count()==16 and '收藏' in rows.first.inner_text()
+    assert page.locator('#historyEntity option').all_text_contents()==['短信','通话']
+    page.locator('#historyMore').click()
+    status('17 条')
+    assert rows.count()==17 and page.locator('#historyMore').is_hidden()
+    rows.nth(1).click()
+    page.get_by_text('fixture-time',exact=True).wait_for()
+    assert 'must stay hidden' not in page.locator('#historyDetail').inner_text()
+    fixture('archive-slow')
+    def detail(request):
+        return request.url==origin+'/api/v2' and request.post_data_json['command']['op']=='history_detail'
+    with page.expect_request(detail):
+        rows.last.click()
+    with page.expect_response(lambda res:detail(res.request) and res.request.post_data_json['command']['entity']=='sms'):
+        page.locator('#historySource').select_option('b'*64)
+    status('1 条')
+    assert page.locator('#historyDetail').is_hidden()
+    assert page.locator('#historyEntity option').all_text_contents()==['联系人']
+    fixture('archive-ready')
+    rows.first.click()
+    page.get_by_text('模拟联系人',exact=True).wait_for()
+    page.get_by_text('000000',exact=True).wait_for()
+    page.locator('#historyDetail').get_by_role('button',name='返回已选记录').click()
+    assert page.locator('#historyDetail').is_hidden()
+    assert rows.first.evaluate('(el) => document.activeElement===el')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+    page.locator('#historySource').select_option('a'*64)
+    page.locator('#historyEntity').select_option('calls')
+    status('暂无历史记录')
+    assert rows.count()==0 and page.locator('#historyDetail').is_hidden()
+    if width == 390:
+        page.locator('#historyEntity').select_option('sms')
+        status('16 条')
+        fixture('archive-mismatch')
+        page.locator('#historyMore').click()
+        status('刷新来源')
+        assert rows.count()==0 and page.locator('#historyDetail').is_hidden()
+        fixture('archive-denied')
+        page.locator('#historyRead').click()
+        status('16 条')
+        rows.first.click()
+        status('刷新来源')
+        assert rows.count()==0 and page.locator('#historySource').is_disabled()
+        fixture('archive-empty')
+        page.locator('#historyRead').click()
+        status('没有可读取')
+        assert page.locator('#historyMore').is_hidden()
+    fixture('ready')
+    page.locator('#historyRead').click()
+    status('未提供历史记录服务')
+    page.locator('#page-history a[href="#tools"]').click()
+    page.wait_for_url('**/#tools')
+
 def verify_workspace(browser):
     for width in (320, 390, 960, 1440, 2400):
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
@@ -242,6 +304,7 @@ def verify_workspace(browser):
                 page.locator('#processHideSleeping').check()
                 assert page.locator('#processRows tr').count() == 1
             if name == 'tools':
+                verify_archive(page,width)
                 report = page.locator('#testReport')
                 page.locator('[data-test=check]').click()
                 page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('设备健康检查通过')")
