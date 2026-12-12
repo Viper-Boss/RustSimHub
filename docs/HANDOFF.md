@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+新版工具页核对原操作 ID 后再显示短信/通话回执，拒绝错配结果。网络改动与回执改动留待集中部署。独立 GitHub 浏览器检查在网络改动提交已通过。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
+
 新版网络测试改用设备实际报告的可用接口，并校验单次蜂窝许可和提交状态。新增独立前端浏览器检查。网络改动留待集中部署。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
 
 167 棒子已集中更新到签名应用 167，保留 166 回退。NKN 顶部和工具页从实机读到 5、7、7，AirSIM 状态与未登录跳转已通过只读浏览器验收。真实 iPhone 配对待验收。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。

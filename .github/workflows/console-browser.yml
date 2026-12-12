@@ -35,6 +35,7 @@ jobs:
           TZ: UTC
         run: |
           node tools/test-web-network.mjs
+          node tools/test-web-daily-sms.mjs
           node tools/test-web-airsim-status.mjs
           node tools/test-web-usage-stats.mjs
           node tools/test-web-console-browser.mjs

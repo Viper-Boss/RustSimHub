@@ -11,11 +11,14 @@ const {ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput
 const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url),'utf8');
 const bytes=await readFile(new URL('../crates/edge/src/web/sms-management.js',import.meta.url));
 const {SmsManager,smsListText,smsDetailText}=await import('data:text/javascript;base64,'+bytes.toString('base64'));
+globalThis.confirm=()=>{throw Error('Unexpected confirmation outside the SMS fixture');};
 const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000002';
 const turn=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 class Element {
- constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;}
+ constructor(){this.value='';this.textContent='';this.children=[];this.attributes=new Map();this.disabled=false;this.hidden=false;}
+ setAttribute(name,value){this.attributes.set(name,String(value));}
+ removeAttribute(name){this.attributes.delete(name);}
  set innerHTML(_){throw Error('Message data must never be parsed as HTML');}
  append(...values){this.children.push(...values);}replaceChildren(...values){this.children=values;this.textContent='';}addEventListener(){}
 }
@@ -24,7 +27,7 @@ function fixture({respond,onPut,consent=true}={}){
  const $=name=>{if(!elements.has(name))elements.set(name,new Element());return elements.get(name);};
  const document={hidden:false,getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}};
  let state='submitted';
- const context={OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval(){},addEventListener(){},
+ const context={URLSearchParams,location:new URL('https://fixture.invalid/classic'),OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval(){},addEventListener(){},
   indexedDB:{open:()=>({})},SmsManager,smsListText,smsDetailText,DailyPhone:class{constructor(){this.managing=false;this.working=false;}reset(){}start(){}},NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper:class{start(){}reset(){}async ensure(){}},
   AudioLink:class{constructor(){this.state='closed';}async stop(){}},
   ConfigurationIndicator:class{async set(){}},CallTest:class{async stop(){}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{start(){}stop(){}},EventSync:class{reset(){}},

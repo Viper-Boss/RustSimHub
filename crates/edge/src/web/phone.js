@@ -11,6 +11,7 @@ function operation(result,id,line){
  if(!uuid(op?.id)||op.id!==id||!states.includes(op.state)||!Number.isSafeInteger(op.line)||op.line<=0||line!==undefined&&op.line!==line||op.call_id!==null&&!uuid(op.call_id))throw Error('通话操作响应不匹配，请查询原操作');
  return op;
 }
+export { operation as checkedCallOperation };
 function boundLease(value,call,line){
  return value&&value.call_id===call&&value.line===line&&/^[a-f0-9]{64}$/.test(value.boot)&&Number.isSafeInteger(value.generation)&&value.generation>0&&Number.isInteger(value.expires_in_seconds)&&value.expires_in_seconds>0&&value.expires_in_seconds<=30?{...value}:null;
 }

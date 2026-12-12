@@ -209,7 +209,7 @@ def verify_sms_review(page):
     assert page.locator('#pendingSmsReview').is_hidden()
     assert len(calls('submit_sms'))==1
     page.locator('#pendingOperationQuery').click()
-    page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('prepared')")
+    page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('已准备，等待提交')")
     answer(True)
     page.locator('#pendingOperationClear').click()
     page.locator('#pendingOperationCard').wait_for(state='hidden')
@@ -915,7 +915,7 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#testReport').textContent.includes('测试短信已提交一次')")
                 assert page.locator('#smsBody').input_value()=='保留模拟草稿'
                 page.locator('#pendingOperationQuery').click()
-                page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('submitted')")
+                page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('设备已接受提交')")
                 assert sum(c['op']=='submit_sms' for c in fixture()['calls'])==1
                 page.once('dialog',lambda dialog:dialog.accept())
                 page.locator('[data-test=forwarding]').click()
@@ -930,6 +930,45 @@ def verify_workspace(browser):
                 fixture('ready')
 
 
+                if width == 390:
+                    calls_before = len(fixture()['calls'])
+                    page.locator('#receiptId').fill('malformed')
+                    page.locator('#receiptQuery').click()
+                    assert page.locator('#receiptResult').text_content() == '请填写有效的原操作 ID。'
+                    assert not any(c['op'] in ('sms_operation','call_operation') for c in fixture()['calls'][calls_before:])
+                    original_id = '12345678-1234-1234-1234-1234567890ab'
+                    wrong_id = '12345678-1234-1234-1234-1234567890ac'
+                    pending = []
+                    def intercept_receipt(route):
+                        body = route.request.post_data_json
+                        if body['command']['op'] == 'call_operation':
+                            pending.append(route)
+                        else:
+                            route.fallback()
+                    page.route('**/api/v2',intercept_receipt)
+                    page.locator('#receiptType').select_option('call_operation')
+                    page.locator('#receiptId').fill(original_id.upper())
+                    page.locator('#receiptQuery').click()
+                    page.wait_for_function("() => document.querySelector('#receiptQuery').disabled")
+                    assert len(pending)==1
+                    request = pending[0].request.post_data_json
+                    assert request['command']['operation_id']==original_id
+                    pending[0].fulfill(json={'protocol':2,'id':request['id'],'result':{
+                        'operation':{'id':wrong_id,'state':'submitted','line':7,'call_id':None}
+                    }})
+                    page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('回执未确认')")
+                    assert wrong_id not in page.locator('#receiptResult').text_content()
+                    page.locator('#receiptQuery').click()
+                    page.wait_for_function("() => document.querySelector('#receiptQuery').disabled")
+                    assert len(pending)==2
+                    request=pending[1].request.post_data_json
+                    pending[1].fulfill(json={'protocol':2,'id':request['id'],'result':{
+                        'operation':{'id':original_id,'state':'submitted','line':7,'call_id':None,'private_note':'仅供模拟设备'}
+                    }})
+                    page.wait_for_function("() => document.querySelector('#receiptResult').textContent.includes('设备已接受提交')")
+                    assert '仅供模拟设备' not in page.locator('#receiptResult').text_content()
+                    page.unroute('**/api/v2',intercept_receipt)
+                    print('PASS manual receipt rejects invalid and mismatched IDs and renders a checked result')
                 nkn=page.locator('#nknControls')
                 nkn.get_by_role('button',name='只读核对引擎状态').click()
                 page.wait_for_function("() => document.querySelector('#nknControls').textContent.includes('已只读核对')")

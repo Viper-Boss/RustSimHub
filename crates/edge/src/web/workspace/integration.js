@@ -5,7 +5,7 @@ import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
-import { DailyPhone } from '/phone.js';
+import { DailyPhone, checkedCallOperation } from '/phone.js';
 import { SmsManager } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
@@ -67,6 +67,13 @@ const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', observing:'正在确�
 export const SMS_MAX_BYTES = 4096;
 const smsId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const smsStates = ['prepared','submitting','submitted','cancelled','unknown'];
+const receiptLabels = {
+  prepared:'已准备，等待提交',
+  submitting:'正在提交，等待设备回执',
+  submitted:'设备已接受提交，最终结果需核对',
+  cancelled:'已取消',
+  unknown:'结果未确认，请保留原操作编号'
+};
 const terminalSms = op => op?.type === 'sms' && ['submitted','cancelled','failed'].includes(op.state);
 export const smsByteLength = body => new TextEncoder().encode(body).length;
 export function smsDraftIssue(recipient,body) {
@@ -89,6 +96,7 @@ export class DeviceIntegration {
     this.real = false;
     this.events = [];
     this.airsimView = 0;
+    this.receiptView = 0;
     let savedLimit;
     try { savedLimit = Number(localStorage.getItem('rustsimhub-log-limit')); } catch {}
     this.logLimit = Number.isInteger(savedLimit) && savedLimit >= 1 && savedLimit <= 500 ? savedLimit : 100;
@@ -650,7 +658,7 @@ export class DeviceIntegration {
       const receipt=smsOperation(result,op.id,op.line);
       if (receipt.state!=='prepared') this.smsReview=null;
       await this.saveSmsOperation({...op,line:receipt.line,state:receipt.state},op);
-      $('receiptResult').textContent=JSON.stringify({id:receipt.id,line:receipt.line,state:receipt.state},null,2);
+      if (this.activePage === 'tools') this.renderReceipt(receipt);
       this.toast('已查询原操作，未重新提交');
     });
   }
@@ -758,6 +766,8 @@ export class DeviceIntegration {
       this.resetAirsim();
     }
     if (this.activePage === 'tools' && page !== 'tools') {
+      this.receiptView++;
+      $('receiptResult').textContent = '尚未查询';
       this.configurationState.read = null;
       this.configurationState.reset();
       this.nknPanel.reset();
@@ -1895,7 +1905,39 @@ export class DeviceIntegration {
     }
   }
 
-  async queryReceipt() { this.requireLogin(); const id = $('receiptId').value.trim(), type = $('receiptType').value; if (!id) throw new Error('请填写原操作 ID'); const result = await this.api.auth({ op:type, operation_id:id }); $('receiptResult').textContent = JSON.stringify(result, null, 2); this.toast('已查询原操作；没有重新提交'); }
+  renderReceipt(receipt) {
+    $('receiptResult').textContent = `操作 ID：${receipt.id}\n线路代次：${receipt.line}\n状态：${receiptLabels[receipt.state]}`;
+  }
+
+  async queryReceipt() {
+    this.requireLogin();
+    if (this.receiptQuerying || this.activePage !== 'tools') return;
+    const idInput = $('receiptId'), typeInput = $('receiptType'), button = $('receiptQuery');
+    const id = idInput.value.trim().toLowerCase(), type = typeInput.value;
+    if (!smsId.test(id)) {
+      $('receiptResult').textContent = '请填写有效的原操作 ID。';
+      idInput.focus();
+      return;
+    }
+    const check = {sms_operation:smsOperation,call_operation:checkedCallOperation}[type];
+    if (!check) return;
+    const epoch = this.viewEpoch, view = this.receiptView;
+    const current = () => this.current(epoch) && this.receiptView === view &&
+      this.activePage === 'tools' && idInput.value.trim().toLowerCase() === id && typeInput.value === type;
+    this.receiptQuerying = true;
+    idInput.disabled = typeInput.disabled = button.disabled = true;
+    $('receiptResult').textContent = '正在核对设备上的原操作…';
+    try {
+      const result = await this.readSnapshot({op:type,operation_id:id}, current);
+      if (current()) this.renderReceipt(check(result,id));
+    } catch (error) {
+      if (current()) $('receiptResult').textContent = `回执未确认：${error.message}`;
+    } finally {
+      this.receiptQuerying = false;
+      idInput.disabled = typeInput.disabled = button.disabled = false;
+    }
+  }
+
   async copyDiagnostics() {
     this.requireLogin();
     const report = diagnosticText({
