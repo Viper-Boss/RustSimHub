@@ -155,3 +155,38 @@ export class NasBridgePanel {
   const result=await this.clearJournal(exported,()=>this.current(g));this.current(g);this.clearDownload();this.state(`已清理 ${result.removed} 条已导出回执。待确认操作、关联回执和新增记录保留；没有向棒子发送请求。`);
  });}
 }
+
+export function nasJournal({stored, atomicStored, getDb, getDevicePin, getEpoch, current}) {
+ return {
+  loadPending: () => stored('nas-binding-pending'),
+  savePending: (value, expected) => atomicStored('nas-binding-pending', saved => {
+   if (JSON.stringify(pendingInput(saved)) !== JSON.stringify(pendingInput(expected))) throw Error('NAS记录已由另一页面更新');
+   return pendingInput(value);
+  }),
+  async archivePending(entry) {
+   const epoch = getEpoch(), record = receiptInput(entry);
+   await atomicStored('nas-binding-receipts', saved => {
+    current(epoch);
+    const rows = saved ?? [];
+    if (!Array.isArray(rows) || rows.length > 64) throw Error('NAS核对回执不可用');
+    const receipts = rows.map(receiptInput);
+    const previous = receipts.find(row => row.intent.id === record.intent.id);
+    if (previous) {
+     if (JSON.stringify(previous) !== JSON.stringify(record)) throw Error('NAS回执与原记录冲突');
+     return receipts;
+    }
+    if (receipts.length >= 64) throw Error('NAS核对回执已满，请先导出并清理已留存回执');
+    return [...receipts, record];
+   });
+   current(epoch);
+  },
+  loadJournal(guard) {
+   const epoch = getEpoch();
+   return readJournal(getDb(), () => { current(epoch); guard(); });
+  },
+  clearJournal(exported, guard) {
+   const epoch = getEpoch();
+   return clearJournal(getDb(), exported, getDevicePin(), () => { current(epoch); guard(); });
+  }
+ };
+}

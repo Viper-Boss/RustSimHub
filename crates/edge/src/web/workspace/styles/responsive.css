@@ -1,0 +1,721 @@
+/* Responsive */
+@media(min-width:1550px) {
+  .content {
+    padding-top: 39px;
+  }
+
+  .hero-grid {
+    grid-template-columns: 2.25fr 1fr;
+  }
+
+  .device-hero {
+    min-height: 325px;
+  }
+
+  .device-copy {
+    padding-top: 31px;
+  }
+
+  .device-copy h2 {
+    font-size: 2.4375rem;
+  }
+
+  .metrics-grid {
+    gap: 19px;
+  }
+
+  .metric-card {
+    padding: 19px 21px;
+  }
+}
+
+@media(max-width:1200px) {
+  :root {
+    --sidebar-w: 220px;
+  }
+
+  .sidebar {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .nav-item.active:before {
+    left: -12px;
+  }
+
+  .content {
+    padding: 27px 25px 20px;
+  }
+
+  .topbar {
+    padding: 0 25px;
+  }
+
+  .hero-grid {
+    grid-template-columns: 1.8fr 1fr;
+  }
+
+  .device-copy {
+    padding-left: 24px;
+  }
+
+  .device-copy h2 {
+    font-size: 1.875rem;
+  }
+
+  .device-visual {
+    width: 48%;
+    opacity: .9;
+  }
+
+  .device-tags span:last-child {
+    display: none;
+  }
+
+  .metrics-grid {
+    gap: 12px;
+  }
+
+  .metric-card {
+    padding: 15px;
+  }
+
+  .dashboard-lower,.dashboard-bottom {
+    grid-template-columns: minmax(0,1.4fr) minmax(0,1fr);
+    gap: 14px;
+  }
+
+  .traffic-card,.messages-card,.connection-card,.extensions-card {
+    padding: 18px;
+  }
+
+  .hero-footer {
+    gap: 15px;
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .hero-footer>span:nth-child(2) {
+    display: none;
+  }
+
+  .channel-grid {
+    gap: 12px;
+  }
+
+  .channel-card {
+    padding: 17px;
+  }
+
+  .messages-workspace {
+    grid-template-columns: 320px minmax(0,1fr);
+  }
+
+  .network-summary {
+    grid-template-columns: 1.6fr 1fr 1fr;
+  }
+}
+
+@media(max-width:1020px) {
+  :root {
+    --sidebar-w: 200px;
+  }
+
+  .brand {
+    padding: 0 5px;
+    gap: 8px;
+  }
+
+  .brand-text {
+    font-size: 1.0625rem;
+  }
+
+  .workspace-card {
+    padding: 9px 7px;
+  }
+
+  .nav-item {
+    padding: 0 10px;
+  }
+
+  .demo-badge {
+    display: none;
+  }
+
+  .owner-button div {
+    display: none;
+  }
+
+  .owner-button>.i {
+    display: none;
+  }
+
+  .content {
+    padding: 24px 20px;
+  }
+
+  .topbar {
+    padding: 0 20px;
+  }
+
+  .hero-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .signal-card {
+    display: none;
+  }
+
+  .device-hero {
+    min-height: 290px;
+  }
+
+  .device-visual {
+    width: 46%;
+  }
+
+  .metrics-grid {
+    grid-template-columns: repeat(2,1fr);
+    gap: 13px;
+  }
+
+  .dashboard-lower,.dashboard-bottom {
+    grid-template-columns: minmax(0,1fr);
+  }
+
+  .messages-workspace {
+    grid-template-columns: 290px minmax(0,1fr);
+  }
+
+  .message-detail {
+    padding: 23px;
+  }
+
+  .phone-layout {
+    grid-template-columns: 1fr 1fr;
+    gap: 15px;
+  }
+
+  .dialer-card {
+    padding: 23px 24px;
+  }
+
+  .dialer-grid {
+    gap: 10px;
+  }
+
+  .dialer-grid button {
+    height: 53px;
+  }
+
+  .network-summary {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .network-primary {
+    grid-column: 1/-1;
+  }
+
+  .network-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .channel-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .add-channel {
+    grid-column: 1/-1;
+    min-height: 100px;
+  }
+
+  .security-metrics {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .connection-flow {
+    padding: 0;
+  }
+
+  .flow-node small {
+    display: none;
+  }
+}
+
+@media(max-width:760px) {
+  :root {
+    --sidebar-w: 246px;
+  }
+
+  .sidebar {
+    transform: translateX(-100%);
+    transition: transform .3s;
+    padding: 24px 16px 16px;
+  }
+
+  .sidebar.open {
+    transform: none;
+  }
+
+  .sidebar-scrim.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0,0,0,.6);
+    z-index: 39;
+    backdrop-filter: blur(3px);
+  }
+
+  .main {
+    margin-left: 0;
+  }
+
+  .topbar {
+    height: 60px;
+    padding: 0 15px;
+  }
+
+  .menu-button {
+    display: grid;
+  }
+
+  .breadcrumb {
+    display: none;
+  }
+
+  .topbar-right {
+    gap: 1px;
+  }
+
+  .theme-button {
+    display: none;
+  }
+
+  .owner-button {
+    margin-left: 2px;
+    padding-left: 4px;
+  }
+
+  .owner-button>span {
+    width: 29px;
+    height: 29px;
+  }
+
+  .top-divider {
+    margin: 0 4px;
+  }
+
+  .content {
+    padding: 23px 16px 95px;
+  }
+
+  .page-heading {
+    align-items: flex-start;
+    margin-bottom: 22px;
+    gap: 10px;
+  }
+
+  .page-heading h1 {
+    font-size: 1.6875rem;
+    margin-top: 7px;
+  }
+
+  .eyebrow {
+    letter-spacing: 1px;
+  }
+
+  .heading-actions {
+    gap: 8px;
+    align-items: flex-end;
+    flex-direction: column;
+  }
+
+  .sync-time {
+    display: none;
+  }
+
+  .button {
+    padding: 0 12px;
+  }
+
+  .device-hero {
+    min-height: 330px;
+  }
+
+  .device-copy {
+    padding: 23px 21px 0;
+  }
+
+  .device-copy h2 {
+    font-size: 1.9375rem;
+    margin-top: 23px;
+  }
+
+  .device-copy p {
+    max-width: 190px;
+    line-height: 1.7;
+  }
+
+  .device-visual {
+    width: 72%;
+    height: 215px;
+    right: -35px;
+    top: 91px;
+    opacity: .7;
+  }
+
+  .device-tags {
+    max-width: 210px;
+  }
+
+  .visual-label {
+    display: none;
+  }
+
+  .hero-footer {
+    padding: 12px 20px;
+    gap: 10px;
+  }
+
+  .metrics-grid {
+    gap: 11px;
+  }
+
+  .metric-card {
+    padding: 14px;
+  }
+
+  .metric-top {
+    margin-bottom: 10px;
+  }
+
+  .metric-icon {
+    width: 28px;
+    height: 28px;
+  }
+
+  .metric-bottom>strong {
+    font-size: 1.5rem;
+  }
+
+  .metric-bottom>strong.word-value {
+    font-size: 1.1875rem;
+  }
+
+  .metric-change {
+    font-size: var(--font-caption);
+  }
+
+  .sparkline {
+    width: 53px;
+  }
+
+  .mini-progress {
+    display: none;
+  }
+
+  .dashboard-lower {
+    grid-template-columns: minmax(0,1fr);
+    gap: 14px;
+  }
+
+  .traffic-card,.messages-card,.connection-card,.extensions-card {
+    padding: 18px 16px;
+  }
+
+  .traffic-card .card-head {
+    flex-wrap: wrap;
+  }
+
+  .chart-legend {
+    gap: 12px;
+  }
+
+  .chart-total {
+    display: none!important;
+  }
+
+  .traffic-chart {
+    height: 175px;
+  }
+
+  .chart-plot>svg {
+    height: 150px;
+  }
+
+  .chart-x span:nth-child(even) {
+    display: none;
+  }
+
+  .message-row {
+    padding: 11px 0;
+  }
+
+  .connection-flow {
+    flex-wrap: wrap;
+    gap: 15px;
+    justify-content: center;
+  }
+
+  .flow-line {
+    min-width: 25px;
+    margin: 0 2px;
+  }
+
+  .flow-node {
+    gap: 6px;
+  }
+
+  .flow-node>span {
+    width: 30px;
+    height: 30px;
+  }
+
+  .flow-line span {
+    display: none;
+  }
+
+  .quick-actions {
+    gap: 2px;
+  }
+
+  .quick-actions>a {
+    padding: 8px 5px;
+  }
+
+  .page-footer {
+    justify-content: center;
+    margin-top: 22px;
+  }
+
+  .page-footer>span:last-child {
+    display: none;
+  }
+
+  .mobile-nav {
+    display: flex;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    background: color-mix(in srgb,var(--sidebar) 93%,transparent);
+    backdrop-filter: blur(18px);
+    border-top: 1px solid var(--border);
+    z-index: 35;
+    padding: 7px 6px calc(7px + env(safe-area-inset-bottom));
+    justify-content: space-around;
+  }
+
+  .mobile-nav a {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    color: var(--text-3);
+    font-size: var(--font-caption);
+    min-width: 54px;
+    padding: 4px;
+  }
+
+  .mobile-nav a .i {
+    width: 19px;
+    height: 19px;
+  }
+
+  .mobile-nav a.active {
+    color: var(--lime);
+  }
+
+  .messages-workspace {
+    display: block;
+    min-height: 0;
+  }
+
+  .inbox-panel {
+    border-right: 0;
+  }
+
+  .message-detail {
+    border-top: 1px solid var(--border);
+    min-height: 370px;
+  }
+
+  .phone-layout {
+    grid-template-columns: 1fr;
+  }
+
+  .dialer-card {
+    max-width: 100%;
+    padding: 25px 35px;
+  }
+
+  .dialer-grid {
+    max-width: 300px;
+    gap: 13px;
+  }
+
+  .dialer-grid button {
+    height: 60px;
+  }
+
+  .phone-side {
+    margin-top: 2px;
+  }
+
+  .network-summary {
+    gap: 11px;
+  }
+
+  .network-primary {
+    padding: 18px;
+    gap: 12px;
+  }
+
+  .network-orb {
+    width: 43px;
+    height: 43px;
+  }
+
+  .network-primary h2 {
+    font-size: 1rem;
+  }
+
+  .network-primary .pill {
+    display: none;
+  }
+
+  .small-stat {
+    padding: 15px;
+  }
+
+  .small-stat>strong {
+    font-size: 1.25rem;
+  }
+
+  .network-grid {
+    gap: 14px;
+  }
+
+  .network-side {
+    gap: 14px;
+  }
+
+  .forward-banner {
+    padding: 20px;
+    flex-wrap: wrap;
+    gap: 13px;
+  }
+
+  .forward-banner div {
+    min-width: 200px;
+  }
+
+  .forward-banner .button {
+    width: 100%;
+    margin-top: 4px;
+  }
+
+  .channel-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .add-channel {
+    grid-column: auto;
+  }
+
+  .security-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .settings-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .modal {
+    padding: 21px;
+  }
+
+  .toast-container {
+    left: 16px;
+    right: 16px;
+    bottom: 82px;
+  }
+
+  .toast {
+    max-width: none;
+  }
+
+  .call-controls {
+    gap: 25px;
+  }
+
+  .shield-hero {
+    width: 45px;
+    height: 45px;
+  }
+
+  .security-metrics>.card {
+    padding: 16px;
+  }
+
+  .settings-grid .card {
+    padding: 19px;
+  }
+}
+
+@media(max-width:390px) {
+  .content {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .device-hero {
+    min-height: 315px;
+  }
+
+  .device-copy h2 {
+    font-size: 1.75rem;
+  }
+
+  .device-visual {
+    right: -50px;
+    top: 96px;
+  }
+
+  .metric-card {
+    padding: 12px;
+  }
+
+  .metric-change {
+    display: none;
+  }
+
+  .dialer-card {
+    padding-left: 24px;
+    padding-right: 24px;
+  }
+
+  .dialer-grid button {
+    height: 55px;
+  }
+
+  .heading-actions .button {
+    padding: 0 10px;
+  }
+
+  .page-heading h1 {
+    font-size: 1.5625rem;
+  }
+}
+
+@media(prefers-reduced-motion:reduce) {
+  *,*:before,*:after {
+    animation: none!important;
+    transition: none!important;
+    scroll-behavior: auto!important;
+  }
+}

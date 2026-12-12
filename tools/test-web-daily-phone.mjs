@@ -12,7 +12,13 @@ const bytes=await readFile(new URL('../crates/edge/src/web/phone.js',import.meta
 const {DailyPhone}=await import('data:text/javascript;base64,'+bytes.toString('base64'));
 const html=await readFile(new URL('../crates/edge/src/web/index.html',import.meta.url),'utf8');
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1]);assert.equal(new Set(ids).size,ids.length);
-for(const match of bytes.toString().matchAll(/\$\('([^']+)'\)/g))assert(ids.includes(match[1]),'Production HTML must contain '+match[1]);
+const workspace=await readFile(new URL('../crates/edge/src/web/workspace/index.html',import.meta.url),'utf8');
+const workspaceIds=[...workspace.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1]);
+assert.equal(new Set(workspaceIds).size,workspaceIds.length);
+for(const match of bytes.toString().matchAll(/\$\('([^']+)'\)/g)){
+ const id=match[1];
+ assert((id.startsWith('phone-manual-')?workspaceIds:ids).includes(id),'Production HTML must contain '+id);
+}
 const routes=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');assert(routes.includes('"/phone.js"')&&routes.includes('include_str!("web/phone.js")'));
 const uuid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const callId=uuid(1),line=2;
@@ -52,8 +58,8 @@ function fixture(options={}){
    case 'submit_call':{
     if(!options.skipMarkerCheck)assert(saved.some(p=>p?.id===c.operation_id&&p.submit_started),'Client marker must be durable before hardware submission');
     const op=records.get(c.operation_id);assert(op);
-    if(op.action==='dial'){assert.equal(audio.state,'ready');calls=[{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}];op.call_id=callId;owned=true;}
-    if(op.action==='accept'){assert.equal(audio.state,'primed');calls[0]={...calls[0],state:'active',modem_state:4};owned=true;}
+    if(op.action==='dial'){assert.equal(audio.state,options.manual?'closed':'ready');calls=[{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}];op.call_id=callId;owned=true;}
+    if(op.action==='accept'){assert.equal(audio.state,options.manual?'closed':'primed');calls[0]={...calls[0],state:'active',modem_state:4};owned=true;}
     if(op.action==='hangup'){calls[0]={...calls[0],state:'ended',modem_state:7};owned=false;}
     op.state=options.unknown&&op.action==='dial'?'unknown':'submitted';
     if(options.submit)return options.submit.promise;
@@ -70,6 +76,7 @@ function fixture(options={}){
   }
  }
  const phone=new DailyPhone({document,env:{crypto:webcrypto,performance:{now:()=>now},setInterval:()=>1,clearInterval(){}},audio,ensureSession:options.ensureSession,
+  ...(options.manual?{reviewContext:options.reviewContext||(()=>1),confirmManual:options.confirmManual||(()=>true)}:{}),
   audioReady:()=>true,context:value=>({token:'synthetic-session',lease:value}),blocked:()=>options.blocked===true,
   getPending:()=>pending,setPending:async value=>{pending=structuredClone(value);await options.onSave?.(value);saved.push(structuredClone(value));},
   archiveKnown:async value=>receipts.push(structuredClone(value)),archivePending:async value=>uncertain.push(structuredClone(value)),setLease:value=>{lease=value;},
@@ -77,6 +84,54 @@ function fixture(options={}){
  });
  phone.enabled=true;$('phone-number').value='12025550123';phone.render();
  return {phone,document,backend,$,sent,saved,receipts,uncertain,tracks,audio,audioSteps,records,pending:()=>pending,lease:()=>lease,advance:value=>{now+=value;},setCalls:value=>{calls=value;},setOwned:value=>{owned=value;}};
+}
+{
+ const f=fixture({manual:true});
+ f.$('phone-manual-kind').value='dial';
+ await f.$('phone-manual-prepare').onclick();
+ assert(f.pending().manual);assert.equal(f.pending().state,'prepared');
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,0);
+ assert.equal(f.audioSteps.filter(step=>step==='input').length,0);
+ assert.match(f.$('phone-manual-state').textContent,/12025550123/);
+ await f.$('phone-manual-submit').onclick();
+ await f.phone.refresh();
+ assert(f.phone.managing);assert.equal(f.audio.state,'closed','Manual dial keeps audio opt-in');
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ f.$('phone-manual-kind').value='dtmf';f.$('phone-manual-tone').value='a';
+ await f.$('phone-manual-prepare').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='prepare_call').at(-1).payload,'A');
+ await f.$('phone-manual-submit').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
+ assert.equal(f.pending(),null);
+ f.$('phone-manual-kind').value='hangup';
+ await f.$('phone-manual-prepare').onclick();
+ await f.$('phone-hangup').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='cancel_prepared_call').length,1);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,3);
+ assert(!f.phone.managing);
+}
+{
+ const f=fixture({manual:true,confirmManual:()=>false});
+ f.$('phone-manual-kind').value='dial';
+ await f.$('phone-manual-prepare').onclick();
+ await f.$('phone-manual-submit').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,0);
+ await f.$('phone-manual-cancel').onclick();
+ assert.equal(f.pending(),null);
+}
+{
+ let page=1;
+ const f=fixture({manual:true,incoming:true,reviewContext:()=>page});
+ await f.phone.refresh();
+ f.$('phone-manual-kind').value='accept';
+ await f.$('phone-manual-prepare').onclick();
+ page=null;await f.$('phone-manual-submit').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,0);
+ page=1;f.setCalls([]);
+ await f.$('phone-manual-submit').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,0);
+ assert(f.pending().manual);await f.$('phone-manual-cancel').onclick();
+ assert.equal(f.pending(),null);
 }
 {
  const f=fixture();await f.$('phone-dial').onclick();assert.equal(f.sent.filter(x=>x.op==='submit_call').length,1);assert(f.phone.managing);
@@ -209,7 +264,7 @@ for(const stage of ['prepare_call','submit_call']){
 }
 {
  const f=fixture({skipMarkerCheck:true}),saved=new Map(),sent=[];
- const context={OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document:f.document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper:class{start(){}reset(){}async ensure(){}},
+ const context={URLSearchParams,location:{search:'',hostname:'localhost'},OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document:f.document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval:()=>1,clearInterval(){},addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper:class{start(){}reset(){}async ensure(){}},
   AudioLink:class{constructor(){return f.audio;}},ConfigurationIndicator:class{async set(){}},CallTest:class{async stop(){}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{stop(){}start(){}},EventSync:class{reset(){}},SmsManager:class{reset(){}},
   fetch:async(_url,options)=>{const body=JSON.parse(options.body),c=body.command;sent.push(c);if(c.op==='submit_call')assert.equal(saved.get('pending').submit_started,true);return {ok:true,json:async()=>({protocol:2,id:body.id,result:await f.backend(c)})};},
  };

@@ -372,3 +372,25 @@ export function scanSnapshotInput(s){
  for(const n of s.networks)need(n&&typeof n.ssid==='string'&&n.ssid.length>0&&new TextEncoder().encode(n.ssid).length<=32&&!/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)&&Number.isInteger(n.strength)&&n.strength>=0&&n.strength<=100&&Number.isInteger(n.frequency_mhz)&&n.frequency_mhz>=2000&&n.frequency_mhz<=8000&&['wpa2_personal','open','unsupported'].includes(n.security));
  return clone(s);
 }
+
+export function apWifiJournal({stored, atomicStored}) {
+ return {
+  loadPending: () => stored('ap-wifi-pending'),
+  savePending: (value, expected) => atomicStored('ap-wifi-pending', saved => {
+   const old = pendingInput(saved);
+   if ((old?.id ?? null) !== (expected?.id ?? null) || (old?.revision ?? null) !== (expected?.revision ?? null)) {
+    throw Error('配网记录已由另一页面更新，请重新查询');
+   }
+   return value;
+  }),
+  archivePending: value => atomicStored('ap-wifi-receipts', saved => {
+   const record = pendingInput(value.record);
+   if (!['saved','closed'].includes(value.state)) throw Error('配网结果未确认');
+   const records = saved || [];
+   if (!Array.isArray(records) || records.length > 32) throw Error('配网回执不可用');
+   const filtered = records.filter(entry => entry.record?.id !== record.id);
+   if (filtered.length >= 32) filtered.shift();
+   return [...filtered, {record, state:value.state}];
+  })
+ };
+}

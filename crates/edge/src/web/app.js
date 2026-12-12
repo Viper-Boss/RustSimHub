@@ -1,26 +1,29 @@
+import { bindBluetooth } from './bluetooth.js';
+import { bindDataRoaming } from './data-roaming.js';
+import { bindUsbShare } from './usb-share.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { prove, unhex, hex } from './proof.js';
 import { AudioLink } from './media.js';
 import { CallTest, archiveEndedOperation } from './call-test.js';
 import { ConfigurationIndicator } from './indicator.js';
-import { NetworkPanel } from './network.js';
+import { NetworkPanel, checkedWifiCatalogue } from './network.js';
 import { EventSync } from './event-sync.js';
 import { SmsManager, smsListText, smsDetailText } from './sms-management.js';
 import { DailyPhone } from './phone.js';
 import { SessionKeeper, forgetTabSession, readTabSession, saveTabSession } from './session.js';
-import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, historyPendingInput, pendingInput as forwardingPendingInput } from './forwarding.js';
-import { ApConfigurator, pendingInput as apPendingInput } from './ap-wifi.js';
+import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, forwardingJournals } from './forwarding.js';
+import { ApConfigurator, apWifiJournal } from './ap-wifi.js';
 import { deriveSeed, importKeyPair, publicKey as seedPublicKey, tryIdentity } from './password.js';
 import { ClientsPanel } from './clients.js';
 import { TestCenter } from './test-center.js';
 import { OperationReceipt } from './operation-receipt.js';
 import { DiagnosticPanel } from './diagnostics.js';
 import { ConfigurationState } from './configuration-state.js';
-import { NknProductPanel, pendingInput as nknPendingInput, archiveInput as nknArchiveInput } from './nkn-product.js';
+import { NknProductPanel, nknJournal } from './nkn-product.js';
 import { UsageStatsPanel, bindUsageCounts } from './usage-stats.js';
 import { UpdatePackage } from './update-package.js';
 import { ConsoleDashboard, transientReadError } from './console.js';
-import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput, readJournal as readNasJournal, clearJournal as clearNasJournal } from './nas-bridge.js';
+import { NasBridgePanel, nasJournal } from './nas-bridge.js';
 const $=id=>document.getElementById(id);
 const scopes=['status.read','sms.read','calls.read'];
 let key, publicKey, token=null, busy=false, pending=null, lease=null;
@@ -75,31 +78,10 @@ async function archivePending(value){
  if(receipts.length>=64)throw Error('旧操作记录已满，已停止测试');
  await save('ended-hangup-receipts',[...receipts,value]);
 }
-const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-pending'),savePending:(value,expected)=>atomicStored('forwarding-pending',saved=>{
-  const current=forwardingPendingInput(saved);if((current?.id??null)!==expected)throw Error('转发保存记录已由另一页面更新');return value;
- }),archivePending:async value=>{
-  const epoch=viewEpoch,record=forwardingPendingInput({format:value.format,id:value.id,kind:value.kind,expected_generation:value.expected_generation,...(['test','quick_test'].includes(value.kind)?{target_id:value.target_id}:{})});
-  if(value.applied_generation!==null&&(!Number.isSafeInteger(value.applied_generation)||(['test','quick_test'].includes(record.kind)?value.applied_generation!==record.expected_generation:value.applied_generation<=record.expected_generation)))throw Error('转发回执无效');
-  await atomicStored('forwarding-config-receipts',saved=>{current(epoch);let receipts=saved||[];
-  if(!Array.isArray(receipts)||receipts.length>64)throw Error('转发回执不可用');
-  const previous=receipts.find(r=>r.id===record.id);if(previous?.applied_generation!==null&&previous?.applied_generation!==undefined&&value.applied_generation===null)return receipts;
-  receipts=receipts.filter(r=>r.id!==record.id);
-  if(receipts.length>=64){const known=receipts.findIndex(r=>Number.isSafeInteger(r.applied_generation));if(known<0)throw Error('未确认回执已满，请使用维护入口导出处理');receipts.splice(known,1);}
-  return [...receipts,{...record,applied_generation:value.applied_generation,uncertain:value.applied_generation===null}];});current(epoch);
- }});
+const forwardingStores=forwardingJournals({stored,atomicStored,getEpoch:()=>viewEpoch,current});
+const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.config});
 const forwardingQuick=new ForwardingQuickTest({login:()=>token?Promise.resolve():login(),request:command=>auth(command),loadPending:forwardingPanel.loadPending,savePending:forwardingPanel.savePending,archivePending:forwardingPanel.archivePending,notify:testMessage,crypto});
-const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-history-pending'),savePending:(value,expected)=>atomicStored('forwarding-history-pending',saved=>{
-  const actual=historyPendingInput(saved);if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error('补发记录已由另一页面更新；请重新读取');return historyPendingInput(value);
- }),loadArchives:async()=>await stored('forwarding-history-receipts')||[],archivePending:async entry=>{
-  const epoch=viewEpoch,record=historyPendingInput(entry.record);if(!record||!['submitted','cancelled','expired','not_found'].includes(entry.state)||typeof entry.uncertain!=='boolean')throw Error('补发摘要无效');
-  await atomicStored('forwarding-history-receipts',saved=>{current(epoch);let rows=saved||[];
-   if(!Array.isArray(rows)||rows.length>64||rows.some(r=>!historyPendingInput(r.record)||typeof r.uncertain!=='boolean'||!['submitted','cancelled','expired','not_found'].includes(r.state)))throw Error('补发摘要不可用');
-   rows=rows.filter(r=>r.record.id!==record.id||r.record.confirmation_id!==record.confirmation_id);
-   if(rows.length>=64){const index=rows.findIndex(r=>r.uncertain===false);if(index<0)throw Error('未决摘要已满，请保留并通过维护入口导出');rows.splice(index,1);}
-   return [...rows,{record,state:entry.state,uncertain:entry.uncertain}];});current(epoch);
- }});
+const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.history});
 async function api(command,epoch=viewEpoch){
  current(epoch);
  const id=crypto.randomUUID();const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),18000);requests.add(controller);
@@ -189,12 +171,7 @@ async function initialize(){
  $('client-key').textContent='浏览器公钥：'+hex(publicKey);$('pin').value=await stored('pin')||'';pending=await stored('pending')||null;showPending();
  apConfigurator=new ApConfigurator({document,env:globalThis,crypto,request:command=>auth(command),login:()=>login(),getToken:()=>token,
   blocked:()=>busy||testWorking||callTest.running||!!lease||!!pending||dailyPhone?.working||dailyPhone?.managing,
-  loadPending:()=>stored('ap-wifi-pending'),savePending:(value,expected)=>atomicStored('ap-wifi-pending',saved=>{
-   const old=apPendingInput(saved);if((old?.id??null)!==(expected?.id??null)||(old?.revision??null)!==(expected?.revision??null))throw Error('配网记录已由另一页面更新，请重新查询');return value;
-  }),archivePending:value=>atomicStored('ap-wifi-receipts',saved=>{
-   const record=apPendingInput(value.record);if(!['saved','closed'].includes(value.state))throw Error('配网结果未确认');const records=saved||[];
-   if(!Array.isArray(records)||records.length>32)throw Error('配网回执不可用');const filtered=records.filter(v=>v.record?.id!==record.id);if(filtered.length>=32)filtered.shift();return [...filtered,{record,state:value.state}];
-  })});
+  ...apWifiJournal({stored,atomicStored})});
  await apConfigurator.initialize();
  $('ap-wifi-panel').addEventListener('toggle',()=>{if($('ap-wifi-panel').open)void apConfigurator.open().catch(error=>notice(error.message));else apConfigurator.suspend();});
  if(globalThis.location?.hostname==='192.168.100.1')document.body.classList.add('ap-setup-view');
@@ -270,7 +247,14 @@ async function pair(){
  const result=await api({op:'pair_proof',challenge_id:c.id,signature},epoch);
  notice('配对申请已提交。请由设备所有者核对浏览器公钥、权限和申请 ID 后批准：'+result.pairing_id);
 }
-async function resumeBrowserSession(identity,destination='dashboard'){
+const classicViews = new Map([
+ ['comms', ['comms', 0]], ['comms/2', ['comms', 2]], ['network', ['network', 0]],
+ ['sim', ['sim', 0]], ['ble', ['ble', 0]], ['security', ['security', 0]],
+ ['forwarding', ['forwarding', 0]], ['logs', ['logs', 0]], ['processes', ['processes', 0]],
+ ['settings', ['settings', 0]], ['settings/2', ['settings', 2]], ['settings/3', ['settings', 3]], ['settings/4', ['settings', 4]],
+]);
+const classicView = classicViews.get(new URLSearchParams(location.search).get('view'));
+async function resumeBrowserSession(identity,destination=classicView?.[0] || 'dashboard'){
  if(token||busy)return;
  const deviceKey=identity?.public_key;
  if(!Array.isArray(deviceKey)||deviceKey.length!==32||!deviceKey.every(b=>Number.isInteger(b)&&b>=0&&b<=255))return;
@@ -305,14 +289,14 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
  networkPanel.start();dailyPhone.start();notice(message);
  try{await refresh(health);}finally{
   if(epoch===viewEpoch&&token===sessionToken){
-   if(destination!==null)dashboard.go(destination);
+   if(destination!==null)dashboard.go(destination, destination===classicView?.[0] ? classicView[1] : 0);
    void dashboard.signedIn();
    if(dashboard.page==='sim')void readDataRoaming();
    if(destination===null&&dashboard.page==='ble')void readBluetoothMode();
   }
  }
 }
-async function login({destination='dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
+async function login({destination=classicView?.[0] || 'dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  if(!keepUpdate){token=null;updatePackage.reset();}
  lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();
@@ -382,13 +366,6 @@ function clearWifi(){
  $('wifi-login').hidden=true;
 }
 function wifiDenied(error){return ['denied','forbidden'].includes(error?.coreCode)||[401,403].includes(error?.httpStatus);}
-function checkedWifiCatalogue(result,scanned){
- if(result?.schema!==1||result.source!==(scanned?'station_scan':'networkmanager_cache')||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');
- for(const n of result.networks){
-  if(typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
- }
- return result;
-}
 function renderWifiNetwork(n,generation){
  const item=document.createElement('li'),button=document.createElement('button');
  const name=document.createElement('strong'),description=document.createElement('small'),signal=document.createElement('span');
@@ -731,336 +708,27 @@ async function restoreTestDraft(){
 function smsLength(){$('sms-length').textContent=`正文 ${new TextEncoder().encode($('text').value).length} / 4096 字节`;} $('text').oninput=smsLength;
 async function act(fn){if(busy)return;if(apConfigurator?.working||apConfigurator?.managing){notice('请先在 Wi-Fi 配置区查询或结束当前配置');return;}if(dailyPhone?.working||dailyPhone?.managing){notice('请先在电话区结束当前操作或通话');return;}const generation=++actionGeneration,epoch=viewEpoch;busy=true;showPending();try{await fn();}catch(error){if(epoch===viewEpoch&&generation===actionGeneration)notice(error.message||'操作失败');}finally{if(generation===actionGeneration){busy=false;showPending();}}}
 function bind(id,fn){$(id).onclick=()=>act(fn);}
-const bluetoothLabels={airsim:'AirSIM 手机蓝牙',nassimhub:'NasSimHub 蓝牙'};
-const bluetoothErrors={
- bluetooth_call_busy:'有通话进行中，挂断后再切换。',
- bluetooth_switch_failed:'切换失败，请刷新状态核对。',
- bluetooth_recovery_required:'蓝牙服务需要维护恢复。',
- bluetooth_nas_not_ready:'请先在维护端配置 N1 蓝牙配对。',
- bluetooth_mode_stale:'设备模式已变化，请刷新状态。',
- bluetooth_mode_unavailable:'蓝牙模式服务暂不可用，请稍后刷新。'
-};
-let bluetoothState=null,bluetoothTarget=null,bluetoothMessage='';
-let bluetoothRead=null,bluetoothChange=null,bluetoothNeedsLogin=false,bluetoothVerified=false;
-let nasBinding=null,nasCodeTimer=null;
-function nasModeReady(){return !!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;}
-function clearNasCode(){
- clearTimeout(nasCodeTimer);nasCodeTimer=null;
- $('bt-nas-binding-status').textContent=nasBinding?.pairings?.length?'已绑定一台 NasSimHub。':nasBinding?'尚未绑定。':'请读取绑定状态。';
-}
-function drawNasBinding(){
- const ready=nasModeReady();
- $('bt-nas-binding').hidden=!ready;
- if(!ready&&nasCodeTimer)clearNasCode();
- $('bt-nas-binding-read').disabled=!ready;
- $('bt-nas-binding-code').disabled=!ready||!nasBinding||nasBinding.pairings.length!==0;
- $('bt-nas-binding-revoke').hidden=!ready||nasBinding?.pairings?.length!==1;
-}
-function nasBindingCommand(op,fields={}){
- if(!nasModeReady())throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
- return api({op:'nas_bluetooth',request:{...fields,token,op}});
-}
-async function readNasBinding(){
- const status=await nasBindingCommand('airsim_status');
- if(!status||typeof status.enabled!=='boolean'||!Array.isArray(status.pairings)||
-  status.pairings.length>1||status.pairings.some(item=>!/^[a-f0-9]{24}$/.test(item?.id)))throw Error('绑定状态无效。');
- nasBinding=status;clearNasCode();drawNasBinding();
-}
-async function showNasCode(){
- await readNasBinding();
- if(nasBinding.pairings.length)throw Error('已绑定。更换 NasSimHub 前需先解除绑定。');
- if(!nasBinding.enabled)await nasBindingCommand('airsim_configure',{enabled:true,pcm_rate:8000});
- const result=await nasBindingCommand('airsim_open_pairing');
- if(!nasModeReady())return;
- if(!/^[0-9]{6}$/.test(result?.code)||!Number.isSafeInteger(result?.expires_at))throw Error('配对码结果无效。');
- $('bt-nas-binding-status').textContent='一次性配对码 '+result.code+'。在 N1 输入，2 分钟内有效。';
- nasCodeTimer=setTimeout(clearNasCode,120000);
-}
-async function revokeNasBinding(){
- await readNasBinding();
- const pairing=nasBinding.pairings[0];
- if(!pairing||!confirm('解除当前 NasSimHub 绑定？原连接将失效。'))return;
- const result=await nasBindingCommand('airsim_revoke',{pairing_id:pairing.id});
- if(result?.revoked!==true)throw Error('未确认解除绑定，请刷新核对。');
- await readNasBinding();
-}
-function resetBluetoothMode(){
- bluetoothState=null;bluetoothTarget=null;bluetoothMessage='';
- bluetoothRead=null;bluetoothChange=null;bluetoothNeedsLogin=false;bluetoothVerified=false;
- nasBinding=null;clearNasCode();
- drawBluetoothMode();
-}
-function drawBluetoothMode(){
- const state=bluetoothState;
- const waiting=!!(bluetoothRead||bluetoothChange||state?.pending);
- drawNasBinding();
- const locked=!token||!bluetoothVerified||waiting||bluetoothNeedsLogin||state?.can_switch!==true;
- for(const name of Object.keys(bluetoothLabels)){
-  const button=$('bt-mode-'+name);
-  button.disabled=locked||(name==='nassimhub'&&!state.nas_configured);
-  button.setAttribute('aria-pressed',String(!!state&&bluetoothTarget===name));
+const bluetooth=bindBluetooth({
+ $,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,
+ nasAuth:(op,fields)=>api({op:'nas_bluetooth',request:{...fields,token,op}}),
+ login:async()=>{
+  if(!token){dashboard.go('login');return;}
+  if(lease)throw Error('请先结束通话');
+  await login({destination:'ble'});
  }
- $('bt-airsim-state').textContent=!state?'待查询':state.effective==='airsim'?'使用中':'未启用';
- $('bt-nas-state').textContent=!state?'待查询':state.effective==='nassimhub'?'使用中':state.nas_configured?'已配置':'未配置 N1';
- $('bt-mode-read').disabled=!token||!!(bluetoothRead||bluetoothChange);
- const loginButton=$('bt-mode-login');
- loginButton.hidden=!!token&&!bluetoothNeedsLogin;
- loginButton.disabled=!!(bluetoothRead||bluetoothChange);
- loginButton.textContent=token?'重新验证所有者':'所有者登录';
- const apply=$('bt-mode-apply');
- apply.disabled=locked||!bluetoothTarget||(bluetoothTarget==='nassimhub'&&!state.nas_configured)||
-  (state.healthy&&bluetoothTarget===state.mode);
- const toggle=$('bt-nas-toggle'),nasSelected=state?.mode==='nassimhub';
- toggle.disabled=locked||(!nasSelected&&!state.nas_configured);
- toggle.textContent=nasSelected?'关闭 NasSimHub 蓝牙':'开启 NasSimHub 蓝牙';
- toggle.setAttribute('aria-pressed',String(nasSelected));
- apply.textContent=apply.disabled?'切换模式':'切换到 '+bluetoothLabels[bluetoothTarget];
- $('bt-mode-status').textContent=bluetoothMessage||
-  (!token?'请先用所有者身份登录。':!state?'正在读取设备状态…':
-   state.pending?'正在切换到 '+bluetoothLabels[state.pending]+'…':
-   (state.effective?'当前使用 '+bluetoothLabels[state.effective]:'蓝牙服务未运行')+
-   (state.last_error?'。'+(bluetoothErrors[state.last_error]||'切换未确认，请刷新状态。'):
-    state.nas_configured?'。':'。NasSimHub 需要先配置 N1 配对。'));
-}
-function showBluetoothMode(info,keepSelection=false){
- if(!info||!Object.hasOwn(bluetoothLabels,info.mode)||typeof info.nas_configured!=='boolean'||
-  (info.pending!=null&&!Object.hasOwn(bluetoothLabels,info.pending)))throw Error('蓝牙模式响应无效');
- const kept=keepSelection&&bluetoothState?.mode===info.mode&&bluetoothTarget;
- bluetoothState=info;bluetoothVerified=true;
- bluetoothTarget=info.pending||(kept&&(kept!=='nassimhub'||info.nas_configured)?kept:info.mode);
-}
-async function readOwnerStatus(op,valid){
- for(const delay of [0,180,550,1100]){
-  if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-  if(!valid())return null;
-  try{return await auth({op});}
-  catch(error){if(!transientReadError(error)||delay===1100)throw error;}
- }
-}
-function explainBluetoothError(error,fallback){
- const code=error?.coreCode;
- if(code==='denied'||code==='owner_reauthentication_required'){
-  bluetoothNeedsLogin=true;
-  return code==='denied'?'当前会话无法管理蓝牙，请用所有者身份登录。':'请重新验证所有者身份。';
- }
- return bluetoothErrors[code]||fallback;
-}
-async function readBluetoothMode(){
- if(!token){drawBluetoothMode();return;}
- if(bluetoothRead||bluetoothChange)return;
- const epoch=viewEpoch,job={};
- const valid=()=>bluetoothRead===job&&epoch===viewEpoch&&!!token;
- bluetoothRead=job;bluetoothMessage='正在读取设备状态…';drawBluetoothMode();
- try{
-  const state=await readOwnerStatus('bluetooth_mode_status',valid);
-  if(!valid())return;
-  showBluetoothMode(state,true);bluetoothNeedsLogin=false;bluetoothMessage='';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'暂时读不到蓝牙状态，请稍后刷新。');
-  if(bluetoothNeedsLogin){bluetoothState=null;bluetoothTarget=null;}
- }finally{
-  if(bluetoothRead===job){bluetoothRead=null;drawBluetoothMode();}
- }
-}
-async function applyBluetoothMode(mode=bluetoothTarget){
- const state=bluetoothState,expected=state?.mode,epoch=viewEpoch;
- if(!token||!bluetoothVerified||bluetoothRead||bluetoothChange||bluetoothNeedsLogin||
-  state?.pending||state?.can_switch!==true||!Object.hasOwn(bluetoothLabels,mode)||
-  (mode==='nassimhub'&&!state.nas_configured)||(state.healthy&&expected===mode))return;
- if(!confirm('切换到 '+bluetoothLabels[mode]+'？当前蓝牙连接将断开。'))return;
- const job={},valid=()=>bluetoothChange===job&&epoch===viewEpoch&&!!token;
- bluetoothChange=job;bluetoothMessage='正在提交切换…';drawBluetoothMode();
- try{
-  const initial=await auth({op:'bluetooth_mode_set',expected,mode});
-  if(!valid())return;
-  showBluetoothMode(initial);bluetoothMessage='';drawBluetoothMode();
-  if(!initial.pending)return;
-  for(let i=0;i<50;i++){
-   await new Promise(resolve=>setTimeout(resolve,800));
-   if(!valid())return;
-   const state=await readOwnerStatus('bluetooth_mode_status',valid);
-   if(!valid())return;
-   showBluetoothMode(state);drawBluetoothMode();
-   if(!state.pending)return;
-  }
-  bluetoothMessage='切换仍在进行，请刷新状态确认。';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'切换结果未确认，请刷新状态。');
- }finally{
-  if(bluetoothChange===job){bluetoothChange=null;drawBluetoothMode();}
- }
-}
-for(const name of Object.keys(bluetoothLabels)){
- const button=$('bt-mode-'+name);
- button.onclick=()=>{if(!button.disabled){bluetoothTarget=name;drawBluetoothMode();}};
-}
-let usbShare=null,usbShareJob=null;
-function drawUsbShare(message=''){
- const enabled=usbShare?.enabled===true;
- const toggle=$('usb-share-toggle');
- toggle.setAttribute('aria-checked',String(enabled));
- toggle.textContent=enabled?'关闭 USB 供网':'开启 USB 供网';
- toggle.disabled=!token||!usbShare||!!usbShareJob;
- $('usb-share-read').disabled=!token||!!usbShareJob;
- $('usb-share-dns').disabled=!token||!usbShare||!!usbShareJob;
- if(usbShare)$('usb-share-dns').value=usbShare.dns;
- $('usb-share-ipv6').textContent=!usbShare?'—':!enabled?'已关闭':
-  usbShare.ipv6_ready===true?'可自动获取地址和路由':
-  usbShare.ipv6_ready===false?'等待 USB 或 Wi-Fi IPv6':'系统组件待更新';
- $('usb-share-state').textContent=message||(!usbShare?'等待设备状态。':
-  !enabled?'供网已关闭，USB 管理连接仍可用。':
-  !usbShare.usb_connected?'供网已开启，等待 USB 连接。':
-  !usbShare.wifi_ready?'供网已开启，等待 Wi-Fi 联网。':'供网已开启，USB 和 Wi-Fi 均已就绪。');
-}
-function resetUsbShare(){
- usbShare=null;usbShareJob=null;drawUsbShare('登录后读取状态。');
-}
-async function usbShareRequest(change){
- if(!token||usbShareJob)return;
- const job={},epoch=viewEpoch,valid=()=>job===usbShareJob&&epoch===viewEpoch&&!!token;
- usbShareJob=job;drawUsbShare(change?'正在应用 USB 供网设置…':'正在读取 USB 供网状态…');
- let message='';
- try{
-  const reply=await auth(change?{op:'usb_share_set',...change}:{op:'usb_share_status'});
-  if(!valid())return;
-  if(typeof reply?.enabled!=='boolean'||!['cloudflare','quad9'].includes(reply.dns))throw Error('USB share receipt');
-  usbShare=reply;
- }catch(error){
-  if(!valid())return;
-  usbShare=null;
-  message=error?.coreCode==='owner_reauthentication_required'?'请重新登录管理员账号，再刷新状态。':
-   change?'未确认设置结果。请先刷新核对。':'暂时读取不到 USB 供网。请确认系统组件已安装。';
- }finally{
-  if(valid()){usbShareJob=null;drawUsbShare(message);}
- }
-}
-function readUsbShare(){return usbShareRequest();}
-$('usb-share-read').onclick=()=>void readUsbShare();
-$('usb-share-toggle').onclick=()=>{if(usbShare)void usbShareRequest({enabled:!usbShare.enabled,dns:$('usb-share-dns').value});};
-$('usb-share-dns').onchange=()=>{if(usbShare)void usbShareRequest({enabled:usbShare.enabled,dns:$('usb-share-dns').value});};
-
-let dataRoaming=null,roamingRead=null,roamingWrite=null,roamingIntent=null,roamingNeedsLogin=false,roamingMessage='';
-const roamingDialog=$('data-roaming-dialog'),roamingAck=$('data-roaming-ack');
-const roamingSubmit=$('data-roaming-submit'),roamingToggle=$('data-roaming-toggle'),roamingStatus=$('data-roaming-state');
-function drawDataRoaming(){
- const enabled=dataRoaming?.enabled===true;
- roamingToggle.setAttribute('aria-checked',String(enabled));
- $('data-roaming-label').textContent=enabled?'开启':'关闭';
- roamingToggle.disabled=!token||dataRoaming?.available!==true||!!roamingWrite||roamingNeedsLogin;
- $('data-roaming-login').hidden=!roamingNeedsLogin;
- roamingStatus.textContent=roamingMessage||(!token?'请用所有者身份登录。':
-  dataRoaming?.available===true?(enabled?'国际数据漫游已开启。':'国际数据漫游已关闭。'):
-  (dataRoaming?.reason||'正在同步设备状态…'));
-}
-function resetDataRoaming(){
- dataRoaming=null;roamingRead=null;roamingWrite=null;roamingIntent=null;roamingNeedsLogin=false;roamingMessage='';
- if(roamingDialog.open)roamingDialog.close();
- drawDataRoaming();
-}
-function roamingError(error,fallback){
- if(['denied','owner_reauthentication_required'].includes(error?.coreCode)){
-  roamingNeedsLogin=true;
-  return '请验证所有者身份后重试。';
- }
- return fallback;
-}
-async function readDataRoaming(){
- if(!token||roamingWrite||roamingRead)return;
- const epoch=viewEpoch,job={};
- const valid=()=>roamingRead===job&&epoch===viewEpoch&&!!token;
- roamingRead=job;roamingMessage='';drawDataRoaming();
- try{
-  const info=await readOwnerStatus('data_roaming_status',valid);
-  if(!valid())return;
-  if(info?.available===true&&(typeof info.enabled!=='boolean'||typeof info.version!=='string'))throw Error('漫游状态无效');
-  dataRoaming=info;
-  roamingNeedsLogin=false;
- }catch(error){
-  if(!valid())return;
-  dataRoaming=null;
-  roamingMessage=roamingError(error,'暂时无法同步漫游状态，稍后自动重试。');
- }finally{
-  if(roamingRead===job){roamingRead=null;drawDataRoaming();}
- }
-}
-async function setDataRoaming(enabled,expected){
- if(roamingWrite||dataRoaming?.available!==true||
-  dataRoaming.version!==expected||dataRoaming.enabled===enabled)return;
- const epoch=viewEpoch,job={};
- const valid=()=>roamingWrite===job&&epoch===viewEpoch&&!!token;
- roamingRead=null;roamingWrite=job;roamingMessage='正在等待设备确认…';drawDataRoaming();
- let submitted=false;
- try{
-  let confirmation=null;
-  if(enabled){
-   const prepared=await auth({op:'prepare_data_roaming'});if(!valid())return;
-   if(prepared?.version!==expected){
-    dataRoaming=null;roamingMessage='SIM 或蜂窝数据配置已变更，正在重新同步。';return;
-   }
-   if(!/^[0-9a-f]{32}$/.test(prepared.confirmation??''))throw Error('设备未给出有效确认');
-   confirmation=prepared.confirmation;
-  }
-  submitted=true;
-  const result=await auth({op:'set_data_roaming',enabled,confirmation});if(!valid())return;
-  if(result?.state!=='pending'||typeof result.request_id!=='string')throw Error('设备没有确认接收请求');
-  for(let index=0;index<12;index++){
-   await new Promise(resolve=>setTimeout(resolve,1250));if(!valid())return;
-   let info;
-   try{info=await auth({op:'data_roaming_status'});}
-   catch(error){if(transientReadError(error))continue;throw error;}
-   if(!valid())return;
-   if(info?.last_request_id!==result.request_id)continue;
-   dataRoaming=info;
-   roamingMessage=info.applied===true&&info.enabled===enabled?'':'设备未应用漫游设置。';
-   return;
-  }
-  throw Error('设备尚未回复');
- }catch(error){
-  if(!valid())return;
-  if(submitted)dataRoaming=null;
-  roamingMessage=roamingError(error,submitted?'操作结果待核对，设备状态将自动同步。':'暂时无法确认开启，请稍后重试。');
- }finally{
-  if(roamingWrite===job){roamingWrite=null;drawDataRoaming();}
- }
-}
-async function toggleDataRoaming(){
- if(roamingToggle.disabled||roamingDialog.open)return;
- if(dataRoaming.enabled){await setDataRoaming(false,dataRoaming.version);return;}
- if(!confirm('开启国际数据漫游可能产生高额费用。是否继续？'))return;
- roamingIntent={epoch:viewEpoch,version:dataRoaming.version};
- roamingAck.checked=false;roamingSubmit.disabled=true;roamingDialog.returnValue='';roamingDialog.showModal();
-}
-roamingAck.onchange=()=>{roamingSubmit.disabled=!roamingAck.checked;};
-roamingDialog.addEventListener('close',()=>{
- const intent=roamingIntent,allowed=roamingDialog.returnValue==='enable'&&roamingAck.checked;
- roamingIntent=null;roamingAck.checked=false;roamingSubmit.disabled=true;
- if(allowed&&intent?.epoch===viewEpoch)void act(()=>setDataRoaming(true,intent.version));
 });
-bind('data-roaming-toggle',toggleDataRoaming);
-bind('data-roaming-login',async()=>{
+function readBluetoothMode(){return bluetooth.read();}
+function resetBluetoothMode(){return bluetooth.reset();}
+const { read:readUsbShare, reset:resetUsbShare } = bindUsbShare({ $, auth, signedIn:()=>!!token, sessionEpoch:()=>viewEpoch });
+
+const roamingPanel=bindDataRoaming({$,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,run:act,login:async()=>{
  if(!token){dashboard.go('login');return;}
  if(lease)throw Error('请结束当前通话后再验证身份');
  await login({destination:'sim'});
-});
-setInterval(()=>{
- if(dashboard.page==='sim'&&token&&!document.hidden&&!roamingNeedsLogin&&!roamingDialog.open)void readDataRoaming();
-},10000);
-$('bt-mode-read').onclick=()=>void readBluetoothMode();
-bind('bt-mode-login',async()=>{
- if(!token){dashboard.go('login');return;}
- try{await login({destination:'ble'});await readBluetoothMode();}
- catch(error){drawBluetoothMode();throw error;}
-});
-bind('bt-mode-apply',()=>applyBluetoothMode());
-bind('bt-nas-toggle',()=>applyBluetoothMode(bluetoothState?.mode==='nassimhub'?'airsim':'nassimhub'));
-bind('bt-nas-binding-read',readNasBinding);
-bind('bt-nas-binding-code',showNasCode);
-bind('bt-nas-binding-revoke',revokeNasBinding);
-drawBluetoothMode();
+}});
+function readDataRoaming(){return roamingPanel.read();}
+function resetDataRoaming(){roamingPanel.reset();}
+setInterval(()=>{if(dashboard.page==='sim'&&token&&!document.hidden)void roamingPanel.poll();},10000);
 function clearConsoleSession(message){
  viewEpoch++;actionGeneration++;busy=false;
  for(const controller of requests)controller.abort();
@@ -1160,15 +828,7 @@ addEventListener('pageshow',event=>{
 });
 const clientsPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{clientsPanel.reset();clientsPreviousLogout();};
 nasBridgePanel=new NasBridgePanel({document,request:command=>auth(command),confirm:message=>confirm(message),crypto,getDevicePin:()=>authenticatedDevicePin,
- loadPending:()=>stored('nas-binding-pending'),savePending:(value,expected)=>atomicStored('nas-binding-pending',saved=>{
-  if(JSON.stringify(nasPendingInput(saved))!==JSON.stringify(nasPendingInput(expected)))throw Error('NAS记录已由另一页面更新');return nasPendingInput(value);
- }),archivePending:async entry=>{
-  const epoch=viewEpoch,record=nasReceiptInput(entry);await atomicStored('nas-binding-receipts',saved=>{current(epoch);const rows=saved??[];
-   if(!Array.isArray(rows)||rows.length>64)throw Error('NAS核对回执不可用');const receipts=rows.map(nasReceiptInput);
-   const previous=receipts.find(r=>r.intent.id===record.intent.id);if(previous){if(JSON.stringify(previous)!==JSON.stringify(record))throw Error('NAS回执与原记录冲突');return receipts;}
-    if(receipts.length>=64)throw Error('NAS核对回执已满，请先导出并清理已留存回执');return [...receipts,record];});current(epoch);
-  },loadJournal:guard=>{const epoch=viewEpoch;return readNasJournal(db,()=>{current(epoch);guard();});},
-  clearJournal:(exported,guard)=>{const epoch=viewEpoch;return clearNasJournal(db,exported,authenticatedDevicePin,()=>{current(epoch);guard();});}});
+ ...nasJournal({stored, atomicStored, getDb:()=>db, getDevicePin:()=>authenticatedDevicePin, getEpoch:()=>viewEpoch, current})});
 const nasPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{authenticatedDevicePin=null;nasBridgePanel.reset();nasPreviousLogout();};
 addEventListener('pagehide',()=>nasBridgePanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nasBridgePanel.reset();});
@@ -1237,17 +897,7 @@ addEventListener('pageshow',()=>publishSupportState());
 document.addEventListener('visibilitychange',()=>{if(document.hidden){supportPanels.configuration.read=null;supportPanels.configuration.reset();}else publishSupportState();});
 
 const nknProductPanel=new NknProductPanel({document,root:$('support-nkn'),request:command=>auth(command),getToken:()=>token,login:()=>login(),confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('nkn-control-pending'),
- savePending:async(value,expected)=>{
-  const record=nknPendingInput(value);await atomicStored('nkn-control-pending',saved=>{const old=nknPendingInput(saved);if((old?.id??null)!==expected)throw Error('引擎操作记录已由另一页面更新，请先核对');return record;});
-  if(JSON.stringify(nknPendingInput(await stored('nkn-control-pending')))!==JSON.stringify(record))throw Error('引擎记录未能读回，本次不提交');
- },
- archivePending:async value=>{
-  const entry=nknArchiveInput(value),record=entry.record;
-  await atomicStored('nkn-control-receipts',saved=>{const raw=saved??[];if(!Array.isArray(raw)||raw.length>64)throw Error('引擎回执不可用');const rows=raw.map(nknArchiveInput);const old=rows.find(r=>r.record?.id===record.id);if(old?.state==='accepted'&&entry.state==='unknown')throw Error('已确认回执不能覆盖为不确定');const next=rows.filter(r=>r.record?.id!==record.id);if(next.length>=64){const index=next.findIndex(r=>r.state==='accepted');if(index<0)throw Error('不确定回执已满，请保留并通过维护入口导出');next.splice(index,1);}return [...next,entry];});
-  const rows=await stored('nkn-control-receipts');if(!Array.isArray(rows)||!rows.some(r=>JSON.stringify(r)===JSON.stringify(entry)))throw Error('引擎归档未能读回；原待核对记录保留');
- }
-});
+ ...nknJournal({stored, atomicStored})});
 const nknPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{nknPreviousLogout();nknProductPanel.reset();};
 addEventListener('pagehide',()=>nknProductPanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nknProductPanel.reset();});

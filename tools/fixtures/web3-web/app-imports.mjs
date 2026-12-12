@@ -28,7 +28,7 @@ export const appImports=Object.freeze(Object.fromEntries(appImportInventory.map(
 })));
 export function assertAppImports(context){
  for(const {local} of appImportInventory)assert.equal(typeof context[local],typeof appImports[local],`Missing app import: ${local}`);
- for(const name of ['NknProductPanel','nknPendingInput','nknArchiveInput'])assert.equal(context[name],appImports[name],`${name} must be the real production export`);
+ for(const name of ['NknProductPanel','nknJournal','nasJournal','apWifiJournal'])assert.equal(context[name],appImports[name],`${name} must be the real production export`);
 }
 // These are the DOM semantics newly exercised by the actual NKN constructor.
 // Preserve existing fixture classes, textContent checks, RPCs, clocks and IDB transactions.

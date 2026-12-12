@@ -81,6 +81,13 @@ export function shortTime(value,now=new Date()){return smsTime(value,now).short;
 const LINE={ready:'SIM 就绪',locked:'SIM 已锁定',absent:'未插 SIM',unavailable:'SIM 不可用'};
 // 导航：每页若干标签。view 是新页面区块；debug 显示全部原业务区（设置 → 设备调试），其逻辑和 ID 不变。
 const DEBUG_TAB=3;
+const THEME_MODES=new Set(['light','dark','arctic','ember','violet','rose']);
+function goTab(button){return Number(button.dataset.goTab??0);}
+function navCurrent(button, target, tab){
+ if(button.dataset.go!==target)return false;
+ if(button.dataset.goTab!==undefined)return goTab(button)===tab;
+ return target==='comms'?tab!==2:target==='settings'?tab!==DEBUG_TAB:tab===0;
+}
 export const PAGES={
  dashboard:{title:'RustSimHub 控制台',desc:'设备管理平台',phone:['v-mhome']},
  hardware:{title:'硬件状态',desc:'处理器、内存、存储和温度',tabs:[{label:'概览',view:'v-hardware'}]},
@@ -97,6 +104,12 @@ export const PAGES={
  login:{title:'登录',desc:'',nav:'settings',tabs:[{label:'登录',show:['login-section']}]},
  more:{title:'更多',desc:'',tabs:[{label:'更多',view:'v-more'}]},
 };
+export function checkedAirsimStatus(value){
+ const v=record(value);
+ if(typeof v.enabled!=='boolean'||![8000,16000].includes(v.pcm_rate)||!Array.isArray(v.pairings)||v.pairings.length>16||v.pairings.some(p=>!p||typeof p!=='object'||!/^[0-9a-f]{24}$/.test(p.id)))
+  throw Error('配对状态响应无效');
+ return v;
+}
 export function transientReadError(error){
  return error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus)||
   error?.name==='AbortError'||error instanceof TypeError;
@@ -142,13 +155,13 @@ export class ConsoleDashboard{
  constructor({document,request,copy,detailText=v=>String(v?.text??''),confirm=()=>false,storage=null,clock=()=>Date.now(),matchDark=()=>false,onLeave=()=>{},onEnter=()=>{},readDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){this.doc=document;this.request=request;this.copy=copy;this.storage=storage;this.clock=clock;this.onLeave=onLeave;this.onEnter=onEnter;this.readDelay=readDelay;this.matchDark=matchDark;this.epoch=0;this.active=false;this.sample=null;this.receivedAt=0;this.system=null;this.systemAt=0;this.temps=[];this.tempTimes=[];this.otps=[];this.events=[];this.seen=new Set();this.readSms=new Set();this.lastLine=null;this.page='dashboard';this.tab=0;this.timers=[];
   this.$=id=>document.getElementById(id);this.detailText=detailText;this.confirm=confirm;this.mail=[];this.recentMail=[];this.older=[];this.mailTotal=0;this.callRows=[];this.recentCalls=[];this.olderCalls=[];this.callTotal=0;this.expanded=new Set();this.selectedMail=new Set();this.selectedCalls=new Set();this.trash=[];
   let theme=null;try{theme=storage?.getItem('rustsimhub-theme');}catch{}
-  const saved=theme==='dark'||theme==='light';this.setTheme(saved?theme:matchDark()?'dark':'light');this.mode=saved?theme:'system';for(const b of document.querySelectorAll('[data-theme-mode]')){b.setAttribute('aria-pressed',String(b.dataset.themeMode===this.mode));b.addEventListener('click',()=>this.setMode(b.dataset.themeMode));}
+  const saved=THEME_MODES.has(theme);this.setTheme(saved?theme:matchDark()?'dark':'light');this.mode=saved?theme:'system';for(const b of document.querySelectorAll('[data-theme-mode]')){b.setAttribute('aria-pressed',String(b.dataset.themeMode===this.mode));b.addEventListener('click',()=>this.setMode(b.dataset.themeMode));}
   this.processRows=[];
   this.$('c-process-filter').addEventListener('input',()=>this.renderProcesses());
   this.$('c-process-hide-sleeping').addEventListener('change',()=>this.renderProcesses());
   this.$('c-process-refresh').addEventListener('click',()=>void this.readProcesses());
-  this.$('c-theme').addEventListener('click',()=>{this.setMode(this.doc.documentElement.dataset.theme==='dark'?'light':'dark');});
-  for(const b of document.querySelectorAll('[data-go]'))b.addEventListener('click',()=>this.go(b.dataset.go));
+  this.$('c-theme').addEventListener('click',()=>this.go('settings',1));
+  for(const b of document.querySelectorAll('[data-go]'))b.addEventListener('click',()=>this.go(b.dataset.go,goTab(b)));
   for(const b of document.querySelectorAll('[data-debug]'))b.addEventListener('click',()=>this.debug(b.dataset.debug));
   for(const b of document.querySelectorAll('[data-comm]'))b.addEventListener('click',()=>this.commSection(b.dataset.comm));
   for(const b of document.querySelectorAll('[data-mc]'))b.addEventListener('click',()=>this.commSection(b.dataset.mc));
@@ -207,12 +220,18 @@ export class ConsoleDashboard{
   dialog.addEventListener('close',()=>{const clear=dialog.returnValue==='clear';dialog.returnValue='';if(clear)void this.clearOtps();});
   for(const list of [this.$('c-mail-list'),this.$('c-mc-g-sms')])if(list.parentElement){const note=this.doc.createElement('p');note.className='console-order-note';if(list.id==='c-mail-list')this.mailOrderNote=note;note.textContent='按设备收到顺序（新→旧），不是短信自带时间排序。时间按浏览器本地时区显示；无时区会明确标注。计数为设备本地记录，含历史线路、不含短信回收站。';list.parentElement.insertBefore(note,list);}
   this.go('dashboard');this.reset();this.tick();}
- setTheme(theme){this.doc.documentElement.dataset.theme=theme;this.$('c-theme-icon').setAttribute('href',theme==='dark'?'#i-sun':'#i-moon');}
+ setTheme(theme){this.doc.documentElement.dataset.theme=theme;this.$('c-theme-icon').setAttribute('href',theme==='light'?'#i-moon':'#i-sun');}
  go(target,tab=0,openId=null){const page=PAGES[target];if(!page)return;const tabs=page.tabs||[];const index=tabs[tab]?tab:0;const changed=target!==this.page||index!==this.tab;if(changed)this.onLeave();if(this.page==='security'&&target!=='security')this.hideAirsimCode();this.page=target;this.tab=index;this.watchAirsim();
   const root=this.doc.documentElement;root.dataset.page=target;root.dataset.tab=String(index);delete root.dataset.reading;delete root.dataset.mailManage;
   if(changed){this.mailPageEpoch=(this.mailPageEpoch??0)+1;this.mailSelecting=false;this.selectedMail.clear();this.clearMailDetail();this.$('c-mail-operation').textContent='';this.$('c-call-operation').textContent='';this.renderMail();if(target==='comms'&&this.active){if(index===4)void this.loadTrash();else if(index===0||index===2||index===3)void this.readLists();}}
-  const navTarget=page.nav||target;for(const b of this.doc.querySelectorAll('.nav[data-go]'))if(b.dataset.go===navTarget)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
-  const mobile={dashboard:'dashboard',comms:'comms',hardware:'hardware',network:'network'}[navTarget]||'more';for(const b of this.doc.querySelectorAll('[data-mnav]'))if(b.dataset.mnav===mobile)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  const navTarget=page.nav||target;
+  for(const b of this.doc.querySelectorAll('.nav[data-go]')){
+   if(navCurrent(b,navTarget,index))b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  }
+  const mobile=navTarget==='comms'?(index===2?'phone':'messages'):['dashboard','network'].includes(navTarget)?navTarget:'more';
+  for(const b of this.doc.querySelectorAll('[data-mnav]')){
+   if(b.dataset.mnav===mobile)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+  }
   this.$('c-title').textContent=page.title;const sub=this.$('c-subtitle');sub.textContent=page.desc||'';sub.hidden=!page.desc;const dashboard=target==='dashboard';this.$('c-dash').hidden=!dashboard;this.$('c-back').hidden=dashboard;
   const bar=this.$('c-tabs');bar.replaceChildren();bar.hidden=tabs.length<2;if(tabs.length>1)tabs.forEach((t,i)=>{const b=this.doc.createElement('button');b.type='button';b.textContent=t.label;b.setAttribute('aria-pressed',String(i===index));b.addEventListener('click',()=>this.go(target,i));bar.append(b);});
   const current=tabs[index]||{},visible=new Set([...(page.phone||[]),current.view,current.phone].filter(Boolean));for(const id of VIEWS)this.$(id).hidden=!visible.has(id);
@@ -575,7 +594,7 @@ export class ConsoleDashboard{
  hideAirsimCode(){clearInterval(this.asTimer);this.asTimer=null;this.$('c-as-code').hidden=true;this.$('c-as-digits').textContent='';this.$('c-as-hint').textContent='';}
  watchAirsim(){this.asView=(this.asView||0)+1;this.asReadFailures=0;this.asReadsLeft=30;this.asNextRead=this.clock();this.asWatchUntil=this.active&&this.page==='security'?this.clock()+150000:0;}
  resetAirsim(){this.asWatchUntil=0;this.asReadsLeft=0;this.asRate=null;this.asView=(this.asView||0)+1;this.asFlight=null;this.asBusy=false;this.hideAirsimCode();const s=this.$('c-as-state');s.textContent='未读取';s.classList.add('off');this.$('c-as-list').replaceChildren();for(const id of ['c-as-save','c-as-pair','c-as-off'])this.$(id).hidden=true;this.$('c-as-on').hidden=false;const e=this.$('c-as-empty');e.hidden=false;e.textContent='请用所有者浏览器登录；修改设置需要最近 5 分钟内登录';this.$('c-as-msg').textContent='';}
- renderAirsim(value,keepRate=false){const v=record(value);if(typeof v.enabled!=='boolean'||![8000,16000].includes(v.pcm_rate)||!Array.isArray(v.pairings)||v.pairings.length>16||v.pairings.some(p=>!p||typeof p!=='object'||!/^[0-9a-f]{24}$/.test(p.id)))throw Error('配对状态响应无效');const on=v.enabled,rate=String(v.pcm_rate),list=v.pairings.map(record);
+ renderAirsim(value,keepRate=false){const v=checkedAirsimStatus(value);const on=v.enabled,rate=String(v.pcm_rate),list=v.pairings.map(record);
   const s=this.$('c-as-state');s.textContent=on?'已启用':'未启用';s.classList.toggle('off',!on);if(!keepRate||!this.asRate||this.$('c-as-rate').value===this.asRate)this.$('c-as-rate').value=rate;this.asRate=rate;this.$('c-as-on').hidden=on;for(const id of ['c-as-save','c-as-pair','c-as-off'])this.$(id).hidden=!on;if(!on||!(count(v.window_seconds)>0))this.hideAirsimCode();
   const box=this.$('c-as-list'),empty=this.$('c-as-empty');box.replaceChildren();empty.hidden=list.length>0;empty.textContent=on?'还没有配对的 iPhone':'启用后可以配对 iPhone';
   for(const p of list){const row=this.doc.createElement('div'),id=text(p.id,24);for(const cell of [`iPhone ${text(p.device_hint,8)?'…'+text(p.device_hint,8):''}`.trim(),text(p.last_peer,45)||'—',count(p.last_seen_ms)?`最近 ${stamp(new Date(p.last_seen_ms))}`:'—']){const c=this.doc.createElement('span');c.textContent=cell;row.append(c);}
@@ -592,7 +611,7 @@ export class ConsoleDashboard{
   catch(error){if(epoch===this.epoch&&view===this.asView)msg.textContent=`没有打开配对窗口：${text(error?.message,120)||'需要所有者最近 5 分钟内登录'}`;}
   finally{if(this.asFlight===flight){this.asFlight=null;this.asBusy=false;}}}
  async loadClients(){const epoch=this.epoch,empty=this.$('c-sc-empty'),box=this.$('c-sc-list');try{const r=await this.request({op:'clients'});if(epoch!==this.epoch)return;const list=Array.isArray(record(r).clients)?r.clients.map(record).slice(0,32):[];box.replaceChildren();empty.hidden=list.length>0;empty.textContent='没有已授权设备';for(const c of list){const row=this.doc.createElement('div'),key=Array.isArray(c.public_key)?c.public_key.slice(0,6).map(v=>Number(v).toString(16).padStart(2,'0')).join(''):text(c.hex||c.id,12);for(const v of [text(c.kind,16)||'客户端',key?`${key}…`:'—',c.active===false?'已撤销':'有效',Array.isArray(c.scopes)?`${c.scopes.length} 项权限`:'—']){const s=this.doc.createElement('span');s.textContent=v;row.append(s);}box.append(row);}}catch{if(epoch===this.epoch){empty.hidden=false;empty.textContent='读取失败：需要所有者最近5分钟内登录';}}}
- setMode(mode){if(!['light','dark','system'].includes(mode))return;try{if(mode==='system')this.storage?.removeItem?.('rustsimhub-theme');else this.storage?.setItem('rustsimhub-theme',mode);}catch{}this.mode=mode;this.setTheme(mode==='system'?(this.matchDark()?'dark':'light'):mode);for(const b of this.doc.querySelectorAll('[data-theme-mode]'))b.setAttribute('aria-pressed',String(b.dataset.themeMode===mode));}
+ setMode(mode){if(mode!=='system'&&!THEME_MODES.has(mode))return;try{if(mode==='system')this.storage?.removeItem?.('rustsimhub-theme');else this.storage?.setItem('rustsimhub-theme',mode);}catch{}this.mode=mode;this.setTheme(mode==='system'?(this.matchDark()?'dark':'light'):mode);for(const b of this.doc.querySelectorAll('[data-theme-mode]'))b.setAttribute('aria-pressed',String(b.dataset.themeMode===mode));}
  tick(){clearTimeout(this.ticker);const now=this.clock(),clock=this.sample?deviceClock(this.sample.sample_unix_seconds,this.receivedAt,now):null;
   if(this.active&&this.page==='security'&&!this.doc.hidden&&this.asReadsLeft>0&&now<this.asWatchUntil&&now>=this.asNextRead&&!this.asBusy){this.asReadsLeft--;this.asNextRead=now+5000;void this.airsim({op:'airsim_status'},false,true);}
   this.updateReachability(now);
@@ -601,7 +620,7 @@ export class ConsoleDashboard{
   this.ticker=setTimeout(()=>this.tick(),1000-(now%1000)+20);}
  dots(id,n){[...this.$(id).children].forEach((d,i)=>d.classList.toggle('on',i<n));}
  bar(id,percent){this.$(id).style.width=`${percent===null?0:Math.max(0,Math.min(100,percent))}%`;}
- status(online){const o=this.$('c-online');o.classList.toggle('off',!online);o.lastChild.textContent=online?'设备在线':this.active?'暂时读不到设备':'未登录';this.$('c-user-name').textContent=this.active?'所有者':'登录';this.$('c-signin').hidden=this.active;this.$('c-mh-signin').hidden=this.active;this.$('login-section').hidden=this.active;this.$('c-ac-login').hidden=this.active;this.$('c-ac-out').hidden=!this.active;for(const id of ['c-sc-state','c-ac-state']){const p=this.$(id);p.textContent=this.active?'所有者':'未登录';p.classList.toggle('off',!this.active);}const m=this.$('c-mh-online');m.textContent=online?'在线':this.active?'状态待同步':'未登录';
+ status(online){const o=this.$('c-online');o.classList.toggle('off',!online);o.lastChild.textContent=online?'设备在线':this.active?'暂时读不到设备':'未登录';this.$('c-user-name').textContent=this.active?'所有者':'登录';this.$('c-nav-status').textContent=o.lastChild.textContent;this.$('c-signin').hidden=this.active;this.$('c-mh-signin').hidden=this.active;this.$('login-section').hidden=this.active;this.$('c-ac-login').hidden=this.active;this.$('c-ac-out').hidden=!this.active;for(const id of ['c-sc-state','c-ac-state']){const p=this.$(id);p.textContent=this.active?'所有者':'未登录';p.classList.toggle('off',!this.active);}const m=this.$('c-mh-online');m.textContent=online?'在线':this.active?'状态待同步':'未登录';
   const compact=this.$('c-online-short');compact.textContent=m.textContent;compact.classList.toggle('off',!online);m.classList.toggle('off',!online);}
  updateReachability(now=this.clock()){
   const online=this.active&&this.lastResponseAt!==null&&now-this.lastResponseAt<DEVICE_ONLINE_WINDOW;
@@ -610,7 +629,7 @@ export class ConsoleDashboard{
  markReachable(){this.lastResponseAt=this.clock();this.updateReachability();}
  reset(){this.epoch++;this.processLoading=null;this.processRows=[];this.processHint='以所有者身份登录后显示';this.processTruncated=false;this.$('c-process-filter').value='';this.$('c-process-refresh').disabled=true;this.$('c-process-filter').disabled=true;this.$('c-process-hide-sleeping').checked=false;this.$('c-process-hide-sleeping').disabled=true;this.renderProcesses();this.lastResponseAt=null;this.online=false;this.systemLoading=null;this.resetAirsim();this.callAction=null;this.callSelecting=false;this.selectedCalls.clear();this.$('c-call-operation').textContent='';this.mailAction=null;this.mailSelecting=false;this.selectedMail.clear();this.trash=[];this.trashLoad=null;this.clearMailDetail();this.$('c-mail-operation').textContent='';this.active=false;this.listRun=(this.listRun||0)+1;this.listLoading=null;this.callLoading=null;this.lineEpoch=null;this.haveInbox=false;this.haveCalls=false;this.mailVisibility=null;this.mailExhausted=true;this.callExhausted=true;for(const t of this.timers)clearInterval(t);this.timers=[];this.sample=null;this.system=null;this.prevTicks=null;this.temps=[];this.tempTimes=[];this.otps=[];this.events=[];this.history=[];this.seen=new Set();this.readSms=new Set();this.lastLine=null;
   this.status(false);for(const id of ['c-sms-list','c-call-list','c-otp-list','c-event-list','c-mail-list','c-ph-calls','c-nw-devices','c-sc-list','c-mc-sms','c-mc-otp','c-mc-call'])this.$(id).replaceChildren();this.mail=[];this.recentMail=[];this.older=[];this.mailTotal=0;this.callRows=[];this.recentCalls=[];this.olderCalls=[];this.callTotal=0;this.opened=null;this.mailCursor=null;this.callCursor=null;this.$('c-mc-more').hidden=true;this.$('c-mail-open').hidden=true;this.$('c-mail-blank').hidden=false;for(const id of ['c-mail-empty','c-ph-calls-empty','c-nw-devices-empty','c-mc-e-sms','c-mc-e-otp','c-mc-e-call']){this.$(id).hidden=false;this.$(id).textContent='登录后显示';}this.renderPhoneCalls();this.renderMobileCounts();for(const id of ['c-sms-empty','c-call-empty','c-otp-empty','c-event-empty']){this.$(id).hidden=false;this.$(id).textContent='登录后显示';}
-  for(const id of ['c-cpu','c-mem','c-disk','c-temp','c-uptime','c-kernel','c-os','c-version','c-cores','c-mem-total','c-disk-total','c-wifi-name','c-wifi-ip','c-wifi-speed','c-cell-op','c-cell-ip','c-cell-usage','c-rsrp','c-rsrq','c-sinr',...VIEW_FIELDS])this.$(id).textContent='—';for(const id of ['c-hw-cpu-ring','c-hw-mem-ring','c-hw-disk-ring','c-hw-temp-ring'])this.ring(id,0);this.drawTemp();this.$('c-log-state').textContent='';this.renderLog();this.$('c-model').textContent='未登录';this.$('c-mh-model').textContent='未登录';this.$('c-mh-sub').textContent='登录后显示设备信息';this.$('c-sim').textContent='登录后显示设备信息';
+  for(const id of ['c-cpu','c-mem','c-disk','c-temp','c-uptime','c-kernel','c-os','c-version','c-cores','c-mem-total','c-disk-total','c-wifi-name','c-wifi-ip','c-wifi-speed','c-cell-op','c-cell-ip','c-cell-usage','c-rsrp','c-rsrq','c-sinr',...VIEW_FIELDS])this.$(id).textContent='—';for(const id of ['c-hw-cpu-ring','c-hw-mem-ring','c-hw-disk-ring','c-hw-temp-ring'])this.ring(id,0);this.drawTemp();this.$('c-log-state').textContent='';this.renderLog();this.$('c-model').textContent='未登录';this.$('c-nav-model').textContent='RustSimHub';this.$('c-mh-model').textContent='未登录';this.$('c-mh-sub').textContent='登录后显示设备信息';this.$('c-sim').textContent='登录后显示设备信息';
   this.$('c-otp-state').textContent='';for(const id of ['c-cpu-bar','c-mem-bar','c-disk-bar','c-mh-cpu-b','c-mh-mem-b','c-mh-disk-b'])this.bar(id,0);this.$('c-mh-trend').setAttribute('d','');this.$('c-temp-line').setAttribute('d','');this.network(null);this.mailButtons();this.tick();}
  async signedIn(){
   const epoch=this.epoch;
@@ -642,6 +661,7 @@ export class ConsoleDashboard{
  renderSystem(value){const s=record(value),cpu=cpuPercent(this.prevTicks,s),kernelName=text(s.kernel,128),kernel=kernelName?`Linux ${kernelName}`:'—';this.prevTicks=s;this.system=s;this.systemAt=this.clock();
   this.renderWifi(networkView(this.sample,s.wifi).wifi);
   this.$('c-model').textContent=text(s.model,48)||'型号未知';this.$('c-kernel').textContent=kernel;this.$('c-os').textContent=text(s.os,40)||'—';this.$('c-version').textContent=text(s.firmware_version,24)?`RustSimHub v${text(s.firmware_version,24)}`:'—';
+  this.$('c-nav-model').textContent=this.$('c-model').textContent;
   this.$('c-cores').textContent=count(s.cpu_cores)?`${s.cpu_cores} 核`:'—';this.$('c-mem-total').textContent=bytesText(s.memory_total_bytes);this.$('c-disk-total').textContent=bytesText(s.storage_total_bytes);
   this.$('c-cpu').textContent=cpu===null?'采样中':`${cpu}%`;this.bar('c-cpu-bar',cpu);
   const memUsed=usedPercent(s.memory_total_bytes,s.memory_available_bytes);this.$('c-mem').textContent=memUsed===null?'—':`${bytesText(s.memory_total_bytes-s.memory_available_bytes)} / ${bytesText(s.memory_total_bytes)}  (${memUsed}%)`;this.bar('c-mem-bar',memUsed);
@@ -695,6 +715,11 @@ export class ConsoleDashboard{
   this.$('c-cell-op').textContent=sample?[v.operator||'运营商未知',v.tech].filter(Boolean).join(' '):'—';this.$('c-cell-ip').textContent=v.data.ip||'—';
   const u=record(sample?.usage);this.$('c-cell-usage').textContent=!sample?'—':u.uncertain===true?'计量不确定':`↓ ${bytesText(u.rx_bytes)} ↑ ${bytesText(u.tx_bytes)} (本月)`;
   [...this.$('c-cell-bars').children].forEach((b,i)=>b.classList.toggle('on',i<v.signal.bars));this.$('c-cell-bars').setAttribute('aria-label',`信号 ${v.signal.bars}/4 格`);this.$('c-cell-state').textContent=`信号：${v.signal.label}`;
+  const percent=finite(sample?.cellular?.signal_percent);
+  const hasPercent=percent!==null&&percent>=0&&percent<=100;
+  this.$('c-gauge-percent').textContent=hasPercent?String(Math.round(percent)):'—';
+  this.$('c-gauge-unit').hidden=!hasPercent;
+  this.$('c-gauge-value').setAttribute('stroke-dasharray',(hasPercent?percent:0)+' 100');
   const q=this.$('c-quality');q.textContent=v.signal.label;q.classList.toggle('off',v.signal.tone==='off');
   this.$('c-rsrp').textContent=v.rsrp===null?'—':`${String(v.rsrp).replace('-','−')} dBm`;this.$('c-rsrq').textContent=v.rsrq===null?'—':`${String(v.rsrq).replace('-','−')} dB`;this.$('c-sinr').textContent=v.sinr===null?'—':`${String(v.sinr).replace('-','−')} dB`;
   this.dots('c-rsrp-dots',rsrpLevel(v.rsrp));this.dots('c-rsrq-dots',rsrqLevel(v.rsrq));this.dots('c-sinr-dots',sinrLevel(v.sinr));

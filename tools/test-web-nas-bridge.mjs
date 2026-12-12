@@ -138,9 +138,9 @@ const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url
 const edge=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
 for(const id of ['nas-bridge-panel','nas-refresh','nas-query','nas-client','nas-key','nas-alias','nas-bind','nas-revoke','nas-state','nas-acknowledge','nas-binding','nas-export','nas-download','nas-clear-exported'])assert.match(html,new RegExp(`id="${id}"`));
 assert.match(edge,/"\/nas-bridge\.js"/);assert.match(edge,/include_str!\("web\/nas-bridge\.js"\)/);
-assert.match(app,/authenticatedDevicePin=verifiedDevicePin/);assert.match(app,/nasBridgePanel\?\.reset\(\);authenticatedDevicePin=null/);
-assert.match(app,/nas-binding-pending/);assert.match(app,/nas-binding-receipts/);assert.match(app,/visibilitychange.*nasBridgePanel\.reset/);
-assert.match(app,/readNasJournal\(db/);assert.match(app,/clearNasJournal\(db/);
+assert.match(app,/enterConsole\(r.token,verifiedDevicePin,/);assert.match(app,/authenticatedDevicePin=pin/);assert.match(app,/nasBridgePanel\?\.reset\(\);authenticatedDevicePin=null/);
+assert.match(app,/nasJournal\(\{stored, atomicStored/);assert.match(app,/visibilitychange.*nasBridgePanel\.reset/);
+assert.match(app,/getDb:\(\)=>db, getDevicePin:\(\)=>authenticatedDevicePin/);
 
 const receipt=(n=1,devicePin=pin)=>receiptInput({intent:{...intent(),id:`11111111-1111-4111-8111-${String(n).padStart(12,'0')}`,device_pin:devicePin},source:n%2?'reply':'current_state',observed:{known:false}});
 // Export only exact whitelisted metadata for this pin; unknowns remain distinct.

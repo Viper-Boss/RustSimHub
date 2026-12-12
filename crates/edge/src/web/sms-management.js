@@ -12,8 +12,8 @@ export function smsDetailText(detail){
  return `来自：${detail.sender}\n时间：${detail.timestamp||'未知'}\n\n${detail.text||'（没有文字正文）'}`+(detail.data.length?`\n\n二进制内容：${detail.data.length} 字节`:'');
 }
 export class SmsManager {
- constructor({document,request,reloadInbox,confirm,sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
-  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
+ constructor({document,request,reloadInbox,confirm,onTrashRows=()=>{},onRead=()=>{},clearDetail=()=>{document.getElementById('sms-detail').textContent='';},sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){
+  this.doc=document;this.sleep=sleep;this.request=request;this.reloadInbox=reloadInbox;this.clearDetail=clearDetail;this.onTrashRows=onTrashRows;this.onRead=onRead;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
   this.$('delete-sms').onclick=()=>void this.deleteSelected();
   this.$('trash-refresh').onclick=()=>void this.loadTrash(true);
   this.$('more-trash').onclick=()=>void this.loadTrash();
@@ -42,8 +42,8 @@ export class SmsManager {
    for(const id of ids){
     const mark=()=>this.request({op:'notification_read',entity:'sms',record_id:id});
     if(done)await this.sleep(1000);this.current(g);
-    try{await mark();}catch{this.current(g);state.textContent=`已标记 ${done}/${ids.length} 条，请求过于频繁，1 分钟后自动继续…`;await this.sleep(61000);this.current(g);await mark();}
-    this.current(g);done++;state.textContent=`正在标记 ${done}/${ids.length}…`;
+    let ack;try{ack=await mark();}catch{this.current(g);state.textContent=`已标记 ${done}/${ids.length} 条，请求过于频繁，1 分钟后自动继续…`;await this.sleep(61000);this.current(g);ack=await mark();}
+    this.current(g);if(ack?.ok===true)this.onRead(id);done++;state.textContent=`正在标记 ${done}/${ids.length}…`;
    }
    state.textContent=ids.length?`已将 ${done} 条短信标为已读，短信提示会停止`:'收件箱没有短信';
   }catch(error){if(g===this.generation)state.textContent=`没有全部完成（已标记 ${done} 条，保持已读）：${error.message}`;}
@@ -59,10 +59,10 @@ export class SmsManager {
    if(!Array.isArray(page.messages)||page.messages.length>16||!page.cursor||typeof page.cursor.seq!=='string'||typeof page.cursor.db_epoch!=='string')throw Error('回收站响应无效');
    const rows=[],buttons=[];
    for(const sms of page.messages){if(typeof sms.id!=='string'||sms.id.length!==36)throw Error('回收站记录无效');
-    const row=this.doc.createElement('div'),label=this.doc.createElement('span'),view=this.doc.createElement('button'),restore=this.doc.createElement('button');row.className='row sms-row';label.textContent=smsListText(sms);view.textContent='查看';restore.textContent='恢复';view.onclick=()=>void this.showDeleted(sms.id);restore.onclick=()=>void this.restore(sms.id);row.append(label,view,restore);rows.push(row);buttons.push(restore);
+    const row=this.doc.createElement('div'),label=this.doc.createElement('span'),view=this.doc.createElement('button'),restore=this.doc.createElement('button');row.className='row sms-row';row.setAttribute?.('data-sms-record',sms.id);label.textContent=smsListText(sms);view.textContent='查看';restore.textContent='恢复';view.onclick=()=>void this.showDeleted(sms.id);restore.onclick=()=>void this.restore(sms.id);row.append(label,view,restore);rows.push(row);buttons.push(restore);
    }
    if(reset){this.$('trash-list').replaceChildren();this.$('trash-detail').textContent='';this.preview++;this.restoreButtons.clear();}
-   this.$('trash-list').append(...rows);for(const button of buttons)this.restoreButtons.add(button);this.cursor=page.cursor;this.$('more-trash').disabled=page.messages.length<16;this.$('sms-management-state').textContent=page.messages.length?'回收站已更新':'本页没有已删除的短信';return true;
+   this.$('trash-list').append(...rows);for(const button of buttons)this.restoreButtons.add(button);this.cursor=page.cursor;this.$('more-trash').disabled=page.messages.length<16;this.$('sms-management-state').textContent=page.messages.length?'回收站已更新':'本页没有已删除的短信';this.onTrashRows();return true;
   }catch(error){if(g===this.generation)this.$('sms-management-state').textContent=`回收站读取失败：${error.message||'请重新登录后刷新'}`;return false;}
   finally{if(this.loading===marker){this.loading=null;this.update();}}
  }
@@ -73,7 +73,7 @@ export class SmsManager {
   const g=this.generation,marker={};let confirmed=false,submitted=false;this.active=marker;this.update();
   try{const allowed=await this.permissions();this.current(g);if(!allowed){this.$('sms-management-state').textContent='操作未提交：无法确认最近5分钟内的所有者登录。请点击“重新登录管理短信”，再选择记录操作。';return;}
    if(deleted&&this.selected!==id){this.$('sms-management-state').textContent='当前短信选择已变化，操作未提交；请重新核对记录。';return;}
-   submitted=true;const result=await this.request({op:deleted?'delete_sms':'restore_sms',sms_id:id});this.current(g);if(result.sms_id!==id||result.deleted!==deleted)throw Error('操作响应不匹配');confirmed=true;this.selected=null;this.review.reset();this.$('sms-detail').textContent='';this.$('trash-detail').textContent='';this.preview++;
+   submitted=true;const result=await this.request({op:deleted?'delete_sms':'restore_sms',sms_id:id});this.current(g);if(result.sms_id!==id||result.deleted!==deleted)throw Error('操作响应不匹配');confirmed=true;this.selected=null;this.review.reset();this.clearDetail();this.$('trash-detail').textContent='';this.preview++;
    await this.reloadInbox();this.current(g);if(!await this.loadTrash(true,true))throw Error('回收站刷新未完成');this.current(g);this.$('sms-management-state').textContent=deleted?'已移到本地回收站；其他客户端补同步后会隐藏该记录':'已恢复；其他客户端补同步后可重新查看';
   }catch(error){if(g===this.generation){this.uncertain=submitted&&!confirmed;this.$('sms-management-state').textContent=confirmed?'操作已确认，列表刷新未完成；请刷新核对':submitted?`操作结果未确认：${error.message||'连接中断'}。请刷新状态核对；不会自动重试`:'操作未提交，请重新登录后核对记录。';}}
   finally{if(this.active===marker){this.active=null;this.update();}}

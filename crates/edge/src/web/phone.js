@@ -4,12 +4,14 @@
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const states=['prepared','submitting','submitted','cancelled','unknown'];
 const terminal=value=>['submitted','cancelled'].includes(value?.state);
+const actionLabels={dial:'拨号',accept:'接听',reject:'拒接',hangup:'挂断',dtmf:'发送按键'};
 const names={outgoing_pending:'正在发起',dialing:'正在拨号',ringing_out:'对方响铃',ringing_in:'来电响铃',active:'通话中',held:'保持中',waiting:'等待中',ended:'已结束'};
 function operation(result,id,line){
  const op=result?.operation;
  if(!uuid(op?.id)||op.id!==id||!states.includes(op.state)||!Number.isSafeInteger(op.line)||op.line<=0||line!==undefined&&op.line!==line||op.call_id!==null&&!uuid(op.call_id))throw Error('通话操作响应不匹配，请查询原操作');
  return op;
 }
+export { operation as checkedCallOperation };
 function boundLease(value,call,line){
  return value&&value.call_id===call&&value.line===line&&/^[a-f0-9]{64}$/.test(value.boot)&&Number.isSafeInteger(value.generation)&&value.generation>0&&Number.isInteger(value.expires_in_seconds)&&value.expires_in_seconds>0&&value.expires_in_seconds<=30?{...value}:null;
 }
@@ -31,6 +33,12 @@ export class DailyPhone {
    const key=this.$('phone-tone').value.toUpperCase();
    return this.run(()=>this.begin('dtmf',this.lease?.call_id,key));
   };
+  if(this.reviewContext){
+   this.$('phone-manual-kind').onchange=()=>this.renderManual();
+   this.$('phone-manual-prepare').onclick=()=>this.run(()=>this.prepareManual());
+   this.$('phone-manual-submit').onclick=()=>this.run(()=>this.submitManual());
+   this.$('phone-manual-cancel').onclick=()=>this.run(()=>this.cancelManual());
+  }
   this.$('phone-muted').onchange=()=>this.audio.mute(this.$('phone-muted').checked);
   this.$('phone-play').onclick=()=>void this.audio.play().catch(()=>this.say('浏览器暂停播放，请检查声音设备'));
   this.render();
@@ -41,10 +49,10 @@ export class DailyPhone {
  token(){return this.context(null)?.token;}
  closeMedia(){if(this.stream)for(const track of this.stream.getTracks())track.stop();this.stream=null;return this.audio.stop();}
  reset(){
-  this.enabled=false;++this.generation;++this.action;this.working=false;this.managing=false;this.confirmedControl=false;this.lease=null;this.setLease(null);this.calls=[];this.snapshot=null;this.polling=null;this.audioAttempted=false;this.observedFingerprint=null;this.number=null;
+  this.enabled=false;++this.generation;++this.action;this.working=false;this.managing=false;this.confirmedControl=false;this.lease=null;this.setLease(null);this.calls=[];this.snapshot=null;this.polling=null;this.audioAttempted=false;this.observedFingerprint=null;this.number=null;this.manualDraft=null;
   this.env.clearInterval(this.timer);void this.closeMedia();this.say('请先登录，来电会在这里显示。');this.render();
  }
- start(){this.reset();this.enabled=true;this.say('已登录，等待来电或输入号码拨号。');this.timer=this.env.setInterval(()=>{void this.refresh().catch(error=>this.say(error.message));},2000);void this.refresh().catch(error=>this.say(error.message));this.render();}
+ start(){this.reset();this.enabled=true;this.say('已登录，等待来电或输入号码拨号。');this.timer=this.env.setInterval(()=>{if(this.pollWhen?.()!==false)void this.refresh().catch(error=>this.say(error.message));},2000);if(this.pollWhen?.()!==false)void this.refresh().catch(error=>this.say(error.message));this.render();}
  async run(fn){
   if(this.working)return;
   if(!this.enabled||!this.token()){this.say('请先登录');return;}
@@ -54,7 +62,7 @@ export class DailyPhone {
   finally{if(g===this.generation&&a===this.action){this.working=false;this.render();}}
  }
  async requestCurrent(command,g,a){this.current(g,a);const result=await this.request(command);this.current(g,a);return result;}
- async persist(value,g,a){this.current(g,a);await this.setPending(value);this.current(g,a);}
+ async persist(value,g,a){this.current(g,a);await this.setPending(value,()=>this.current(g,a));this.current(g,a);}
  async snapshotNow(g,a){
   const line=await this.requestCurrent({op:'line_status'},g,a);
   if(line.status!=='ready'||!Number.isSafeInteger(line.line)||line.line<=0)throw Error('SIM 尚未就绪');
@@ -145,49 +153,73 @@ export class DailyPhone {
   try{this.current(g,a);}catch(error){for(const track of stream.getTracks())track.stop();throw error;}
   this.stream=stream;return stream;
  }
- async begin(action,target=null,key=''){
+ checkCallTarget(action,target,snapshot){
+  if(action==='dial'&&snapshot.calls.length)throw Error('还有未结束的电话，请先处理');
+  const call=snapshot.calls.find(row=>row.id===target);
+  if(['accept','reject'].includes(action)&&(snapshot.calls.length!==1||this.lease||
+    call?.direction!==1||call.modem_state!==3||call.state!=='ringing_in'))
+   throw Error('这通来电已变化，请刷新后核对');
+  if(['hangup','dtmf'].includes(action)&&(!this.lease||target!==this.lease.call_id||snapshot.line!==this.lease.line||!call))
+   throw Error('当前电话控制权未确认');
+  if(action==='dtmf'&&(!this.confirmedControl||call.modem_state!==4||call.state!=='active'))
+   throw Error('请等待通话接通并确认控制权，再发送按键');
+ }
+ reviewGuard(context){
+  if(context==null||this.reviewContext?.()!==context)throw Error('电话页面已变化，请查询原操作');
+ }
+ async begin(action,target=null,key='',manual=null){
   const g=this.generation,a=this.action;
   if(['dial','accept','dtmf'].includes(action)){await this.ensureSession();this.current(g,a);}
   const payload=action==='dial'?this.$('phone-number').value.trim():action==='dtmf'?key:'';
   if(action==='dial'&&(payload.length>32||!/^\+?[0-9]{3,32}$/.test(payload)))throw Error('请输入有效的拨出号码');
   if(action==='dtmf'&&!/^[0-9ABCD*#]$/.test(payload))throw Error('每次发送一个按键：0–9、*、#、A–D');
   const prior=await this.slot(g,a,action==='hangup');
-  let snapshot;
-  if(action==='dtmf'){
-   const lease=this.lease;
-   if(!lease||!this.confirmedControl||target!==lease.call_id)throw Error('当前电话控制权未确认');
-   snapshot={line:lease.line,calls:this.calls};
-  }else snapshot=await this.snapshotNow(g,a);
-  if(action==='dial'&&snapshot.calls.length)throw Error('还有未结束的电话，请先处理');
-  const incoming=()=>snapshot.calls.find(call=>call.id===target&&call.direction===1&&call.modem_state===3&&call.state==='ringing_in');
-  if(action==='accept'||action==='reject'){if(!incoming()||snapshot.calls.length!==1||this.lease)throw Error('这通来电已变化，请刷新后核对');}
-  if(['dial','accept'].includes(action)){
+  let snapshot=action==='dtmf'&&manual===null?{line:this.lease?.line,calls:this.calls}:await this.snapshotNow(g,a);
+  this.checkCallTarget(action,target,snapshot);
+  if(manual===null&&['dial','accept'].includes(action)){
    const stream=await this.input(g,a);
    await this.ensureSession();this.current(g,a);
    if(action==='dial')await this.audio.connect(this.context(null),{stream});else await this.audio.prime(stream);
    this.current(g,a);snapshot=await this.snapshotNow(g,a);
-   if(action==='dial'&&(snapshot.calls.length||this.$('phone-number').value.trim()!==payload))throw Error('号码或电话状态已变化，未拨号');
-   if(action==='accept'&&!incoming())throw Error('来电已经结束或被接听，未再次接听');
+   this.checkCallTarget(action,target,snapshot);
+   if(action==='dial'&&this.$('phone-number').value.trim()!==payload)throw Error('号码已变化，未拨号');
   }
-  if(['hangup','dtmf'].includes(action)&&(!this.lease||target!==this.lease.call_id||snapshot.line!==this.lease.line||!snapshot.calls.some(call=>call.id===target)))throw Error('当前电话控制权未确认');
-  if(action==='dtmf'&&!snapshot.calls.some(call=>call.id===target&&call.modem_state===4&&call.state==='active'))throw Error('请等待通话接通后再发送按键');
+  if(manual!==null)this.reviewGuard(manual);
   const actual=action==='reject'?'hangup':action;
   let prepared;
   try{prepared=await this.requestCurrent({op:'prepare_call',line_epoch:snapshot.line,idempotency_key:this.env.crypto.randomUUID(),action:actual,call_id:target,payload},g,a);}
   catch(error){if(action==='dtmf'&&error?.coreCode==='busy')throw Error('当前电话服务繁忙，按键未提交，请稍后再按。');throw error;}
   const op=operation(prepared,prepared.operation?.id,snapshot.line);
-  if(op.state!=='prepared'||action!=='dial'&&op.call_id!==target)throw Error('电话操作未准备成功');
-  let pending={type:'call',action:actual,id:op.id,line:snapshot.line,call_id:op.call_id,state:'prepared',submit_started:false,daily_phone:true,...(action==='reject'?{rejection:true}:{}),...(prior?{prior_operation:prior}:{})};
-  await this.persist({...pending},g,a);
-  pending.submit_started=true;await this.persist({...pending},g,a);
+  if(op.state!=='prepared'||op.call_id!==target)throw Error('电话操作未准备成功');
+  const pending={type:'call',action:actual,id:op.id,line:snapshot.line,call_id:op.call_id,state:'prepared',
+   submit_started:false,daily_phone:true,...(manual!==null?{manual:true}:{}),
+   ...(action==='reject'?{rejection:true}:{}),...(prior?{prior_operation:prior}:{})};
+  await this.persist(pending,g,a);
+  if(manual!==null){
+   const number=this.number?.id===target?this.number.value:null;
+   const targetLabel=number||target?.slice(-8)||'';
+   this.manualDraft={id:op.id,action,payload,targetLabel};
+   this.say('电话操作已准备。核对目标后可确认提交一次。');
+   return;
+  }
+  await this.submitPrepared(action,pending,g,a);
+ }
+ async submitPrepared(action,pending,g,a,check=()=>{}){
+  const {id,line,action:actual}=pending;
+  check();
+  const started={...pending,submit_started:true};
+  await this.persist(started,g,a);
+  this.manualDraft=null;
+  check();
   this.say({dial:'正在拨号…',accept:'正在接听…',reject:'正在拒接…',hangup:'正在挂断…',dtmf:'正在发送按键…'}[action]);
   let result;
-  try{result=await this.requestCurrent({op:'submit_call',operation_id:op.id,lease:action==='reject'?null:this.lease||null,urgent:actual==='hangup'},g,a);}
+  try{result=await this.requestCurrent({op:'submit_call',operation_id:id,lease:action==='reject'?null:this.lease||null,urgent:actual==='hangup'},g,a);}
   catch(error){if(action==='dtmf')throw Error('按键结果未确认，回执已保留。请先查询这次结果。');throw error;}
-  const submitted=operation(result,op.id,snapshot.line);
-  const lease=boundLease(result.lease,submitted.call_id,snapshot.line);
-  pending={...pending,state:submitted.state,call_id:submitted.call_id};await this.persist(pending,g,a);
-  if(['dial','accept'].includes(action)&&lease){this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!this.confirmedControl;}
+  const submitted=operation(result,id,line);
+  if(pending.call_id!==null&&submitted.call_id!==pending.call_id)throw Error('通话目标回执不匹配，请查询原操作');
+  const lease=boundLease(result.lease,submitted.call_id,line);
+  pending={...started,state:submitted.state,call_id:submitted.call_id};await this.persist(pending,g,a);
+  if(['dial','accept'].includes(action)&&lease){this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!!pending.manual||!this.confirmedControl;}
   if(submitted.state!=='submitted'){if(action!=='dtmf')void this.closeMedia();throw Error('本次电话操作结果未确认，请查询；不会自动重试');}
   if(['dial','accept'].includes(action)&&!lease)throw Error('本次控制权尚未确认，请查询原操作；不会再次拨号或接听');
   if(action==='dtmf'){
@@ -198,12 +230,77 @@ export class DailyPhone {
    this.say(action==='reject'?'来电已拒接':'电话已挂断');
   }else this.say('已提交，正在观察接通状态…');
  }
+ async prepareManual(){
+  const context=this.reviewContext();
+  this.reviewGuard(context);
+  const action=this.$('phone-manual-kind').value;
+  if(!Object.hasOwn(actionLabels,action))throw Error('请选择有效的通话操作');
+  const incoming=this.calls.find(call=>call.direction===1&&call.modem_state===3);
+  const target=action==='dial'?null:['accept','reject'].includes(action)?incoming?.id:this.lease?.call_id;
+  if(action!=='dial'&&!target)throw Error('目标通话尚未确认，请刷新');
+  await this.begin(action,target,this.$('phone-manual-tone').value.toUpperCase(),context);
+ }
+ async submitManual(){
+  const g=this.generation,a=this.action,op=this.getPending(),draft=this.manualDraft,context=this.reviewContext();
+  const check=()=>this.reviewGuard(context);
+  check();
+  if(!op?.manual||op.state!=='prepared'||op.submit_started||draft?.id!==op.id)throw Error('请查询或取消原操作');
+  const {action,payload}=draft;
+  const detail=[payload,draft.targetLabel].filter(Boolean).join(' · ');
+  if(!this.confirmManual(actionLabels[action]+(detail?' · '+detail:'')+'？'))return;
+  const snapshot=await this.snapshotNow(g,a);
+  check();
+  if(snapshot.line!==op.line||this.getPending()!==op)throw Error('线路或操作已变化，未提交');
+  this.checkCallTarget(action,op.call_id,snapshot);
+  if(action==='hangup'||action==='reject')void this.closeMedia();
+  await this.submitPrepared(action,op,g,a,check);
+ }
+ async cancelManual(){
+  const g=this.generation,a=this.action,old=this.getPending();
+  if(!old?.manual||old.submit_started||old.state!=='prepared')throw Error('请先查询原通话操作');
+  const reply=await this.requestCurrent({op:'cancel_prepared_call',operation_id:old.id},g,a);
+  const result=operation(reply,old.id,old.line);
+  if(result.state!=='cancelled'||result.call_id!==old.call_id)throw Error('取消结果尚未确认，请查询原操作');
+  this.manualDraft=null;
+  await this.archiveKnown({...old,state:'cancelled'});
+  this.current(g,a);
+  await this.persist(old.prior_operation||null,g,a);
+  this.say('已取消准备的通话操作');
+ }
+ renderManual(){
+  if(!this.reviewContext)return;
+  const op=this.getPending(),select=this.$('phone-manual-kind'),action=select.value;
+  const ready=this.enabled&&!!this.token()&&!this.blocked()&&!this.working;
+  const incoming=this.calls.length===1&&this.calls[0].direction===1&&this.calls[0].modem_state===3&&!this.lease;
+  const own=this.calls.find(call=>call.id===this.lease?.call_id);
+  const valid={dial:this.canDial?.()!==false&&!this.calls.length&&!this.lease&&!this.managing,accept:incoming,reject:incoming,
+   hangup:!!own,dtmf:!!own&&own.modem_state===4&&this.confirmedControl};
+  const pending=op?.type==='call'&&op.manual&&op.state==='prepared'&&!op.submit_started;
+  const draft=pending&&this.manualDraft?.id===op.id?this.manualDraft:null;
+  const details=this.$('phone-manual-state');
+  const label=actionLabels[draft?.action || (op?.rejection?'reject':op?.action)];
+  const target=[draft?.payload,draft?.targetLabel].filter(Boolean).join(' · ');
+  details.textContent=pending?(draft?('已准备 '+label+(target?' · '+target:'')):'已恢复准备回执，可查询或取消。'):
+   (op?.manual&&op.submit_started?'已有提交回执，请查询原操作。':'拨号使用上方号码。来电和按键使用当前通话。');
+  select.disabled=!!pending||this.working;
+  this.$('phone-manual-tone-field').hidden=action!=='dtmf';
+  this.$('phone-manual-tone').readOnly=!!pending||this.working;
+  const unresolved=op&&(op.type!=='call'||!terminal(op)||!!op.prior_operation);
+  this.$('phone-manual-prepare').disabled=!ready||!valid[action]||!!pending||(unresolved&&action!=='hangup');
+  this.$('phone-manual-submit').hidden=!pending;
+  this.$('phone-manual-submit').disabled=!ready||!draft;
+  this.$('phone-manual-cancel').hidden=!pending;
+  this.$('phone-manual-cancel').disabled=!ready;
+ }
  hangup(){
   // Cancel setup/permission work immediately; a late permission grant or reply
   // cannot submit or overwrite a newer hangup. Lost submits remain journaled.
   if(this.working){++this.action;this.working=false;void this.closeMedia();if(!this.lease){this.say('已停止本地准备；若提交已发出，请查询原操作，设备租约到期后清理');this.render();return Promise.resolve();}}
   if(!this.lease){void this.closeMedia();this.say('没有可确认控制权的通话；请查询当前操作');return Promise.resolve();}
-  const target=this.lease.call_id,g=this.generation;void this.closeMedia();return this.run(async()=>{try{await this.begin('hangup',target);}finally{if(g===this.generation&&this.lease?.call_id===target){this.lease=null;this.managing=false;this.setLease(null);void this.closeMedia();}}});
+  const target=this.lease.call_id,g=this.generation;void this.closeMedia();return this.run(async()=>{
+   const pending=this.getPending();
+   if(pending?.manual&&pending.state==='prepared'&&!pending.submit_started)await this.cancelManual();
+   try{await this.begin('hangup',target);}finally{if(g===this.generation&&this.lease?.call_id===target){this.lease=null;this.managing=false;this.setLease(null);void this.closeMedia();}}});
  }
  async query(){
   const g=this.generation,a=this.action,old=this.getPending();if(old?.type!=='call')throw Error('没有待查询的电话操作');
@@ -216,6 +313,7 @@ export class DailyPhone {
  async close(){
   const g=this.generation,a=this.action,old=this.getPending();if(old?.type!=='call'||this.managing)throw Error('请先结束电话并查询结果');
   const result=await this.requestCurrent({op:'call_operation',operation_id:old.id},g,a);let op=operation(result,old.id,old.line);
+  if(old.manual&&op.state==='prepared'&&!old.submit_started){await this.cancelManual();return;}
   if(op.state==='prepared'){
    const result=await this.requestCurrent({op:'cancel_prepared_call',operation_id:old.id},g,a);op=operation(result,old.id,old.line);if(op.state!=='cancelled')throw Error('取消结果尚未确认');
    await this.persist({...old,state:'cancelled'},g,a);
@@ -260,15 +358,16 @@ export class DailyPhone {
   keypad.dataset.mode=inCall?'call':'dial';
   keypad.setAttribute('aria-label',inCall?'通话按键':'拨号键盘');
   if(this.$('c-ph-keypad-title').textContent!==keypadTitle)this.$('c-ph-keypad-title').textContent=keypadTitle;
-  this.$('c-ph-num').readOnly=inCall;
+  this.$(this.keypadInputId||'c-ph-num').readOnly=inCall;
   this.$('c-ph-back').disabled=inCall;
-  this.$('phone-dial').disabled=!online||blocked||this.working||this.managing||!!this.calls.length;
+  this.$('phone-dial').disabled=!online||blocked||this.working||this.managing||!!this.calls.length||this.canDial?.()===false;
   this.$('phone-hangup').disabled=!online||!this.lease&&!this.working;
   this.$('phone-query').disabled=!online||blocked||this.working||pending?.type!=='call';
   this.$('phone-close').disabled=!online||blocked||this.working||this.managing||pending?.type!=='call';
   this.$('phone-connect').disabled=!online||blocked||this.working||!this.lease||!this.confirmedControl||this.audio.state==='active';
   this.$('phone-tone-send').disabled=!online||blocked||this.working||!this.confirmedControl||!this.lease||!this.calls.some(call=>call.id===this.lease.call_id&&call.modem_state===4&&call.state==='active');
   this.$('phone-missed-ack').disabled=!online||blocked||this.working;
+  this.renderManual();
   this.$('phone-muted').checked=this.audio.muted===true;
   const list=this.$('phone-live');list.replaceChildren();
   for(const call of this.calls){

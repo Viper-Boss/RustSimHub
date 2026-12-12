@@ -1,0 +1,630 @@
+<!doctype html>
+<html data-session="signed-out" lang="zh-CN" data-theme="porcelain">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#090c0d">
+<title>RustSimHub · 独立通信控制台</title>
+<link rel="stylesheet" href="/workspace/styles.css">
+<link rel="stylesheet" href="/workspace/styles/pages.css">
+<link rel="stylesheet" href="/workspace/styles/responsive.css">
+<link rel="stylesheet" href="/workspace/styles/device.css">
+<link rel="stylesheet" href="/workspace/styles/themes.css">
+<link rel="stylesheet" href="/workspace/styles/refinements.css">
+</head>
+<body>
+<svg class="svg-sprite" aria-hidden="true"><defs>
+<symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></symbol>
+<symbol id="i-message" viewBox="0 0 24 24"><path d="M21 11.5a8.4 8.4 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.4 8.4 0 0 1-3.8-.9L3 21l1.9-5.7a8.4 8.4 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.4 8.4 0 0 1 3.8-.9h.5a8.5 8.5 0 0 1 8 8v.5Z"/></symbol>
+<symbol id="i-phone" viewBox="0 0 24 24"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 2 .7 2.8a2 2 0 0 1-.5 2.1L8.1 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.5c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2.1Z"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.6a10 10 0 0 1 14 0M8.5 16.1a5 5 0 0 1 7 0M2 9.2a15 15 0 0 1 20 0"/><circle cx="12" cy="20" r="1" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-forward" viewBox="0 0 24 24"><path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/></symbol>
+<symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4V21a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9A1.7 1.7 0 0 0 3 14H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6.1 8a7 7 0 0 1 11.5-2L20 8M4 16l2.4 2A7 7 0 0 0 18 16"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+<symbol id="i-signal" viewBox="0 0 24 24"><path d="M4 20v-3M9 20v-8M14 20V8M19 20V4"/></symbol>
+<symbol id="i-sim" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M9 10h6v7H9zM9 13h6M12 10v7"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+<symbol id="i-temp" viewBox="0 0 24 24"><path d="M9 14.8V5a3 3 0 0 1 6 0v9.8a5 5 0 1 1-6 0Z"/><path d="M12 8v10"/><circle cx="12" cy="18" r="1.5" fill="currentColor"/></symbol>
+<symbol id="i-disk" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 14h18M7 17h.01M11 17h.01"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4M12 14v3"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4 20-7ZM11 13 22 2"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"/></symbol>
+<symbol id="i-volume" viewBox="0 0 24 24"><path d="m11 5-6 4H2v6h3l6 4V5ZM15 9a4 4 0 0 1 0 6M18 6a8 8 0 0 1 0 12"/></symbol>
+<symbol id="i-backspace" viewBox="0 0 24 24"><path d="M9 5h12v14H9l-7-7 7-7ZM12 9l6 6M18 9l-6 6"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4"/></symbol>
+<symbol id="i-bt" viewBox="0 0 24 24"><path d="m6.5 7.5 11 9-5.5 5V2.5l5.5 5-11 9"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+<symbol id="i-tool" viewBox="0 0 24 24"><path d="M14.7 6.3a4 4 0 0 0-5-5L12 3.6 9.6 6 7.3 3.7a4 4 0 0 0 5 5l-8.6 8.6a2.1 2.1 0 0 0 3 3l8.6-8.6a4 4 0 0 0 5-5L18 9l-2.4-2.4 2.3-2.3a4 4 0 0 0-3.2 2Z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+<symbol id="i-nas" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 17.5h.01M11 7.5h6M11 17.5h6"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="m8 7-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" fill="currentColor"/><circle cx="12" cy="12" r="1" fill="currentColor"/><circle cx="19" cy="12" r="1" fill="currentColor"/></symbol>
+</defs></svg>
+
+<main id="loginPage" class="login-page" aria-labelledby="loginTitle">
+  <section class="login-card card">
+    <header><span class="login-brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m20 2 15.6 9v18L20 38 4.4 29V11Z" fill="currentColor"/><path d="m12 24 8-11 8 11M15 20h10" fill="none" stroke="var(--surface)" stroke-width="2.6"/></svg>RustSimHub</span><h1 id="loginTitle">登录设备</h1></header>
+    <p id="loginStatus" role="status">正在连接设备…</p>
+    <form id="deviceLoginForm">
+      <label class="field-label" for="loginUsername">用户名<input name="username" id="loginUsername" autocomplete="username" maxlength="32" required></label>
+      <label class="field-label" for="loginPassword">密码<input name="password" id="loginPassword" type="password" autocomplete="current-password" maxlength="64" required></label>
+      <button class="button primary full-width" id="passwordLogin" type="submit" disabled>登录设备</button>
+    </form>
+    <button class="button secondary full-width" type="button" id="browserLogin" disabled>使用已批准浏览器登录</button>
+    <p id="firstOwnerUsb" hidden>请在可信的 <a href="http://10.55.0.2/">USB 首次设置</a>中创建所有者并连接 Wi-Fi。</p>
+    <details class="login-advanced" id="firstOwnerDetails" hidden><summary>使用临时设置码</summary><form id="ownerSetupForm">
+      <label class="field-label">临时设置码<input id="setupCode" type="password" autocomplete="off" maxlength="64" required></label>
+      <button class="button secondary full-width" id="setupOwner" disabled>初始化第一个所有者</button></form></details>
+    <details class="login-advanced" id="browserPairDetails" hidden><summary>申请客户端配对</summary>
+      <p>请从设备所有者、可信 USB 或 CLI 获取设备公钥。提交后由所有者在“访问与安全”中批准。</p>
+      <form id="browserPairForm"><label class="field-label">已核对的设备公钥<input id="pairPin" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+        <label class="check-label"><input type="checkbox" id="pairWriteScope">同时申请短信发送、通话控制和音频权限</label>
+        <button class="button secondary full-width" id="requestPairing" disabled>提交配对申请</button></form>
+      <p id="pairResult" role="status"></p><details><summary>显示此浏览器公钥</summary><pre id="pairBrowserKey" class="raw-output">—</pre></details>
+    </details>
+  </section>
+</main>
+<div class="app-shell" hidden>
+<aside class="sidebar" id="sidebar">
+  <a class="brand" href="#overview">
+    <span class="brand-mark"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m20 2 15.6 9v18L20 38 4.4 29V11Z" fill="currentColor"/><path d="m12 24 8-11 8 11M15 20h10" fill="none" stroke="#10150a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+    <span class="brand-text">RustSimHub<small>独立通信控制台</small></span>
+  </a>
+  <a class="workspace-card" href="#login">
+    <span class="device-mini"><svg class="i"><use href="#i-signal"/></svg></span>
+    <div><strong>RustSimHub 设备</strong><span id="workspaceDeviceState"><i class="status-dot"></i>等待登录</span></div>
+    <svg class="i muted"><use href="#i-chevron"/></svg>
+  </a>
+  <div class="nav-label">工作空间</div>
+  <nav class="main-nav" aria-label="主导航">
+    <a href="#overview" class="nav-item active" data-page="overview"><svg class="i"><use href="#i-grid"/></svg><span>总览</span><span class="nav-indicator"></span></a>
+    <a href="#messages" class="nav-item" data-page="messages"><svg class="i"><use href="#i-message"/></svg><span>短信</span><span class="nav-count" hidden>0</span></a>
+    <a href="#phone" class="nav-item" data-page="phone"><svg class="i"><use href="#i-phone"/></svg><span>电话</span></a>
+    <a href="#network" class="nav-item" data-page="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络</span></a>
+    <a href="#hardware" class="nav-item" data-page="hardware"><svg class="i"><use href="#i-cpu"/></svg><span>硬件状态</span></a>
+    <a href="#sim" class="nav-item" data-page="sim"><svg class="i"><use href="#i-sim"/></svg><span>SIM 与调制解调器</span></a>
+    <a href="#bluetooth" class="nav-item" data-page="bluetooth"><svg class="i"><use href="#i-bt"/></svg><span>蓝牙与配网</span></a>
+    <a href="#gnss" class="nav-item" data-page="gnss"><svg class="i"><use href="#i-globe"/></svg><span>GNSS 定位</span></a>
+    <a href="#forwarding" class="nav-item" data-page="forwarding"><svg class="i"><use href="#i-forward"/></svg><span>短信转发</span><span class="beta-tag">BETA</span></a>
+  </nav>
+  <div class="nav-label secondary-label">系统</div>
+  <nav class="main-nav" aria-label="系统导航">
+    <a href="#security" class="nav-item" data-page="security"><svg class="i"><use href="#i-shield"/></svg><span>访问与安全</span></a>
+    <a href="#processes" class="nav-item" data-page="processes"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span>进程管理</span></a>
+    <a href="#events" class="nav-item" data-page="events"><svg class="i"><use href="#i-list"/></svg><span>事件记录</span></a>
+    <a href="#tools" class="nav-item" data-page="tools"><svg class="i"><use href="#i-tool"/></svg><span>工具与诊断</span></a>
+    <a href="#settings" class="nav-item" data-page="settings"><svg class="i"><use href="#i-settings"/></svg><span>系统设置</span></a>
+  </nav>
+  <div class="sidebar-bottom">
+    <div class="local-badge"><span class="local-icon"><svg class="i"><use href="#i-lock"/></svg></span><div><strong>本地安全连接</strong><small>数据仅保存在你的设备</small></div></div>
+    <div class="sidebar-footer"><span>RustSimHub <b>—</b></span><span class="online-dot"></span></div>
+  </div>
+</aside>
+<div class="sidebar-scrim" id="sidebarScrim"></div>
+
+<main class="main">
+  <header class="topbar">
+    <button class="icon-button menu-button" id="menuButton" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航"><svg class="i"><use href="#i-menu"/></svg></button>
+    <a class="pill success phone-activity" id="phoneActivity" href="#phone" hidden></a><div class="breadcrumb"><span>工作空间</span><svg class="i"><use href="#i-chevron"/></svg><strong id="breadcrumbCurrent">总览</strong></div>
+    <section class="nkn-topbar" id="nknTopbarCounts" aria-label="NKN 活跃安装估计">
+      <div class="nkn-topbar-caption">
+        <strong>NKN 活跃统计</strong>
+        <span data-status role="status">等待查询</span>
+      </div>
+      <dl class="nkn-topbar-windows">
+        <div><dt>24 小时</dt><dd data-count>—</dd></div>
+        <div><dt>30 天</dt><dd data-count>—</dd></div>
+        <div><dt>90 天</dt><dd data-count>—</dd></div>
+      </dl>
+      <button class="icon-button nkn-topbar-refresh" type="button" data-refresh aria-label="刷新 NKN 统计" title="刷新 NKN 统计"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+    </section>
+    <div class="topbar-right">
+      <button class="demo-badge" id="connectDevice" title="连接真实设备"><i></i><span id="connectionLabel">等待连接设备</span></button>
+      <span class="top-divider"></span>
+      <button class="icon-button" id="refreshButton" aria-label="刷新数据" title="刷新数据"><svg class="i"><use href="#i-refresh"/></svg></button>
+      <button class="icon-button theme-button" id="themeButton" aria-label="选择配色主题" title="配色主题"><svg class="i"><use href="#i-sun"/></svg></button>
+      <button class="icon-button notification-button" id="notificationButton" aria-label="通知" title="通知"><svg class="i"><use href="#i-bell"/></svg><i></i></button>
+      <button class="owner-button" id="ownerButton" aria-labelledby="ownerTitle ownerAction"><span aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span><div><strong id="ownerTitle">账户</strong><small id="ownerAction">登录设备</small></div><svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+    </div>
+  </header>
+
+  <div class="content" id="content">
+    <!-- OVERVIEW -->
+    <section class="page active" id="page-overview">
+      <div class="page-heading">
+        <div><div class="eyebrow"><span class="status-dot"></span><span id="healthLabel">等待登录</span></div><h1>你的通信中枢<span class="heading-dot">.</span></h1><p>设备、短信与连接状态，尽在掌握。</p></div>
+        <div class="heading-actions"><span class="sync-time"><svg class="i"><use href="#i-clock"/></svg>更新于 <time id="syncTime">等待登录</time></span><button class="button primary" id="quickSmsButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div>
+      </div>
+
+      <div class="hero-grid">
+        <article class="device-hero card">
+          <div class="hero-grid-bg"></div>
+          <div class="device-copy">
+            <div class="device-status"><span class="status-dot pulse"></span><span id="heroConnection">等待登录</span> <span class="status-separator">/</span> 本地 HTTPS</div>
+            <h2>始终保持<br><em>连接。</em></h2>
+            <p>Snapdragon 410 · 独立 Linux 通信设备</p>
+            <div class="device-tags"><span><svg class="i"><use href="#i-signal"/></svg>LTE 已注册</span><span><svg class="i"><use href="#i-sim"/></svg>SIM 1</span><span><svg class="i"><use href="#i-lock"/></svg>Owner</span></div>
+          </div>
+          <div class="device-visual" aria-hidden="true">
+            <div class="orbit orbit-1"></div><div class="orbit orbit-2"></div><div class="orbit orbit-3"></div>
+            <div class="signal-point point-1"></div><div class="signal-point point-2"></div><div class="signal-point point-3"></div>
+            <svg class="stick" viewBox="0 0 340 130">
+              <defs>
+                <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f1f4ef"/><stop offset=".3" stop-color="#b7beb6"/><stop offset=".65" stop-color="#e2e7df"/><stop offset="1" stop-color="#777f76"/></linearGradient>
+                <linearGradient id="body" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3e4740"/><stop offset=".15" stop-color="#202620"/><stop offset=".8" stop-color="#111511"/><stop offset="1" stop-color="#2e352e"/></linearGradient>
+                <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#697466"/><stop offset=".5" stop-color="#a9b4a3"/><stop offset="1" stop-color="#4c5549"/></linearGradient>
+                <linearGradient id="chip" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d4b872"/><stop offset="1" stop-color="#75602e"/></linearGradient>
+                <filter id="blur"><feGaussianBlur stdDeviation="10"/></filter>
+              </defs>
+              <ellipse cx="178" cy="111" rx="123" ry="10" fill="#000" opacity=".65" filter="url(#blur)"/>
+              <g transform="rotate(-15 170 65)">
+                <rect x="10" y="45" width="58" height="35" rx="4" fill="url(#metal)"/><rect x="16" y="52" width="18" height="8" rx="1.5" fill="#555e54"/><rect x="16" y="65" width="18" height="8" rx="1.5" fill="#555e54"/><path d="M42 48h22M42 77h22" stroke="#858d83" stroke-width="1"/>
+                <rect x="65" y="41" width="248" height="43" rx="8" fill="#080b08"/><rect x="65" y="35" width="248" height="43" rx="8" fill="url(#body)" stroke="url(#rim)" stroke-width="1"/><rect x="68" y="37" width="242" height="1" rx=".5" fill="#788272" opacity=".65"/>
+                <circle class="accent-fill" cx="82" cy="47" r="3"/><circle class="teal-fill" cx="82" cy="59" r="3"/><circle cx="82" cy="71" r="3" fill="#444d43"/>
+                <rect x="96" y="44" width="43" height="28" rx="3" fill="#090d09" stroke="#4a5547"/><rect x="101" y="49" width="33" height="18" rx="1.5" fill="#1d251c"/><path d="M104 53h27M104 58h27M104 63h27" stroke="#384433"/>
+                <rect x="148" y="43" width="28" height="26" rx="2" fill="url(#metal)"/><rect x="151" y="46" width="22" height="20" rx="1" fill="#8d968a"/><rect x="148" y="72" width="28" height="3" rx="1" fill="#090c09"/>
+                <rect x="185" y="41" width="36" height="32" rx="2" fill="url(#chip)"/><rect x="190" y="46" width="26" height="22" rx="1" fill="#79652f"/><path d="M190 52h26M190 58h26M190 64h26M196 46v22M203 46v22M210 46v22" stroke="#c3a65c" stroke-width=".6"/>
+                <rect x="230" y="43" width="25" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/><rect x="263" y="43" width="15" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/><rect x="285" y="43" width="17" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/>
+                <path d="M233 67h22M233 71h14M261 67h19M261 71h11M284 67h18" stroke="#57644f" stroke-width="1.5" stroke-linecap="round"/>
+                <path d="M302 43v26M307 43v26M312 43v26" stroke="#b79a54" stroke-width="2"/>
+              </g>
+            </svg>
+            <div class="visual-label"><span>UFI003</span><small>MSM8916 · ARM64</small></div>
+          </div>
+          <div class="hero-footer"><span>运行时间 <strong>—</strong></span><span>上次启动 <strong>—</strong></span><a href="#settings">设备详情 <svg class="i"><use href="#i-arrow"/></svg></a></div>
+        </article>
+
+        <article class="signal-card card">
+          <div class="card-head"><h3>网络信号</h3><span class="pill success">未知</span></div>
+          <div class="signal-gauge"><svg viewBox="0 0 200 110" aria-hidden="true"><defs><linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#54713b"/><stop offset=".65" stop-color="#c8f56a"/><stop offset="1" stop-color="#e3ffa8"/></linearGradient></defs><path class="gauge-track" d="M22 94a78 78 0 0 1 156 0"/><path class="gauge-value" d="M22 94a78 78 0 0 1 156 0" pathLength="100" stroke-dasharray="0 100"/></svg><div class="gauge-number"><strong>—</strong><span>%</span></div></div>
+          <div class="signal-bars"><span>弱</span><div><i></i><i></i><i></i><i></i><i></i><i></i></div><span>强</span></div>
+          <div class="signal-meta"><div><span>网络制式</span><strong>—</strong></div><div><span>运营商</span><strong>—</strong></div></div>
+        </article>
+      </div>
+
+      <div class="metrics-grid">
+        <article class="metric-card card"><div class="metric-top"><span class="metric-icon lime"><svg class="i"><use href="#i-message"/></svg></span><span class="metric-change">等待登录</span></div><div class="metric-value">收件箱短信</div><div class="metric-bottom"><strong>—</strong><span>条</span><a href="#messages" aria-label="查看短信"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
+        <article class="metric-card card"><div class="metric-top"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><span class="pill neutral">等待登录</span></div><div class="metric-value">通话状态</div><div class="metric-bottom"><strong class="word-value">—</strong><a href="#phone" aria-label="打开电话"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
+        <article class="metric-card card"><div class="metric-top"><span class="metric-icon orange"><svg class="i"><use href="#i-globe"/></svg></span><span class="metric-change neutral-text">本月</span></div><div class="metric-value">蜂窝流量</div><div class="metric-bottom"><strong>—</strong><span></span><div class="mini-progress"><i></i></div></div></article>
+        <article class="metric-card card"><div class="metric-top"><span class="metric-icon blue"><svg class="i"><use href="#i-temp"/></svg></span><span class="pill success">未读取</span></div><div class="metric-value">设备温度</div><div class="metric-bottom"><strong>—</strong><span>°C</span><svg class="sparkline" viewBox="0 0 100 30"><path id="overviewTempLine"/></svg></div></article>
+      </div>
+
+      <div class="dashboard-lower">
+        <article class="card traffic-card">
+          <div class="card-head"><div><h3>蜂窝流量</h3><p>本次会话的蜂窝收发速率</p></div><div class="segmented"><span class="pill neutral">实时采样</span></div></div>
+          <div class="chart-legend"><span><i class="legend-dot lime-bg"></i>接收</span><span><i class="legend-dot teal-bg"></i>发送</span><span class="chart-total"><strong>等待登录</strong></span></div>
+          <div class="traffic-chart" id="trafficChart"><div class="chart-y"><span>—</span><span>—</span><span>—</span><span>—</span><span>0</span></div><div class="chart-plot"><svg viewBox="0 0 700 170" preserveAspectRatio="none" role="img" aria-label="本次会话网络收发速率"><defs><linearGradient id="areaLime" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".23"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient><linearGradient id="areaTeal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#68d9bd" stop-opacity=".12"/><stop offset="1" stop-color="#68d9bd" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 10h700M0 47h700M0 84h700M0 121h700M0 158h700"/></g><path id="areaWifi" class="area-teal"/><path id="areaCell" class="area-lime"/><path id="lineWifi"/><path id="lineCell"/></svg><div class="chart-x"><span>最早采样</span><span>最新采样</span></div></div></div>
+        </article>
+
+        <article class="card messages-card">
+          <div class="card-head"><h3>通信摘要</h3><a href="#messages" class="text-link" id="summaryLink">查看全部 <svg class="i"><use href="#i-arrow"/></svg></a></div>
+          <div class="filter-tabs summary-tabs" role="group" aria-label="通信摘要">
+            <button type="button" data-summary="sms" class="active" aria-pressed="true">最近短信</button>
+            <button type="button" data-summary="otp" aria-pressed="false">验证码</button>
+            <button type="button" data-summary="call" aria-pressed="false">最近通话</button>
+          </div>
+          <div class="message-list compact" id="recentMessages"></div>
+        </article>
+      </div>
+
+      <div class="dashboard-bottom">
+        <article class="card connection-card"><div class="card-head"><h3>连接路径</h3><a href="#network" class="text-link">管理网络 <svg class="i"><use href="#i-arrow"/></svg></a></div><div class="connection-flow"><div class="flow-node active"><span><svg class="i"><use href="#i-globe"/></svg></span><div><strong>浏览器</strong><small>当前设备</small></div></div><div class="flow-line"><i></i><span>HTTPS</span></div><div class="flow-node active"><span><svg class="i"><use href="#i-cpu"/></svg></span><div><strong>RustSimHub</strong><small>等待登录</small></div></div><div class="flow-line"><i></i><span>LTE</span></div><div class="flow-node"><span><svg class="i"><use href="#i-signal"/></svg></span><div><strong>运营商</strong><small>—</small></div></div></div></article>
+        <article class="card extensions-card"><div class="card-head"><h3>快捷操作</h3></div><div class="quick-actions"><a href="#phone"><span class="quick-icon"><svg class="i"><use href="#i-phone"/></svg></span><strong>拨打电话</strong><small>打开拨号盘</small></a><a href="#network"><span class="quick-icon"><svg class="i"><use href="#i-wifi"/></svg></span><strong>Wi-Fi 设置</strong><small>管理无线网络</small></a><a href="#forwarding"><span class="quick-icon"><svg class="i"><use href="#i-forward"/></svg></span><strong>短信转发</strong><small>配置通知渠道</small></a></div></article>
+      </div>
+      <footer class="page-footer"><span><svg class="i"><use href="#i-shield"/></svg>所有操作均在设备本地执行</span><span>RustSimHub · 为独立通信而生</span></footer>
+    </section>
+
+    <!-- MESSAGES -->
+    <section class="page" id="page-messages">
+      <div class="page-heading"><div><div class="eyebrow">设备收件箱</div><h1>短信<span class="heading-dot">.</span></h1><p>重要消息，一条都不会错过。</p></div><div class="heading-actions"><button class="button secondary" id="sms-read-all">全部标为已读</button><button class="button secondary" id="trashButton"><svg class="i"><use href="#i-history"/></svg>回收站</button><button class="button primary" id="composeButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div></div>
+      <div class="sms-management-status"><p id="sms-read-state" role="status"></p>
+        <p id="sms-management-state" role="status"></p><button class="button secondary" id="sms-login">验证所有者身份</button></div>
+      <div class="messages-workspace card" id="messagesWorkspace">
+        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="unread" aria-pressed="false">未读</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar inline-actions"><button class="button secondary" id="smsSelect" type="button">选择多条</button>
+  <button class="button secondary" id="smsAllShown" hidden>选择当前列表</button><button class="button secondary" id="smsBatch" type="button" hidden>移到回收站</button>
+  <button class="button secondary danger-text" id="smsClear" type="button">移走全部短信</button>
+  <button class="button secondary" id="smsReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="smsRecordsState" role="status"></p><button class="button secondary danger-text" id="otpClear" hidden>清理已加载的验证码</button><div class="message-list" id="messageList"></div><button class="button secondary full-width list-more" id="moreMessages" hidden>加载更多短信</button></aside>
+        <article class="message-detail"><div id="messageDetail"></div>
+          <div id="smsSelectionActions" hidden>
+            <div id="sms-comparison" hidden>
+              <h3>相似短信核对</h3><p id="sms-comparison-state" role="status"></p>
+              <div class="inline-actions"><button class="button secondary" id="sms-compare">读取候选旧记录</button>
+                <button class="button secondary" id="sms-compare-trash">从回收站读取候选</button></div>
+              <div class="sms-comparison-grid"><div><h4>当前记录</h4><pre class="raw-output" id="sms-comparison-current"></pre></div>
+                <div><h4>候选记录</h4><pre class="raw-output" id="sms-comparison-prior"></pre></div></div>
+            </div>
+            <button class="button secondary danger-text" id="delete-sms" disabled>移到回收站</button>
+          </div>
+        </article>
+      </div>
+      <article class="card trash-card" id="trashCard" hidden>
+        <div class="card-head"><div><h3>本地短信回收站</h3><p>回收站保留原文供恢复。SIM 存储保持原样。</p></div>
+          <button class="button secondary" id="trashBack">返回收件箱</button></div>
+        <div id="trash-section" hidden><div class="inline-actions"><button class="button secondary" id="trash-refresh">刷新回收站</button>
+          <button class="button secondary" id="more-trash" disabled>读取下一页</button></div>
+          <div class="record-toolbar inline-actions"><button class="button secondary" id="trashSelect" type="button">选择多条</button>
+  <button class="button secondary" id="trashAllShown" hidden>选择当前列表</button><button class="button secondary" id="trashBatch" type="button" hidden>恢复所选</button>
+  <button class="button secondary danger-text" id="trashClear" type="button">清空回收站</button>
+  <button class="button secondary" id="trashReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="trashRecordsState" role="status"></p><div id="trash-list" class="trash-list"></div><pre id="trash-detail" class="raw-output"></pre></div>
+      </article>
+      <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>
+    </section>
+
+    <!-- PHONE -->
+    <section class="page" id="page-phone">
+      <div class="page-heading"><div><h1>电话<span class="heading-dot">.</span></h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" id="phone-refresh">刷新电话</button></div></div>
+      <div class="phone-layout">
+        <article class="card dialer-card">
+          <label class="dialer-display" for="phone-number"><span id="c-ph-keypad-title">拨号</span><input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码"></label>
+          <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘">
+            <button data-key="1">1</button><button data-key="2">2<small>ABC</small></button><button data-key="3">3<small>DEF</small></button><button data-key="4">4<small>GHI</small></button><button data-key="5">5<small>JKL</small></button><button data-key="6">6<small>MNO</small></button><button data-key="7">7<small>PQRS</small></button><button data-key="8">8<small>TUV</small></button><button data-key="9">9<small>WXYZ</small></button><button data-key="*">*</button><button data-key="0">0</button><button data-key="#">#</button>
+            <button data-key="+">+</button><button class="dtmf-extra" data-key="A">A</button><button class="dtmf-extra" data-key="B">B</button><button class="dtmf-extra" data-key="C">C</button><button class="dtmf-extra" data-key="D">D</button>
+          </div>
+          <div class="dialer-actions"><button class="dial-secondary" id="c-ph-back" aria-label="删除"><svg class="i"><use href="#i-backspace"/></svg></button><button class="call-button" id="phone-dial" aria-label="拨号"><svg class="i"><use href="#i-phone"/></svg></button><button class="dial-secondary" id="dialClear" aria-label="清空"><svg class="i"><use href="#i-close"/></svg></button></div>
+          <p id="phone-media" class="dialer-note">正在读取设备音频能力</p>
+        </article>
+        <div class="phone-side">
+          <article class="card live-phone-card"><div class="card-head"><h3>通话控制</h3></div>
+            <div id="phone-live"></div><audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
+            <div class="inline-actions"><button class="button secondary" id="phone-connect">连接声音</button><button class="button secondary" id="phone-play">播放声音</button><label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label></div>
+            <div class="inline-actions phone-tone"><label class="field-label">通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send">发送按键</button></div>
+            <button class="button secondary danger-text" id="phone-hangup">挂断 / 停止准备</button>
+            <details class="phone-manual"><summary>手动准备通话操作</summary>
+              <div class="phone-manual-fields"><label class="field-label">操作<select id="phone-manual-kind">
+                <option value="dial">拨号</option><option value="accept">接听</option><option value="reject">拒接</option><option value="hangup">挂断</option><option value="dtmf">发送按键</option>
+              </select></label><label class="field-label" id="phone-manual-tone-field" hidden>按键<input id="phone-manual-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label></div>
+              <p class="muted-copy" id="phone-manual-state" role="status"></p>
+              <div class="inline-actions"><button class="button secondary" id="phone-manual-prepare">仅准备</button>
+                <button class="button primary" id="phone-manual-submit" hidden>确认提交一次</button><button class="button secondary" id="phone-manual-cancel" hidden>取消准备</button></div>
+            </details>
+            <details><summary>操作回执</summary><div class="inline-actions"><button class="button secondary" id="phone-query">查询原通话操作</button><button class="button secondary" id="phone-close">保存回执并关闭</button></div></details>
+            <a id="phone-sms-pending" href="#tools" hidden>到工具页处理当前短信回执</a>
+          </article>
+          <article class="card"><div class="card-head"><h3>最近通话</h3><button class="text-link" id="allCalls">全部记录</button></div><div class="record-toolbar inline-actions"><button class="button secondary" id="callSelect" type="button">选择多条</button>
+  <button class="button secondary" id="callAllShown" hidden>选择当前列表</button><button class="button secondary" id="callBatch" type="button" hidden>删除所选</button>
+  <button class="button secondary danger-text" id="callClear" type="button">清除已结束记录</button>
+  <button class="button secondary" id="callReconcile" type="button" hidden>刷新核对</button></div>
+  <p class="record-state" id="callRecordsState" role="status"></p>
+          <section id="callDetailCard" hidden><div class="inline-actions"><h4>通话详情</h4><button class="button secondary" id="callDetailClose">关闭</button></div><pre class="raw-output" id="callDetailOutput" role="status"></pre></section><div id="callHistory"></div><button class="button secondary full-width list-more" id="moreCalls" hidden>加载更多通话</button><button class="button secondary" id="phone-missed-ack">确认未接来电</button></article>
+        </div>
+      </div>
+      <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>
+    </section>
+
+    <!-- NETWORK -->
+    <section class="page" id="page-network">
+      <div class="page-heading"><div><div class="eyebrow">连接管理</div><h1>网络<span class="heading-dot">.</span></h1><p>每一条连接，都由你决定。</p></div><div class="heading-actions"><button class="button secondary" id="manualWifi"><svg class="i"><use href="#i-plus"/></svg>配置 Wi-Fi</button><button class="button secondary" id="scanWifi"><svg class="i"><use href="#i-refresh"/></svg>扫描网络</button></div></div>
+      <div class="network-summary"><article class="card network-primary"><div class="network-orb"><svg class="i"><use href="#i-wifi"/></svg></div><div><span class="eyebrow">当前访问网络</span><h2>Wi-Fi</h2><p>等待登录</p></div><span class="pill neutral large-pill">状态未确认</span></article><article class="card small-stat"><span>蜂窝下载</span><strong id="networkReceiveRate">—</strong><div class="bars-mini" id="networkReceiveBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="card small-stat"><span>蜂窝上传</span><strong id="networkSendRate">—</strong><div class="bars-mini upload" id="networkSendBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article></div>
+      <div class="network-grid"><article class="card wifi-card"><div class="card-head"><div><h3>Wi-Fi 网络</h3><p>选择网络后需确认并保存</p></div><span class="pill neutral">未扫描</span></div><div id="wifiList"></div></article><div class="network-side"><article class="card"><div class="card-head"><h3>蜂窝数据</h3><span class="pill neutral" id="cellularStatus">状态未确认</span></div><p class="muted-copy">查看设备报告的普通蜂窝数据连接状态。</p><div class="usage-summary"><div><span>本月已用</span><strong>— <small>GB</small></strong></div><span>—</span></div><div class="progress-track"><i></i></div><button class="button secondary full-width" id="limitButton" disabled>管理流量限额</button><div id="policySummary" class="network-detail-values"></div></article><article class="card path-card"><div class="card-head"><h3>访问路径</h3></div><div class="path-row"><span class="path-icon"><svg class="i"><use href="#i-globe"/></svg></span><div><strong>局域网 HTTPS</strong><small>当前连接方式</small></div><span class="pill success">使用中</span></div><div class="path-row"><span class="path-icon"><svg class="i"><use href="#i-shield"/></svg></span><div><strong>NKNGuard</strong><small>远程访问扩展</small></div><a class="button secondary" href="#tools" data-open-nkn>查看状态</a></div></article></div></div>
+          <article class="card network-test-card"><div class="card-head"><div><h3>主动网络测试</h3><p>只测试选中的已连接链路，每次手动开始，不自动重试或回退。</p></div><span class="pill neutral" id="networkTestState">待命</span></div><div class="network-test-form"><label class="field-label">测试链路<select id="networkTestInterface" disabled><option value="">等待设备状态</option></select></label><label class="check-label" hidden><input type="checkbox" id="networkTestCellular" disabled>允许本次测试使用蜂窝流量</label><button class="button secondary" id="networkConnectivity" disabled>测试 DNS / HTTPS</button><button class="button secondary" id="networkDownload" disabled>下载测速 · 约 1 MB</button></div><pre id="networkTestResult" class="raw-output" role="status">尚未测试。读取网络状态不消耗测试流量。</pre></article>
+      <article class="card network-details-card"><div class="card-head"><h3>网络接口</h3>
+        <div class="inline-actions"><button class="button secondary" id="networkDetailsRefresh">刷新状态</button><button class="button secondary" id="networkOwnerLogin">验证所有者身份</button></div></div>
+        <div id="networkLinks" aria-live="polite"></div>
+      </article>
+    </section>
+
+    <!-- FORWARDING -->
+    <section class="page" id="page-forwarding">
+      <div class="page-heading"><div><div class="eyebrow">消息自动化</div><h1>短信转发<span class="heading-dot">.</span></h1><p>管理通知渠道、匹配规则与投递回执。</p></div></div>
+<section id="forwarding-section" class="forwarding-workspace">
+<header class="fw-bar">
+ <nav class="fw-nav" aria-label="短信转发管理">
+  <button type="button" id="fw-nav-records" aria-current="page"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>转发记录</button>
+  <button type="button" id="fw-nav-channels"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg>发送通道</button>
+  <button type="button" id="fw-nav-rules"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>转发规则</button>
+  <button type="button" id="fw-nav-settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>设置与补发</button>
+ </nav>
+ <div class="fw-session"><span class="fw-status" id="forwarding-status-badge">未读取</span></div>
+</header>
+<p id="forwarding-state" class="fw-feedback" role="status" aria-live="polite"></p>
+<div class="fw-recovery" id="fw-recovery" hidden>
+ <p id="forwarding-pending"></p>
+ <div class="actions"><button type="button" id="forwarding-query">核对上次请求</button><button type="button" id="forwarding-archive">保留记录并继续</button></div>
+</div>
+<div class="fw-page card" id="fw-page-records" aria-labelledby="fw-records-title">
+ <div class="fw-page-head"><h2 id="fw-records-title">转发记录</h2><div class="fw-actions">
+  <button type="button" class="fw-remove" id="fw-log-clear">清空记录</button>
+  <button type="button" id="forwarding-receipts-refresh">刷新记录</button>
+ </div></div>
+ <div class="fw-log-filters">
+  <label class="fw-filter"><span class="fw-sr-only">筛选记录状态</span><select id="fw-record-filter"><option value="all">全部状态</option><option value="confirmed">已确认</option><option value="failed">失败</option><option value="pending">待核对</option><option value="cancelled">已取消</option></select></label>
+  <label class="fw-filter"><span class="fw-sr-only">筛选记录类型</span><select id="fw-log-kind"><option value="all">全部类型</option><option value="sms">短信转发</option><option value="test">合成测试</option></select></label>
+  <label class="fw-filter"><span class="fw-sr-only">筛选发送通道</span><select id="fw-log-target"><option value="all">全部通道</option></select></label>
+  <button type="button" id="fw-log-reset" hidden>重置筛选</button>
+ </div>
+ <div id="fw-record-empty" class="fw-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg></span><strong id="forwarding-receipts-empty">还未读取转发记录</strong><p id="fw-record-hint"></p><button type="button" class="fw-primary" id="fw-next" hidden></button></div>
+ <ul class="fw-list" id="forwarding-receipts"></ul>
+ <div class="fw-page-foot"><button type="button" id="forwarding-receipts-more" hidden>加载更早记录</button></div>
+</div>
+<div class="fw-page card" id="fw-page-channels" aria-labelledby="fw-channels-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-channels-title">发送通道 <small id="forwarding-target-count"></small></h2><button type="button" class="fw-primary" id="forwarding-add-target" disabled>＋ 添加通道</button></div>
+ <div class="fw-empty" id="forwarding-target-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg></span><strong>还没有发送通道</strong><p>添加 Bark、Webhook 或机器人等接收方式。</p></div>
+ <ul class="fw-list" id="forwarding-targets"></ul>
+</div>
+<div class="fw-page card" id="fw-page-rules" aria-labelledby="fw-rules-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-rules-title">转发规则 <small id="forwarding-rule-count"></small></h2><button type="button" class="fw-primary" id="forwarding-add-rule" disabled>＋ 添加规则</button></div>
+ <div class="fw-empty" id="forwarding-rule-empty"><span class="fw-empty-icon"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg></span><strong>还没有转发规则</strong><p id="fw-rule-hint"></p><button type="button" id="fw-rule-channel" hidden>去添加通道</button></div>
+ <ul class="fw-list" id="forwarding-rules"></ul>
+</div>
+<div class="fw-page card" id="fw-page-settings" aria-labelledby="fw-settings-title" hidden>
+ <div class="fw-page-head"><h2 id="fw-settings-title">转发设置</h2><button type="button" id="forwarding-refresh">刷新配置</button></div>
+ <div class="fw-setting"><div><h3>短信转发总开关</h3><p id="fw-toggle-hint">开启后只处理新收到的短信。</p></div><button type="button" class="fw-primary" id="forwarding-toggle" disabled>开启转发</button></div>
+ <details id="forwarding-history-panel"><summary>历史短信补发</summary><p>先预览符合现有规则的短信。每批最多 32 条短信，已发送或状态不明的记录会跳过。</p><button id="forwarding-history-refresh" type="button">读取补发配置</button><label>本批从哪里开始<select id="forwarding-history-after"><option value="0">从最早保存的短信开始</option></select></label><label>本批最多查看条数<input id="forwarding-history-limit" type="number" min="1" max="32" value="16"></label><label>补发到（可多选）<select id="forwarding-history-targets" multiple size="3" disabled></select></label><button id="forwarding-history-prepare" disabled>预览这批短信</button><p id="forwarding-history-state" role="status" aria-live="polite"></p><div id="forwarding-history-preview"></div><details><summary>本机已保存的补发摘要</summary><div id="forwarding-history-saved"></div></details><label><input id="forwarding-history-full" type="checkbox" disabled>我同意本批预览中标明的完整正文和发送方外发</label><div class="actions"><button id="forwarding-history-commit" disabled>确认补发一次</button><button id="forwarding-history-cancel" disabled>取消未提交预览</button><button id="forwarding-history-query" disabled>核对本批回执</button><button id="forwarding-history-archive" disabled>保存回执并归档本批</button></div><p>五分钟或设备服务重启后，未确认预览会失效；刷新只核对，不会重新发送。存在在途或Unknown时不能归档，先保留并核对。归档只清理批次索引，递送回执仍在设备上；浏览器先保留本批摘要。</p></details>
+</div>
+<dialog class="fw-dialog" id="fw-dialog" aria-labelledby="fw-dialog-title">
+ <form id="fw-dialog-form" autocomplete="off">
+  <header class="fw-dialog-head"><h2 id="fw-dialog-title"></h2><button type="button" class="fw-close" id="fw-dialog-close" aria-label="关闭">×</button></header>
+  <div class="fw-dialog-body" id="fw-dialog-body"></div>
+  <p class="fw-dialog-error" id="fw-dialog-error" role="alert" hidden></p>
+  <footer class="fw-dialog-foot"><button type="button" class="fw-remove" id="fw-dialog-remove" hidden>删除</button><div class="fw-actions"><button type="button" id="fw-dialog-cancel">取消</button><button type="submit" class="fw-primary" id="forwarding-save">保存</button></div></footer>
+ </form>
+</dialog>
+</section>
+    </section>
+
+    <!-- SECURITY -->
+    <section class="page" id="page-security">
+      <div class="page-heading"><div><div class="eyebrow">设备安全中心</div><h1>访问与安全<span class="heading-dot">.</span></h1><p>你的设备，只有你能控制。</p></div><span class="shield-hero"><svg class="i"><use href="#i-shield"/></svg></span></div>
+      <div class="security-metrics"><article class="card"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><div><strong>设备身份待验证</strong><p>签名配对 · 本地存储</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon teal"><svg class="i"><use href="#i-lock"/></svg></span><div><strong>HTTPS 已启用</strong><p>本地安全连接</p></div><svg class="i success-text"><use href="#i-check"/></svg></article><article class="card"><span class="metric-icon orange"><svg class="i"><use href="#i-clock"/></svg></span><div><strong id="clientCount">—</strong><p>已授权客户端</p></div></article></div>
+      <article class="card"><div class="card-head"><div><h3>已授权的客户端</h3><p>核对公钥和权限，管理设备访问。</p></div></div><div id="clients-list" class="client-entries"></div></article>
+      <div class="security-grid"><article class="card"><div class="card-head"><h3>访问策略</h3></div><div class="setting-row"><div><strong>客户端授权</strong><p>按配对时批准的权限访问设备</p></div><button class="button secondary" id="reviewClients">查看授权</button></div><div class="setting-row"><div><strong>远程访问</strong><p>通过 NKNGuard 建立加密隧道</p></div><a class="button secondary" id="openNknControls" href="#tools" data-open-nkn>管理远程访问</a></div></article><article class="card"><div class="card-head"><h3>设备公钥</h3></div><div class="fingerprint"><svg class="i"><use href="#i-shield"/></svg><strong>—</strong><p>Ed25519 · 十六进制</p></div></article></div>
+          <div class="security-grid advanced-security">
+        <article class="card">
+          <div class="card-head"><div><h3>AirSIM 手机直连</h3><p>本地网络内的 iPhone 通话与短信客户端</p></div><span class="pill neutral" id="airsimState">未读取</span></div>
+          <div class="setting-row"><div><strong>通话音质</strong><p>标准 8 kHz 与高清 16 kHz</p></div><select id="airsimRate" aria-label="AirSIM 通话音质" disabled><option value="8000">标准 8 kHz</option><option value="16000">高清 16 kHz</option></select></div>
+          <div class="inline-actions">
+            <button class="button secondary" id="airsimRead">读取状态</button>
+            <button class="button primary" id="airsimSaveRate" hidden>保存音质</button>
+            <button class="button primary" id="airsimEnable" hidden>启用</button>
+            <button class="button secondary" id="airsimPair" hidden>开始配对</button>
+            <button class="button secondary danger-text" id="airsimDisable" hidden>停用</button>
+          </div>
+          <p class="muted-copy" id="airsimFeedback" role="status"></p>
+          <div id="airsimPairs"></div>
+          <div class="pairing-ticket" id="airsimPairingTicket" hidden>
+            <span>iPhone 配对码</span><strong id="airsimPairingCode">—</strong><p id="airsimPairingMeta"></p>
+            <button class="button secondary" id="airsimClosePairing">关闭配对窗口</button>
+          </div>
+        </article>
+        <article class="card"><div class="card-head"><div><h3>配对审批</h3><p>核对公钥与权限后再批准</p></div></div><div class="inline-actions"><button class="button secondary" id="clients-open-pairing">允许配对 5 分钟</button><button class="button secondary" id="clients-refresh">刷新列表</button></div><p id="clients-state" class="muted-copy" role="status" aria-live="polite"></p><div id="clients-pending" class="client-entries"></div></article>
+        <article class="card access-panel" id="nas-bridge-panel">
+          <div class="card-head"><div><h3>NAS 只读接入</h3><p>为已批准的 NAS 授予状态、短信和通话记录读取权限。</p></div></div>
+          <button class="button secondary" id="nas-refresh">读取已批准的 NAS</button>
+          <label class="field-label">已批准的 NAS<select id="nas-client" aria-describedby="nas-key"></select></label><p id="nas-key"></p>
+          <label class="field-label">NAS 别名<input id="nas-alias" maxlength="128" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="英文字母、数字、点、下划线或连字符"></label>
+          <div class="inline-actions"><button class="button secondary" id="nas-query">核对绑定</button><button class="button primary" id="nas-bind" disabled>保存只读绑定</button><button class="button secondary danger-text" id="nas-revoke" disabled>撤销绑定</button></div>
+          <p id="nas-state" role="status" aria-live="polite"></p><button class="button secondary" id="nas-acknowledge" hidden disabled>确认本次核对结果</button>
+          <details><summary>绑定参数与当前授权</summary><pre class="raw-output" id="nas-binding">尚未读取</pre></details>
+          <details><summary>本机操作回执</summary><p>导出当前设备的记录。待确认操作会继续保留。</p><div class="inline-actions"><button class="button secondary" id="nas-export">准备导出</button><a class="button secondary" id="nas-download" hidden download="rustsimhub-nas-records.json">下载 JSON</a><button class="button secondary" id="nas-clear-exported" disabled>清理已导出回执</button></div></details>
+        </article>
+        <article class="card"><div class="card-head"><div><h3>当前浏览器身份</h3><p>私钥仅保存在本机 IndexedDB</p></div><span class="pill success" id="clientKeyState">已生成</span></div><pre id="clientPublicKey" class="raw-output">—</pre><div class="inline-actions"><button class="button secondary" id="copyClientKey">复制公钥</button></div></article>
+      </div>
+          <div class="workspace-maintenance"><button class="button secondary" type="button" id="endSession">退出登录</button><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+    </section>
+
+    <!-- GNSS -->
+    <section class="page" id="page-gnss">
+      <div class="page-heading"><div><div class="eyebrow">卫星定位</div><h1>GNSS 定位<span class="heading-dot">.</span></h1><p>只显示设备真实提供的数据，不做估算。</p></div><span class="pill neutral large-pill">接口未提供</span></div>
+      <article class="card gnss-card"><div class="gnss-visual"><div class="orbit orbit-1"></div><div class="orbit orbit-2"></div><div class="orbit orbit-3"></div><svg class="i"><use href="#i-globe"/></svg></div><h2>设备暂未提供定位数据</h2><p>当前固件没有 GNSS 接口。</p><div class="info-list"><div><span>卫星数量</span><strong>—</strong></div><div><span>坐标</span><strong>—</strong></div><div><span>海拔高度</span><strong>—</strong></div><div><span>定位时间</span><strong>—</strong></div></div></article>
+    </section>
+
+    <!-- HARDWARE -->
+    <section class="page" id="page-hardware">
+      <div class="page-heading"><div><div class="eyebrow">设备健康</div><h1>硬件状态<span class="heading-dot">.</span></h1><p>每一次采样，都来自设备本身。</p></div><button class="button secondary" data-refresh-page="hardware"><svg class="i"><use href="#i-refresh"/></svg>刷新状态</button></div>
+      <div class="metrics-grid hardware-metrics"><article class="metric-card card"><div class="metric-top"><span class="metric-icon lime"><svg class="i"><use href="#i-cpu"/></svg></span><span class="pill neutral">实时</span></div><div class="metric-value">CPU 占用</div><div class="metric-bottom"><strong id="hwCpu">—</strong><div class="mini-progress"><i id="hwCpuBar"></i></div></div></article><article class="metric-card card"><div class="metric-top"><span class="metric-icon teal"><svg class="i"><use href="#i-disk"/></svg></span><span class="pill neutral">内存</span></div><div class="metric-value">内存占用</div><div class="metric-bottom"><strong id="hwMemory">—</strong><div class="mini-progress"><i id="hwMemoryBar"></i></div></div></article><article class="metric-card card"><div class="metric-top"><span class="metric-icon blue"><svg class="i"><use href="#i-disk"/></svg></span><span class="pill neutral">存储</span></div><div class="metric-value">存储占用</div><div class="metric-bottom"><strong id="hwStorage">—</strong><div class="mini-progress"><i id="hwStorageBar"></i></div></div></article><article class="metric-card card"><div class="metric-top"><span class="metric-icon orange"><svg class="i"><use href="#i-temp"/></svg></span><span class="pill success" id="hwTempState">等待采样</span></div><div class="metric-value">设备温度</div><div class="metric-bottom"><strong id="hwTemp">—</strong><svg class="sparkline" viewBox="0 0 100 30"><path id="hwTempLine" d=""/></svg></div></article></div>
+      <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>处理器</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>固件版本</span><strong id="hwVersion">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>系统负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div><div class="resource-chart"><div class="chart-legend"><span><i class="legend-dot lime-bg"></i>CPU</span><span><i class="legend-dot teal-bg"></i>内存</span></div><div class="resource-plot"><div class="chart-y" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="本次会话 CPU 与内存占用百分比"><defs><linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".2"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 6h600M0 43h600M0 80h600M0 117h600M0 154h600"/></g><path id="hwAreaPath" fill="url(#hwArea)"/><path id="hwTrendPath" fill="none"/><path id="hwMemoryTrendPath" fill="none"/></svg></div><div class="chart-x"><span>最早采样</span><span>最新采样</span></div></div></article></div>
+    </section>
+
+    <!-- SIM -->
+    <section class="page" id="page-sim">
+      <div class="page-heading"><div><div class="eyebrow">无线连接</div><h1>SIM 与调制解调器<span class="heading-dot">.</span></h1><p>注册、信号与当前小区，一屏核对。</p></div><span class="pill success large-pill" id="simLineState">未读取</span></div>
+      <div class="sim-layout"><article class="card sim-profile"><div class="sim-chip-large"><span></span></div><div><span class="eyebrow">当前 SIM</span><h2 id="simOperator">—</h2><p id="simTech">—</p></div><span class="pill success" id="simRegistration">—</span></article><article class="card signal-card"><div class="card-head"><h3>信号质量</h3><span class="pill success" id="simQuality">未知</span></div><div class="radio-metrics"><div><span>RSRP</span><strong id="simRsrp">—</strong><small>信号强度</small></div><div><span>RSRQ</span><strong id="simRsrq">—</strong><small>信号质量</small></div><div><span>SINR</span><strong id="simSinr">—</strong><small>信噪比</small></div></div></article></div>
+      <div class="settings-grid sim-details"><article class="card"><div class="card-head"><h3>当前小区</h3></div><div class="info-list"><div><span>频段</span><strong id="simBand">—</strong></div><div><span>EARFCN</span><strong id="simEarfcn">—</strong></div><div><span>下行频率</span><strong id="simDownlink">—</strong></div><div><span>上行频率</span><strong id="simUplink">—</strong></div><div><span>当前带宽</span><strong id="simBandwidth">—</strong></div><div><span>物理小区 ID</span><strong id="simPci">—</strong></div><div><span>小区 ID</span><strong id="simCell">—</strong></div><div><span>TAC</span><strong id="simTac">—</strong></div><div><span>注册状态</span><strong id="simReg">—</strong></div></div></article><article class="card"><div class="card-head"><h3>调制解调器</h3></div><div class="info-list"><div><span>状态</span><strong id="simModem">—</strong></div><div><span>运营商代码</span><strong id="simPlmn">—</strong></div><div><span>信号百分比</span><strong id="simPercent">—</strong></div><div><span>允许频段</span><strong id="simBands">—</strong></div><div><span>移动数据</span><strong id="simData">—</strong></div><div><span>线路代次</span><strong id="simEpoch">—</strong></div></div></article></div>
+          <article class="card access-panel roaming-card">
+        <div class="card-head"><div><h3 id="roaming-heading">国际数据漫游</h3><p>控制境外蜂窝数据。通话和短信按运营商规则计费。</p></div>
+          <button id="data-roaming-toggle" type="button" class="button secondary" role="switch" aria-checked="false" aria-labelledby="roaming-heading" aria-describedby="data-roaming-state" disabled><span id="data-roaming-label">未读取</span></button></div>
+        <p id="data-roaming-state" role="status" aria-live="polite"></p><button type="button" class="button secondary" id="data-roaming-login" hidden>验证所有者身份</button>
+      </article>
+      <dialog class="fw-dialog" id="data-roaming-dialog" aria-labelledby="data-roaming-confirm-title">
+        <form method="dialog"><div class="fw-dialog-head"><h3 id="data-roaming-confirm-title">开启国际数据漫游？</h3></div>
+          <div class="fw-dialog-body"><p>境外蜂窝数据可能产生高额费用，具体以运营商账单为准。</p><label><input type="checkbox" id="data-roaming-ack">我已了解可能产生的费用</label></div>
+          <div class="fw-dialog-foot inline-actions"><button class="button secondary" value="cancel" autofocus>取消</button><button class="button primary" id="data-roaming-submit" value="enable" disabled>确认开启</button></div>
+        </form></dialog>
+    </section>
+
+    <!-- BLUETOOTH -->
+    <section class="page" id="page-wifi-setup">
+      <div class="page-heading"><div><a href="#bluetooth">返回蓝牙与配网</a><h1>Wi-Fi 热点配网</h1><p>通过配置热点试连目标网络，连接成功后再确认保存。</p></div></div>
+      <article class="card access-panel ap-setup-card">
+        <ol class="ap-steps" aria-label="配置进度"><li id="ap-wifi-step-input">填写网络</li><li id="ap-wifi-step-test">自动试连</li><li id="ap-wifi-step-save">确认保存</li></ol>
+        <fieldset id="ap-wifi-fields"><legend>目标 Wi-Fi</legend>
+          <label class="field-label">Wi-Fi 名称<input id="ap-wifi-ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label class="field-label">Wi-Fi 密码<input id="ap-wifi-passphrase" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+          <label><input type="checkbox" id="ap-wifi-show"> 显示密码</label><p>支持 WPA2 个人网络（AES）。</p>
+        </fieldset>
+        <div id="ap-wifi-progress"><p id="ap-wifi-state" role="status" aria-live="polite"></p></div>
+        <p id="ap-wifi-reenter" hidden>请重新输入相同的网络名称和密码，核对后再确认保存。</p>
+        <div class="inline-actions"><button class="button secondary" id="ap-wifi-open">开启热点</button><button class="button primary" id="ap-wifi-begin" disabled>开始试连</button><button class="button primary" id="ap-wifi-confirm" hidden>确认保存并连接</button><button class="button secondary" id="ap-wifi-query" hidden>查询进度</button><button class="button secondary" id="ap-wifi-cancel" hidden>结束本次配置</button><button class="button secondary" id="ap-wifi-finish" hidden>完成并保留回执</button></div>
+        <details><summary>操作编号与恢复</summary><p>切换网络时页面可能断开。重新连接设备后，可在这里查询原操作。</p><pre class="raw-output" id="ap-wifi-details"></pre></details>
+      </article>
+    </section>
+    <section class="page" id="page-bluetooth">
+      <div class="page-heading"><div><h1>蓝牙与配网<span class="heading-dot">.</span></h1><p>切换业务蓝牙会断开当前蓝牙连接，已保存的配对会保留。</p></div><button class="button secondary" id="bt-mode-read" disabled><svg class="i"><use href="#i-refresh"/></svg>读取状态</button></div>
+      <article class="card bluetooth-hero"><div class="bluetooth-symbol"><svg class="i"><use href="#i-bt"/></svg></div><div><h2>业务蓝牙模式</h2><p id="bt-mode-status" role="status">未读取</p></div><div class="inline-actions"><button class="button secondary" id="bt-mode-login" hidden>重新验证所有者</button><button class="button primary" id="bt-mode-apply" disabled>切换模式</button></div></article>
+      <div class="bluetooth-modes">
+        <button class="card bluetooth-mode" type="button" id="bt-mode-airsim" aria-pressed="false" disabled><span class="metric-icon lime"><svg class="i"><use href="#i-phone"/></svg></span><div><h3>AirSIM 手机蓝牙</h3><p>用 iPhone 上的 AirSIM 直接连接棒子通话</p></div><span class="pill neutral" id="bt-airsim-state">待查询</span></button>
+        <button class="card bluetooth-mode" type="button" id="bt-mode-nassimhub" aria-pressed="false" disabled><span class="metric-icon teal"><svg class="i"><use href="#i-nas"/></svg></span><div><h3>NasSimHub 蓝牙</h3><p>向 N1 传输短信、通话记录和实时语音</p></div><span class="pill neutral" id="bt-nas-state">待查询</span></button>
+      </div>
+      <div class="settings-grid">
+        <article class="card"><div class="card-head"><h3>Wi-Fi 首次配网</h3><span class="pill neutral">热点配网</span></div>
+          <p class="muted-copy">连接设备的配置热点，填写目标 Wi-Fi，试连成功后再保存。</p>
+          <button class="button primary" id="apWifiOpen"><svg class="i"><use href="#i-wifi"/></svg>开始热点配网</button>
+          <details><summary>使用手机蓝牙配网</summary><p>打开手机配置工具并允许蓝牙权限。靠近棒子后选择设备，按工具提示填写 Wi-Fi，试连成功后保存。</p></details>
+          <a class="button secondary" href="#network">前往网络管理</a>
+        </article>
+        <article class="card"><div class="card-head"><h3>NasSimHub 绑定</h3></div>
+          <p class="muted-copy">先配置 N1 蓝牙，再在 N1 上输入配对码。</p>
+          <p id="bt-nas-binding-status" role="status">尚未读取</p>
+          <div class="inline-actions card-actions-footer"><button class="button secondary" id="bt-nas-toggle" aria-pressed="false" disabled>开启 NasSimHub 蓝牙</button>
+            <button class="button secondary" id="bt-nas-binding-read" disabled>读取绑定</button>
+            <button class="button primary" id="bt-nas-binding-code" disabled>显示一次性配对码</button>
+            <button class="button secondary danger-text" id="bt-nas-binding-revoke" disabled>解除绑定</button></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- EVENTS -->
+    <section class="page" id="page-events">
+      <div class="page-heading"><div><h1>事件记录<span class="heading-dot">.</span></h1><p>查看设备记录的短信和通话变化，以及当前浏览器的操作日志。</p></div></div>
+      <article class="card events-card"><div class="card-head"><div><h3>设备事件</h3><p>每类显示最近读到的 256 条，按设备记录序号倒序排列。</p></div></div>
+        <div class="inline-actions"><button class="button primary" id="eventsRefresh">读取后续事件</button><button class="button secondary" id="eventsRestart">从头读取</button></div>
+        <p id="eventSyncState" role="status" aria-live="polite">等待读取。</p>
+        <div class="device-event-columns"><section><h4>短信事件</h4><p id="smsDeviceEventsEmpty" class="muted-copy">暂无已读取的事件</p><ol id="smsDeviceEvents" hidden></ol></section><section><h4>通话事件</h4><p id="callsDeviceEventsEmpty" class="muted-copy">暂无已读取的事件</p><ol id="callsDeviceEvents" hidden></ol></section></div>
+      </article>
+      <article class="card events-card session-events"><div class="card-head"><div><h3>本次会话日志</h3><p>记录当前标签页的操作和状态。</p></div></div>
+        <div class="inline-actions"><label class="field-label">保留条数<input id="sessionLogLimit" type="number" min="1" max="500" step="1"></label><button id="sessionLogSave" class="button secondary">保存上限</button><button id="sessionLogClear" class="button secondary">清空日志</button></div>
+        <div id="eventsList" class="events-list"></div>
+      </article>
+    </section>
+
+    <!-- TOOLS -->
+    <section class="page" id="page-tools">
+      <div class="page-heading"><div><div class="eyebrow">维护与扩展</div><h1>工具与诊断<span class="heading-dot">.</span></h1><p>测试、回执、远程接入与历史记录。</p></div><span class="pill neutral large-pill">谨慎操作</span></div>
+      <article class="card test-center-card"><div class="card-head"><div><h3>一键测试</h3><p>所有测试都需要你手动开始，不会自动拨号或发短信。</p></div><span class="pill neutral" id="testState">待命</span></div><div class="test-grid"><button data-test="check"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><strong>检查状态</strong><small>只读取，不拨号、不发短信</small></button><button data-test="outgoing"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><strong>测试拨出</strong><small>10010 · 约 30 秒自动挂断</small></button><button data-test="incoming"><span class="metric-icon orange"><svg class="i"><use href="#i-bell"/></svg></span><strong>测试来电</strong><small>开始后用另一部手机拨入</small></button><button data-test="sms"><span class="metric-icon blue"><svg class="i"><use href="#i-message"/></svg></span><strong>测试短信</strong><small>10010 / CXYE · 确认后发送一次</small></button><button data-test="forwarding"><span class="metric-icon lime"><svg class="i"><use href="#i-forward"/></svg></span><strong>测试 Bark</strong><small>只发合成通知 · 自动关闭</small></button></div><p id="testMediaState" class="muted" role="status"></p><pre aria-live="polite" id="testReport" class="raw-output">选择测试后，这里会显示步骤与结果。</pre><div class="inline-actions"><button class="button secondary" id="testCopy">复制测试结果</button><button class="button secondary danger-text" id="testStop" disabled>停止当前测试</button></div></article>
+      <article class="card pending-operation-card" id="pendingOperationCard" hidden><div class="card-head"><div><h3>待确认操作</h3><p>刷新或断线后仍保留。只查询原操作，不会自动重发。</p></div><span class="pill neutral" id="pendingOperationState">待查询</span></div><pre id="pendingOperationDetail" class="raw-output"></pre><div class="inline-actions"><button class="button primary" id="pendingOperationQuery">查询原操作</button><button class="button secondary" id="pendingOperationClear">完成并清空</button><a class="button secondary" id="pendingPhoneLink" href="#phone" hidden>到电话页核对</a><button class="button secondary" id="pendingSmsReview" hidden>打开短信核对</button></div></article>
+      <article class="card workspace-configuration"><div class="card-head"><div><h3>配置状态</h3><p>查询短信转发服务当前的运行证据。</p></div></div><div id="workspaceConfiguration"></div></article>
+      <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3><button class="icon-button" id="diagnosticsCopy" aria-label="复制脱敏诊断" title="复制脱敏诊断"><svg class="i"><use href="#i-code"/></svg></button></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output" role="status">尚未查询</pre></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article>
+      <article class="card" id="nknToolsCounts">
+        <div class="card-head"><div><h3>NKN 活跃安装估计</h3><p>公开网络统计，按观察窗口汇总。</p></div></div>
+        <dl class="info-list">
+          <div><dt>24 小时</dt><dd><strong data-count>—</strong></dd></div>
+          <div><dt>30 天</dt><dd><strong data-count>—</strong></dd></div>
+          <div><dt>90 天</dt><dd><strong data-count>—</strong></dd></div>
+        </dl>
+        <p class="muted-copy" data-status role="status">尚未查询</p>
+        <div class="inline-actions card-actions-footer"><button class="button secondary" type="button" data-refresh>查询公开统计</button></div>
+      </article>
+      <article class="card"><div class="card-head"><div><h3>导入的历史记录</h3><p>查看已授权来源中的短信、通话与联系人。</p></div></div><a class="button secondary" href="#history">打开历史记录</a></article></div>
+          <div class="workspace-maintenance"><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+    </section>
+
+    <section class="page" id="page-history">
+      <div class="page-heading"><div><a href="#tools">返回工具与诊断</a><h1>导入的历史记录<span class="heading-dot">.</span></h1></div><button class="button secondary" id="historyRead">刷新来源</button></div>
+      <article class="card archive-controls">
+        <label class="field-label">历史来源<select id="historySource" disabled></select></label>
+        <label class="field-label">记录类型<select id="historyEntity" disabled></select></label>
+      </article>
+      <div class="archive-grid">
+        <article class="card"><h2>记录列表</h2><p id="historyState" role="status"></p>
+          <div id="historyList" class="history-list"></div><button class="button secondary" id="historyMore" hidden>读取下一页</button></article>
+        <article class="card" id="historyDetail" aria-label="记录详情" aria-live="polite" hidden></article>
+      </div>
+    </section>
+
+    <section class="page" id="page-processes">
+      <div class="page-heading"><div><div class="eyebrow">系统资源</div><h1>进程管理<span class="heading-dot">.</span></h1><p>查看设备上的进程、运行状态和内存占用。</p></div><button class="button secondary" id="processRefresh">刷新进程</button></div>
+      <article class="card process-card">
+        <div class="card-head"><div><h3>系统进程</h3><p id="processState" role="status">登录后读取</p></div></div>
+        <div class="process-filters"><label class="field-label">搜索<input id="processFilter" type="search" placeholder="进程名称或 PID"></label><label class="check-label"><input id="processHideSleeping" type="checkbox">隐藏休眠进程</label></div>
+        <table class="process-table" hidden><thead><tr><th scope="col">PID</th><th scope="col">进程</th><th scope="col">状态</th><th scope="col">内存</th></tr></thead><tbody id="processRows"></tbody></table>
+      </article>
+    </section>
+
+    <section class="page" id="page-account">
+      <div class="page-heading"><div><a href="#settings">返回系统设置</a><h1>账户与设备身份<span class="heading-dot">.</span></h1></div></div>
+      <div class="tools-grid">
+        <article class="card account-card"><div class="card-head"><div><h3>当前会话</h3><p id="accountSession" role="status">等待读取</p></div><span class="pill success">已登录</span></div>
+          <dl><dt>连接地址</dt><dd id="accountOrigin"></dd><dt>有效期</dt><dd id="accountLifetime"></dd></dl>
+          <div class="inline-actions"><button class="button secondary" id="accountReauth">重新验证身份</button><button class="button secondary danger-text" id="accountLogout">退出登录</button></div>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>设备公钥</h3><p>可提供给需要申请配对的浏览器。</p></div></div>
+          <pre id="accountDeviceKey" class="raw-output"></pre><button class="button secondary" id="copyDeviceKey">复制设备公钥</button>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>浏览器公钥</h3><p>用于所有者核对当前浏览器的授权。</p></div></div>
+          <pre id="accountBrowserKey" class="raw-output"></pre><div class="inline-actions"><button class="button secondary" id="accountCopyBrowser">复制浏览器公钥</button><a class="button secondary" href="#security">管理客户端授权</a></div>
+        </article>
+        <article class="card account-card"><div class="card-head"><div><h3>设备配置提示</h3><p>在此标签页配置设备时显示提示。</p></div></div>
+          <p id="accountIndicator" role="status">当前标签页未开启配置提示。</p>
+          <div class="inline-actions"><button class="button secondary" id="configurationStart">开启配置提示</button><button class="button secondary" id="configurationStop" disabled>结束配置</button></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="page" id="page-settings">
+      <div class="page-heading"><div><div class="eyebrow">设备管理</div><h1>系统设置<span class="heading-dot">.</span></h1><p>了解设备，保持最佳状态。</p></div><span class="pill neutral large-pill" id="settingsRelease">版本待读取</span></div>
+      <div class="settings-grid"><div><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">设备状态</span></div><div class="info-list"><div><span>设备型号</span><strong>RustSimHub 设备</strong></div><div><span>处理器</span><strong>Snapdragon 410 · 四核</strong></div><div><span>系统架构</span><strong>ARM64 / Debian</strong></div><div><span>内核版本</span><strong>—</strong></div><div><span>存储空间</span><strong>—</strong></div><div><span>运行时间</span><strong>—</strong></div></div></article><article class="card"><div class="card-head"><h3>系统资源</h3><span class="muted-copy">实时</span></div><div class="resource-list"><div><div><span>CPU</span><strong>—</strong></div><div class="progress-track"><i></i></div></div><div><div><span>内存</span><strong>—</strong></div><div class="progress-track"><i></i></div></div><div><div><span>存储</span><strong>—</strong></div><div class="progress-track"><i></i></div></div><div><div><span>温度</span><strong>—</strong></div></div></div></article></div><div><article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div><button class="button secondary full-width" id="checkUpdate">管理应用更新</button></article>
+<article class="card usb-share-card" aria-labelledby="usb-share-heading"><div class="card-head"><div><h3 id="usb-share-heading">USB 供网</h3><p>通过 USB 共享设备的 Wi-Fi 连接</p></div><button class="button secondary" id="usb-share-read" disabled>刷新状态</button></div>
+        <div class="info-list"><div><span>IPv4 网关</span><strong>10.55.0.2</strong></div><div><span>IPv6</span><strong id="usb-share-ipv6">—</strong></div></div>
+        <label class="field-label">下发 DNS<select id="usb-share-dns" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select></label>
+        <div class="inline-actions"><button class="button secondary" id="usb-share-toggle" role="switch" aria-checked="false" aria-describedby="usb-share-state" disabled>开启 USB 供网</button></div><p id="usb-share-state" role="status">登录后读取状态。</p></article>
+<article class="card"><div class="card-head"><h3>维护与诊断</h3></div><button class="menu-row" id="diagnosticsButton"><span class="menu-row-icon"><svg class="i"><use href="#i-cpu"/></svg></span><div><strong>导出诊断信息</strong><small>连接、会话与操作状态</small></div><svg class="i"><use href="#i-chevron"/></svg></button><button class="menu-row" id="backupButton" hidden><span class="menu-row-icon"><svg class="i"><use href="#i-disk"/></svg></span><div><strong>备份与恢复</strong><small>身份、短信与配置</small></div><svg class="i"><use href="#i-chevron"/></svg></button><button class="menu-row" id="restartButton" hidden><span class="menu-row-icon danger"><svg class="i"><use href="#i-refresh"/></svg></span><div><strong>重启设备</strong><small>所有服务将短暂中断</small></div><svg class="i"><use href="#i-chevron"/></svg></button></article></div></div>
+
+      <div class="workspace-maintenance"><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>
+    </section>
+  </div>
+</main>
+</div>
+
+<nav hidden class="mobile-nav" aria-label="移动端导航"><a href="#overview" class="active" data-page="overview"><svg class="i"><use href="#i-grid"/></svg><span>总览</span></a><a href="#messages" data-page="messages"><svg class="i"><use href="#i-message"/></svg><span>短信</span></a><a href="#phone" data-page="phone"><svg class="i"><use href="#i-phone"/></svg><span>电话</span></a><a href="#network" data-page="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络</span></a><a href="#settings" data-page="settings"><svg class="i"><use href="#i-settings"/></svg><span>设置</span></a></nav>
+
+<!-- Device login -->
+<div class="modal-backdrop theme-backdrop" id="themeModal" role="dialog" aria-modal="true" aria-labelledby="themeTitle"><div class="modal theme-modal"><div class="modal-head"><div><span class="eyebrow">视觉系统</span><h2 id="themeTitle">选择配色主题</h2><p class="theme-subtitle">整套界面、图表与状态灯会同步切换。</p></div><button class="icon-button" data-close="themeModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><div class="theme-grid">
+<button class="theme-choice" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span class="theme-meta"><strong>酸性青柠</strong><small>Graphite / Acid</small></span><span class="theme-check">✓</span></button>
+<button class="theme-choice" data-theme-choice="arctic" aria-pressed="false"><span class="theme-preview preview-arctic"><i></i><b></b><em></em></span><span class="theme-meta"><strong>极地冰蓝</strong><small>Midnight / Ice</small></span><span class="theme-check">✓</span></button>
+<button class="theme-choice" data-theme-choice="ember" aria-pressed="false"><span class="theme-preview preview-ember"><i></i><b></b><em></em></span><span class="theme-meta"><strong>余烬琥珀</strong><small>Espresso / Ember</small></span><span class="theme-check">✓</span></button>
+<button class="theme-choice" data-theme-choice="violet" aria-pressed="false"><span class="theme-preview preview-violet"><i></i><b></b><em></em></span><span class="theme-meta"><strong>紫外幻影</strong><small>Obsidian / Violet</small></span><span class="theme-check">✓</span></button>
+<button class="theme-choice" data-theme-choice="rose" aria-pressed="false"><span class="theme-preview preview-rose"><i></i><b></b><em></em></span><span class="theme-meta"><strong>玫瑰石英</strong><small>Noir / Quartz</small></span><span class="theme-check">✓</span></button>
+<button class="theme-choice selected" data-theme-choice="porcelain" aria-pressed="true"><span class="theme-preview preview-porcelain"><i></i><b></b><em></em></span><span class="theme-meta"><strong>白瓷青绿</strong><small>Porcelain / Teal</small></span><span class="theme-check">✓</span></button>
+</div><div class="theme-footer"><span><i class="status-dot"></i>主题偏好仅保存在当前浏览器</span><button class="button secondary" data-close="themeModal">完成</button></div></div></div>
+
+<div class="modal-backdrop" id="firmwareModal" role="dialog" aria-modal="true" aria-labelledby="firmwareTitle">
+  <div class="modal firmware-panel">
+    <div class="modal-head"><div><span class="eyebrow">系统设置</span><h2 id="firmwareTitle">签名应用更新</h2></div><button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <label class="field-label">选择设备适用的 .rshapp 文件<input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled></label>
+    <p id="update-package-state" role="status"></p>
+    <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>
+    <p id="update-package-receipt" aria-live="polite" hidden></p>
+    <div id="update-package-result" class="info-list" hidden><div><span>包内版本</span><strong id="update-package-epoch"></strong></div><div><span>数据库版本范围</span><strong id="update-package-schema"></strong></div></div>
+    <div class="inline-actions"><button class="button primary" id="update-package-submit" disabled>安装更新</button><button class="button secondary" id="update-package-preview" hidden disabled>重新检查</button></div>
+    <div class="card-head"><div><h3>版本与恢复</h3><span class="pill neutral" id="update-package-current" hidden></span></div><button class="button secondary" id="update-package-query" disabled>刷新状态</button></div>
+    <div id="update-package-retention" hidden><p id="update-package-retention-state"></p><ul id="update-package-backups"></ul></div>
+  </div>
+</div>
+
+<!-- Wi-Fi trial -->
+<div class="modal-backdrop" id="wifiModal" role="dialog" aria-modal="true" aria-labelledby="wifiTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">先试连，再保存</span><h2 id="wifiTitle">配置 Wi-Fi</h2></div><button class="icon-button" data-close="wifiModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">网络名称<input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="也支持隐藏网络"></label><label class="field-label">WPA2 密码<input id="wifiPassphrase" type="password" maxlength="64" autocomplete="off"></label><label class="check-label"><input type="checkbox" id="wifiSaveWhenReady">连接成功后自动保存</label><p class="preview-note" id="wifiTrialState" role="status">切换网络可能使当前页面暂时断开，请准备备用维护连接。</p><div class="modal-actions wifi-actions"><button class="button secondary" data-close="wifiModal">取消</button><button class="button secondary" id="wifiTrialQuery">查询进度</button><button class="button primary" id="wifiBegin">开始试连</button><button class="button primary" id="wifiConfirm" hidden>确认保存</button><button class="button secondary danger-text" id="wifiCancelTrial" hidden>取消并恢复</button></div></div></div>
+
+<!-- Network policy -->
+<div class="modal-backdrop" id="policyModal" role="dialog" aria-modal="true" aria-labelledby="policyTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">蜂窝计量</span><h2 id="policyTitle">流量限额</h2></div><button class="icon-button" data-close="policyModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="switch-row"><span><strong>启用月限额</strong><small>到量后断开普通蜂窝数据</small></span><input type="checkbox" id="policyEnabled"></label><label class="field-label">每月额度（GB）<input id="policyGb" type="number" min="0.000001" step="any" value="5"></label><label class="field-label">每月重置日<input id="policyResetDay" type="number" min="1" max="31" value="1"></label><label class="check-label" id="policyAckRow" hidden><input type="checkbox" id="policyAckGap">接受已保存的统计值并解除计量不确定状态</label>
+<p id="policyAccounting" class="muted-copy"></p><p class="preview-note">保存需要所有者最近 5 分钟内登录。</p><p class="preview-note" id="policyStatus" role="status"></p><div class="modal-actions"><button class="button secondary" data-close="policyModal">取消</button><button class="button secondary" id="policyQuery" hidden>查询原设置</button><button class="button secondary" id="policyDismiss" hidden>关闭待核对回执</button><button class="button primary" id="policySave">保存限额</button></div></div></div>
+
+<!-- Compose modal -->
+<div class="modal-backdrop" id="composeModal" role="dialog" aria-modal="true" aria-labelledby="composeTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">新消息</span><h2 id="composeTitle">写短信</h2></div><button class="icon-button" data-close="composeModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">收件人<input id="smsRecipient" placeholder="输入手机号码" inputmode="tel" maxlength="32" autocomplete="tel"></label><label class="field-label">短信内容<textarea id="smsBody" placeholder="输入短信内容…" rows="5" maxlength="4096"></textarea><span class="char-count"><span id="smsCount">0</span> / 4096 字节</span></label><div class="preview-note"><svg class="i"><use href="#i-shield"/></svg><span id="composeModeNote" role="status">短信将由已连接的设备发送。</span></div><div class="modal-actions"><button class="button secondary" data-close="composeModal">取消</button><button class="button secondary" id="prepareSmsReview" disabled>仅准备短信</button><button class="button primary" id="sendSms" disabled><svg class="i"><use href="#i-send"/></svg><span id="sendSmsLabel">发送短信</span></button></div></div></div>
+
+<!-- Call overlay -->
+
+<!-- Toast -->
+<div class="toast-container" id="toastContainer" aria-live="polite"></div>
+
+<!-- Notification drawer -->
+<div class="drawer-backdrop" id="notificationDrawer" role="dialog" aria-modal="true" aria-labelledby="notificationTitle"><aside class="drawer"><div class="modal-head"><div><span class="eyebrow">设备动态</span><h2 id="notificationTitle">通知</h2></div><button class="icon-button" data-close="notificationDrawer" aria-label="关闭通知"><svg class="i"><use href="#i-close"/></svg></button></div><div class="notification-list"><div class="empty-note">本次会话没有新通知。</div></div><button class="button secondary full-width" id="markRead" hidden>全部标为已读</button></aside></div>
+
+<script type="module" src="/workspace/app.js"></script>
+</body>
+</html>

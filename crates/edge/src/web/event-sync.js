@@ -28,14 +28,15 @@ export class EventSync {
   const active={},generation=this.generation,result={};this.active=active;
   try{
    for(const [name,op] of [['sms','inbox_events'],['calls','call_events']]){
-    let cursor=this.cursors[name],count=0,more=true;
+    const batch=[];let cursor=this.cursors[name],more=true;
     for(let i=0;i<MAX_PAGES;i++){
      this.current(generation);
      const page=await this.request({op,after:cursor,limit:LIMIT});this.current(generation);
-     cursor=pageCursor(page,cursor);count+=page.events.length;
+     cursor=pageCursor(page,cursor);batch.push(...page.events);
      if(page.events.length<LIMIT){more=false;break;}
     }
-    if(count){this.current(generation);await this.reload[name]();this.current(generation);}
+    const count=batch.length;
+    if(count){this.current(generation);await this.reload[name](batch);this.current(generation);}
     // A failed fetch/render leaves the previous cursor intact for an explicit retry.
     this.cursors[name]=cursor;result[name]={count,more};
    }

@@ -37,7 +37,7 @@ function validVersion(value) {
 
 export class UpdatePackage {
   constructor({
-    document, getToken, request, reconnect,
+    document, getToken, request, reconnect, requireStatus = false,
     confirm = message => globalThis.confirm(message),
     fetch = (url, options) => globalThis.fetch(url, options),
     now = Date.now,
@@ -61,6 +61,7 @@ export class UpdatePackage {
     this.backupList = find('-backups');
     this.document = document;
     this.token = getToken;
+    this.requireStatus = requireStatus;
     this.request = request;
     this.reconnect = reconnect;
     this.confirm = confirm;
@@ -90,7 +91,8 @@ export class UpdatePackage {
     this.message = '';
     this.watchUntil = 0;
     this.reconnected = false;
-    this.canSubmit = true;
+    this.canSubmit = !this.requireStatus;
+    this.installStatus = this.requireStatus ? '等待设备确认安装能力。' : '';
     this.render();
   }
 
@@ -123,7 +125,7 @@ export class UpdatePackage {
     this.schema.textContent = version ? this.candidate.schema_min + '–' + this.candidate.schema_max : '';
     this.status.textContent = !signedIn ? '以所有者身份登录后即可更新。'
       : this.message || (waiting ? '设备正在处理更新，页面会自动查看结果。'
-      : !this.canSubmit ? '当前会话没有更新权限。'
+      : !this.canSubmit ? (version ? '固件 ' + version + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
       : tooOld ? '请选择版本高于 ' + floor + ' 的更新包。'
       : version ? '固件 ' + version + ' 已验证，可以安装。'
       : chosen && !validFile(chosen) ? '请选择有效的 .rshapp 更新包。'
@@ -302,7 +304,8 @@ export class UpdatePackage {
       const receipt = value.receipt;
       if (receipt !== null && (receipt?.state !== 'received' || !validVersion(receipt) ||
           !REQUEST.test(receipt.request_id))) throw Error();
-      this.canSubmit = value.can_submit !== false;
+      this.canSubmit = this.requireStatus ? value.can_submit === true : value.can_submit !== false;
+      this.installStatus = '';
       const firstReceipt = receipt && this.receipt?.request_id !== receipt.request_id;
       this.receipt = receipt;
       this.setRetention(value);
@@ -318,9 +321,16 @@ export class UpdatePackage {
         this.candidate = null;
         this.file.value = '';
       }
-    } catch {
-      if (this.lookup === lookup) this.message = this.waiting()
-        ? '正在等待设备恢复连接，恢复后会自动核对安装结果。' : '暂时无法读取设备的更新状态。';
+    } catch (error) {
+      if (this.lookup === lookup) {
+        if (this.requireStatus) {
+          this.canSubmit = false;
+          this.installStatus = error?.coreCode === 'unsupported' ? '设备未启用网页安装服务。'
+            : '尚未确认安装能力，请刷新状态。';
+        }
+        this.message = this.waiting() ? '正在等待设备恢复连接，恢复后会自动核对安装结果。'
+          : this.requireStatus ? '' : '暂时无法读取设备的更新状态。';
+      }
     } finally {
       if (this.lookup === lookup) {
         this.lookup = null;

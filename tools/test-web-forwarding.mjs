@@ -48,7 +48,7 @@ function fixture({existing=false,managed=true,consent=true,onRequest,onSave,onLo
      policy={...clone(c.policy),targets:c.policy.targets.map(t=>({id:t.id,destination:clone(t.destination.kind==='keep'?old.get(t.id):t.destination.kind==='copy'?old.get(t.destination.source_id):t.destination)}))};
     }else policy.enabled=c.enabled;
     current++;requests.set(c.request_id,current);
-    return {...status(),configuration_applied:true,request_id:c.request_id};
+    return managed?{...status(),configuration_applied:true,request_id:c.request_id}:status();
    }
    throw Error('unexpected test command');
   }});
@@ -92,7 +92,14 @@ function editRule(f){f.panel.edit('rule',f.view().rules[0]);return f.panel.draft
 }
 {
  const f=fixture({managed:false,existing:true});await f.read();assert.equal(f.$('forwarding-save').disabled,true);await f.panel.action(g=>f.panel.toggle(g));assert.equal(f.writes.length,0);
+ assert.equal(f.$('forwarding-add-target').disabled,false);assert.equal(f.$('forwarding-toggle').disabled,true);
+ editRule(f).contains='local filter';await save(f);assert.equal(f.writes.length,1);assert.equal(f.pending(),null);
+ assert.equal(f.archives[0].applied_generation,2);assert.equal(f.calls.filter(c=>c.op==='forwarding_request').length,1);
  const p={enabled:true,state:'awaiting_service',process_state_verified:false};assert.doesNotMatch(processText(p),/服务运行中/);
+}
+{
+ const f=fixture({managed:false,onRequest:async c=>c.op==='forwarding_request'?{request_id:other,known:true,applied_generation:1,current_generation:1,not_found_is_not_proof:true}:undefined});
+ await f.read();newWebhook(f);await save(f);assert.ok(f.pending());assert.equal(f.archives.length,0);assert.equal(f.writes.length,1);
 }
 {
  const f=fixture({consent:false,existing:true});await f.read();editRule(f).full=true;

@@ -37,19 +37,28 @@
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 5 5"/></symbol><linearGradient id="c-lg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3f9dff"/><stop offset="1" stop-color="#0c5bd8"/></linearGradient><symbol id="i-logo" viewBox="0 0 36 36"><path fill="url(#c-lg2)" stroke="none" d="M18 2 31.900 10v16L18 34 4.100 26V10z"/><path fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" d="M9 22.500c6-7.500 12.500-10 19-10.500M14 26c3.500-5.500 8-8 13-8.500"/><circle cx="18" cy="16" r="3.200" fill="#fff" stroke="none"/></symbol><symbol id="i-list" viewBox="0 0 24 24"><path stroke-width="2.600" d="M9 6h12M9 12h12M9 18h12M3.500 6h.01M3.500 12h.01M3.500 18h.01"/></symbol>
 </svg>
 <aside class="side" aria-label="主导航">
-<div class="logo"><svg viewBox="0 0 36 36" aria-hidden="true"><defs><linearGradient id="c-lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3f9dff"/><stop offset="1" stop-color="#0c5bd8"/></linearGradient></defs><path fill="url(#c-lg)" d="M18 2 31.900 10v16L18 34 4.100 26V10z"/><path fill="none" stroke="#fff" stroke-width="2.200" stroke-linecap="round" d="M9 22.500c6-7.500 12.500-10 19-10.500M14 26c3.500-5.500 8-8 13-8.500"/><circle cx="18" cy="16" r="3.200" fill="#fff"/></svg><span>RustSimHub</span></div>
-<button type="button" class="nav" data-go="dashboard"><svg class="i"><use href="#i-home"/></svg><span>仪表盘</span></button>
+<div class="logo console-logo"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m20 2 15.6 9v18L20 38 4.4 29V11Z" fill="currentColor"/><path d="m12 24 8-11 8 11M15 20h10" fill="none" stroke="#10150a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>RustSimHub<small>独立通信控制台</small></span></div>
+<button type="button" class="console-device" data-go="hardware">
+  <span class="console-device-icon"><svg class="i" aria-hidden="true"><use href="#i-chip"/></svg></span>
+  <span><strong id="c-nav-model">RustSimHub</strong><small id="c-nav-status">未登录</small></span>
+  <svg class="i" aria-hidden="true"><use href="#i-chev"/></svg>
+</button>
+<p class="console-nav-label">工作空间</p>
+<button type="button" class="nav" data-go="dashboard"><svg class="i"><use href="#i-home"/></svg><span>总览</span></button>
+<button type="button" class="nav" data-go="comms"><svg class="i"><use href="#i-msg"/></svg><span>短信</span></button>
+<button type="button" class="nav" data-go="comms" data-go-tab="2"><svg class="i"><use href="#i-phone"/></svg><span>电话</span></button>
+<button type="button" class="nav" data-go="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络</span></button>
 <button type="button" class="nav" data-go="hardware"><svg class="i"><use href="#i-chip"/></svg><span>硬件状态</span></button>
-<button type="button" class="nav" data-go="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络管理</span></button>
-<button type="button" class="nav" data-go="sim"><svg class="i"><use href="#i-sim"/></svg><span>SIM与调制解调器</span></button>
-<button type="button" class="nav" data-go="comms"><svg class="i"><use href="#i-phone"/></svg><span>通话短信</span></button>
-<button type="button" class="nav" data-go="forwarding"><svg class="i"><use href="#i-send"/></svg><span>短信转发</span></button>
+<button type="button" class="nav" data-go="sim"><svg class="i"><use href="#i-sim"/></svg><span>SIM 与调制解调器</span></button>
 <button type="button" class="nav" data-go="gnss"><svg class="i"><use href="#i-pin"/></svg><span>GNSS定位</span></button>
 <button type="button" class="nav" data-go="ble"><svg class="i"><use href="#i-bt"/></svg><span>蓝牙配网</span></button>
-<button type="button" class="nav" data-go="security"><svg class="i"><use href="#i-shield"/></svg><span>安全策略</span></button>
+<button type="button" class="nav" data-go="forwarding"><svg class="i"><use href="#i-send"/></svg><span>短信转发</span></button>
+<p class="console-nav-label console-nav-system">系统</p>
+<button type="button" class="nav" data-go="security"><svg class="i"><use href="#i-shield"/></svg><span>访问与安全</span></button>
 <button type="button" class="nav" data-go="processes" aria-label="进程管理"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg><span>进程管理</span></button>
-<button type="button" class="nav" data-go="logs"><svg class="i"><use href="#i-log"/></svg><span>系统日志</span></button>
-<button type="button" class="nav" data-go="settings"><svg class="i"><use href="#i-gear"/></svg><span>设置</span></button>
+<button type="button" class="nav" data-go="logs"><svg class="i"><use href="#i-log"/></svg><span>事件记录</span></button>
+<button type="button" class="nav" data-go="settings" data-go-tab="3"><svg class="i"><use href="#i-layers"/></svg><span>工具与诊断</span></button>
+<button type="button" class="nav" data-go="settings"><svg class="i"><use href="#i-gear"/></svg><span>系统设置</span></button>
 <section class="side-usage num" id="side-usage" aria-labelledby="side-usage-title">
 <h2 id="side-usage-title">NKN 活跃安装估计</h2>
 <dl><div><dt>24 小时</dt><dd data-count>—</dd></div><div><dt>30 天</dt><dd data-count>—</dd></div><div><dt>90 天</dt><dd data-count>—</dd></div></dl>
@@ -63,35 +72,42 @@
 <div class="online off" id="c-online"><i></i>未登录</div>
 <span class="mh-on off top-online-short" id="c-online-short">未登录</span>
 <div class="clock num"><svg class="i"><use href="#i-clock"/></svg><span id="c-now">--</span><em id="c-sync" hidden>时间未同步</em></div>
-<button type="button" class="tbtn" id="c-theme" aria-label="切换深浅色"><svg class="i"><use id="c-theme-icon" href="#i-moon"/></svg></button>
+<button type="button" class="tbtn" id="c-theme" aria-label="选择配色主题"><svg class="i"><use id="c-theme-icon" href="#i-moon"/></svg></button>
 <button type="button" class="tbtn" id="c-bell" aria-label="查看最近事件"><svg class="i"><use href="#i-bell"/></svg></button>
 <button type="button" class="user" id="c-user"><svg class="i"><use href="#i-user"/></svg><span id="c-user-name">登录</span><svg class="i arr"><use href="#i-down"/></svg></button>
 </header>
 <div class="content num desk-only" id="c-dash">
 <section class="signin" id="c-signin"><svg class="i"><use href="#i-user"/></svg>还没有登录，登录后才会显示设备数据<button type="button" data-go="login">去登录</button></section>
-<section class="banner" aria-label="设备信息">
-<div class="bn-device"><svg class="stick" viewBox="0 0 176 92" role="img" aria-label="USB 棒">
-<defs>
-<linearGradient id="c-pcb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3b414a"/><stop offset="1" stop-color="#15181d"/></linearGradient>
-<linearGradient id="c-edge" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0d0f13"/><stop offset="1" stop-color="#26292f"/></linearGradient>
-<linearGradient id="c-usb" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#f7f8fa"/><stop offset=".5" stop-color="#c0c6cf"/><stop offset="1" stop-color="#8b929e"/></linearGradient>
-<linearGradient id="c-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ecc25f"/><stop offset="1" stop-color="#a97a26"/></linearGradient>
-<filter id="c-blur" x="-20%" y="-60%" width="140%" height="220%"><feGaussianBlur stdDeviation="4"/></filter>
-</defs>
-<g transform="rotate(-17 88 46)">
-<ellipse cx="90" cy="70" rx="78" ry="6" fill="var(--stick-shadow)" filter="url(#c-blur)"/>
-<rect x="4" y="33" width="35" height="25" rx="2.500" fill="url(#c-usb)"/><rect x="4" y="54" width="35" height="5" rx="2" fill="#7f8692"/>
-<rect x="9" y="38" width="12" height="5" rx="1" fill="#39404b"/><rect x="9" y="48" width="12" height="5" rx="1" fill="#39404b"/>
-<rect x="36" y="31" width="126" height="34" rx="5" fill="url(#c-edge)"/>
-<rect x="36" y="26" width="126" height="34" rx="5" fill="url(#c-pcb)"/><rect x="38" y="27" width="122" height="1.500" rx=".7" fill="#646b77"/>
-<circle cx="47" cy="33" r="2" fill="#5ae087"/><circle cx="47" cy="42" r="2" fill="#4f97ff"/><circle cx="47" cy="51" r="2" fill="#6e747e"/>
-<rect x="56" y="32" width="28" height="22" rx="2" fill="#0c0e12" stroke="#4a505b"/><rect x="60" y="36" width="20" height="14" rx="1" fill="#1b1f25"/>
-<rect x="89" y="31" width="17" height="14" rx="1.500" fill="#c7ccd4"/><rect x="91" y="33" width="13" height="10" rx="1" fill="#a9afb9"/><rect x="89" y="48" width="17" height="7" rx="1" fill="#0c0e12" stroke="#4a505b"/>
-<rect x="112" y="30" width="27" height="26" rx="2" fill="url(#c-gold)"/><rect x="116" y="34" width="19" height="18" rx="1" fill="#8e6620"/><path d="M116 40h19M116 46h19M122 34v18M129 34v18" stroke="#c79a3d" stroke-width=".7"/>
-<path d="M144 31h12M144 36h12M144 41h12M144 46h12M144 51h12M144 55h12" stroke="#c79a3d" stroke-width="1.500"/>
-</g>
-</svg>
-<div class="bn-main"><div class="bn-title"><div class="model" id="c-model">—</div><span id="c-sim">—</span></div><div class="bn-sub"><span id="c-version">—</span><b id="c-os">—</b><b id="c-kernel">—</b></div></div>
+<section class="banner console-hero" aria-label="设备信息">
+<div class="bn-device"><div class="console-hero-art" aria-hidden="true">
+<div class="orbit orbit-1"></div><div class="orbit orbit-2"></div><div class="orbit orbit-3"></div>
+            <div class="signal-point point-1"></div><div class="signal-point point-2"></div><div class="signal-point point-3"></div>
+            <svg class="stick console-stick" viewBox="0 0 340 130">
+              <defs>
+                <linearGradient id="ui-metal" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#f1f4ef"/><stop offset=".3" stop-color="#b7beb6"/><stop offset=".65" stop-color="#e2e7df"/><stop offset="1" stop-color="#777f76"/></linearGradient>
+                <linearGradient id="ui-body" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#3e4740"/><stop offset=".15" stop-color="#202620"/><stop offset=".8" stop-color="#111511"/><stop offset="1" stop-color="#2e352e"/></linearGradient>
+                <linearGradient id="ui-rim" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#697466"/><stop offset=".5" stop-color="#a9b4a3"/><stop offset="1" stop-color="#4c5549"/></linearGradient>
+                <linearGradient id="ui-chip" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#d4b872"/><stop offset="1" stop-color="#75602e"/></linearGradient>
+                <filter id="ui-blur"><feGaussianBlur stdDeviation="10"/></filter>
+              </defs>
+              <ellipse cx="178" cy="111" rx="123" ry="10" fill="#000" opacity=".65" filter="url(#ui-blur)"/>
+              <g transform="rotate(-15 170 65)">
+                <rect x="10" y="45" width="58" height="35" rx="4" fill="url(#ui-metal)"/><rect x="16" y="52" width="18" height="8" rx="1.5" fill="#555e54"/><rect x="16" y="65" width="18" height="8" rx="1.5" fill="#555e54"/><path d="M42 48h22M42 77h22" stroke="#858d83" stroke-width="1"/>
+                <rect x="65" y="41" width="248" height="43" rx="8" fill="#080b08"/><rect x="65" y="35" width="248" height="43" rx="8" fill="url(#ui-body)" stroke="url(#ui-rim)" stroke-width="1"/><rect x="68" y="37" width="242" height="1" rx=".5" fill="#788272" opacity=".65"/>
+                <circle class="console-accent-fill" cx="82" cy="47" r="3"/><circle class="console-teal-fill" cx="82" cy="59" r="3"/><circle cx="82" cy="71" r="3" fill="#444d43"/>
+                <rect x="96" y="44" width="43" height="28" rx="3" fill="#090d09" stroke="#4a5547"/><rect x="101" y="49" width="33" height="18" rx="1.5" fill="#1d251c"/><path d="M104 53h27M104 58h27M104 63h27" stroke="#384433"/>
+                <rect x="148" y="43" width="28" height="26" rx="2" fill="url(#ui-metal)"/><rect x="151" y="46" width="22" height="20" rx="1" fill="#8d968a"/><rect x="148" y="72" width="28" height="3" rx="1" fill="#090c09"/>
+                <rect x="185" y="41" width="36" height="32" rx="2" fill="url(#ui-chip)"/><rect x="190" y="46" width="26" height="22" rx="1" fill="#79652f"/><path d="M190 52h26M190 58h26M190 64h26M196 46v22M203 46v22M210 46v22" stroke="#c3a65c" stroke-width=".6"/>
+                <rect x="230" y="43" width="25" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/><rect x="263" y="43" width="15" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/><rect x="285" y="43" width="17" height="16" rx="1.5" fill="#151b14" stroke="#525d4d"/>
+                <path d="M233 67h22M233 71h14M261 67h19M261 71h11M284 67h18" stroke="#57644f" stroke-width="1.5" stroke-linecap="round"/>
+                <path d="M302 43v26M307 43v26M312 43v26" stroke="#b79a54" stroke-width="2"/>
+              </g>
+            </svg>
+</div>
+<div class="bn-main"><div class="bn-title"><div class="model" id="c-model">—</div><span id="c-sim">—</span></div><div class="bn-sub"><span id="c-version">—</span><b id="c-os">—</b><b id="c-kernel">—</b></div><div class="console-hero-actions">
+  <button type="button" class="pg-btn main" data-go="comms" data-go-tab="1"><svg class="i" aria-hidden="true"><use href="#i-msg"/></svg>写短信</button>
+  <button type="button" class="pg-btn" data-go="hardware">设备详情<svg class="i" aria-hidden="true"><use href="#i-chev"/></svg></button>
+</div></div>
 </div>
 <div class="bn-specs">
 <div class="spec"><svg class="i"><use href="#i-chip"/></svg><div><b>处理器</b><strong id="c-cores">—</strong></div></div>
@@ -118,7 +134,14 @@
 <dl class="kv"><dt>运营商</dt><dd id="c-cell-op">—</dd><dt>IP 地址</dt><dd id="c-cell-ip">—</dd><dt>流量统计</dt><dd id="c-cell-usage">—</dd></dl></div>
 </section>
 <section class="card st st-sig" aria-label="信号质量">
-<div class="st-h"><svg class="i"><use href="#i-sig"/></svg>信号质量<span class="pill off" id="c-quality">未知</span></div>
+<div class="st-h"><svg class="i"><use href="#i-sig"/></svg>网络信号<span class="pill off" id="c-quality">未知</span></div>
+<div class="console-gauge">
+  <svg viewBox="0 0 200 110" aria-hidden="true">
+    <path class="console-gauge-track" d="M22 94a78 78 0 0 1 156 0"/>
+    <path id="c-gauge-value" d="M22 94a78 78 0 0 1 156 0" pathLength="100" stroke-dasharray="0 100"/>
+  </svg>
+  <div><strong id="c-gauge-percent">—</strong><span id="c-gauge-unit" hidden>%</span></div>
+</div>
 <div class="sigs"><div class="dots" id="c-rsrp-dots"><i></i><i></i><i></i><i></i></div><b>RSRP</b><span id="c-rsrp">—</span><div class="dots" id="c-rsrq-dots"><i></i><i></i><i></i><i></i></div><b>RSRQ</b><span id="c-rsrq">—</span><div class="dots" id="c-sinr-dots"><i></i><i></i><i></i><i></i></div><b>SINR</b><span id="c-sinr">—</span></div>
 </section>
 <section class="card comm" aria-label="通信中心">
@@ -247,7 +270,15 @@
  </section>
 </div>
 <div class="pg" id="v-appearance" hidden>
-<section class="card pg-card pg-narrow"><h2><svg class="i"><use href="#i-sun"/></svg>外观</h2><p class="pg-note">选择界面深浅色。这项设置只保存在当前浏览器。</p><div class="seg" role="group" aria-label="深浅色"><button type="button" data-theme-mode="light">浅色</button><button type="button" data-theme-mode="dark">深色</button><button type="button" data-theme-mode="system">跟随系统</button></div></section>
+<section class="card pg-card pg-narrow"><h2><svg class="i"><use href="#i-sun"/></svg>外观</h2><p class="pg-note">配色保存在当前浏览器。</p><div class="seg console-theme-options" role="group" aria-label="配色主题">
+<button type="button" data-theme-mode="light">白瓷青绿</button>
+<button type="button" data-theme-mode="dark">酸性青柠</button>
+<button type="button" data-theme-mode="arctic">极地冰蓝</button>
+<button type="button" data-theme-mode="ember">余烬琥珀</button>
+<button type="button" data-theme-mode="violet">紫外幻影</button>
+<button type="button" data-theme-mode="rose">玫瑰石英</button>
+<button type="button" data-theme-mode="system">跟随系统</button>
+</div></section>
 </div>
 <div class="pg" id="v-about" hidden>
 <section class="card pg-card pg-narrow num"><h2><svg class="i"><use href="#i-chip"/></svg>关于</h2><dl class="pg-kv"><dt>产品</dt><dd>RustSimHub</dd><dt>固件版本</dt><dd id="c-ab-version">—</dd><dt>型号</dt><dd id="c-ab-model">—</dd><dt>操作系统</dt><dd id="c-ab-os">—</dd><dt>内核</dt><dd id="c-ab-kernel">—</dd><dt>许可证</dt><dd>AGPL-3.0-only</dd></dl></section>
@@ -514,4 +545,4 @@
 <section id="history-section" hidden><h2>导入的历史记录</h2><p>历史记录仅供查看。每个来源由所有者单独授权，个人标记按被授权的旧用户显示。</p><label>历史来源<select id="history-source"></select></label><label>记录类型<select id="history-entity"></select></label><div class="actions"><button id="refresh-history">刷新历史</button><button id="more-history" disabled>下一页</button></div><div id="history-list"></div><pre id="history-detail"></pre></section>
 <section><h2>已查看的通话</h2><pre id="call-detail"></pre></section>
 </details>
-<footer>浏览器私钥保存在本机 IndexedDB，登录会话只存在内存。关闭页面后通话按核心租约自动清理。</footer></main></div><nav class="m-nav" aria-label="手机导航"><button type="button" data-mnav="dashboard" data-go="dashboard"><svg class="i"><use href="#i-home"/></svg>首页</button><button type="button" data-mnav="comms" data-go="comms"><svg class="i"><use href="#i-msg"/></svg>通信</button><button type="button" data-mnav="hardware" data-go="hardware"><svg class="i"><use href="#i-chip"/></svg>设备</button><button type="button" data-mnav="network" data-go="network"><svg class="i"><use href="#i-wifi"/></svg>网络</button><button type="button" data-mnav="more" data-go="more"><svg class="i"><use href="#i-layers"/></svg>更多</button></nav></div></body></html>
+<footer>浏览器私钥保存在本机 IndexedDB，登录会话只存在内存。关闭页面后通话按核心租约自动清理。</footer></main></div><nav class="m-nav" aria-label="手机导航"><button type="button" data-mnav="dashboard" data-go="dashboard"><svg class="i"><use href="#i-home"/></svg>总览</button><button type="button" data-mnav="messages" data-go="comms"><svg class="i"><use href="#i-msg"/></svg>短信</button><button type="button" data-mnav="phone" data-go="comms" data-go-tab="2"><svg class="i"><use href="#i-phone"/></svg>电话</button><button type="button" data-mnav="network" data-go="network"><svg class="i"><use href="#i-wifi"/></svg>网络</button><button type="button" data-mnav="more" data-go="more"><svg class="i"><use href="#i-layers"/></svg>更多</button></nav></div></body></html>
