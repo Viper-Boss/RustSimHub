@@ -2079,9 +2079,10 @@ def verify_workspace(browser):
                 fixture('ready')
                 nkn.get_by_role('button',name='只读核对引擎状态').click()
                 nkn.get_by_text('已只读核对',exact=False).wait_for()
+                # The read renders its status before the action releases the busy guard.
+                expect(nkn.get_by_role('button',name='请求运行引擎')).to_be_enabled(timeout=4000)
+                expect(nkn.get_by_role('button',name='请求开启远程功能')).to_be_disabled()
                 print('PASS NKN provider unavailable, legacy fallback, owner denial and read recovery')
-                assert nkn.get_by_role('button',name='请求运行引擎').is_enabled()
-                assert nkn.get_by_role('button',name='请求开启远程功能').is_disabled()
                 stats = page.locator('#nknToolsCounts')
                 stats.get_by_role('button',name='查询公开统计').click()
                 page.wait_for_function("() => document.querySelector('#nknToolsCounts [data-status]').textContent.startsWith('国内节点')")

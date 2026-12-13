@@ -30,7 +30,11 @@ pub(crate) fn status(auth: &Mutex<Auth>, token: &str) -> rustsimhub_auth::Result
 }
 
 pub(crate) fn request(input: &[u8]) -> rustsimhub_auth::Result<Value> {
-    request_on(b"rustsimhub-bluetooth-mode-v1", input, Duration::from_secs(4))
+    request_on(
+        b"rustsimhub-bluetooth-mode-v1",
+        input,
+        Duration::from_secs(4),
+    )
 }
 
 pub(crate) fn request_on(

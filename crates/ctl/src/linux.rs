@@ -393,7 +393,9 @@ pub async fn run(args: &[String]) -> Result<()> {
                 .to_owned();
             let expires_in_seconds = issued["expires_in_seconds"]
                 .as_u64()
-                .filter(|&seconds| seconds != 0 && seconds <= rustsimhub_auth::SESSION_TTL.as_secs())
+                .filter(|&seconds| {
+                    seconds != 0 && seconds <= rustsimhub_auth::SESSION_TTL.as_secs()
+                })
                 .ok_or("invalid session expiry")?;
             if socket_owner(socket)? != server_uid {
                 return Err("server UID changed".into());

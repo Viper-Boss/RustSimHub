@@ -125,7 +125,7 @@ impl Pair {
         let mut bytes = [0; MAX_DATAGRAM + 1];
         let mut received = false;
         // The pacer may need further timer ticks before it releases the packet
-        // (seen under emulation). Keep driving only the SENDER until the first
+        // (seen under emulation). Keep driving only the SENDER until an SRTP
         // datagram arrives; the receiver still sees the controlled clock alone.
         let emitted_by = Instant::now() + Duration::from_secs(5);
         for _ in 0..16 {
@@ -154,7 +154,10 @@ impl Pair {
                 }
                 Err(e) => panic!("synthetic UDP receive: {e}"),
             };
-            received = true;
+            // A STUN request can arrive before the next paced audio packet.
+            // Still feed every datagram to the receiver, but only RTP v2
+            // outside the multiplexed RTCP range satisfies this wait.
+            received |= length >= 12 && bytes[0] >> 6 == 2 && !(192..=223).contains(&bytes[1]);
             self.receiver
                 .rtc
                 .handle_input(Input::Receive(

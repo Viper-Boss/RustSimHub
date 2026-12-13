@@ -31,9 +31,11 @@ const DEADLINE: Duration = Duration::from_secs(3);
 fn dispatch(auth: &Mutex<Auth>, directory: PathBuf, body: &[u8]) -> Value {
     let result = (|| {
         let request: Request = serde_json::from_slice(body).map_err(|_| Error::InvalidInput)?;
-        auth.try_lock()
-            .map_err(|_| Error::Busy)?
-            .usb_nas(&directory, request, super::usb_nas_telemetry::snapshot)
+        auth.try_lock().map_err(|_| Error::Busy)?.usb_nas(
+            &directory,
+            request,
+            super::usb_nas_telemetry::snapshot,
+        )
     })();
     match result {
         Ok(reply) => json!({"ok": true, "reply": reply}),
