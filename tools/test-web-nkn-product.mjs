@@ -39,6 +39,41 @@ for(const mode of ['failWrite','readback']){
 {
  const f=fixture();let resolve;f.panel.request=()=>new Promise(r=>resolve=r);const p=read(f);await new Promise(r=>setImmediate(r));f.panel.reset();resolve(report());await p;assert.equal(f.panel.sample,null,'Late reply after logout discarded');f.panel.reset();
 }
+for(const [health,capabilities,label,operations] of [
+ [{ok:true,nkn_status_api:false},null,/固件未启用/,['nkn_status','health']],
+ [{ok:true},{schema:1,nkn_status_api:false},/固件未启用/,['nkn_status','health','capabilities']],
+ [{ok:true,nkn_status_api:true},null,/重新验证所有者/,['nkn_status','health']],
+ [{ok:true},null,/身份及固件/,['nkn_status','health','capabilities']]
+]){
+ const f=fixture();
+ f.pending=record();
+ f.panel.request=async({op})=>{
+  f.calls.push(op);
+  if(op==='nkn_status')throw Object.assign(Error('private'),{coreCode:'denied'});
+  if(op==='health')return health;
+  return capabilities;
+ };
+ await read(f);
+ assert.deepEqual(f.calls,operations);
+ assert.match(f.panel.state.textContent,label);
+ assert.match(f.panel.state.textContent,/回执已保留/);
+ assert.equal(f.panel.buttons.manual_on.disabled,true);
+ assert.deepEqual(f.pending,record());
+ assert.equal(f.panel.buttons.query.disabled,false);
+ f.panel.reset();
+}
+{
+ const f=fixture();
+ let resolve;
+ f.panel.request=async({op})=>op==='health'?new Promise(r=>{resolve=r;}):
+  Promise.reject(Object.assign(Error('denied'),{coreCode:'denied'}));
+ const work=read(f);
+ while(!resolve)await new Promise(r=>setImmediate(r));
+ f.panel.reset();
+ resolve({ok:true,nkn_status_api:false});
+ await work;
+ assert.doesNotMatch(f.panel.state.textContent,/固件未启用/);
+}
 for(const change of [{expected_revision:'00'},{owner:'root'},{pid:1},{core_instance:'broken'}])assert.throws(()=>pendingInput({...record(),...change}));
 assert.throws(()=>archiveInput({record:record(),state:'accepted',admitted_revision:'99'}));
 assert.throws(()=>archiveInput({record:record(),state:'unknown',admitted_revision:'1'}));

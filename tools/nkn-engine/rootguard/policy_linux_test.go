@@ -4,6 +4,7 @@ package rootguard
 import (
 	"encoding/binary"
 	"encoding/json"
+	"math"
 	"net"
 	"net/netip"
 	"os"
@@ -11,6 +12,16 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestSocketGroupRepresentable(t *testing.T) {
+	for _, gid := range []uint32{0, 1001, math.MaxInt32, math.MaxInt32 + 1, math.MaxUint32 - 1, math.MaxUint32} {
+		group, err := socketGroup(gid)
+		valid := gid > 0 && gid < math.MaxUint32 && uint64(gid) <= uint64(math.MaxInt)
+		if (err == nil) != valid || valid && uint64(group) != uint64(gid) {
+			t.Fatalf("socket group conversion failed for %d", gid)
+		}
+	}
+}
 
 func networkFixture(t *testing.T) []byte {
 	t.Helper()

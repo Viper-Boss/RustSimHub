@@ -11,7 +11,18 @@ export function stamp(d){return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d
 export function bytesText(n){n=finite(n);if(n===null||n<0)return '—';if(n<1e6)return `${(n/1e3).toFixed(0)} KB`;if(n<1e9)return `${(n/1e6).toFixed(1)} MB`;return `${(n/1e9).toFixed(n<1e10?2:1)} GB`;}
 export function uptimeText(s){s=count(s);if(s===null)return '—';return `${Math.floor(s/86400)} 天 ${p2(Math.floor(s/3600)%24)}:${p2(Math.floor(s/60)%60)}:${p2(s%60)}`;}
 // CPU 占用必须来自两次采样之差；单次采样或计数回退都算未知，不显示 0。
-export function cpuPercent(prev,next){const a=record(prev),b=record(next),[ab,at,bb,bt]=[a.cpu_busy_ticks,a.cpu_total_ticks,b.cpu_busy_ticks,b.cpu_total_ticks].map(count);if([ab,at,bb,bt].includes(null)||bt<=at||bb<ab)return null;return Math.min(100,Math.round((bb-ab)/(bt-at)*100));}
+export function hasCpuCounters(sample) {
+ const s=record(sample), busy=count(s.cpu_busy_ticks), total=count(s.cpu_total_ticks);
+ return busy!==null && total!==null && busy<=total;
+}
+export function cpuPercent(prev,next) {
+ if(!hasCpuCounters(prev) || !hasCpuCounters(next))return null;
+ const oldUptime=count(prev.uptime_seconds), uptime=count(next.uptime_seconds);
+ if(oldUptime!==null && uptime!==null && uptime<oldUptime)return null;
+ const elapsed=next.cpu_total_ticks-prev.cpu_total_ticks;
+ const busy=next.cpu_busy_ticks-prev.cpu_busy_ticks;
+ return elapsed>0 && busy>=0 && busy<=elapsed ? Math.round(busy/elapsed*100) : null;
+}
 export function rateText(n){n=finite(n);if(n===null||n<0)return '—';const bits=n*8;return bits<1e6?`${(bits/1e3).toFixed(0)} Kbps`:`${(bits/1e6).toFixed(1)} Mbps`;}
 export function usedPercent(total,free){total=count(total);free=count(free);if(!total||free===null||free>total)return null;return Math.round((total-free)/total*100);}
 // 信号分级，四格；缺值或超范围一律 0 格。
@@ -78,7 +89,7 @@ export function smsTime(value,now=new Date()){
  return {short:same?`${p2(hour)}:${p2(minute)}`:`${month}月${date}日 ${p2(hour)}:${p2(minute)}`,full:`${year}-${p2(month)}-${p2(date)} ${p2(hour)}:${p2(minute)}:${p2(second)}（${zone?'本地时间':'时区未知'}）`,raw,zone:zone?'local':'unspecified'};
 }
 export function shortTime(value,now=new Date()){return smsTime(value,now).short;}
-const LINE={ready:'SIM 就绪',locked:'SIM 已锁定',absent:'未插 SIM',unavailable:'SIM 不可用'};
+const LINE={ready:'SIM 就绪',locked:'SIM 已锁定',absent:'未检测到 SIM',unavailable:'SIM 不可用'};
 // 导航：每页若干标签。view 是新页面区块；debug 显示全部原业务区（设置 → 设备调试），其逻辑和 ID 不变。
 const DEBUG_TAB=3;
 const THEME_MODES=new Set(['light','dark','arctic','ember','violet','rose']);
@@ -110,13 +121,24 @@ export function checkedAirsimStatus(value){
   throw Error('配对状态响应无效');
  return v;
 }
+// New Core reports the duration directly. Older devices can only supply
+// an absolute deadline, which must never produce a window longer than two minutes.
+export function airsimPairingLifetime(ticket,wallNow=Date.now()){
+ const {code,expires_at,expires_in_seconds,pairing_port}=record(ticket);
+ if(typeof code!=='string'||!/^[0-9]{6}$/.test(code)||!Number.isSafeInteger(expires_at)||expires_at<=0||
+    !Number.isInteger(pairing_port)||pairing_port<1||pairing_port>65535)throw Error('配对码响应无效');
+ const seconds=expires_in_seconds===undefined ? Math.min(120,expires_at-wallNow/1000) : expires_in_seconds;
+ if(!Number.isFinite(seconds)||seconds<=0||seconds>120||
+    (expires_in_seconds!==undefined&&!Number.isSafeInteger(seconds)))throw Error('配对码响应无效');
+ return seconds*1000;
+}
 export function transientReadError(error){
  return error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus)||
   error?.name==='AbortError'||error instanceof TypeError;
 }
 const VIEWS=['v-mhome','v-hardware','v-network','v-sim','v-sms','v-mcomm','v-compose','v-phone','v-gnss','v-ble','v-security','v-processes','v-events','v-account','v-appearance','v-about','v-more','v-usb-share'];
-const PROCESS_STATES={R:'运行',S:'休眠',D:'等待 I/O',T:'暂停',t:'调试暂停',Z:'僵尸',I:'空闲',X:'退出'};
-const PROCESS_NOTES={
+export const PROCESS_STATES={R:'运行',S:'休眠',D:'等待 I/O',T:'暂停',t:'调试暂停',Z:'僵尸',I:'空闲',X:'退出'};
+export const PROCESS_NOTES={
  'rustsimhub-core':'处理短信、电话及设备业务',
  'rustsimhub-edge':'提供网页控制台和 HTTPS 接口',
  'rustsimhub-forw':'按规则转发短信',
@@ -152,7 +174,7 @@ const visibilityOf=value=>typeof value==='string'&&/^(0|[1-9][0-9]*)$/.test(valu
 const uniqueRows=rows=>{const seen=new Set();return rows.filter(row=>{if(!row.id)return true;if(seen.has(row.id))return false;seen.add(row.id);return true;});};
 const VIEW_FIELDS=['c-mh-cpu','c-mh-mem','c-mh-disk','c-mh-temp','c-hw-model','c-hw-os','c-hw-kernel','c-hw-version','c-hw-cores','c-hw-uptime','c-hw-cpu','c-hw-load','c-hw-mem','c-hw-mem-d','c-hw-disk','c-hw-disk-d','c-hw-data-storage','c-hw-temp','c-ab-version','c-ab-model','c-ab-os','c-ab-kernel','c-sm-line','c-sm-op','c-sm-tech','c-sm-reg','c-sm-number'];
 export class ConsoleDashboard{
- constructor({document,request,copy,detailText=v=>String(v?.text??''),confirm=()=>false,storage=null,clock=()=>Date.now(),matchDark=()=>false,onLeave=()=>{},onEnter=()=>{},readDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){this.doc=document;this.request=request;this.copy=copy;this.storage=storage;this.clock=clock;this.onLeave=onLeave;this.onEnter=onEnter;this.readDelay=readDelay;this.matchDark=matchDark;this.epoch=0;this.active=false;this.sample=null;this.receivedAt=0;this.system=null;this.systemAt=0;this.temps=[];this.tempTimes=[];this.otps=[];this.events=[];this.seen=new Set();this.readSms=new Set();this.lastLine=null;this.page='dashboard';this.tab=0;this.timers=[];
+ constructor({document,request,copy,detailText=v=>String(v?.text??''),confirm=()=>false,storage=null,clock=()=>Date.now(),monotonicClock=()=>performance.now(),matchDark=()=>false,onLeave=()=>{},onEnter=()=>{},readDelay=ms=>new Promise(resolve=>setTimeout(resolve,ms))}){this.doc=document;this.request=request;this.copy=copy;this.storage=storage;this.clock=clock;this.monotonicClock=monotonicClock;this.onLeave=onLeave;this.onEnter=onEnter;this.readDelay=readDelay;this.matchDark=matchDark;this.epoch=0;this.active=false;this.sample=null;this.receivedAt=0;this.system=null;this.systemAt=0;this.temps=[];this.tempTimes=[];this.otps=[];this.events=[];this.seen=new Set();this.readSms=new Set();this.lastLine=null;this.page='dashboard';this.tab=0;this.timers=[];
   this.$=id=>document.getElementById(id);this.detailText=detailText;this.confirm=confirm;this.mail=[];this.recentMail=[];this.older=[];this.mailTotal=0;this.callRows=[];this.recentCalls=[];this.olderCalls=[];this.callTotal=0;this.expanded=new Set();this.selectedMail=new Set();this.selectedCalls=new Set();this.trash=[];
   let theme=null;try{theme=storage?.getItem('rustsimhub-theme');}catch{}
   const saved=THEME_MODES.has(theme);this.setTheme(saved?theme:matchDark()?'dark':'light');this.mode=saved?theme:'system';for(const b of document.querySelectorAll('[data-theme-mode]')){b.setAttribute('aria-pressed',String(b.dataset.themeMode===this.mode));b.addEventListener('click',()=>this.setMode(b.dataset.themeMode));}
@@ -604,9 +626,10 @@ export class ConsoleDashboard{
   catch(error){if(current()){if(reading){this.asReadFailures=(this.asReadFailures||0)+1;if(this.asReadFailures>=3)this.asWatchUntil=0;msg.textContent=`配对列表暂未更新：${text(error?.message,120)||'请检查登录和设备连接'}。保留上次显示的记录，不会撤销手机配对；可重新登录后点“读取状态”。`;}else msg.textContent=`未完成：${text(error?.message,120)||'需要所有者最近 5 分钟内登录'}。设备上的设置没有被这次操作改变或结果未知，请点“读取状态”核对。`;}return null;}
   finally{if(this.asFlight===flight){this.asFlight=null;this.asBusy=false;}}}
  async airsimPair(){if(this.asBusy||!this.active)return;const epoch=this.epoch,view=this.asView,flight={},msg=this.$('c-as-msg');this.asBusy=true;this.asFlight=flight;msg.textContent='';
-  try{const r=record(await this.request({op:'airsim_open_pairing'}));if(epoch!==this.epoch||view!==this.asView)return;const code=text(r.code,6),until=count(r.expires_at),port=count(r.pairing_port);if(!/^[0-9]{6}$/.test(code)||!until||!port)throw Error('设备响应无效');
+  try{const started=this.monotonicClock(),r=record(await this.request({op:'airsim_open_pairing'}));if(epoch!==this.epoch||view!==this.asView)return;
+   const until=(r.expires_in_seconds===undefined?this.monotonicClock():started)+airsimPairingLifetime(r,this.clock()),code=r.code,port=r.pairing_port;
    this.hideAirsimCode();this.$('c-as-digits').textContent=code;this.$('c-as-code').hidden=false;const host=text(this.doc.location?.hostname,64)||'棒子的 IP';
-   const tick=()=>{const left=until-Math.floor(this.clock()/1000);if(left<=0||epoch!==this.epoch){this.hideAirsimCode();return;}this.$('c-as-hint').textContent=`在 iPhone 的 AirSIM 里选“配对安卓手机 → 私网 IP”，地址填 ${host}，端口填 ${port}，再输入这个验证码。剩余 ${left} 秒。`;};
+   const tick=()=>{const left=Math.ceil((until-this.monotonicClock())/1000);if(left<=0||epoch!==this.epoch){this.hideAirsimCode();return;}this.$('c-as-hint').textContent=`在 iPhone 的 AirSIM 里选“配对安卓手机 → 私网 IP”，地址填 ${host}，端口填 ${port}，再输入这个验证码。剩余 ${left} 秒。`;};
    tick();if(!this.$('c-as-code').hidden)this.asTimer=setInterval(tick,1000);this.watchAirsim();}
   catch(error){if(epoch===this.epoch&&view===this.asView)msg.textContent=`没有打开配对窗口：${text(error?.message,120)||'需要所有者最近 5 分钟内登录'}`;}
   finally{if(this.asFlight===flight){this.asFlight=null;this.asBusy=false;}}}
@@ -663,7 +686,7 @@ export class ConsoleDashboard{
   this.$('c-model').textContent=text(s.model,48)||'型号未知';this.$('c-kernel').textContent=kernel;this.$('c-os').textContent=text(s.os,40)||'—';this.$('c-version').textContent=text(s.firmware_version,24)?`RustSimHub v${text(s.firmware_version,24)}`:'—';
   this.$('c-nav-model').textContent=this.$('c-model').textContent;
   this.$('c-cores').textContent=count(s.cpu_cores)?`${s.cpu_cores} 核`:'—';this.$('c-mem-total').textContent=bytesText(s.memory_total_bytes);this.$('c-disk-total').textContent=bytesText(s.storage_total_bytes);
-  this.$('c-cpu').textContent=cpu===null?'采样中':`${cpu}%`;this.bar('c-cpu-bar',cpu);
+  this.$('c-cpu').textContent=cpu===null?(hasCpuCounters(s)?'采样中':'—'):`${cpu}%`;this.bar('c-cpu-bar',cpu);
   const memUsed=usedPercent(s.memory_total_bytes,s.memory_available_bytes);this.$('c-mem').textContent=memUsed===null?'—':`${bytesText(s.memory_total_bytes-s.memory_available_bytes)} / ${bytesText(s.memory_total_bytes)}  (${memUsed}%)`;this.bar('c-mem-bar',memUsed);
   const diskUsed=usedPercent(s.storage_total_bytes,s.storage_free_bytes);this.$('c-disk').textContent=diskUsed===null?'—':`${bytesText(s.storage_total_bytes-s.storage_free_bytes)} / ${bytesText(s.storage_total_bytes)}  (${diskUsed}%)`;this.bar('c-disk-bar',diskUsed);
   const dataTotal=count(s.data_storage_total_bytes),dataFree=count(s.data_storage_free_bytes);

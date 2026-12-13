@@ -191,23 +191,6 @@
     padding: 23px;
   }
 
-  .phone-layout {
-    grid-template-columns: 1fr 1fr;
-    gap: 15px;
-  }
-
-  .dialer-card {
-    padding: 23px 24px;
-  }
-
-  .dialer-grid {
-    gap: 10px;
-  }
-
-  .dialer-grid button {
-    height: 53px;
-  }
-
   .network-summary {
     grid-template-columns: 1fr 1fr;
   }
@@ -259,6 +242,18 @@
 
   .sidebar.open {
     transform: none;
+  }
+
+  .sidebar-brand {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+
+  .sidebar-brand .sidebar-close {
+    display: grid;
+    flex: 0 0 38px;
+    height: 38px;
   }
 
   .sidebar-scrim.open {
@@ -544,27 +539,11 @@
     min-height: 370px;
   }
 
-  .phone-layout {
-    grid-template-columns: 1fr;
-  }
+  .phone-layout { grid-template-columns: minmax(0,1fr); }
 
-  .dialer-card {
-    max-width: 100%;
-    padding: 25px 35px;
-  }
-
-  .dialer-grid {
-    max-width: 300px;
-    gap: 13px;
-  }
-
-  .dialer-grid button {
-    height: 60px;
-  }
-
-  .phone-side {
-    margin-top: 2px;
-  }
+  .dialer-display,
+  .dialer-grid,
+  .dialer-note { max-width: 23rem; margin-inline: auto; }
 
   .network-summary {
     gap: 11px;
@@ -692,15 +671,6 @@
 
   .metric-change {
     display: none;
-  }
-
-  .dialer-card {
-    padding-left: 24px;
-    padding-right: 24px;
-  }
-
-  .dialer-grid button {
-    height: 55px;
   }
 
   .heading-actions .button {

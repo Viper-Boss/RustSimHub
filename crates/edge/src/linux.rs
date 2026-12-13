@@ -165,6 +165,70 @@ impl Rate {
         true
     }
 }
+// Keep six of the existing 120 slots for ending a call and checking its outcome.
+// Core still verifies the prepared action, session and lease. Reads cannot spend
+// either of the two write slots, even while a ringing call is polled.
+struct ApiRate {
+    reserve: bool,
+    since: Instant,
+    remaining: u16,
+    prepare: bool,
+    submit: bool,
+    previous_operation: bool,
+    line: bool,
+    observations: u8,
+}
+impl ApiRate {
+    fn new() -> Self {
+        Self::window(true)
+    }
+    fn independent() -> Self {
+        Self::window(false)
+    }
+    fn window(reserve: bool) -> Self {
+        Self {
+            reserve,
+            since: Instant::now(),
+            remaining: if reserve { 114 } else { 120 },
+            prepare: reserve,
+            submit: reserve,
+            previous_operation: reserve,
+            line: reserve,
+            observations: if reserve { 2 } else { 0 },
+        }
+    }
+    fn take(&mut self) -> bool {
+        if self.since.elapsed() >= Duration::from_secs(60) {
+            *self = Self::window(self.reserve);
+        }
+        if self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+    fn take_cleanup(&mut self, command: &AuthCommand) -> bool {
+        match command {
+            AuthCommand::PrepareCall {
+                action: rustsimhub_domain::CallAction::Hangup,
+                call_id: Some(_),
+                payload,
+                ..
+            } if payload.is_empty() => std::mem::take(&mut self.prepare),
+            AuthCommand::SubmitCall { urgent: true, .. } => std::mem::take(&mut self.submit),
+            // DailyPhone reads the previous operation and SIM before preparing hangup.
+            AuthCommand::CallOperation { .. } => std::mem::take(&mut self.previous_operation),
+            AuthCommand::LineStatus { .. } => std::mem::take(&mut self.line),
+            AuthCommand::CallStatus { .. } | AuthCommand::CallDetail { .. }
+                if self.observations > 0 =>
+            {
+                self.observations -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+}
 #[derive(Clone)]
 struct App {
     /// Accepted (origin, authority) pairs; Host selects the pair, Origin must match it.
@@ -172,7 +236,7 @@ struct App {
     socket: Arc<PathBuf>,
     uid: u32,
     limit: Arc<Semaphore>,
-    rate: Arc<Mutex<Rate>>,
+    rate: Arc<Mutex<ApiRate>>,
     legacy_compat: bool,
     legacy_rate: Arc<Mutex<Rate>>,
     legacy_limit: Arc<Semaphore>,
@@ -249,13 +313,24 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
         Ok(v) => v,
         Err(_) => return denied(StatusCode::SERVICE_UNAVAILABLE),
     };
-    if !app.rate.lock().is_ok_and(|mut r| r.take()) {
+    let ordinary = app.rate.lock().is_ok_and(|mut r| r.take());
+    // During saturation only parse short control frames, never a large body.
+    if !ordinary && body.len() > 2048 {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
     let request = match parse_auth_request(&body) {
         Ok(r) => r,
+        Err(_) if !ordinary => return denied(StatusCode::TOO_MANY_REQUESTS),
         Err(_) => return denied(StatusCode::BAD_REQUEST),
     };
+    if !ordinary
+        && !app
+            .rate
+            .lock()
+            .is_ok_and(|mut r| r.take_cleanup(&request.command))
+    {
+        return denied(StatusCode::TOO_MANY_REQUESTS);
+    }
     // A remote media adapter must prove the actual DTLS peer before issuing a bearer.
     if matches!(
         request.command,
@@ -482,6 +557,14 @@ async fn legacy_session(
     )
     .await
 }
+fn hex64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+// These read-only queries contain only a cursor, an entity and an optional record ID.
+const LEGACY_QUERY_MAX_BYTES: usize = 4096;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LegacyQuery {
@@ -505,6 +588,9 @@ async fn legacy_read(
         Some(s) if s.len() == 64 => s.to_owned(),
         _ => return legacy_error(StatusCode::UNAUTHORIZED, "permission_denied"),
     };
+    if body.is_empty() || body.len() > LEGACY_QUERY_MAX_BYTES {
+        return legacy_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
     let query: LegacyQuery = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return legacy_error(StatusCode::BAD_REQUEST, "invalid_request"),
@@ -1093,10 +1179,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         socket: Arc::new(config.core_socket),
         uid: config.core_uid,
         limit: Arc::new(Semaphore::new(8)),
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(ApiRate::new())),
         legacy_compat: config.legacy_compat,
         legacy_rate: Arc::new(Mutex::new(Rate {
             since: Instant::now(),

@@ -79,7 +79,7 @@ def dns_server(listener, control, close_at=None):
         listener.close()
 
 
-def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=False, close_at=None):
+def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=False, close_at=None, reject_request=None):
     assert 0 <= response_delay <= 2  # Test-only latency, never a timeout override.
     assert close_at in (None, 'tls', 'http', 'late_ack')
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -162,7 +162,12 @@ def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=
                     control.send({'event': 'peer_closed'})
                 else:
                     time.sleep(response_delay)
-                    stream.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                    if len(ids) == reject_request:
+                        refusal = b'{"detail":"SYNTHETIC_REPLY_MUST_NOT_LEAK"}'
+                        headers = f'HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(refusal)}\r\nConnection: close\r\n\r\n'
+                        stream.sendall(headers.encode('ascii') + refusal)
+                    else:
+                        stream.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
         assert control.recv() == 'stop'
         control.send({'http_requests': len(ids), 'handshake_failures': handshake_failures})
     finally:

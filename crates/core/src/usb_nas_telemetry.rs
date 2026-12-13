@@ -1,13 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Fixed, read-only projection for the paired USB host.
 use serde_json::{json, Value};
-use std::{fs::File, io::Read, net::IpAddr};
-
-fn selected_epoch() -> Option<u64> {
-    let file = File::open("/opt/rustsimhub/selected/manifest.json").ok()?;
-    let value: Value = serde_json::from_reader(file.take(16_384)).ok()?;
-    value["epoch"].as_u64()
-}
+use std::net::IpAddr;
 
 fn fields(value: &Value, keys: &[&str]) -> Value {
     Value::Object(
@@ -33,7 +27,7 @@ fn addresses(device: &Value, family: &str) -> Vec<IpAddr> {
         .collect()
 }
 
-fn project(system: &Value, network: &Value, epoch: Option<u64>) -> Value {
+fn project(system: &Value, network: &Value) -> Value {
     let devices = network["devices"].as_array().into_iter().flatten();
     let wifi = devices
         .clone()
@@ -54,7 +48,7 @@ fn project(system: &Value, network: &Value, epoch: Option<u64>) -> Value {
     }
     json!({
         "schema": 1,
-        "firmware_epoch": epoch,
+        "firmware_epoch": system["firmware_epoch"],
         "system": fields(system, &[
             "firmware_version", "os", "kernel", "cpu_cores", "cpu_busy_ticks", "cpu_total_ticks",
             "load_1m", "memory_total_bytes", "memory_available_bytes", "storage_total_bytes",
@@ -80,7 +74,6 @@ pub(super) fn snapshot() -> Value {
     project(
         &super::system_status::snapshot(),
         &super::network_diagnostics::snapshot().unwrap_or(Value::Null),
-        selected_epoch(),
     )
 }
 
@@ -90,14 +83,14 @@ mod tests {
 
     #[test]
     fn projects_only_device_facts_and_preserves_missing_values() {
-        let system = json!({"cpu_cores":4,"temperature_c":0,"wifi":{"interface":"wlan0","connected":true,"ipv4":"192.0.2.8"}});
+        let system = json!({"firmware_epoch":139,"cpu_cores":4,"temperature_c":0,"wifi":{"interface":"wlan0","connected":true,"ipv4":"192.0.2.8"}});
         let network = json!({
             "devices":[{"kind":"wifi","device":"wlan0","ipv6":["2001:db8::8/64","invalid"],"connection_uuid":"private"},
                        {"kind":"cellular","state":"100 (connected)","ipv4":["198.51.100.8/24"],"dns_ipv4":["9.9.9.9"]}],
             "cellular":{"available":true,"operator":"Example","imsi":"private","serving_cell":{"rsrp":-91,"cell_id":"private"}},
             "usage":{"total_bytes":0,"uncertain":false},"boot_id":"private",
         });
-        let result = project(&system, &network, Some(139));
+        let result = project(&system, &network);
         assert_eq!(result["firmware_epoch"], 139);
         assert_eq!(result["system"]["temperature_c"], 0);
         assert_eq!(result["wifi"]["ipv6"], json!(["2001:db8::8"]));
@@ -105,7 +98,7 @@ mod tests {
         assert_eq!(result["cellular"]["usage"]["total_bytes"], 0);
         assert_eq!(result["mobile_data"]["connected"], true);
         assert!(!result.to_string().contains("private"));
-        let missing = project(&Value::Null, &Value::Null, None);
+        let missing = project(&Value::Null, &Value::Null);
         for key in ["wifi", "cellular", "mobile_data", "firmware_epoch"] {
             assert!(missing[key].is_null());
         }

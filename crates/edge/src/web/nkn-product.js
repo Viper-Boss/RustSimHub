@@ -58,12 +58,42 @@ export class NknProductPanel {
   this.output.textContent=[fresh?phase[p.supervisor_state]:'引擎管理状态未知',ownership,fresh&&p.original_process_exit_verified?'原受管实例退出已确认':'原受管实例退出尚未确认',this.sample.data.remote_control_supported?'远程入口可请求启用':'此候选入口尚未提供完整远程连接装配',nknStatusText(p.status,p.status.age_ms===null?NaN:p.status.age_ms+age),'手动、远程和统计共享引擎；释放一项不会停止另外两项的运行请求。读取不会续期授权。'].join('\n');this.update();
  }
  async action(fn){if(this.busy)return;const g=this.epoch;this.busy=true;this.update();try{await fn(g);}catch{if(g===this.epoch)this.state.textContent='操作或读取未获确认，原回执保留；不会自动再次提交。';}finally{if(g===this.epoch){this.busy=false;this.render();this.update();}}}
+ async explainStatusFailure(g,error) {
+  const {coreCode,httpStatus}=error ?? {};
+  let message='设备未返回可核验的引擎状态，请稍后重新读取。';
+  let unsupported=coreCode==='unsupported' || [404,501].includes(httpStatus);
+  if(coreCode==='denied'){
+   // Older releases use the same denial for a missing provider and for permission.
+   const health=await this.request({op:'health'}).catch(()=>null);
+   this.current(g);
+   let available=health?.ok===true ? health.nkn_status_api : undefined;
+   if(typeof available!=='boolean'){
+    const capabilities=await this.request({op:'capabilities'}).catch(()=>null);
+    this.current(g);
+    available=capabilities?.schema===1 ? capabilities.nkn_status_api : undefined;
+   }
+   unsupported=available===false;
+   message=available===true ? '引擎状态读取被拒绝，请在账户页重新验证所有者身份。' :
+    '设备拒绝了引擎状态读取。请核对所有者身份及固件是否提供引擎管理。';
+  } else if([401,403].includes(httpStatus) || coreCode==='owner_reauthentication_required') {
+   message='引擎状态读取被拒绝，请在账户页重新验证所有者身份。';
+  } else if(coreCode==='busy' || httpStatus===429) {
+   message='设备暂忙，请稍后重新读取引擎状态。';
+  }
+  if(unsupported) message='当前固件未启用 NKN 引擎管理。公开使用统计仍可单独查询。';
+  this.state.textContent=message+(this.pending?' 原操作回执已保留。':'');
+  this.output.textContent='引擎状态未知。';
+ }
  async read(g){
   this.current(g);clearTimeout(this.timer);this.sample=null;this.output.textContent='引擎状态未知；正在只读核对。';this.update();
   const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
   const start=this.clock(),wallStart=this.wallClock();let data;
   try{data=reportInput(await this.request({op:'nkn_status'}));}
-  catch(error){this.current(g);this.output.textContent='设备未返回可核验的引擎状态。';throw error;}
+  catch(error){
+   this.current(g);
+   await this.explainStatusFailure(g,error);
+   return false;
+  }
   this.current(g);
   const received=this.clock(),wallReceived=this.wallClock(),a=received-start,b=wallReceived-wallStart;
   requireValue([a,b].every(n=>Number.isFinite(n)&&n>=0&&n<3000),'读取超时或时钟变化，状态保持未知');
@@ -71,7 +101,7 @@ export class NknProductPanel {
   if(old){requireValue(old.instance===data.provider.core_instance,'运行上下文已变化，请重新登录核对');if(s.source==='engine')requireValue(s.generation>old.generation||s.generation===old.generation&&s.sequence>old.sequence);}
   if(s.source==='engine')this.order={instance:data.provider.core_instance,generation:s.generation,sequence:s.sequence};
   this.sample={data,received,wallReceived,elapsed:Math.max(a,b)};clearTimeout(this.timer);this.timer=setTimeout(()=>this.render(),5001-this.sample.elapsed);
-  this.state.textContent=this.pending?'上次请求待核对：'+this.pending.id+'。不会自动重做。':'已只读核对；运行请求和实际进程状态分别显示。';this.render();
+  this.state.textContent=this.pending?'上次请求待核对：'+this.pending.id+'。不会自动重做。':'已只读核对；运行请求和实际进程状态分别显示。';this.render();return true;
  }
  async set(g,owner,enabled){
   this.current(g);requireValue(this.fresh()&&!this.pending,'请先读取状态并核对上次回执');
@@ -88,7 +118,7 @@ export class NknProductPanel {
   if(receipt.state==='unknown'){this.state.textContent='运行请求结果不确定；回执保留，不会自动重发。';return;}
   await this.archivePending({record,state:'accepted',admitted_revision:receipt.admitted_revision});this.current(g);
   await this.savePending(null,record.id);this.current(g);requireValue(pendingInput(await this.loadPending())===null,'回执清理尚未确认；请重新读取');this.pending=null;
-  await this.read(g);this.state.textContent='此项运行请求已核对；实际进程是否退出请看状态证据。';
+  if(await this.read(g))this.state.textContent='此项运行请求已核对；实际进程是否退出请看状态证据。';
  }
  async query(g){
   this.current(g);const record=pendingInput(await this.loadPending());this.current(g);requireValue(record,'没有待核对回执');this.pending=record;

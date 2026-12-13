@@ -316,7 +316,11 @@ impl Management {
                 }
                 denied(outcome.validate_claim(c))?;
                 let submitted = c.stages().len() as u8;
-                if outcome.is_confirmed() && s.next_stage != submitted {
+                let failure_reason = outcome.failure_reason();
+                if (outcome.is_confirmed()
+                    || failure_reason.is_some_and(rustsimhub_forwarder::Failure::is_dingtalk))
+                    && s.next_stage != submitted
+                {
                     return Err(Error::Forbidden);
                 }
                 let state = if s.next_stage == submitted && outcome.is_not_submitted() {
@@ -326,12 +330,12 @@ impl Management {
                 } else {
                     outcome.queue_state()
                 };
-                let result = denied(
-                    self.queue
-                        .as_mut()
-                        .ok_or(Error::Forbidden)?
-                        .finish(&s.binding, c, state),
-                );
+                let result = denied(self.queue.as_mut().ok_or(Error::Forbidden)?.finish_report(
+                    &s.binding,
+                    c,
+                    state,
+                    failure_reason,
+                ));
                 if result.is_err() {
                     self.retire();
                     return Err(Error::Forbidden);

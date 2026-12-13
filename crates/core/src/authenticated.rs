@@ -152,6 +152,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | DataRoamingStatus { .. }
         | PrepareDataRoaming { .. }
         | SetDataRoaming { .. }
+        | PrepareMobileData { .. }
+        | SetMobileData { .. }
         | SetNetworkPolicy { .. } => return Err(rustsimhub_auth::Error::Forbidden),
         Calls {
             token,
@@ -215,7 +217,9 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         }
         LineStatus { token } => serde_json::to_value(auth.line_status(&token)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
-        ProcessList { .. } => return Err(rustsimhub_auth::Error::Forbidden),
+        ProcessList { .. } | GnssStatus { .. } => {
+            return Err(rustsimhub_auth::Error::Forbidden);
+        }
         SystemStatus { token } => {
             auth.authorize(&token, Scope::StatusRead)?;
             crate::system_status::snapshot()
@@ -245,7 +249,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         SmsDetail { token, sms_id } => serde_json::to_value(auth.sms_detail(&token, sms_id)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         SmsManagementStatus { token } => {
-            json!({"available":auth.sms_management_available(&token)?})
+            let available = auth.sms_management_available(&token)?;
+            json!({"available":available,"otp_folder_api":true})
         }
         DeleteSms { token, sms_id } => {
             serde_json::to_value(auth.set_sms_deleted(&token, sms_id, true)?)
@@ -271,6 +276,22 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             purge,
         } => {
             json!({"changed":auth.apply_sms_folder(&token, version, head_seq, purge)?})
+        }
+        SmsOtpStatus { token } => serde_json::to_value(auth.sms_otp_status(&token)?)
+            .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
+        SmsOtpRecent {
+            token,
+            before,
+            limit,
+        } => serde_json::to_value(auth.sms_otp_recent(&token, before, limit)?)
+            .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
+        ApplySmsOtpFolder {
+            token,
+            version,
+            head_seq,
+            expected,
+        } => {
+            json!({"changed":auth.apply_sms_otp_folder(&token, version, head_seq, expected)?})
         }
         DeletedInbox {
             token,
@@ -331,6 +352,54 @@ pub(crate) struct Providers {
     pub nas_bluetooth: Option<crate::airsim::Controller>,
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
 }
+fn line_status_response(
+    line: &rustsimhub_storage::LineView,
+    owner: bool,
+    metrics: Option<&crate::observer::Metrics>,
+) -> rustsimhub_auth::Result<Value> {
+    let mut value = serde_json::to_value(line).map_err(|_| rustsimhub_auth::Error::InvalidInput)?;
+    if owner && line.status == rustsimhub_storage::LineStatus::Ready {
+        if let Some(stats) = metrics.and_then(|m| m.lock().ok()) {
+            if let Some((_, number)) = stats.own_number.as_ref().filter(|(id, _)| *id == line.line)
+            {
+                value["own_number"] = number.clone().into();
+            }
+            if let Some(radio) = stats
+                .radio(line.line)
+                .and_then(|radio| serde_json::to_value(radio).ok())
+            {
+                value["radio"] = radio;
+            }
+        }
+    }
+    Ok(value)
+}
+
+#[cfg(test)]
+#[test]
+fn line_status_radio_requires_an_owner_and_ready_matching_sim() {
+    use rustsimhub_domain::LineEpoch;
+    use rustsimhub_storage::{LineStatus, LineView};
+    let (stats, _guard) = crate::observer::test_radio_stats(LineEpoch(7));
+    let metrics = Arc::new(Mutex::new(stats));
+    let mut line = LineView {
+        line: LineEpoch(7),
+        status: LineStatus::Ready,
+    };
+    let serialize =
+        |line: &LineView, owner| line_status_response(line, owner, Some(&metrics)).unwrap();
+    assert_eq!(
+        serialize(&line, true)["radio"]["access_technologies"],
+        json!(["lte"])
+    );
+    assert!(serialize(&line, false).get("radio").is_none());
+    line.status = LineStatus::Unavailable;
+    assert!(serialize(&line, true).get("radio").is_none());
+    line.status = LineStatus::Ready;
+    line.line = LineEpoch(8);
+    assert!(serialize(&line, true).get("radio").is_none());
+}
+
 pub(crate) async fn handle(
     stream: &mut UnixStream,
     auth: Arc<Mutex<Auth>>,
@@ -389,6 +458,7 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::LineStatus { .. }
             | AuthCommand::InboxRecent { .. }
+            | AuthCommand::SmsOtpRecent { .. }
             | AuthCommand::DeletedInbox { .. }
             | AuthCommand::CallsRecent { .. }
             | AuthCommand::CallDetail { .. }
@@ -417,14 +487,20 @@ pub(crate) async fn handle(
         AuthCommand::SystemStatus { .. }
             | AuthCommand::AuthorizeUpdatePreview { .. }
             | AuthCommand::ProcessList { .. }
+            | AuthCommand::GnssStatus { .. }
+            | AuthCommand::NknStatus { .. }
             | AuthCommand::LineStatus { .. }
             | AuthCommand::NetworkDiagnostics { .. }
             | AuthCommand::DataRoamingStatus { .. }
     );
-    let roaming_change = matches!(
+    let cellular_change = matches!(
         &request.command,
-        AuthCommand::PrepareDataRoaming { .. } | AuthCommand::SetDataRoaming { .. }
+        AuthCommand::PrepareDataRoaming { .. }
+            | AuthCommand::SetDataRoaming { .. }
+            | AuthCommand::PrepareMobileData { .. }
+            | AuthCommand::SetMobileData { .. }
     );
+    let network_policy_change = matches!(&request.command, AuthCommand::SetNetworkPolicy { .. });
     let bluetooth_mode = matches!(
         request.command,
         AuthCommand::BluetoothModeStatus { .. } | AuthCommand::BluetoothModeSet { .. }
@@ -458,6 +534,8 @@ pub(crate) async fn handle(
         &request.command,
         AuthCommand::SmsFolderStatus { .. }
             | AuthCommand::ApplySmsFolder { .. }
+            | AuthCommand::SmsOtpStatus { .. }
+            | AuthCommand::ApplySmsOtpFolder { .. }
             | AuthCommand::SetSmsDeletedBatch { .. }
     );
     let result = if let AuthCommand::LineStatus { token } = request.command {
@@ -466,19 +544,11 @@ pub(crate) async fn handle(
             let mut auth = auth.try_lock().map_err(|_| rustsimhub_auth::Error::Busy)?;
             let line = auth.line_status(&token)?;
             let owner = auth.owner_session(&token).is_ok();
-            let mut value =
-                serde_json::to_value(&line).map_err(|_| rustsimhub_auth::Error::InvalidInput)?;
-            if owner && line.status == rustsimhub_storage::LineStatus::Ready {
-                if let Some((id, number)) = metrics.and_then(|m| m.lock().ok()?.own_number.clone())
-                {
-                    if id == line.line {
-                        value["own_number"] = number.into();
-                    }
-                }
-            }
-            Ok(value)
+            line_status_response(&line, owner, metrics.as_ref())
         })
         .await?
+    } else if let AuthCommand::GnssStatus { token } = request.command {
+        crate::observer::gnss::authorized(auth.clone(), token, metrics.as_ref()).await
     } else if let AuthCommand::ProcessList { token } = request.command {
         tokio::task::spawn_blocking(move || {
             let owner = auth
@@ -625,6 +695,8 @@ pub(crate) async fn handle(
             | AuthCommand::DataRoamingStatus { .. }
             | AuthCommand::PrepareDataRoaming { .. }
             | AuthCommand::SetDataRoaming { .. }
+            | AuthCommand::PrepareMobileData { .. }
+            | AuthCommand::SetMobileData { .. }
     ) {
         crate::network_diagnostics::authorized(auth.clone(), request.command).await
     } else if let AuthCommand::NetworkStatus { token } = request.command {
@@ -736,6 +808,8 @@ pub(crate) async fn handle(
                 value = json!({"ok":true,"mode":"authenticated_messaging","write_api":true});
             }
             if health {
+                value["nkn_status_api"] = nkn_api.into();
+                value["nkn_control_api"] = nkn_api.into();
                 value["messaging_api"] = messaging_enabled.into();
                 value["call_control_api"] = calling_enabled.into();
                 value["saved_wifi_trial_api"] = crate::network_trial::enabled().into();
@@ -759,7 +833,7 @@ pub(crate) async fn handle(
                 || bluetooth_mode
                 || usb_share
                 || status_read
-                || roaming_change
+                || cellular_change
                 || call_history_change
                 || sms_management
                 || calling
@@ -770,7 +844,9 @@ pub(crate) async fn handle(
         Err(rustsimhub_auth::Error::RecordsChanged) if sms_management || call_history_change => {
             json!({"ok":false,"error":"records_changed"})
         }
-        Err(rustsimhub_auth::Error::Expired) if bluetooth_mode || roaming_change || usb_share => {
+        Err(rustsimhub_auth::Error::Expired)
+            if bluetooth_mode || cellular_change || network_policy_change || usb_share =>
+        {
             json!({"ok":false,"error":"owner_reauthentication_required"})
         }
         Err(_) => json!({"ok":false,"error":"denied"}),

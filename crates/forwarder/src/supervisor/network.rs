@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{boot, files, Context};
-use crate::{egress::Route, Error, Result};
+use crate::{
+    egress::{unicast, Route},
+    Error, Result,
+};
 use serde_json::Value;
 use std::{
     net::{IpAddr, SocketAddr},
@@ -80,7 +83,11 @@ fn select(v: &Value, interface: &str, boot: &str, now: u64) -> Result<Route> {
                 Err(_) if interface == "lo" => text.parse().map_err(|_| Error::Invalid)?,
                 Err(_) => return Err(Error::Invalid),
             };
-            if server.is_ipv4() && ipv4.is_none() || server.is_ipv6() && ipv6.is_none() {
+            // NetworkManager can list multicast resolvers alongside ordinary DNS.
+            if !unicast(server.ip())
+                || server.is_ipv4() && ipv4.is_none()
+                || server.is_ipv6() && ipv6.is_none()
+            {
                 continue;
             }
             if !dns_servers.contains(&server) && dns_servers.len() < 3 {
@@ -133,7 +140,6 @@ mod tests {
             ("kind", serde_json::json!("cellular")),
             ("state", serde_json::json!("30 (disconnected)")),
             ("ipv4", serde_json::json!(["0.0.0.0/0"])),
-            ("dns_ipv4", serde_json::json!(["0.0.0.0"])),
         ] {
             let mut v = sample();
             v["devices"][0][key] = value;
@@ -143,5 +149,26 @@ mod tests {
         let duplicate = v["devices"][0].clone();
         v["devices"].as_array_mut().unwrap().push(duplicate);
         assert!(select(&v, "lo", "synthetic-boot", 110).is_err());
+    }
+
+    #[test]
+    fn published_multicast_dns_does_not_hide_usable_unicast_resolvers() {
+        let mut v = sample();
+        let device = &mut v["devices"][0];
+        device["ipv4"] = serde_json::json!(["192.0.2.10/24"]);
+        device["ipv6"] = serde_json::json!([]);
+        device["dns_ipv4"] = serde_json::json!(["192.0.2.53", "233.6.6.6", "192.0.2.53"]);
+        device["dns_ipv6"] = serde_json::json!([]);
+
+        let route = select(&v, "lo", "synthetic-boot", 110).unwrap();
+        let resolver: SocketAddr = "192.0.2.53:53".parse().unwrap();
+        assert_eq!(route.dns_servers, [resolver]);
+
+        v["devices"][0]["dns_ipv4"] =
+            serde_json::json!(["233.6.6.6", "0.0.0.0", "255.255.255.255"]);
+        assert!(matches!(
+            select(&v, "lo", "synthetic-boot", 110),
+            Err(Error::Forbidden)
+        ));
     }
 }

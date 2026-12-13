@@ -11,15 +11,20 @@ pub mod update_health;
 pub use auth::{
     parse_auth_request, wifi_credentials_valid, AuthCommand, AuthRequest, LegacyBindingExpectation,
     NknOwner, UpdateBackup, UpdateBackupDeletion, UpdateBackups, UpdateRunPhase, UpdateRunRecord,
-    UpdateUpload, UpdateUploadBinding, UpdateUploadRecord, UsbShareDns, AIRSIM_MAX_BODY, AUTH_PROTOCOL,
-    UPDATE_BACKUPS_PATH, UPDATE_BUNDLE_LIMIT, UPDATE_DELETE_BACKUP, UPDATE_INBOX_ACCEPTED,
-    UPDATE_INBOX_HEADER_LIMIT, UPDATE_INBOX_NAME, UPDATE_MANAGE_SCOPE, UPDATE_RUN_LIMIT,
-    UPDATE_RUN_PATH,
+    UpdateUpload, UpdateUploadBinding, UpdateUploadRecord, UsbShareDns, AIRSIM_MAX_BODY,
+    AUTH_PROTOCOL, UPDATE_BACKUPS_PATH, UPDATE_BUNDLE_LIMIT, UPDATE_DELETE_BACKUP,
+    UPDATE_INBOX_ACCEPTED, UPDATE_INBOX_HEADER_LIMIT, UPDATE_INBOX_NAME, UPDATE_MANAGE_SCOPE,
+    UPDATE_RUN_LIMIT, UPDATE_RUN_PATH,
 };
 pub use rustsimhub_domain::{InboxCursor, NasEntity};
 
 pub const MAX_FRAME: usize = 65_536;
 pub const PROTOCOL: u16 = 1;
+
+/// Correlation IDs are echoed in replies and may appear in diagnostics.
+pub fn valid_request_id(id: &str) -> bool {
+    id.len() <= 128 && !id.trim().is_empty() && !id.chars().any(char::is_control)
+}
 
 /// Frozen joint installation contract, shared with the privileged AP program.
 pub fn setup_ap_installation_contract() -> serde_json::Value {

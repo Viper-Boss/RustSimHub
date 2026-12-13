@@ -74,7 +74,7 @@ async function appFixture({denied=false,wait=null,owner=false}={}){
  const c=clock(),elements=new Map(),sent=[];const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const document={getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}};
  let transcript;const audio={state:'active',stops:0,starts:0,context:{token,lease},async stop(){this.stops++;this.state='closed';},async start(){this.starts++;},updateAuthentication(old,next){assert.equal(this.context.token,old);this.context={...this.context,token:next};},mute(){},async play(){}};
- const context={OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,TextDecoder,AbortController,AbortSignal,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,setInterval:c.setInterval,clearInterval:c.clearInterval,performance:c.performance,addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper,prove,hex,unhex,
+ const context={URLSearchParams,location:new URL('https://fixture.invalid/classic'),OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,TextDecoder,AbortController,AbortSignal,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,setInterval:c.setInterval,clearInterval:c.clearInterval,performance:c.performance,addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper,prove,hex,unhex,
   AudioLink:class{constructor(){return audio;}},ConfigurationIndicator:class{async set(){}},CallTest:class{async stop(){}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{stop(){}start(){}},EventSync:class{reset(){}},SmsManager:class{reset(){}},
   fetch:async(_url,options)=>{
    const body=JSON.parse(options.body),command=body.command;sent.push(command);let result;
@@ -102,9 +102,16 @@ async function appFixture({denied=false,wait=null,owner=false}={}){
  return {...context.fixture,c,$,audio,sent};
 }
 for(const owner of [false,true]){
- const f=await appFixture({owner});const originalContext=f.audio.context;f.c.advance(720001);await f.phone().refresh();
+ const f=await appFixture({owner});const originalContext=f.audio.context;
+ // A long-running call renews its 30-second lease independently of the session.
+ f.c.advance(711001);f.phone().lastRenew=f.c.performance.now();f.c.advance(9000);await f.phone().refresh();
  assert.deepEqual(f.sent.map(c=>c.op),['session_challenge','renew_session','line_status','call_status','renew_call','call_detail']);
  assert.equal(f.token(),ok.token);assert.equal(f.lease().generation,1);assert.equal(f.audio.stops,0);assert.equal(f.audio.starts,0);assert.equal(f.audio.context.lease,originalContext.lease);assert.equal(f.audio.context.token,ok.token);assert.equal(f.keeper().failed,false);
+}
+{
+ const f=await appFixture();f.c.advance(720001);await f.phone().refresh();
+ assert.equal(f.token(),ok.token);assert.equal(f.lease(),null);assert.equal(f.audio.state,'closed');
+ assert.equal(f.sent.some(c=>c.op==='renew_call'),false);
 }
 {
  const f=await appFixture({denied:true});f.c.advance(720001);await f.phone().refresh();assert.equal(f.lease(),null);assert.equal(f.audio.state,'closed');assert.equal(f.sent.filter(c=>c.op==='renew_call').length,0);

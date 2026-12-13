@@ -9,30 +9,52 @@ const unknownOperation=JSON.parse(await readFile(new URL('./fixtures/call-operat
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 const deferred=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
 function fixture(options={}){
- let pending=options.pending||null,loginCount=0,ending=false,endReads=0;const calls=[],states=[],timers=new Set(),archived=[],scheduled=[];
+ let pending=options.pending||null,loginCount=0,ending=false,endReads=0,placed=false,now=0,holds=0;const calls=[],states=[],timers=new Set(),archived=[],scheduled=[];
  const track={stopped:false,stop(){this.stopped=true;}};const stream={getTracks:()=>[track]};
  let primed=false,runStart=0;
- const audio={state:'closed',async input(){runStart=calls.length;if(options.denied)throw Error('permission denied');return options.permission?options.permission.promise:stream;},async connect(context,provided){assert.equal(context.lease,null);assert.equal(provided.stream,stream);assert(!calls.slice(runStart).some(c=>c.op==='prepare_call'));if(options.primeFailure)throw Error('remote DTLS failed');if(options.connect)await options.connect.promise;primed=true;this.state='ready';},async hold(){assert(primed);},async start(context,provided){assert.equal(provided.stream,stream);assert.equal(context.lease.call_id,'synthetic-call');assert(primed);this.state=options.mediaClosed?'closed':'active';if(options.peerEnded)ended=true;},async stop(){this.state='closed';}};
- const env={crypto:webcrypto,performance,clearTimeout(id){clearTimeout(id);timers.delete(id);},setTimeout(fn,ms){scheduled.push(ms);const id=setTimeout(()=>{timers.delete(id);fn();},ms===27000?40:ms===3000?30:1);timers.add(id);return id;}};
- const lease={call_id:'synthetic-call',line:2,boot:'a'.repeat(64),generation:1,expires_in_seconds:30};
+ const lease={call_id:'00000000-0000-4000-8000-000000000001',line:2,boot:'a'.repeat(64),generation:1,expires_in_seconds:30};
+ const audio={state:'closed',async input(){runStart=calls.length;if(options.denied)throw Error('permission denied');return options.permission?options.permission.promise:stream;},async connect(context,provided){assert.equal(context.lease,null);assert.equal(provided.stream,stream);assert(!calls.slice(runStart).some(c=>c.op==='prepare_call'));if(options.primeFailure)throw Error('remote DTLS failed');if(options.connect)await options.connect.promise;now+=options.preflightDelay||0;primed=true;this.state='ready';},async hold(){assert(primed);holds++;},async start(context,provided){assert.equal(provided.stream,stream);assert.equal(context.lease.call_id,lease.call_id);assert(primed);this.state=options.mediaClosed?'closed':'active';if(options.peerEnded)ended=true;},async stop(){this.state='closed';}};
+ const env={crypto:webcrypto,performance:options.bounded?{now:()=>now}:performance,clearTimeout(id){clearTimeout(id);timers.delete(id);},setTimeout(fn,ms){scheduled.push(ms);const id=setTimeout(()=>{timers.delete(id);if(ms!==27000&&ms!==3000)now+=ms;fn();},ms===27000?40:ms===3000?30:1);timers.add(id);return id;}};
  let ended=false;
+ const live=()=>({id:lease.call_id,line:lease.line,direction:2,state:ended?'ended':options.neverConnected?'dialing':'active',
+  modem_state:ended?7:options.neverConnected?1:4,availability:'observed'});
  const test=new CallTest({audio,env,login:async()=>{loginCount++;},getPending:()=>pending,setPending:async value=>{pending=value;},archivePending:async value=>{if(options.archiveFailure)throw Error('receipt storage failed');archived.push(value);},context:value=>({token:'b'.repeat(64),lease:value}),onLease:()=>{},notify:(text,running)=>states.push({text,running}),request:async command=>{
   calls.push(command);
   switch(command.op){
-   case 'call_status':if(ending&&options.hangupReadNever)return options.hangupReadNever.promise;return {available:true,active_calls:ended?0:options.busy?1:0};
+   case 'call_status':
+    if(ending&&options.hangupReadNever)return options.hangupReadNever.promise;
+    if(placed&&!ending&&options.overload){options.overload=false;throw Object.assign(Error('limited'),{httpStatus:429});}
+    return {available:true,active_calls:ended?0:options.busy||placed?1:0,
+     ...(options.catalogue?{live_calls:placed?[live()]:[]}: {})};
    case 'line_status':return {line:2,status:'ready'};
    case 'call_operation':return command.operation_id==='old-op'?{operation:{state:options.oldState||'prepared',call_id:options.oldCallId||null}}:{operation:{...pending,call_id:lease.call_id}};
    case 'cancel_prepared_call':assert.equal(command.operation_id,'old-op');if(options.cancelLost)throw Error('lost cancellation reply');return {operation:{state:options.cancelBusy?'submitting':'cancelled'}};
-   case 'prepare_call':assert.equal(command.line_epoch,2);if(command.action==='dial'){ending=false;ended=false;endReads=0;assert(primed);assert.equal(command.payload,'10010');assert.equal(command.call_id,null);}else{assert.equal(command.call_id,lease.call_id);if(options.endOnHangupPrepare){ended=true;throw Error('call already ended');}}return {operation:{id:command.action+'-op',state:'prepared'}};
+   case 'prepare_call':assert.equal(command.line_epoch,2);if(command.action==='dial'){ending=false;ended=false;placed=false;endReads=0;assert(primed);assert.equal(command.payload,'10010');assert.equal(command.call_id,null);}else{assert.equal(command.call_id,lease.call_id);if(options.endOnHangupPrepare){ended=true;throw Error('call already ended');}}return {operation:{id:command.action+'-op',state:'prepared'}};
    case 'submit_call':
     assert.equal(pending.id,command.operation_id);assert.equal(pending.submit_started,true);
-    if(command.operation_id==='dial-op'){assert.equal(command.lease,null);if(options.lost)throw Error('lost reply');if(options.submit)return options.submit.promise;return {operation:{id:'dial-op',action:'dial',state:options.dialState||'submitted',call_id:lease.call_id},lease:options.noLease?null:{...lease,...options.leaseOverride}};}
+    if(command.operation_id==='dial-op'){assert.equal(command.lease,null);placed=true;if(options.lost)throw Error('lost reply');if(options.submit)return options.submit.promise;return {operation:{id:'dial-op',action:'dial',state:options.dialState||'submitted',call_id:lease.call_id},lease:options.noLease?null:{...lease,...options.leaseOverride}};}
     assert.equal(command.urgent,true);ending=true;ended=!options.delayedHangup&&!options.neverEnded;if(options.lostHangup)throw Error('lost hangup reply');return {operation:{state:'submitted'}};
-   case 'call_detail':if(command.call_id===options.oldCallId)return{state:options.oldEnded?'ended':'active',availability:options.oldUnavailable?'reconciling':'observed'};assert.equal(command.call_id,lease.call_id);if(ending&&options.delayedHangup&&++endReads>=3)ended=true;return {state:ended?'ended':options.neverConnected?'dialing':'active',availability:'observed'};
+   case 'call_detail':if(command.call_id===options.oldCallId)return{id:command.call_id,state:options.oldEnded?'ended':'active',modem_state:options.oldEnded?7:4,availability:options.oldUnavailable?'reconciling':'observed'};assert.equal(command.call_id,lease.call_id);if(ending&&options.delayedHangup&&++endReads>=3)ended=true;return live();
    default:throw Error('Unexpected API: '+command.op);
   }
  }});
- return {test,track,stream,audio,calls,states,timers,archived,scheduled,pending:()=>pending,loginCount:()=>loginCount,close:()=>{for(const timer of timers)clearTimeout(timer);}};
+ return {test,track,stream,audio,calls,states,timers,archived,scheduled,holds:()=>holds,pending:()=>pending,loginCount:()=>loginCount,close:()=>{for(const timer of timers)clearTimeout(timer);}};
+}
+for(const overload of [false,true]){
+ const f=fixture({neverConnected:true,catalogue:true,bounded:true,preflightDelay:3000,overload});
+ await f.test.start();
+ assert.match(f.states.at(-1).text,/声音预连接已到期.*电话已挂断/);
+ assert(!f.calls.some(c=>c.op==='call_detail'||c.op==='renew_call'));
+ assert(f.calls.filter(c=>c.op==='call_status').length<=14);
+ assert(f.holds()<=2);
+ assert.deepEqual(f.calls.filter(c=>c.op==='submit_call').map(c=>c.operation_id),['dial-op','hangup-op']);
+ assert(f.track.stopped);f.close();
+}
+{
+ const f=fixture({catalogue:true,bounded:true,preflightDelay:26000});
+ await f.test.start();
+ assert(!f.calls.some(c=>c.op==='prepare_call'||c.op==='submit_call'));
+ assert.match(f.states.at(-1).text,/声音预连接已到期/);assert(f.track.stopped);f.close();
 }
 {
  const options={neverConnected:true},f=fixture(options);await f.test.start();

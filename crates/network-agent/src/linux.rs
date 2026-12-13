@@ -416,6 +416,31 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
         key,
     ))
 }
+fn mobile_data_radio(salt: &str) -> Result<crate::mobile_data::Radio> {
+    let (_, modem) = collect_modem()?;
+    let sim = sim_key(&modem, salt)?;
+    let mut net_ports = modem
+        .pointer("/modem/generic/ports")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|port| port.as_str()?.strip_suffix(" (net)"));
+    let data_interface = net_ports.next().filter(|name| cellular_interface(name));
+    let data_interface = data_interface
+        .filter(|_| net_ports.next().is_none())
+        .map(str::to_owned);
+    let home = modem
+        .pointer("/modem/3gpp/registration-state")
+        .and_then(Value::as_str)
+        == Some("home");
+    let operator = text(&modem, "/modem/3gpp/operator-code", 8);
+    Ok(crate::mobile_data::Radio {
+        sim,
+        home,
+        operator,
+        data_interface,
+    })
+}
 fn collect_devices() -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
     let raw = command(
         "/usr/bin/nmcli",
@@ -670,11 +695,16 @@ pub fn run() -> Result<()> {
     let mut applied: Option<(Vec<String>, Option<u64>, String)> = None;
     let mut last_save = Instant::now();
     let mut roaming = crate::roaming::Monitor::new();
+    let mut mobile = crate::mobile_data::Monitor::new(&boot);
     loop {
         let timestamp = now()?;
         let tick = Instant::now();
         let roam_request = roaming.pending(&boot);
-        if roam_request.is_some() || last_radio.elapsed() >= Duration::from_secs(15) {
+        let mobile_request = mobile.pending(&boot);
+        if roam_request.is_some()
+            || mobile_request.is_some()
+            || last_radio.elapsed() >= Duration::from_secs(15)
+        {
             match collect_radio(&state.salt) {
                 Ok((r, s)) => {
                     radio = r;
@@ -753,8 +783,22 @@ pub fn run() -> Result<()> {
         let rate_rx = rx.checked_sub(last_counter.0).map(|n| n as f64 / elapsed);
         let rate_tx = tx.checked_sub(last_counter.1).map(|n| n as f64 / elapsed);
         let data_roaming = roaming.tick(&sim, roam_request);
+        let mobile_data = mobile.tick(
+            &sim,
+            radio["operator_code"].as_str().filter(|code| {
+                radio["registration"] == "home" && crate::mobile_data::unicom_operator(Some(code))
+            }),
+            mobile_request,
+            crate::mobile_data::Guard {
+                quota_enabled: state.policy.enabled,
+                blocked: state.policy.enabled
+                    && (state.uncertain || usage.limit_reached || usage.remaining_bytes == 0),
+                measured_interfaces: &ifaces,
+            },
+            || mobile_data_radio(&state.salt),
+        );
         let sms_storage = sms_storage::current(&boot, &sim);
-        let status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":if last_counter==(0,0){None}else{rate_rx},"tx_bytes_per_second":if last_counter==(0,0){None}else{rate_tx},"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        let status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":if last_counter==(0,0){None}else{rate_rx},"tx_bytes_per_second":if last_counter==(0,0){None}else{rate_tx},"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
         publish(OUTPUT, "status.json", &status, 0o640)?;
         if last_save.elapsed() >= Duration::from_secs(5) {
             publish(BASE, "meter.json", &state, 0o600)?;

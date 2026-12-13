@@ -18,12 +18,12 @@ class Element {
  replaceChildren(...items){this.children=items;this.textContent='';}get options(){return this.children;}
  set innerHTML(_){throw Error('Never parse provider/configuration data as HTML');}
 }
-function fixture({existing=false,managed=true,consent=true,onRequest,onSave,onLoad,onArchive,testState='confirmed',quick=false,quickStopped=true,onDelay,rulesRevision=2,emailRevision=null}={}){
+function fixture({existing=false,managed=true,consent=true,onRequest,onSave,onLoad,onArchive,testState='confirmed',testFailure,quick=false,quickStopped=true,onDelay,rulesRevision=2,emailRevision=null,missed=false}={}){
  const elements=new Map(),$=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const doc={getElementById:$,createElement:tag=>new Element(tag)};
  let token=true,pending=null,policy={enabled:false,targets:existing?[{id,destination:{kind:'webhook',url:endpoint,bearer:secret}}]:[],rules:existing?[{id:rule,targets:[id],sender_equals:'sender',body_contains:null,line:null,share:'notice'}]:[]};
  let current=existing?1:0;const calls=[],writes=[],archives=[],markers=[],requests=new Map(),tests=new Map(),confirmations=[];
- const status=()=>({email_revision:emailRevision,rules_revision:rulesRevision,available:true,configured:current>0,generation:current,enabled:policy.enabled,configuration_api:true,quick_test_api:quick,retained_credentials_api:true,request_receipt_api:true,synthetic_test_api:true,delivery_api:policy.enabled,service_management_api:managed,process_state_verified:true,state:policy.enabled?'running':'disabled'});
+ const status=()=>({missed_call_supported:missed,email_revision:emailRevision,rules_revision:rulesRevision,available:true,configured:current>0,generation:current,enabled:policy.enabled,configuration_api:true,quick_test_api:quick,retained_credentials_api:true,request_receipt_api:true,synthetic_test_api:true,delivery_api:policy.enabled,service_management_api:managed,process_state_verified:true,state:policy.enabled?'running':'disabled'});
  const view=()=>({enabled:policy.enabled,generation:current,targets:policy.targets.map(t=>({id:t.id,kind:t.destination.kind,credentials_redacted:true})),rules:clone(policy.rules)});
  const panel=new ForwardingPanel({document:doc,crypto:webcrypto,delay:async()=>{await onDelay?.();},getToken:()=>token,confirm:message=>{confirmations.push(message);return consent;},
   loadPending:async()=>{await onLoad?.();return clone(pending);},savePending:async value=>{await onSave?.(value);pending=clone(value);markers.push(clone(value));},archivePending:async value=>{await onArchive?.();archives.push(clone(value));},
@@ -37,7 +37,11 @@ function fixture({existing=false,managed=true,consent=true,onRequest,onSave,onLo
     assert.equal(policy.enabled,c.op==='forwarding_test');assert.deepEqual(pending,{format:1,id:c.request_id,kind:c.op==='forwarding_test'?'test':'quick_test',expected_generation:current,target_id:c.target_id});
     const receipt={id:c.request_id,target_id:c.target_id,generation:current,synthetic:true,state:'queued'};tests.set(c.request_id,receipt);return {request_id:c.request_id,accepted:true,synthetic:true,receipt:clone(receipt)};
    }
-   if(c.op==='forwarding_test_request'){const receipt=tests.get(c.request_id);if(receipt)receipt.state=testState;return {request_id:c.request_id,known:!!receipt,not_found_is_not_proof:true,receipt:clone(receipt??null),automatic_stop_verified:quickStopped,quick_active:!quickStopped};}
+   if(c.op==='forwarding_test_request'){
+    const receipt=tests.get(c.request_id);
+    if(receipt){receipt.state=testState;if(testFailure!==undefined)receipt.failure_reason=testFailure;}
+    return {request_id:c.request_id,known:!!receipt,not_found_is_not_proof:true,receipt:clone(receipt??null),automatic_stop_verified:quickStopped,quick_active:!quickStopped};
+   }
 
    if(c.op==='forwarding_configure'||c.op==='set_forwarding_enabled'){
     assert.equal(c.expected_generation,current);assert.deepEqual(pending,{format:1,id:c.request_id,kind:c.op==='forwarding_configure'?'configure':c.enabled?'enable':'disable',expected_generation:current});
@@ -57,6 +61,30 @@ function fixture({existing=false,managed=true,consent=true,onRequest,onSave,onLo
 }
 function allText(f){const walk=e=>[e.textContent,...e.children.flatMap(walk)];return ['forwarding-state','forwarding-pending','forwarding-targets','forwarding-rules','forwarding-receipts','fw-dialog-error'].map(id=>walk(f.$(id)).join('\n')).join('\n');}
 const save=f=>f.panel.action(g=>f.panel.save(g));
+{
+ let running=false;
+ const f=fixture({existing:true,onRequest:async c=>c.op==='forwarding_status'?
+  {...f.status(),process_state_verified:running,state:running?'running':'awaiting_service'}:undefined});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ assert.equal(f.$('forwarding-status-badge').textContent,'等待投递服务');
+ assert.match(f.$('forwarding-state').textContent,/策略已开启.*尚未确认运行/);
+ assert.equal(f.panel.testReady,false);
+ running=true;
+ await f.read();
+ assert.equal(f.$('forwarding-status-badge').textContent,'转发已开启');
+ assert.equal(f.$('forwarding-state').textContent,'');
+ assert.equal(f.panel.testReady,true);
+}
+const failureCases=[
+ ['connect',/网络、DNS/],['tls',/服务证书和设备时间/],['invalid_request',/通道配置和消息格式/],
+ ['denied',/目标权限和通道凭据/],['protocol',/目标接口和服务状态/],['too_large',/响应超过处理限制/],
+ ['unconfirmed',/检查接收端与转发记录/],['cancelled',/服务开关与接收端/],['deadline',/在期限内未获确认/],
+ ['dingtalk_token',/机器人令牌是否仍有效/],['dingtalk_robot',/仍在群内且已启用/],
+ ['dingtalk_keywords',/通知是否包含所需关键词/],['dingtalk_timestamp',/设备时间是否准确/],
+ ['dingtalk_signature',/签名校验未通过/],['dingtalk_ip',/白名单是否包含设备所用的公网出口/],
+ ['dingtalk_security',/安全策略拦截/],['dingtalk_rate',/对机器人限流/],
+];
 function newWebhook(f){
  f.panel.edit('channel');
  const row=f.panel.draft.row;
@@ -89,6 +117,20 @@ function editRule(f){f.panel.edit('rule',f.view().rules[0]);return f.panel.draft
  await f.panel.action(g=>f.panel.remove(g));assert.match(allText(f),/关联 1 条规则/);assert.equal(f.writes.length,0);
  f.panel.closeEditor();editRule(f);await f.panel.action(g=>f.panel.remove(g));assert.equal(f.writes[0].policy.rules.length,0);
  f.panel.edit('channel',f.view().targets[0]);await f.panel.action(g=>f.panel.remove(g));assert.equal(f.writes[1].policy.targets.length,0);
+}
+{
+ const f=fixture({managed:false,existing:true,onRequest:c=>c.op==='forwarding_status'?
+  {...f.status(),service_management_api:undefined,process_state_verified:false,state:'disabled_unverified'}:undefined});
+ await f.read();
+ assert.equal(f.$('fw-next').hidden,true);
+ assert.match(f.$('fw-record-hint').textContent,/设备未提供投递服务/);
+ assert.equal(f.$('forwarding-add-rule').disabled,false);
+ assert.equal(f.$('forwarding-toggle').disabled,true);
+ assert.equal(f.panel.rowActions.find(action=>action.test).button.disabled,true);
+ assert.equal(f.writes.length,0);
+ const managed=fixture({existing:true});await managed.read();
+ assert.equal(managed.$('fw-next').hidden,false);managed.$('fw-next').onclick();
+ assert.equal(managed.panel.page,'settings');assert.equal(managed.$('forwarding-toggle').disabled,false);
 }
 {
  const f=fixture({managed:false,existing:true});await f.read();assert.equal(f.$('forwarding-save').disabled,true);await f.panel.action(g=>f.panel.toggle(g));assert.equal(f.writes.length,0);
@@ -175,9 +217,29 @@ for(const cause of ['generation_changed','quick_active','archive_failed']){
  f.panel.closeEditor();
  denied=true;await f.read();
  assert.equal(f.$('forwarding-add-rule').disabled,true);
- assert.match(allText(f),/主界面核对登录状态/);
+ assert.match(allText(f),/所有者账号/);
+ assert.equal(f.$('forwarding-target-empty').hidden,true);
+ assert.equal(f.$('forwarding-rule-empty').hidden,true);
+ assert.equal(f.$('fw-log-kind').disabled,true);
+ assert.equal(f.$('fw-next').hidden,true);
+ assert.equal(f.$('forwarding-receipts-refresh').disabled,false);
+ denied=false;supported=true;await f.$('forwarding-receipts-refresh').onclick();
+ assert.equal(f.$('forwarding-add-rule').disabled,false);assert.equal(f.$('fw-log-kind').disabled,false);
+ assert.equal(f.$('forwarding-state').textContent,'');
  f.setToken(false);f.panel.reset();
  assert.equal(f.$('forwarding-receipts-refresh').disabled,true);
+}
+{
+ let denied=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(denied&&c.op==='forwarding_rules')throw Object.assign(Error(),{httpStatus:403});
+  if(c.op==='forwarding_log_page')return {records:[{seq:'1',id:other,message_id:id,target_id:id,state:'confirmed'}],through:'1',removable:1};
+ }});
+ await f.read();assert.equal(f.$('forwarding-receipts').children.length,1);
+ denied=true;await f.read();
+ assert.equal(f.$('forwarding-receipts').children.length,0);
+ assert.equal(f.$('fw-log-clear').disabled,true);assert.equal(f.panel.logSnapshot,null);
+ assert.match(f.$('forwarding-state').textContent,/所有者账号/);assert.equal(f.writes.length,0);
 }
 {
  const f=fixture({existing:true,onRequest:async c=>c.op==='forwarding_log_page'?{records:[{seq:'1',id:other,message_id:id,target_id:rule,state:'unknown',text:secret}],through:'1',removable:0}:undefined});await f.panel.action(g=>f.panel.receipts(g,true));
@@ -191,6 +253,36 @@ for(const cause of ['generation_changed','quick_active','archive_failed']){
  assert.throws(()=>policyInput(Array(9).fill(target),[r],false));assert.throws(()=>policyInput([target],Array(33).fill(r),false));
  assert.throws(()=>policyInput([target],[{...r,contains:'🙂'.repeat(65)}],false));assert.throws(()=>policyInput([target],[{...r,line:'1.5'}],false));
  assert.throws(()=>pendingInput({format:1,id,kind:'configure',expected_generation:0,password:secret}));
+}
+{
+ let reason,state='failed';
+ const receipt={seq:'1',id:other,message_id:id,target_id:rule,synthetic:false,line:7};
+ const f=fixture({existing:true,onRequest:async c=>c.op==='forwarding_log_page'?
+  {records:[{...receipt,state,failure_reason:reason,provider_text:secret}],through:'1',removable:1}:undefined});
+ const details=async()=>{
+  await f.panel.action(g=>f.panel.receipts(g,true));
+  f.panel.receiptDetails(f.panel.receiptRows[0],null);
+  const fields=f.$('fw-dialog-body').children.flatMap(section=>section.children.map(node=>node.textContent));
+  f.panel.closeEditor();
+  return fields;
+ };
+ for(const [code,expected] of failureCases){
+  reason=code;
+  const fields=await details();
+  assert.equal(fields[0],'处理建议');
+  assert.match(fields[1],expected,code);
+  assert.equal(fields[2],'状态');
+  assert.ok(!fields.includes(code)&&!fields.includes(secret));
+ }
+ for(const value of [undefined,null,secret,'__proto__','toString',['dingtalk_signature']]){
+  reason=value;
+  const fields=await details();
+  assert.ok(!fields.includes('处理建议')&&!fields.includes(secret));
+ }
+ for(const value of ['confirmed','queued','in_flight']){
+  state=value;reason='dingtalk_signature';
+  assert.ok(!(await details()).includes('处理建议'));
+ }
 }
 const html=await readFile(new URL('../crates/edge/src/web/index.html',import.meta.url),'utf8');
 assert.doesNotMatch(html,/id="forwarding-(?:history-)?login"/);
@@ -213,6 +305,25 @@ assert.match(html,/<details id="forwarding-panel" data-configuration>/);assert.d
 assert.doesNotMatch(source.toString(),/setInterval|localStorage|innerHTML/);
 console.log('PASS: actual forwarding panel, redacted keep edits, durable metadata before one submit, exact receipt reconciliation, no automatic mutation/passive polling, input privacy, limits and logout/storage races; synthetic only.');
 
+{
+ let routeReady=false;
+ const f=fixture({existing:true,quick:true,onRequest:async c=>c.op==='forwarding_status'?
+  {...f.status(),quick_test_route_ready:routeReady}:undefined});
+ await f.read();
+ assert.equal(f.panel.testReady,false);
+ assert.match(f.$('forwarding-state').textContent,/暂未读到可用的投递网络/);
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.equal(f.confirmations.length,0);
+ routeReady=true;
+ await f.read();
+ assert.equal(f.panel.testReady,true);
+ routeReady=false;
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.equal(f.confirmations.length,1);
+ assert.equal(f.pending(),null);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_quick_test').length,0);
+ assert.match(f.$('forwarding-state').textContent,/暂未读到可用的投递网络/);
+}
 async function readyTest(options={}){const f=fixture({existing:true,...options});await f.read();assert.equal(f.panel.testReady,false);await f.panel.action(g=>f.panel.toggle(g));assert.equal(f.panel.testReady,true);return f;}
 {
  const f=await readyTest();await f.panel.action(g=>f.panel.test(g,id));
@@ -250,6 +361,27 @@ for(const state of ['queued','unknown','failed','cancelled']){
  const gate=deferred();let waiting=false;const f=await readyTest({onDelay:async()=>{waiting=true;await gate.promise;}});
  const running=f.panel.action(g=>f.panel.test(g,id));while(!waiting)await turn();f.panel.suspend();gate.resolve();await running;
  assert.equal(f.calls.filter(c=>c.op==='forwarding_test').length,1);assert.equal(f.calls.filter(c=>c.op==='forwarding_test_request').length,0);assert.ok(f.pending());assert.equal(f.panel.testReady,false);
+}
+{
+ const f=await readyTest({testState:'failed',testFailure:'dingtalk_keywords'});
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.match(f.$('forwarding-state').textContent,/合成测试失败。.*关键词/);
+ assert.equal(f.pending(),null);
+ assert.ok(!JSON.stringify(f.archives).includes('dingtalk_keywords'));
+}
+{
+ const f=await readyTest({testState:'unknown',testFailure:'unconfirmed'});
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.match(f.$('forwarding-state').textContent,/回执已保留；不会自动重发。.*接收端/);
+ await f.panel.action(g=>f.panel.query(g));
+ assert.ok(f.pending());
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_test').length,1);
+}
+{
+ const f=await readyTest({testState:'failed',testFailure:secret});
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.equal(f.$('forwarding-state').textContent,'合成测试失败。');
+ assert.ok(!JSON.stringify(f.archives).includes(secret));
 }
 assert.throws(()=>pendingInput({format:1,id,kind:'test',expected_generation:1}));
 assert.throws(()=>pendingInput({format:1,id,kind:'configure',expected_generation:1,target_id:other}));
@@ -290,14 +422,14 @@ console.log('PASS: isolated channel wizard, saved rules, newest-first records an
  assert.deepEqual(f.writes[0].policy.targets[1].destination,{kind:'copy',source_id:id});
  assert.ok(!JSON.stringify(f.writes).includes(secret));
 }
-function quickFixture({state='confirmed',active=false,lost=false,saveFails=false,enabled=false,stop=true,readFails=false,busyReads=0,initialPending=null,configurationKnown=true}={}){
+function quickFixture({state='confirmed',failureReason,active=false,lost=false,saveFails=false,enabled=false,stop=true,readFails=false,busyReads=0,initialPending=null,configurationKnown=true}={}){
  let pending=clone(initialPending),accepted=false,logins=0;const calls=[],messages=[],archives=[],gate=deferred();
  const status=()=>({quick_test_api:true,service_management_api:true,enabled,process_state_verified:true,state:enabled?'running':'disabled',quick_test_active:false,generation:1});
  const quick=new ForwardingQuickTest({crypto:webcrypto,login:async()=>{logins++;},notify:s=>messages.push(s),delay:async()=>{await gate.promise;},
   loadPending:async()=>clone(pending),savePending:async(value,expected)=>{assert.equal(pending?.id??null,expected);if(saveFails&&value)throw Error('storage failed');pending=clone(value);},archivePending:async value=>archives.push(clone(value)),
   request:async c=>{
    calls.push(clone(c));
-   if(c.op==='forwarding_status')return {...status(),...(stop?{}:{process_state_verified:false})};
+   if(c.op==='forwarding_status')return {...status(),...(stop||!accepted?{}:{process_state_verified:false})};
    if(c.op==='forwarding_rules')return {generation:1,enabled:false,targets:[{id,kind:'bark',credentials_redacted:true}]};
    if(c.op==='forwarding_request')return {request_id:c.request_id,known:configurationKnown,current_generation:1,applied_generation:configurationKnown?1:null,not_found_is_not_proof:true};
    if(c.op==='forwarding_quick_test'){
@@ -307,7 +439,7 @@ function quickFixture({state='confirmed',active=false,lost=false,saveFails=false
    assert.equal(c.op,'forwarding_test_request');if(readFails)throw Error('logged out');
    if(busyReads>0){busyReads--;throw Object.assign(Error('synthetic device busy'),{coreCode:'busy'});}
    return {request_id:c.request_id,known:accepted,not_found_is_not_proof:true,quick_active:active,automatic_stop_verified:stop,
-    receipt:accepted?{id:c.request_id,target_id:id,generation:1,synthetic:true,state}:null};
+    receipt:accepted?{id:c.request_id,target_id:id,generation:1,synthetic:true,state,...(failureReason===undefined?{}:{failure_reason:failureReason})}:null};
   }});
  return {quick,calls,messages,archives,pending:()=>pending,gate,logins:()=>logins};
 }
@@ -326,6 +458,35 @@ function quickFixture({state='confirmed',active=false,lost=false,saveFails=false
 for(const state of ['failed','cancelled','unknown']){
  const f=quickFixture({state});await f.quick.run();assert.equal(!!f.pending(),state==='unknown');assert.match(f.messages.at(-1),/自动关闭|转发已关闭/);
 }
+{
+ const f=quickFixture({state:'failed',failureReason:'dingtalk_ip'});
+ await f.quick.run();
+ assert.match(f.messages.at(-1),/自动关闭.*白名单/);
+ assert.equal(f.pending(),null);
+}
+{
+ const f=quickFixture({state:'unknown',failureReason:'deadline',stop:false});
+ await f.quick.run();
+ assert.match(f.messages.at(-1),/关闭尚未确认.*请勿重复测试/);
+ assert.doesNotMatch(f.messages.join('\n'),/期限内未获确认/);
+ assert.ok(f.pending());
+ assert.equal(f.archives.length,0);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_quick_test').length,1);
+}
+{
+ let verified=false;
+ const f=fixture({existing:true,quick:true,onRequest:async c=>c.op==='forwarding_status'?
+  {...f.status(),quick_test_active:false,process_state_verified:verified}:undefined});
+ f.setPending({format:1,id,kind:'quick_test',expected_generation:1,target_id:other});
+ await f.read();
+ await f.panel.action(g=>f.panel.archiveUnknown(g));
+ assert.match(f.$('forwarding-state').textContent,/关闭尚待核对.*回执已保留/);
+ assert.ok(f.pending());assert.equal(f.archives.length,0);
+ verified=true;await f.panel.action(g=>f.panel.archiveUnknown(g));
+ assert.equal(f.pending(),null);assert.equal(f.archives.at(-1).uncertain,true);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_quick_test').length,0);
+}
+console.log('PASS: allowlisted failure hints, malformed and legacy fallback, and Quick shutdown before exposing hints or clearing pending evidence.');
 {
  const f=quickFixture({lost:true});await f.quick.run();assert.ok(f.pending());await f.quick.run();
  assert.equal(f.calls.filter(c=>c.op==='forwarding_quick_test').length,1);assert.equal(f.pending(),null);assert.match(f.messages.at(-1),/已确认/);
@@ -415,3 +576,89 @@ console.log('Extended rule roundtrip, legacy-client guard, privacy mode and boun
  assert.equal(chatToken('dingtalk','http://oapi.dingtalk.com/robot/send?access_token=abc'),'http://oapi.dingtalk.com/robot/send?access_token=abc','only https addresses are unpacked');}
 console.log('SMTP capability, private input/Keep, no browser persistence and malformed mailbox checks passed.');
 }
+
+// Call notifications are explicit opt-ins, separate from SMS matching.
+const callRow=(f,kind='missed_call')=>f.panel.callRows.find(row=>row.kind===kind);
+{
+ const f=fixture({existing:true,missed:true});
+ const source={enabled:true,targets:[{id,destination:{kind:'dingtalk',access_token:secret}}],rules:f.view().rules};
+ f.apply(source,2);await f.read();f.panel.select('settings');
+ assert.equal(f.writes.length,0);assert.equal(f.$('fw-calls').hidden,false);
+ assert.equal(callRow(f).toggle['aria-checked'],'false');
+ callRow(f).edit.onclick();
+ assert.equal(f.panel.draft.kind,'missed_call');assert.equal(f.panel.draft.row.callKind,'missed_call');
+ assert.deepEqual(f.panel.draft.row.targets,[id]);
+ await save(f);
+ assert.match(f.confirmations[0],/号码和时间.*钉钉/);
+ assert.equal(f.writes.length,1);const saved=f.writes[0].policy;
+ assert.equal(saved.enabled,true);assert.equal(saved.rules_revision,2);
+ assert.deepEqual(saved.rules[0],source.rules[0]);
+ assert.deepEqual(saved.rules[1],{id:saved.rules[1].id,targets:[id],sender_equals:null,body_contains:null,line:null,share:'missed_call'});
+ assert.deepEqual(saved.targets,[{id,destination:{kind:'keep'}}]);
+ assert.equal(callRow(f).toggle['aria-checked'],'true');
+ assert.match(callRow(f).hint.textContent,/钉钉/);
+ f.panel.edit('rule',f.view().rules[1]);assert.equal(f.panel.draft,null);
+ editRule(f).sender='new';await save(f);assert.deepEqual(f.view().rules[1],saved.rules[1]);
+ callRow(f).edit.onclick();f.panel.draft.row.targets=[];await save(f);
+ assert.equal(f.writes.length,2);f.panel.closeEditor();
+ callRow(f).edit.onclick();await f.$('fw-dialog-remove').onclick();
+ assert.equal(f.writes.length,3);assert.equal(f.view().enabled,true);
+ assert.equal(f.view().rules.length,1);assert.equal(f.view().rules[0].sender_equals,'new');
+ assert.ok(!JSON.stringify(f.writes).includes(secret));
+}
+{
+ const f=fixture({existing:true,missed:true,consent:false});
+ await f.read();callRow(f).edit.onclick();await save(f);
+ assert.equal(f.writes.length,0);assert.equal(f.pending(),null);
+ const legacy=fixture({existing:true});await legacy.read();
+ assert.ok(legacy.$('fw-calls').hidden&&callRow(legacy).filter.hidden);
+ callRow(legacy).edit.onclick();assert.equal(legacy.panel.draft,null);
+ const p={enabled:false,targets:[{id,destination:{kind:'bark'}}],rules:[{id:rule,targets:[id],share:'missed_call'}]};
+ legacy.apply(p,3);await legacy.read();assert.equal(legacy.panel.ready,false);
+ for(const rules of [[{...p.rules[0],sender_equals:'abc'}],[...p.rules,{...p.rules[0],id:other}]]){
+  const bad=fixture({missed:true});bad.apply({...p,rules},3);await bad.read();
+  assert.equal(bad.panel.ready,false);assert.equal(bad.writes.length,0);
+ }
+ const only=fixture({missed:true});
+ only.apply({...p,rules:[]},1);await only.read();
+ callRow(only).edit.onclick();await save(only);
+ assert.equal(only.view().enabled,false);assert.equal(callRow(only).toggle['aria-checked'],'true');
+ await only.$('forwarding-toggle').onclick();
+ assert.equal(only.view().enabled,true);assert.match(only.confirmations.at(-1),/未接来电.*号码和时间/);
+ assert.equal(only.view().rules.length,1);assert.equal(only.view().rules[0].share,'missed_call');
+}
+{
+ const f=fixture({existing:true,missed:true,onRequest:c=>c.op==='forwarding_log_page'?
+  {through:'5',removable:1,records:[{seq:'5',id:other,message_id:rule,target_id:id,synthetic:false,call_kind:'missed_call',state:'confirmed'}]}:undefined});
+ await f.read();assert.match(allText(f),/未接来电/);
+ f.$('fw-log-kind').value='missed_call';await f.$('fw-log-kind').onchange();
+ assert.deepEqual(f.calls.at(-1).filter,{kind:'missed_call'});
+ f.panel.reset();assert.equal(f.$('fw-calls').hidden,true);
+}
+console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation, master switch, receipt filter and legacy rejection.');
+
+{
+ const f=fixture({missed:true});
+ f.apply({enabled:false,targets:[{id,destination:{kind:'dingtalk'}},{id:other,destination:{kind:'webhook'}}],rules:[]},1);
+ await f.read();
+ const kinds=['missed_call','answered_call','rejected_call','outgoing_call'];
+ for(const [index,kind] of kinds.entries()){
+  const row=callRow(f,kind);
+  assert.equal(row.toggle['aria-checked'],'false');row.toggle.onclick();
+  assert.equal(f.panel.draft.kind,kind);assert.deepEqual(f.panel.draft.row.targets,[]);
+  f.panel.draft.row.targets=[index%2?id:other];await save(f);
+  assert.equal(row.toggle['aria-checked'],'true');
+  assert.equal(f.view().enabled,false);assert.equal(f.view().rules.length,index+1);
+ }
+ assert.deepEqual(f.view().rules.map(r=>r.share),kinds);
+ assert.deepEqual(f.view().rules.map(r=>r.targets),[[other],[id],[other],[id]]);
+ assert.match(f.confirmations.at(-1),/主动呼叫.*所拨号码/);
+ await f.$('forwarding-toggle').onclick();
+ for(const kind of kinds){
+  await callRow(f,kind).toggle.onclick();
+  assert.equal(callRow(f,kind).toggle['aria-checked'],'false');
+  assert.equal(f.view().enabled,kind!=='outgoing_call');
+ }
+ assert.deepEqual(f.view().rules,[]);assert.match(f.confirmations.at(-1),/总开关也会关闭/);
+}
+console.log('PASS: independent missed, answered, rejected, outgoing switches and isolated destinations.');

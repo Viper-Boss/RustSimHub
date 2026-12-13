@@ -13,6 +13,8 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+mod mobile_data;
+
 const INPUT: &str = "/run/rustsimhub-network-input";
 const STATUS: &str = "/run/rustsimhub-network/status.json";
 static WRITER: Mutex<()> = Mutex::new(());
@@ -56,6 +58,62 @@ pub(crate) fn snapshot() -> Result<Value> {
     }
     Ok(v)
 }
+
+// The optional network agent may be absent. WLAN counters are passive and
+// never grant access to policy, active probes or modem controls.
+fn wifi_counters(root: &Path) -> Option<Value> {
+    fn number(path: &Path) -> Option<u64> {
+        let mut raw = String::new();
+        fs::File::open(path)
+            .ok()?
+            .take(32)
+            .read_to_string(&mut raw)
+            .ok()?;
+        let n = raw.trim_end();
+        if n.len() > 20 || !n.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        n.parse().ok()
+    }
+    let index = number(&root.join("ifindex"))?;
+    if index == 0 {
+        return None;
+    }
+    let changes = number(&root.join("carrier_changes"))?;
+    if number(&root.join("carrier"))? != 1 {
+        return None;
+    }
+    let rx = number(&root.join("statistics/rx_bytes"))?;
+    let tx = number(&root.join("statistics/tx_bytes"))?;
+    if number(&root.join("ifindex"))? != index || number(&root.join("carrier_changes"))? != changes
+    {
+        return None;
+    }
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let at = START.get_or_init(Instant::now).elapsed().as_millis() as u64;
+    Some(json!({
+        "at_ms":at, "ifindex":index, "link_generation":changes,
+        "rx_bytes":rx.to_string(), "tx_bytes":tx.to_string()
+    }))
+}
+
+fn diagnostics(agent: Result<Value>, wlan: &Path) -> Value {
+    let mut status = agent.unwrap_or_else(
+        |_| json!({"schema":1,"available":false,"reason":"网络监测服务未启动或数据已过期"}),
+    );
+    // Only attach counters from this read, even if an agent cached a similar field.
+    if let Some(fields) = status.as_object_mut() {
+        fields.remove("wifi_counters");
+        fields
+            .entry("mobile_data")
+            .or_insert_with(mobile_data::unavailable);
+        if let Some(counters) = wifi_counters(wlan) {
+            fields.insert("wifi_counters".into(), counters);
+        }
+    }
+    status
+}
+
 fn publish(
     request_id: &str,
     enabled: bool,
@@ -146,6 +204,17 @@ fn random_hex() -> Result<String> {
     getrandom::fill(&mut bytes).map_err(|_| Error::Io)?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
+fn random_request_id() -> Result<String> {
+    let raw = random_hex()?;
+    Ok(format!(
+        "{}-{}-4{}-8{}-{}",
+        &raw[..8],
+        &raw[8..12],
+        &raw[12..15],
+        &raw[15..18],
+        &raw[18..30]
+    ))
+}
 fn roaming_state() -> Value {
     snapshot()
         .ok()
@@ -210,43 +279,140 @@ fn set_roaming(token: &str, enabled: bool, confirmation: Option<&str>) -> Result
 
 pub(crate) async fn authorized(auth: Arc<Mutex<Auth>>, command: AuthCommand) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
-        let mut a=auth.try_lock().map_err(|_|Error::Busy)?;
+        let mut a = auth.try_lock().map_err(|_| Error::Busy)?;
         match command {
-            AuthCommand::NetworkDiagnostics{token}=>{
-                a.authorize(&token,Scope::NetworkManage)?;
-                match snapshot(){Ok(v)=>Ok(v),Err(_)=>Ok(json!({"schema":1,"available":false,"reason":"网络监测服务未启动或数据已过期"}))}
-            },
-            AuthCommand::SetNetworkPolicy{token,request_id,enabled,limit_bytes,reset_day,acknowledge_meter_gap}=>{
-                let owner=a.recent_owner(&token)?;
-                if a.authorize(&token,Scope::NetworkManage)?!=owner {return Err(Error::Forbidden);}
-                publish(&request_id,enabled,limit_bytes,reset_day,acknowledge_meter_gap)?;
+            AuthCommand::NetworkDiagnostics { token } => {
+                let principal = a.authorize(&token, Scope::NetworkManage)?;
+                drop(a);
+                let status = diagnostics(snapshot(), Path::new("/sys/class/net/wlan0"));
+                if auth
+                    .try_lock()
+                    .map_err(|_| Error::Busy)?
+                    .authorize(&token, Scope::NetworkManage)?
+                    != principal
+                {
+                    return Err(Error::Forbidden);
+                }
+                Ok(status)
+            }
+            AuthCommand::SetNetworkPolicy {
+                token,
+                request_id,
+                enabled,
+                limit_bytes,
+                reset_day,
+                acknowledge_meter_gap,
+            } => {
+                a.recent_network_owner(&token)?;
+                publish(
+                    &request_id,
+                    enabled,
+                    limit_bytes,
+                    reset_day,
+                    acknowledge_meter_gap,
+                )?;
                 Ok(json!({"request_id":request_id,"state":"pending","apn_activated":false}))
-            },
-            AuthCommand::DataRoamingStatus{token}=>{
+            }
+            AuthCommand::DataRoamingStatus { token } => {
                 let owner = a.owner_session(&token)?;
                 drop(a);
                 let state = roaming_state();
-                if auth.try_lock().map_err(|_| Error::Busy)?.owner_session(&token)? != owner {
+                if auth
+                    .try_lock()
+                    .map_err(|_| Error::Busy)?
+                    .owner_session(&token)?
+                    != owner
+                {
                     return Err(Error::Forbidden);
                 }
                 Ok(state)
-            },
-            AuthCommand::PrepareDataRoaming{token}=>{
+            }
+            AuthCommand::PrepareDataRoaming { token } => {
                 a.recent_owner(&token)?;
                 prepare_roaming(token)
-            },
-            AuthCommand::SetDataRoaming{token,enabled,confirmation}=>{
+            }
+            AuthCommand::SetDataRoaming {
+                token,
+                enabled,
+                confirmation,
+            } => {
                 a.recent_owner(&token)?;
-                set_roaming(&token,enabled,confirmation.as_deref())
-            },
-            _=>Err(Error::InvalidInput)
+                set_roaming(&token, enabled, confirmation.as_deref())
+            }
+            AuthCommand::PrepareMobileData { token, version } => {
+                a.recent_network_owner(&token)?;
+                mobile_data::prepare(&token, version)
+            }
+            AuthCommand::SetMobileData {
+                token,
+                enabled,
+                version,
+                confirmation,
+            } => {
+                a.recent_network_owner(&token)?;
+                mobile_data::set(&token, enabled, &version, confirmation.as_deref())
+            }
+            _ => Err(Error::InvalidInput),
         }
-    }).await.map_err(|_|Error::Busy)?
+    })
+    .await
+    .map_err(|_| Error::Busy)?
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+    #[test]
+    fn passive_wifi_reports_only_live_complete_counters() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join("statistics")).unwrap();
+        assert!(wifi_counters(root).is_none());
+        for (file, value) in [
+            ("carrier", "1\n"),
+            ("ifindex", "3\n"),
+            ("carrier_changes", "2\n"),
+            ("statistics/rx_bytes", "18446744073709551615\n"),
+            ("statistics/tx_bytes", "0\n"),
+        ] {
+            fs::write(root.join(file), value).unwrap();
+        }
+        let counters = wifi_counters(root).unwrap();
+        assert_eq!(counters["rx_bytes"], u64::MAX.to_string());
+        assert_eq!(counters["tx_bytes"], "0");
+        assert_eq!(counters["link_generation"], 2);
+        assert_eq!(counters["ifindex"], 3);
+        assert!(counters["at_ms"].is_u64());
+        assert_eq!(counters.as_object().unwrap().len(), 5);
+        let passive = diagnostics(Err(Error::Io), root);
+        assert_eq!(passive["available"], false);
+        assert!(passive.get("policy").is_none());
+        assert_eq!(passive["mobile_data"]["available"], false);
+        assert_eq!(passive["wifi_counters"]["rx_bytes"], u64::MAX.to_string());
+        let agent = json!({"schema":1,"available":true,"rx_bytes_per_second":10,
+            "wifi_counters":{"rx_bytes":"stale"}});
+        let dual = diagnostics(Ok(agent.clone()), root);
+        assert_eq!(dual["available"], true);
+        assert_eq!(dual["rx_bytes_per_second"], 10);
+        assert_eq!(dual["wifi_counters"]["rx_bytes"], u64::MAX.to_string());
+        for (file, value) in [
+            ("carrier", "0"),
+            ("ifindex", "0"),
+            ("statistics/rx_bytes", "18446744073709551616"),
+            ("statistics/tx_bytes", "missing"),
+            ("carrier_changes", "-1"),
+        ] {
+            let path = root.join(file);
+            let original = fs::read(&path).unwrap();
+            fs::write(&path, value).unwrap();
+            assert!(wifi_counters(root).is_none());
+            let disconnected = diagnostics(Ok(agent.clone()), root);
+            assert!(disconnected.get("wifi_counters").is_none());
+            assert_eq!(disconnected["rx_bytes_per_second"], 10);
+            fs::write(path, original).unwrap();
+        }
+    }
+
     #[test]
     fn roaming_confirmation_is_required_current_and_session_bound() {
         let now = Instant::now();

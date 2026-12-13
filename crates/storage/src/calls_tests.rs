@@ -416,3 +416,230 @@ fn clear_call_history_is_owner_confirmed_and_keeps_active_calls() {
     );
     assert!(h.call_detail(ended.id).is_err());
 }
+
+fn incoming(source: &str, state: i32) -> CallObservation {
+    CallObservation {
+        direction: 1,
+        ..observation(source, state)
+    }
+}
+
+#[test]
+fn call_notifications_have_private_durable_cursor_without_hidden_or_old_records() {
+    let (d, s, p, b) = fixture();
+    let h = s.handle();
+    let first = h.call_notification_head().unwrap();
+    assert_eq!(first.seq, "0");
+    assert_eq!(first.db_epoch, h.inbox_event_head().unwrap().db_epoch);
+    let mut ids = Vec::new();
+    for source in ["one", "two"] {
+        h.observe_call(b.clone(), incoming(source, 3), || true)
+            .unwrap();
+        let ended = h
+            .observe_call(b.clone(), incoming(source, 7), || true)
+            .unwrap();
+        ids.push(ended.id);
+        for state in [7, 3, 7] {
+            h.observe_call(b.clone(), incoming(source, state), || true)
+                .unwrap();
+        }
+    }
+    let head = h.call_notification_head().unwrap();
+    assert_eq!(head.seq, "2");
+    assert!(h
+        .call_notifications_after(head.clone(), 32)
+        .unwrap()
+        .is_empty());
+    let batch = h.call_notifications_after(first.clone(), 1).unwrap();
+    assert_eq!(batch.len(), 1);
+    let item = &batch[0];
+    assert_eq!(item.kind, CallNotificationKind::Missed);
+    assert_eq!(item.id, ids[0]);
+    assert_eq!(item.line, b.line);
+    assert_eq!(item.number, "+12025550123");
+    assert_eq!(item.timestamp.len(), 20);
+    assert!(item.timestamp.ends_with('Z'));
+    let mut after = first.clone();
+    after.seq.clone_from(&item.seq);
+    assert_eq!(
+        h.call_notifications_after(after.clone(), 32).unwrap()[0].id,
+        ids[1]
+    );
+    h.hide_calls(p, vec![ids[0].clone()]).unwrap();
+    assert_eq!(
+        h.call_notifications_after(first.clone(), 32).unwrap()[0].id,
+        ids[1]
+    );
+    assert!(matches!(
+        h.call_notifications_after(after.clone(), 33),
+        Err(Error::InvalidInput)
+    ));
+    after.seq = "3".into();
+    assert!(matches!(
+        h.call_notifications_after(after.clone(), 1),
+        Err(Error::ResyncRequired)
+    ));
+    after.seq = "0".into();
+    after.db_epoch.clear();
+    assert!(matches!(
+        h.call_notifications_after(after, 1),
+        Err(Error::ResyncRequired)
+    ));
+    drop(h);
+    drop(s);
+    let reopened = Store::open(d.path()).unwrap();
+    let h = reopened.handle();
+    assert_eq!(h.call_notification_head().unwrap().seq, head.seq);
+    let batch = h.call_notifications_after(first, 32).unwrap();
+    assert_eq!(batch.len(), 1);
+    assert_eq!(batch[0].id, ids[1]);
+}
+
+#[test]
+fn call_notifications_require_known_progress_and_terminal_state() {
+    let (_d, s, _, b) = fixture();
+    let h = s.handle();
+    for (source, states) in [
+        ("ended-only", &[7, 3, 7][..]),
+        ("uncertain", &[3, 0, 7]),
+        ("held", &[3, 5, 7]),
+        ("unknown", &[0, 7]),
+    ] {
+        for &state in states {
+            h.observe_call(b.clone(), incoming(source, state), || true)
+                .unwrap();
+        }
+    }
+    for state in [0, 7] {
+        h.observe_call(b.clone(), observation("not-dialed", state), || true)
+            .unwrap();
+    }
+    h.observe_call(b.clone(), observation("finished", 7), || true)
+        .unwrap();
+    let lost = h
+        .observe_call(b.clone(), incoming("lost", 3), || true)
+        .unwrap();
+    h.calls_unavailable(vec![lost.id]).unwrap();
+    for state in [3, 7] {
+        h.observe_call(b.clone(), incoming("lost", state), || true)
+            .unwrap();
+    }
+    let from = h.call_notification_head().unwrap();
+    assert_eq!(from.seq, "0");
+    for state in [3, 4, 5] {
+        h.observe_call(b.clone(), incoming("answered", state), || true)
+            .unwrap();
+    }
+    assert_eq!(h.call_notification_head().unwrap().seq, "0");
+    h.observe_call(b.clone(), incoming("answered", 7), || true)
+        .unwrap();
+    for (name, states) in [("dial", &[0, 1, 7, 7][..]), ("active", &[1, 2, 4, 7])] {
+        for &state in states {
+            h.observe_call(b.clone(), observation(name, state), || true)
+                .unwrap();
+        }
+    }
+    let kinds = h
+        .call_notifications_after(from, 32)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.kind)
+        .collect::<Vec<_>>();
+    use CallNotificationKind::*;
+    assert_eq!(kinds, [Answered, Outgoing, Outgoing]);
+}
+
+#[test]
+fn call_notifications_require_positive_rejection_before_or_after_end() {
+    let (_d, s, p, b) = fixture();
+    let h = s.handle();
+    let from = h.call_notification_head().unwrap();
+    for source in ["uncertain", "late", "early", "answer", "answered"] {
+        let action = if source.starts_with("answer") {
+            CallAction::Accept
+        } else {
+            CallAction::Hangup
+        };
+        let call = h
+            .observe_call(b.clone(), incoming(source, 3), || true)
+            .unwrap();
+        let op = h
+            .prepare_call(
+                CallRequest {
+                    idempotency_key: source.into(),
+                    line: b.line,
+                    action,
+                    call_id: Some(call.id.clone()),
+                    payload: String::new(),
+                },
+                p.clone(),
+                b.clone(),
+                || true,
+            )
+            .unwrap();
+        h.begin_call(op.id.clone(), p.clone(), b.clone(), || true)
+            .unwrap();
+        h.permit_call(
+            op.id.clone(),
+            p.clone(),
+            b.clone(),
+            call.id,
+            ("/org/freedesktop/ModemManager1/Call/1".into(), 1),
+            || true,
+        )
+        .unwrap();
+        let before = h.call_notification_head().unwrap();
+        match source {
+            "early" => h
+                .confirm_call(op.id.clone(), p.clone(), b.clone(), || true)
+                .unwrap(),
+            "uncertain" => h
+                .finish_call(op.id.clone(), p.id.clone(), SmsState::Unknown)
+                .unwrap(),
+            "answered" => {
+                h.observe_call(b.clone(), incoming(source, 4), || true)
+                    .unwrap();
+            }
+            _ => {}
+        }
+        assert_eq!(h.call_notification_head().unwrap().seq, before.seq);
+        h.observe_call(b.clone(), incoming(source, 7), || true)
+            .unwrap();
+        if matches!(source, "late" | "uncertain") {
+            assert_eq!(h.call_notification_head().unwrap().seq, before.seq);
+            h.confirm_call(op.id, p.clone(), b.clone(), || true)
+                .unwrap();
+        }
+    }
+    let kinds = h
+        .call_notifications_after(from, 32)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.kind)
+        .collect::<Vec<_>>();
+    use CallNotificationKind::*;
+    assert_eq!(kinds, [Rejected, Rejected, Answered]);
+}
+
+#[test]
+fn call_notification_event_rolls_back_with_failed_observation() {
+    let (_d, s, _, b) = fixture();
+    let h = s.handle();
+    h.observe_call(b.clone(), incoming("busy", 3), || true)
+        .unwrap();
+    h.call(|db| {
+        db.connection.execute_batch("CREATE TEMP TRIGGER fail_event BEFORE INSERT ON main.call_events BEGIN SELECT RAISE(ABORT,'synthetic'); END;")?;
+        Ok(())
+    }).unwrap();
+    assert!(h
+        .observe_call(b.clone(), incoming("busy", 7), || true)
+        .is_err());
+    assert_eq!(h.call_notification_head().unwrap().seq, "0");
+    h.call(|db| {
+        db.connection.execute_batch("DROP TRIGGER fail_event")?;
+        Ok(())
+    })
+    .unwrap();
+    h.observe_call(b, incoming("busy", 7), || true).unwrap();
+    assert_eq!(h.call_notification_head().unwrap().seq, "1");
+}

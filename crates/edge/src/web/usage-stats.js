@@ -45,80 +45,121 @@ export function bindUsageCounts(panel, read, {
  storage = () => globalThis.localStorage, now = Date.now, autoRefresh = true,
  env = globalThis
 } = {}) {
- if (!panel) return;
- const button = panel.querySelector('[data-refresh]');
- const status = panel.querySelector('[data-status]');
- const cells = panel.querySelectorAll('[data-count]');
+ // All views share one snapshot, one in-flight request and one retry timer.
+ const views = (Array.isArray(panel) ? panel : [panel]).filter(Boolean).map(root => ({
+  button: root.querySelector('[data-refresh]'),
+  status: root.querySelector('[data-status]'),
+  cells: root.querySelectorAll('[data-count]')
+ }));
+ if (!views.length) return;
+ const windows = views[0].cells.length;
+ let busy = false;
+ function setBusy(value) {
+  busy = value;
+  for (const {button} of views) button.disabled = value;
+ }
+ function setStatus(message) {
+  for (const {status} of views) status.textContent = message;
+ }
  let lastSuccess;
  let lastAttempt = -Infinity;
  let refreshTimer;
  let retryMs = 15000;
  function display(value) {
-  value.counts.forEach((count, index) => { cells[index].textContent = count.toLocaleString('zh-CN'); });
+  value.counts.forEach((count, index) => {
+   const label = count.toLocaleString('zh-CN');
+   for (const {cells} of views) cells[index].textContent = label;
+  });
   const source = value.source === 'domestic' ? '国内节点' : '官方主网兜底';
   const time = new Date(value.checkedAt).toLocaleTimeString('zh-CN', {timeZone: 'Asia/Shanghai'});
   const noSubscribers = value.counts.every(count => count === 0) ? ' · 暂无已确认订阅' : '';
-  lastSuccess = source + ' · ' + time + noSubscribers;
+  lastSuccess = {checkedAt:value.checkedAt, label:source + ' · ' + time + noSubscribers};
+ }
+ function expireDisplayedCounts() {
+  if (!lastSuccess) return false;
+  const age = now() - lastSuccess.checkedAt;
+  if (age >= 0 && age < countCacheAge) return false;
+  lastSuccess = undefined;
+  for (const {cells} of views) {
+   for (const cell of cells) cell.textContent = '—';
+  }
+  return true;
  }
  try {
   const raw = storage()?.getItem(countCacheKey);
   if (raw && raw.length <= 256) {
    const cached = JSON.parse(raw);
    const age = now() - cached?.checkedAt;
-   if (Number.isSafeInteger(cached?.checkedAt) && validCounts(cached, cells.length)
+   if (Number.isSafeInteger(cached?.checkedAt) && validCounts(cached, windows)
        && age >= 0 && age < countCacheAge) {
     display(cached);
-    status.textContent = '上次查询 · ' + lastSuccess;
+    setStatus('上次查询 · ' + lastSuccess.label);
    }
   }
  } catch {
   // Storage may be disabled. Refresh still works without the cache.
  }
  async function refresh() {
-  if (button.disabled) return;
+  if (busy) return;
+  const expiredAtStart = expireDisplayedCounts();
+  const firstUncached = autoRefresh && !lastSuccess && lastAttempt === -Infinity;
   lastAttempt = now();
-  button.disabled = true;
-  status.textContent = '正在查询 NKN' + (lastSuccess ? ' · 上次 ' + lastSuccess : '');
+  setBusy(true);
+  setStatus('正在查询 NKN' + (lastSuccess ? ' · 上次 ' + lastSuccess.label : ''));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10500);
   let refreshed = false;
+  let quickRetry = false;
   try {
    const response = await read(controller.signal);
    if (response.status === 429) {
-    status.textContent = (autoRefresh ? '等待下次更新' : '请稍后重新查询') + (lastSuccess ? ' · 上次 ' + lastSuccess : '');
+    expireDisplayedCounts();
+    setStatus((autoRefresh ? '等待下次更新' : '请稍后重新查询') + (lastSuccess ? ' · 上次 ' + lastSuccess.label : ''));
     return;
    }
    if (!response.ok) throw Error('count unavailable');
    const value = await response.json();
-   if (!validCounts(value, cells.length)) throw Error('invalid counts');
+   if (!validCounts(value, windows)) throw Error('invalid counts');
    const snapshot = {source: value.source, counts: value.counts, checkedAt: now()};
    display(snapshot);
    refreshed = true;
-   status.textContent = lastSuccess;
+   setStatus(lastSuccess.label);
    try { storage()?.setItem(countCacheKey, JSON.stringify(snapshot)); } catch { /* optional cache */ }
   } catch {
-   status.textContent = lastSuccess ? '上次查询 · ' + lastSuccess :
-   autoRefresh ? '暂未取到统计，稍后自动重试。' : '暂未取到统计，请稍后重新查询。';
+   // At startup a failed lookup can already have taken nine seconds. Give
+   // an empty view one earlier retry, without bypassing an explicit 429.
+   quickRetry = firstUncached;
+   const expired = expireDisplayedCounts() || expiredAtStart;
+   const unavailable = expired ? '上次统计已过期' : '暂未取到统计';
+   setStatus(lastSuccess ? '上次查询 · ' + lastSuccess.label : quickRetry ? '5 秒后重试统计' :
+    unavailable + (autoRefresh ? '，稍后自动重试。' : '，请稍后重新查询。'));
   } finally {
    clearTimeout(timer);
-   button.disabled = false;
+   setBusy(false);
    if (autoRefresh) {
-    scheduleRefresh(refreshed ? countRefreshMs : retryMs);
-    retryMs = refreshed ? 15000 : Math.min(60000, retryMs * 2);
+    scheduleRefresh(refreshed ? countRefreshMs : quickRetry ? 5000 : retryMs);
+    retryMs = refreshed || quickRetry ? 15000 : Math.min(60000, retryMs * 2);
    }
   }
  }
  function scheduleRefresh(delay) {
   env.clearTimeout(refreshTimer);
-  if (!env.document?.hidden) refreshTimer = env.setTimeout(refreshAutomatically, delay);
+  if (env.document?.hidden) return;
+  const untilExpiry = lastSuccess ? countCacheAge - (now() - lastSuccess.checkedAt) : delay;
+  refreshTimer = env.setTimeout(refreshAutomatically, Math.max(0, Math.min(delay, untilExpiry)));
  }
  function refreshAutomatically() {
-  if (env.document?.hidden || button.disabled) return;
-  const wait = 5000 - (now() - lastAttempt);
+  if (env.document?.hidden) return;
+  if (expireDisplayedCounts()) setStatus(busy ? '正在查询 NKN' : '上次统计已过期');
+  if (busy) return;
+  const elapsed = now() - lastAttempt;
+  // A clock correction must not strand the automatic refresh timer.
+  if (elapsed < 0) lastAttempt = now();
+  const wait = 5000 - Math.max(0, elapsed);
   if (wait <= 0) return refresh();
   if (autoRefresh) scheduleRefresh(wait);
  }
- button.addEventListener('click', refresh);
+ for (const {button} of views) button.addEventListener('click', refresh);
  if (autoRefresh) {
   env.document?.addEventListener('visibilitychange', () => {
    env.clearTimeout(refreshTimer);

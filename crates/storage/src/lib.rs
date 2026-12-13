@@ -45,6 +45,8 @@ mod auth;
 pub mod update_health;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
+mod call_notifications;
+pub use call_notifications::{CallNotification, CallNotificationKind};
 mod calls;
 pub use calls::{
     CallEvent, CallEvents, CallHistoryStatus, CallIntent, CallObservation, CallOperation, CallPage,
@@ -52,7 +54,7 @@ pub use calls::{
 };
 mod inbox;
 mod inbox_management;
-pub use inbox_management::{SmsFolderStatus, SmsVisibility};
+pub use inbox_management::{SmsFolderStatus, SmsOtpFolderStatus, SmsOtpPage, SmsVisibility};
 mod indicator;
 pub use indicator::IndicatorSnapshot;
 mod outgoing;
@@ -577,6 +579,8 @@ impl Database {
         db.connection
             .execute_batch(inbox_management::PURGED_INBOX)?;
         db.connection.execute_batch(calls::HISTORY_SCHEMA)?;
+        db.connection
+            .execute_batch(include_str!("call_notifications.sql"))?;
 
         #[cfg(feature = "recovery-grants")]
         if mode == OpenMode::Recovery {

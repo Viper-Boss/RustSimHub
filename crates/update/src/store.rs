@@ -76,6 +76,10 @@ pub fn read_root_release_key() -> Result<[u8; 32], Error> {
         .map_err(|_| Error::Invalid)
 }
 fn read_checked_owned_by(path: &Path, limit: usize, uid: u32) -> Result<Vec<u8>, Error> {
+    read_checked_with_handle(path, limit, uid).map(|(_, bytes)| bytes)
+}
+
+fn read_checked_with_handle(path: &Path, limit: usize, uid: u32) -> Result<(File, Vec<u8>), Error> {
     dir_owned_by(path.parent().ok_or(Error::Denied)?, uid)?;
     let f = OpenOptions::new()
         .read(true)
@@ -86,13 +90,13 @@ fn read_checked_owned_by(path: &Path, limit: usize, uid: u32) -> Result<Vec<u8>,
         return Err(Error::Invalid);
     }
     let mut b = Vec::new();
-    f.take(limit as u64 + 1)
+    (&f).take(limit as u64 + 1)
         .read_to_end(&mut b)
         .map_err(|_| Error::Io)?;
     if b.len() > limit {
         return Err(Error::Invalid);
     }
-    Ok(b)
+    Ok((f, b))
 }
 fn libc_flags() -> i32 {
     (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32
@@ -387,7 +391,11 @@ impl Store {
         self.check_runtime_paths(runtime, payload_root)?;
         let selected = self.choose()?;
         let hash = selected.file_name().ok_or(Error::Invalid)?;
-        let manifest = read_checked(&selected.join("manifest.json"), MAX_MANIFEST)?;
+        let (manifest_file, manifest) = read_checked_with_handle(
+            &selected.join("manifest.json"),
+            MAX_MANIFEST,
+            rustix::process::geteuid().as_raw(),
+        )?;
         let signature = read_checked(&selected.join("manifest.sig"), 64)?;
         let m = verify(&manifest, &signature, &self.key, self.schema, 0)?;
         for name in application_files(m.format)? {
@@ -405,6 +413,12 @@ impl Store {
                 .and_then(|f| f.sync_all())
                 .map_err(|_| Error::Io)?;
         }
+        // Core reads the selected manifest through a read-only bind mount.
+        // Publish its verified metadata before publishing the runtime link.
+        manifest_file
+            .set_permissions(fs::Permissions::from_mode(0o444))
+            .and_then(|_| manifest_file.sync_all())
+            .map_err(|_| Error::Io)?;
         fs::set_permissions(&selected, fs::Permissions::from_mode(0o755)).map_err(|_| Error::Io)?;
         sync_dir(&selected)?;
         let destination = payload_root.join(hash);
@@ -1036,8 +1050,16 @@ mod tests {
         );
         let (b, g, p) = package(2);
         let second = s.stage(&b, &g, &p).unwrap();
+        let manifest = physical.join(&second).join("manifest.json");
+        assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o600);
         let selected = s.select_runtime(runtime.path(), &physical).unwrap();
         assert!(selected.ends_with(&second));
+        assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o444);
+        assert_eq!(fs::read(&manifest).unwrap(), b);
+        assert_eq!(
+            fs::metadata(selected.join("manifest.sig")).unwrap().mode() & 0o777,
+            0o600
+        );
         assert_eq!(
             fs::read_link(runtime.path().join("selected")).unwrap(),
             selected

@@ -428,6 +428,9 @@ pub enum AuthCommand {
     SystemStatus {
         token: String,
     },
+    GnssStatus {
+        token: String,
+    },
     ProcessList {
         token: String,
     },
@@ -512,6 +515,16 @@ pub enum AuthCommand {
     SetDataRoaming {
         token: String,
         enabled: bool,
+        confirmation: Option<String>,
+    },
+    PrepareMobileData {
+        token: String,
+        version: String,
+    },
+    SetMobileData {
+        token: String,
+        enabled: bool,
+        version: String,
         confirmation: Option<String>,
     },
     SetNetworkPolicy {
@@ -604,6 +617,20 @@ pub enum AuthCommand {
         version: rustsimhub_domain::InboxCursor,
         head_seq: String,
         purge: bool,
+    },
+    SmsOtpStatus {
+        token: String,
+    },
+    SmsOtpRecent {
+        token: String,
+        before: Option<rustsimhub_domain::InboxCursor>,
+        limit: usize,
+    },
+    ApplySmsOtpFolder {
+        token: String,
+        version: rustsimhub_domain::InboxCursor,
+        head_seq: String,
+        expected: u64,
     },
     DeletedInbox {
         token: String,
@@ -844,7 +871,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         return Err(invalid());
     }
     let req: AuthRequest = serde_json::from_slice(body).map_err(|_| invalid())?;
-    if req.protocol != AUTH_PROTOCOL || req.id.is_empty() || req.id.len() > 128 {
+    if req.protocol != AUTH_PROTOCOL || !crate::valid_request_id(&req.id) {
         return Err(invalid());
     }
     let command = match &req.command {
@@ -1684,6 +1711,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::Capabilities { token }
         | AuthCommand::LineStatus { token }
         | AuthCommand::SystemStatus { token }
+        | AuthCommand::GnssStatus { token }
         | AuthCommand::ProcessList { token }
         | AuthCommand::DataRoamingStatus { token }
         | AuthCommand::PrepareDataRoaming { token }
@@ -1815,6 +1843,58 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::PrepareMobileData { token, version }
+            if !lowercase_hex(token, 64) || !lowercase_hex(version, 64) =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::SetMobileData {
+            token,
+            enabled,
+            version,
+            confirmation,
+        } => {
+            if !lowercase_hex(token, 64)
+                || !lowercase_hex(version, 64)
+                || *enabled != confirmation.is_some()
+                || confirmation
+                    .as_ref()
+                    .is_some_and(|code| !lowercase_hex(code, 32))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SmsOtpStatus { token } if token.len() != 64 => return Err(invalid()),
+        AuthCommand::SmsOtpRecent {
+            token,
+            before,
+            limit,
+        } => {
+            if token.len() != 64
+                || !(1..=32).contains(limit)
+                || before.as_ref().is_some_and(|cursor| {
+                    !canonical_uuid(&cursor.db_epoch) || !canonical_generation(&cursor.seq)
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ApplySmsOtpFolder {
+            token,
+            version,
+            head_seq,
+            expected,
+        } => {
+            if token.len() != 64
+                || !canonical_uuid(&version.db_epoch)
+                || !canonical_generation(&version.seq)
+                || !canonical_generation(head_seq)
+                || *expected == 0
+                || *expected >= i64::MAX as u64
+            {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SetSmsDeletedBatch { token, sms_ids, .. } => {
             if token.len() != 64
                 || !(1..=32).contains(&sms_ids.len())
@@ -1879,8 +1959,11 @@ fn legacy_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 fn source_valid(source: &str) -> bool {
-    source.len() == 64
-        && source
+    lowercase_hex(source, 64)
+}
+fn lowercase_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -1894,6 +1977,50 @@ pub fn wifi_credentials_valid(ssid: &str, passphrase: &str) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn authenticated_request_ids_are_bounded_printable_and_nonblank() {
+        let parse = |id: &str| {
+            let body = serde_json::json!({"protocol":2,"id":id,"command":{"op":"identity"}});
+            super::parse_auth_request(&serde_json::to_vec(&body).unwrap()).is_ok()
+        };
+        assert!(parse(&"a".repeat(128)));
+        for bad in ["", "   ", "request\nid", "\0", &"b".repeat(129)] {
+            assert!(!parse(bad));
+        }
+    }
+
+    #[test]
+    fn mobile_data_requires_exact_version_and_opening_confirmation() {
+        let version = "b".repeat(64);
+        let token = "a".repeat(64);
+        let parse = |command: serde_json::Value| {
+            let frame = serde_json::json!({"protocol":2,"id":"network","command":command});
+            super::parse_auth_request(&serde_json::to_vec(&frame).unwrap()).is_ok()
+        };
+        let prepare =
+            serde_json::json!({"op":"prepare_mobile_data","token":token,"version":version});
+        assert!(parse(prepare.clone()));
+        for invalid in [
+            serde_json::json!("B".repeat(64)),
+            serde_json::json!("f".repeat(63)),
+            serde_json::Value::Null,
+        ] {
+            let mut request = prepare.clone();
+            request["version"] = invalid;
+            assert!(!parse(request));
+        }
+        let close = serde_json::json!({"op":"set_mobile_data","token":token,
+            "version":version,"enabled":false,"confirmation":null});
+        assert!(parse(close.clone()));
+        let mut open = close;
+        open["enabled"] = serde_json::json!(true);
+        assert!(!parse(open.clone()));
+        open["confirmation"] = serde_json::json!("c".repeat(32));
+        assert!(parse(open.clone()));
+        open["enabled"] = serde_json::json!(false);
+        assert!(!parse(open));
+    }
+
     #[test]
     fn update_backup_deletion_accepts_only_an_epoch_and_signed_manifest_digest() {
         let valid = serde_json::json!({"protocol":2,"id":"backup","command":{
@@ -2237,6 +2364,28 @@ mod tests {
             assert!(parse_auth_request(&serde_json::to_vec(&v).unwrap()).is_err());
         }
     }
+    #[test]
+    fn gnss_status_only_accepts_a_token() {
+        let request = serde_json::json!({
+            "protocol":2,"id":"gd","command":{"op":"gnss_status","token":"a".repeat(64)}
+        });
+        let parse =
+            |value: &serde_json::Value| parse_auth_request(&serde_json::to_vec(value).unwrap());
+        assert!(matches!(
+            parse(&request).unwrap().command,
+            AuthCommand::GnssStatus { .. }
+        ));
+        for (key, value) in [
+            ("token", serde_json::json!("")),
+            ("enabled", serde_json::json!(true)),
+            ("path", serde_json::json!("modem")),
+        ] {
+            let mut invalid = request.clone();
+            invalid["command"][key] = value;
+            assert!(parse(&invalid).is_err());
+        }
+    }
+
     #[test]
     fn network_settings_reject_paths_invalid_limits_and_missing_authority() {
         let valid = serde_json::json!({"protocol":2,"id":"network","command":{"op":"set_network_policy","token":"a".repeat(64),"request_id":"11111111-1111-4111-8111-111111111111","enabled":true,"limit_bytes":1000000,"reset_day":31}});

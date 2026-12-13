@@ -68,7 +68,7 @@ fn profile() -> Result<Option<Profile>> {
         NM,
         &[
             "-g",
-            "gsm.apn,gsm.auto-config,connection.autoconnect,gsm.home-only",
+            "gsm.apn,gsm.auto-config,connection.autoconnect,gsm.home-only,connection.id",
             "connection",
             "show",
             "uuid",
@@ -99,6 +99,14 @@ fn profile() -> Result<Option<Profile>> {
         Some("no") => false,
         _ => return Ok(None),
     };
+    // Applying a saved roaming preference uses a persistent NM edit. The
+    // explicit mobile-data fallback is temporary and must never be saved.
+    if matches!(
+        values.next(),
+        None | Some(crate::mobile_data::TEMP_PROFILE_NAME)
+    ) {
+        return Ok(None);
+    }
     Ok(Some(Profile {
         uuid: id.into(),
         home_only,

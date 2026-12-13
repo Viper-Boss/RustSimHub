@@ -277,8 +277,15 @@
   height: 27px;
 }
 
-.bluetooth-hero div {
+.bluetooth-hero > div:nth-child(2) {
   flex: 1;
+  min-width: 0;
+}
+
+.bluetooth-hero > .inline-actions {
+  flex: 0 1 auto;
+  margin: 0;
+  justify-content: flex-end;
 }
 
 .bluetooth-hero h2 {
@@ -672,8 +679,12 @@
     flex-wrap: wrap;
   }
 
-  .bluetooth-hero>.pill {
-    margin-left: 72px;
+  .bluetooth-hero > .inline-actions {
+    flex-basis: 100%;
+  }
+
+  .bluetooth-hero > .inline-actions .button {
+    flex: 1 1 auto;
   }
 
   .bluetooth-mode {
@@ -774,64 +785,96 @@
 }
 
 .gnss-card {
-  padding: 45px 30px;
-  text-align: center;
-  max-width: 850px;
-  margin: 0 auto;
+  container-type: inline-size;
+  overflow: hidden;
+  --accent: var(--lime);
 }
-
-.gnss-visual {
-  position: relative;
-  width: 190px;
-  height: 190px;
-  margin: 0 auto 25px;
+.gnss-hero {
   display: grid;
-  place-items: center;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 39%);
+  gap: 1.25rem;
+  position: relative;
+  isolation: isolate;
+  padding: clamp(1.5rem, 4cqi, 3.25rem);
+  background: linear-gradient(122deg, var(--hero-a), var(--hero-b) 58%, var(--hero-c));
 }
-
-.gnss-visual .orbit {
+.gnss-hero::before {
   position: absolute;
-  border-color: var(--border);
+  inset: 0;
+  content: "";
+  z-index: -1;
+  opacity: .18;
+  background-image: linear-gradient(var(--hero-border) 1px, transparent 1px),
+    linear-gradient(to right, var(--hero-border) 1px, transparent 1px);
+  background-size: 34px 34px;
+  mask-image: linear-gradient(to left, black, transparent);
 }
-
-.gnss-visual .orbit-1 {
-  width: 100px;
-  height: 100px;
+.gnss-badge,.gnss-meta span,.gnss-facts dt {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  font-weight: 550;
 }
-
-.gnss-visual .orbit-2 {
-  width: 150px;
-  height: 150px;
+.gnss-badge { color: var(--accent); font-size: 1rem; }
+.gnss-art { width: 100%; max-width: 25rem; justify-self: center; color: var(--accent); }
+.gnss-waves { opacity: .27; }
+.gnss-card[data-state="enabled"] .gnss-waves { opacity: 1; }
+.gnss-card[data-state="unknown"] { --accent: var(--text-2); }
+.gnss-card h2 { margin: 1.3rem 0 .65rem; font-size: clamp(1.6rem,3.3cqi,2.5rem); line-height: 1.25; }
+.gnss-copy p { margin: 0; color: var(--text-2); line-height: 1.75; max-width: 34em; }
+.gnss-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.5rem 0;
+  margin: 0;
+  padding: 2rem 0;
+  border-block: 1px solid var(--border-soft);
 }
-
-.gnss-visual .orbit-3 {
-  width: 190px;
-  height: 190px;
-}
-
-.gnss-visual>.i {
-  width: 42px;
-  height: 42px;
-  color: var(--lime);
-}
-
-.gnss-card h2 {
-  font-size: 1.3125rem;
-  margin: 0 0 10px;
-}
-
-.gnss-card>p {
-  font-size: var(--font-secondary);
+.gnss-facts:has(#gnssExternalRow:not([hidden])) { grid-template-columns: repeat(4,minmax(0,1fr)); }
+.gnss-facts>div { padding-inline: clamp(1.25rem,3cqi,2.5rem); }
+.gnss-facts>div+div { border-left: 1px solid var(--border-soft); }
+.gnss-facts dt { font-size: 1rem; flex-wrap: wrap; color: var(--text-2); }
+.gnss-facts dt .i { color: var(--lime); }
+.gnss-facts dt span { font: 550 .875rem var(--mono); }
+.gnss-facts dd { margin: .7rem 0 0; font-weight: 650; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.gnss-facts dd[data-enabled="true"] { color: var(--lime); }
+.gnss-meta {
+  padding: 1.15rem clamp(1.25rem,3cqi,2.5rem);
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: .9rem;
+  line-height: 1.55;
   color: var(--text-2);
-  line-height: 1.9;
-  max-width: 580px;
-  margin: 0 auto 28px;
 }
-
-.gnss-card .info-list {
-  text-align: left;
-  max-width: 580px;
-  margin: 0 auto;
+.gnss-meta .i { flex-shrink: 0; color: var(--lime); }
+@container (max-width: 780px) {
+  .gnss-facts,.gnss-facts:has(#gnssExternalRow:not([hidden])) {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding: 0 1.25rem;
+  }
+  .gnss-facts>div { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; padding: 1.05rem 0; }
+  .gnss-facts>div+div { border-left: none; border-top: 1px solid var(--border-soft); }
+  .gnss-facts dd { margin: 0; font-size: 1.05rem; }
+}
+@container (max-width: 550px) {
+  .gnss-hero { grid-template-columns: 1fr; gap: .6rem; padding: 1.25rem; }
+  .gnss-art { grid-row: 1; max-width: 13.5rem; }
+  .gnss-card h2 { margin-top: .65rem; font-size: 1.45rem; }
+  .gnss-badge { font-size: .9rem; }
+  .gnss-facts dt { font-size: .94rem; gap: .35rem; }
+}
+@media (max-width: 640px) {
+  #page-gnss .page-heading { display: grid; grid-template-columns: 1fr auto; align-items: center; }
+  #page-gnss .page-heading p { display: none; }
+  #gnssRefresh { padding: 0 .75rem; }
+}
+@media (max-width: 370px) {
+  #page-gnss .page-heading { grid-template-columns: 1fr; justify-items: start; }
 }
 
 .network-test-card {
@@ -889,10 +932,6 @@
 }
 
 @media(max-width:760px) {
-  .gnss-card {
-    padding: 30px 18px;
-  }
-
   .network-test-form {
     align-items: stretch;
   }
@@ -938,4 +977,73 @@
 
 .bluetooth-hero .bluetooth-symbol {
   flex: 0 0 54px;
+}
+
+/* Keep the original operation available without making its UUID the headline. */
+#page-tools .pending-operation-card {
+  padding: clamp(16px, 2vw, 25px);
+  margin-bottom: 18px;
+}
+.operation-summary {
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.operation-body {
+  flex: 1 1 22rem;
+  min-width: 0;
+}
+.operation-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  min-height: 31px;
+}
+.operation-heading h3 {
+  margin: 0;
+  font-size: var(--font-field);
+}
+.operation-heading .pill, #pendingOperationTime, #pendingOperationReference {
+  font-size: var(--font-control);
+}
+.operation-heading .operation-uncertain {
+  color: var(--orange);
+  background: rgba(var(--orange-rgb), .12);
+}
+.operation-heading .operation-failed {
+  color: var(--red);
+  background: rgba(var(--red-rgb), .12);
+}
+#pendingOperationTime { color: var(--text-3); }
+#pendingOperationDetail {
+  margin: 6px 0 0;
+  color: var(--text-2);
+  line-height: 1.65;
+}
+.operation-summary .inline-actions {
+  margin: 0;
+  align-self: center;
+  flex-wrap: wrap;
+}
+#pendingOperationReference {
+  margin-top: 16px;
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+  color: var(--text-2);
+}
+#pendingOperationReference summary { width: fit-content; cursor: pointer; }
+#pendingOperationId {
+  display: block;
+  margin-top: 8px;
+  font-family: var(--mono);
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 640px) {
+  .operation-body { flex-basis: calc(100% - 44px); }
+  #pendingOperationTime { flex-basis: 100%; }
+  .operation-summary .inline-actions { width: 100%; }
+  .operation-summary .button { flex: 1 1 auto; }
 }

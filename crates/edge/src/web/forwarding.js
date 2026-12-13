@@ -6,6 +6,10 @@ const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 const generation=n=>Number.isSafeInteger(n)&&n>=0;
 const testKind=kind=>kind==='test'||kind==='quick_test';
 const retryableRead=error=>error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus);
+const accessDenied=error=>error?.coreCode==='denied'||[401,403].includes(error?.httpStatus);
+const accessHint='设备拒绝了请求。请确认已使用所有者账号登录，且设备支持短信转发。';
+const quickRouteHint='暂未读到可用的投递网络。请检查设备的网络和 DNS，再刷新。';
+const serviceCheckHint='转发策略已开启，后台投递服务尚未确认运行。可在「设置与补发」刷新配置。';
 async function readDuringPoll(read){
  try{return await read();}catch(error){if(!retryableRead(error))throw error;}
 }
@@ -15,6 +19,29 @@ const chatKinds={dingtalk:{key:'access_token（或粘贴完整 Webhook 地址）
 const tokenText=s=>typeof s==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(s);
 export function chatToken(kind,value){const s=String(value??'').trim(),m=/^https:\/\//.test(s)?chatKinds[kind]?.from?.exec(s):null;return m?m[1]:s;}
 const states={queued:'排队中',in_flight:'递送中',confirmed:'已确认',failed:'失败',unknown:'结果不确定，不会自动重发',cancelled:'已取消'};
+const failureHints={
+ connect:'未能连接投递目标，请在设备上核对网络、DNS 和目标地址。',
+ tls:'未能建立安全连接，请核对目标地址、服务证书和设备时间。',
+ invalid_request:'投递请求无效，请核对通道配置和消息格式。',
+ denied:'设备或目标拒绝本次投递，请核对投递网络、目标权限和通道凭据。',
+ protocol:'投递协议交互未完成，请核对目标接口和服务状态。',
+ too_large:'目标响应超过处理限制，请检查通知接口返回的数据大小。',
+ unconfirmed:'目标是否收到尚需核对，请检查接收端与转发记录。',
+ cancelled:'本次投递流程已取消，请核对服务开关与接收端。',
+ deadline:'投递在期限内未获确认，请先核对接收端，再检查设备网络。',
+ dingtalk_token:'请核对钉钉通道的机器人令牌是否仍有效。',
+ dingtalk_robot:'请确认钉钉机器人仍在群内且已启用。',
+ dingtalk_keywords:'请核对钉钉群机器人的关键词设置，以及通知是否包含所需关键词。',
+ dingtalk_timestamp:'请核对设备时间是否准确，以及钉钉通道的加签配置。',
+ dingtalk_signature:'钉钉签名校验未通过，请核对通道加签密钥和设备时间。',
+ dingtalk_ip:'请核对钉钉群机器人的 IP 白名单是否包含设备所用的公网出口。',
+ dingtalk_security:'钉钉安全策略拦截，请核对群机器人的关键词、加签或 IP 白名单。',
+ dingtalk_rate:'钉钉对机器人限流，请检查通知频率，等待限制解除。',
+};
+function failureHint({state,failure_reason:reason}){
+ return ['failed','unknown','cancelled'].includes(state)&&typeof reason==='string'&&Object.hasOwn(failureHints,reason)?failureHints[reason]:'';
+}
+const stopped=s=>s?.quick_test_active===false&&s.enabled===false&&s.state==='disabled'&&s.process_state_verified===true;
 function requireValue(ok,message='响应无效，请重新读取状态'){if(!ok)throw new FormError(message);}
 function text(s,max,empty=true){return typeof s==='string'&&(!empty?s.length>0:true)&&!s.includes('\0')&&new TextEncoder().encode(s).length<=max;}
 function https(s,base=false){
@@ -29,14 +56,19 @@ function minute(value){
  const [h,m]=value.split(':').map(Number);requireValue(h<24&&m<60,'时间超出范围');return h*60+m;
 }
 const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+const callKinds={missed_call:'未接来电',answered_call:'已接来电',rejected_call:'主动拒接',outgoing_call:'主动呼叫'};
+const callRule=r=>Object.hasOwn(callKinds,r?.share);
+const callNumber=kind=>kind==='outgoing_call'?'所拨号码':'来电号码';
+const callsSupported=s=>s?.missed_call_supported===true&&s.rules_revision===2;
+const smsTargets=v=>new Set(v.rules.filter(r=>!callRule(r)).flatMap(r=>r.targets));
 function ruleRow(r){
  const w=r?.conditions?.time_window;
- return {id:r?.id,targets:r?.targets,sender:r?.sender_equals||'',contains:r?.body_contains||'',line:r?.line??'',full:r?.share==='full_text',masked:r?.share==='masked_text',regex:r?.conditions?.body_regex??'',window:!!w,start:w?clock(w.start_minute):'09:00',end:w?clock(w.end_minute):'18:00',offset:String(w?.utc_offset_minutes??480)};
+ return {id:r?.id,targets:r?.targets,callKind:callRule(r)?r.share:null,sender:r?.sender_equals||'',contains:r?.body_contains||'',line:r?.line??'',full:r?.share==='full_text',masked:r?.share==='masked_text',regex:r?.conditions?.body_regex??'',window:!!w,start:w?clock(w.start_minute):'09:00',end:w?clock(w.end_minute):'18:00',offset:String(w?.utc_offset_minutes??480)};
 }
 const emailFields=['smtp_host','username','password','mail_from','rcpt_to'];
 function dns(s){return text(s,253,false)&&s.split('.').every(p=>p.length<=63&&/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(p))&&!/^[0-9.]+$/.test(s);}
 function mailbox(s){if(!text(s,254,false))return false;const parts=s.split('@');return parts.length===2&&parts[0].length<=64&&parts[0].split('.').every(p=>p.length>0&&/^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+$/.test(p))&&dns(parts[1]);}
-export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevision=null){
+export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevision=null,allowCalls=false){
  requireValue(emailRevision===null||emailRevision===1,'邮件接口版本不支持，请更新页面');
  requireValue(rulesRevision===null||rulesRevision===2,'规则版本不支持，请更新页面');
  requireValue(typeof enabled==='boolean','开关状态无效');
@@ -73,6 +105,7 @@ export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevisi
   return {id:t.id,destination};
  });
  const ruleIds=new Set();
+ const seenCalls=new Set();
  const matched=rules.map(r=>{
   requireValue(uuid(r.id)&&!ruleIds.has(r.id),'规则无效');ruleIds.add(r.id);
   requireValue(Array.isArray(r.targets)&&r.targets.length>0&&r.targets.length<=8&&new Set(r.targets).size===r.targets.length&&r.targets.every(id=>ids.has(id)),'每条规则至少选择一个现有目标');
@@ -80,6 +113,12 @@ export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevisi
   const line=r.line===''||r.line===null?null:Number(r.line);
   requireValue(line===null||generation(line)&&line>0,'SIM 代次须为正整数，留空表示不限');
   const regex=r.regex??'';requireValue(text(regex,256),'正则条件最多256个UTF-8字节');
+  if(r.callKind){
+   requireValue(allowCalls===true&&rulesRevision===2&&Object.hasOwn(callKinds,r.callKind)&&!seenCalls.has(r.callKind),'设备不支持通话通知或规则重复，请刷新配置');
+   requireValue(!r.sender&&!r.contains&&line===null&&!regex&&!r.window&&!r.full&&!r.masked,'通话通知不能使用短信条件');
+   seenCalls.add(r.callKind);
+   return {id:r.id,targets:r.targets.slice(),sender_equals:null,body_contains:null,line:null,share:r.callKind};
+  }
   requireValue(!(r.full&&r.masked),'请只选择一种正文模式');
   let time_window=null;
   if(r.window){
@@ -113,6 +152,7 @@ function viewInput(v,s){
  for(const t of v.targets){requireValue(uuid(t.id)&&!ids.has(t.id)&&Object.hasOwn(kinds,t.kind)&&t.credentials_redacted===true&&Object.keys(t).every(k=>['id','kind','credentials_redacted'].includes(k)));ids.add(t.id);}
  const ruleIds=new Set();
  for(const r of v.rules){requireValue(uuid(r.id)&&!ruleIds.has(r.id)&&Array.isArray(r.targets)&&r.targets.length>0&&r.targets.length<=8&&r.targets.every(id=>ids.has(id))&&new Set(r.targets).size===r.targets.length&&text(r.sender_equals??'',256)&&text(r.body_contains??'',256)&&Object.keys(r).every(k=>['id','targets','sender_equals','body_contains','line','share','conditions'].includes(k)));ruleIds.add(r.id);
+  if(callRule(r))requireValue(r.sender_equals==null&&r.body_contains==null&&r.line==null&&r.conditions==null);
   if(r.conditions!==null&&r.conditions!==undefined){
    const c=r.conditions;requireValue(c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).every(k=>['body_regex','time_window'].includes(k))&&(c.body_regex!==null&&c.body_regex!==undefined||c.time_window!==null&&c.time_window!==undefined));
    if(c.body_regex!==null&&c.body_regex!==undefined)requireValue(text(c.body_regex,256,false));
@@ -120,8 +160,8 @@ function viewInput(v,s){
   }
  }
  // Reuse production input limits without requesting any retained secret.
- policyInput(v.targets.map(t=>({id:t.id,kind:t.kind,existing:true,keep:true})),v.rules.map(ruleRow),v.enabled,s.rules_revision??null,s.email_revision??null);
- for(const r of v.rules)requireValue(['notice','masked_text','full_text'].includes(r.share));
+ policyInput(v.targets.map(t=>({id:t.id,kind:t.kind,existing:true,keep:true})),v.rules.map(ruleRow),v.enabled,s.rules_revision??null,s.email_revision??null,callsSupported(s));
+ for(const r of v.rules)requireValue(callRule(r)||['notice','masked_text','full_text'].includes(r.share));
  return v;
 }
 export class ForwardingPanel {
@@ -142,6 +182,7 @@ export class ForwardingPanel {
 
   this.$('forwarding-add-target').onclick=()=>this.edit('channel');
   this.$('forwarding-add-rule').onclick=()=>this.edit('rule');
+  this.callRows=Object.entries(callKinds).map(([kind,label])=>this.callRow(kind,label));
   this.$('fw-rule-channel').onclick=()=>this.select('channels');
   this.$('fw-next').onclick=()=>this.select(this.nextPage);
   this.$('fw-dialog-form').onsubmit=event=>{event.preventDefault();return this.action(g=>this.save(g));};
@@ -155,16 +196,20 @@ export class ForwardingPanel {
  clearSecrets(){for(const input of this.secretInputs)input.value='';}
  suspend(){this.reset();}
  reset(){
-  this.epoch++;this.busy=false;this.ready=false;this.sample=null;this.view=null;this.pending=null;
-  this.cursor=null;this.more=false;this.receiptsLoaded=false;this.receiptRows=[];
-  this.resetLogFilter();this.logSnapshot=null;
+  this.epoch++;this.busy=false;this.pending=null;
+  this.resetLogFilter();
   this.closeEditor(false);this.message('');this.select('records',false);
+  this.clearView();
+ }
+ clearView(){
+  this.ready=false;this.sample=null;this.view=null;
+  this.cursor=null;this.more=false;this.receiptsLoaded=false;this.receiptRows=[];this.logSnapshot=null;
   this.render();
  }
  message(text){this.$('forwarding-state').textContent=text;}
  get blocked(){return this.busy||!this.ready||!!this.pending||this.sample?.quick_test_active===true;}
  get quickTestReady(){
-  return this.sample?.service_management_api===true&&this.sample.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled';
+  return this.sample?.service_management_api===true&&this.sample.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled'&&this.sample.quick_test_route_ready!==false;
  }
  get testReady(){
   return this.quickTestReady||this.sample?.service_management_api===true&&this.sample.synthetic_test_api===true&&this.sample.enabled===true&&
@@ -187,11 +232,26 @@ export class ForwardingPanel {
   const blocked=this.blocked,targets=this.view?.targets?.length??0,rules=this.view?.rules?.length??0;
   this.$('forwarding-toggle').disabled=blocked||this.sample?.service_management_api!==true||(!this.sample?.enabled&&(!targets||!rules));
   this.$('forwarding-toggle').textContent=this.sample?.enabled?'关闭转发':'开启转发';
-  this.$('fw-toggle-hint').textContent=!this.view?'登录后可管理总开关。':this.sample.service_management_api!==true?'设备未提供转发服务开关。':!targets||!rules?'添加发送通道和转发规则后可开启。':'开启后按规则处理新收到的短信。';
+  const calls=this.view?.rules.filter(callRule).length??0,supported=callsSupported(this.sample);
+  const scope=calls?(rules>calls?'新短信和通话通知':'通话通知'):'新短信';
+  this.$('fw-toggle-hint').textContent=!this.view?'请先读取转发配置。':this.sample.service_management_api!==true?'设备未提供投递服务，无法操作总开关。':
+   !targets?'先添加发送通道。':!rules?(supported?'请添加短信规则或设置通话通知。':'请添加短信规则。'):'开启后按规则处理'+scope+'。';
   const badge=this.$('forwarding-status-badge');
   const running=this.sample?.state==='running'&&this.sample.enabled===true&&this.sample.process_state_verified===true;
-  badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'状态待核对';
+  badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'等待投递服务';
   badge.className='fw-status'+(running?' is-on':'');
+  this.$('fw-calls').hidden=!supported;
+  for(const {kind,filter,toggle,hint,edit} of this.callRows){
+   const rule=this.view?.rules.find(r=>r.share===kind),full=!rule&&rules>=32;
+   filter.hidden=filter.disabled=!supported;
+   toggle.setAttribute('aria-checked',String(!!rule));
+   toggle.textContent=rule?'已选':'关闭';
+   toggle.disabled=blocked||!supported||full||!targets;
+   hint.textContent=full?'规则已满，请先删除一条规则。':!rule?'未选择通道':
+    (!this.sample.enabled?'总开关已关闭 · ':!running?'等待投递服务 · ':'')+rule.targets.map(id=>this.channelName(id)).join('、');
+   edit.disabled=blocked||!supported||full;
+   edit.textContent=!targets?'去添加通道':rule?'修改通道':'选择通道';
+  }
   this.$('forwarding-add-target').disabled=blocked||targets>=8;
   this.$('forwarding-add-rule').disabled=blocked||!targets||rules>=32;
   this.$('fw-rule-channel').hidden=targets>0||!this.ready;
@@ -209,7 +269,7 @@ export class ForwardingPanel {
   this.$('fw-log-clear').textContent=filtered?'清空筛选结果':'清空记录';
   this.$('fw-log-clear').disabled=blocked||!this.logSnapshot?.removable;
   this.$('fw-log-reset').hidden=!filtered;
-  for(const id of ['fw-record-filter','fw-log-kind','fw-log-target','fw-log-reset'])this.$(id).disabled=this.busy||!this.getToken();
+  for(const id of ['fw-record-filter','fw-log-kind','fw-log-target','fw-log-reset'])this.$(id).disabled=this.busy||!this.getToken()||!this.view;
   for(const id of ['fw-dialog-close','fw-dialog-cancel'])this.$(id).disabled=this.busy;
   for(const {button,test} of this.rowActions??[])button.disabled=blocked||(test&&!this.testReady);
   this.renderReceiptEmpty();
@@ -221,9 +281,10 @@ export class ForwardingPanel {
   catch(error){
    if(g===this.epoch){
     if(this.pending)this.closeEditor();
-    const denied=error?.coreCode==='denied'||error?.httpStatus===401;
+    const denied=accessDenied(error);
+    if(denied&&!this.draft){this.resetLogFilter();this.clearView();}
     const message=error instanceof FormError?error.message:
-     denied?(this.pending?'当前会话无法管理转发。请到主界面登录后核对请求，回执已保留。':'当前会话无法管理转发。请到主界面核对登录状态。'):
+     denied?accessHint+(this.pending?'回执已保留，请稍后核对。':''):
      this.pending?'上次请求还需核对，记录已保留。请点「核对上次请求」。':'转发操作暂未确认，请先刷新状态。';
     if(this.draft){const issue=this.$('fw-dialog-error');issue.textContent=message;issue.hidden=false;}
     else this.message(message);
@@ -240,19 +301,27 @@ export class ForwardingPanel {
    return this.request(command);
   }
  }
- async load(g){
+ async load(g,readPending=false){
   requireValue(!!this.getToken(),'请先使用所有者浏览器登录');
-  this.ready=false;this.sample=null;this.view=null;this.render();
+  const target=this.$('fw-log-target').value;
+  this.clearView();
+  if(readPending){
+   const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
+  }
   const s=this.status(await this.observe(g,{op:'forwarding_status'}));this.current(g);
   const v=viewInput(await this.observe(g,{op:'forwarding_rules'}),s);this.current(g);
+  if(!callsSupported(s)&&Object.hasOwn(callKinds,this.$('fw-log-kind').value))this.$('fw-log-kind').value='all';
   this.sample=s;this.view=v;this.ready=this.manageable(s);this.render();
+  if(v.targets.some(t=>t.id===target))this.$('fw-log-target').value=target;
   return s;
  }
  async read(g){
   this.current(g);
-  const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
-  await this.load(g);
-  this.message(!this.ready?'当前设备尚未启用完整的转发管理。':this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':'');
+  await this.load(g,true);
+  this.message(!this.ready?'当前设备尚未启用完整的转发管理。':
+   this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':
+   this.sample.quick_test_route_ready===false?quickRouteHint:
+   this.sample.enabled===true&&!(this.sample.state==='running'&&this.sample.process_state_verified===true)?serviceCheckHint:'');
   if(this.pending&&this.ready)await this.query(g);
   if(this.page==='records')await this.receipts(g,true);
  }
@@ -270,6 +339,27 @@ export class ForwardingPanel {
   for(const [key,label] of entries){const option=this.element('option',label);option.value=key;select.append(option);}
   select.value=value;
   return select;
+ }
+ callRow(kind,label){
+  const filter=this.element('option',label);filter.value=kind;this.$('fw-log-kind').append(filter);
+  const row=this.element('div'),hint=this.element('small');row.className='fw-call-option';
+  const current=()=>this.view?.rules.find(r=>r.share===kind);
+  const edit=this.button('选择通道',()=>{
+   if(this.blocked||!callsSupported(this.sample))return;
+   if(!this.view.targets.length){this.select('channels');return;}
+   this.edit(kind,current(),edit);
+  });
+  edit.setAttribute('aria-label',label+'通知通道');
+  const toggle=this.button('关闭',()=>{
+   if(toggle.disabled)return;
+   const rule=current();
+   if(!rule){this.edit(kind,null,toggle);return;}
+   return this.action(g=>this.remove(g,{kind,row:rule,existing:true}));
+  });
+  toggle.setAttribute('role','switch');toggle.setAttribute('aria-label',label+'通知');
+  row.append(this.element('strong',label),toggle,hint,edit);
+  this.$('fw-call-choices').append(row);
+  return {kind,filter,toggle,hint,edit};
  }
  channelName(id){
   const channel=this.view?.targets.find(t=>t.id===id);
@@ -305,6 +395,9 @@ export class ForwardingPanel {
    const options=[['all','全部通道'],...channels.map(target=>[target.id,this.channelName(target.id)])];
    select.replaceChildren(...options.map(([value,label])=>{const option=this.element('option',label);option.value=value;return option;}));
    select.value=options.some(([value])=>value===previous)?previous:'all';
+  }else if(!this.sample){
+   const all=this.element('option','全部通道');all.value='all';
+   this.$('fw-log-target').replaceChildren(all);
   }
   this.rowActions=[];
   const pressed=(text,fn,test=false)=>{
@@ -314,34 +407,44 @@ export class ForwardingPanel {
    const count=rules.filter(r=>r.targets.includes(t.id)).length;
    const {row,actions}=this.listRow(kinds[t.kind].slice(0,1),this.channelName(t.id),count?`关联 ${count} 条规则`:'尚未关联规则');
    const test=pressed('测试',()=>this.action(g=>this.test(g,t.id)),true);
-   test.title=this.testReady?'发送一条合成测试通知':'请先刷新服务状态。当前转发服务无法进行测试。';
+   test.title=this.testReady?'发送一条合成测试通知':
+    this.sample?.quick_test_route_ready===false?quickRouteHint:
+    this.sample?.enabled&&this.sample.state!=='running'?serviceCheckHint:'请先刷新转发配置。';
    actions.append(test,pressed('编辑',event=>this.edit('channel',t,event.currentTarget)),
     pressed('复制',event=>this.edit('channel',t,event.currentTarget,true)));return row;
   }));
   this.$('forwarding-rules').replaceChildren(...rules.map(r=>{
+   if(callRule(r)){
+    const {row,actions}=this.listRow('电',callKinds[r.share]+'通知',r.targets.map(id=>this.channelName(id)).join('、')+' · '+callNumber(r.share)+'和时间');
+    actions.append(pressed('管理通知',event=>this.edit(r.share,r,event.currentTarget)));return row;
+   }
    const {row,actions}=this.listRow('规',this.ruleTitle(r),r.targets.map(id=>this.channelName(id)).join('、')+' · '+this.shareLabel(r));
    actions.append(pressed('编辑',event=>this.edit('rule',r,event.currentTarget)),
     pressed('复制',event=>this.edit('rule',r,event.currentTarget,true)));return row;
   }));
   for(const [key,rows] of [['target',channels],['rule',rules]]){
    this.$('forwarding-'+key+'-count').textContent=this.view?String(rows.length):'';
-   this.$('forwarding-'+key+'-empty').hidden=rows.length>0;
+   this.$('forwarding-'+key+'-empty').hidden=!this.view||rows.length>0;
   }
   this.renderReceipts();this.update();
  }
  edit(kind,item=null,trigger=null,copy=false){
   if(this.blocked||((!item||copy)&&this.$(kind==='channel'?'forwarding-add-target':'forwarding-add-rule').disabled))return;
+  if(kind==='rule'&&callRule(item))return;
+  const isCall=Object.hasOwn(callKinds,kind);
+  if(isCall&&(copy||!callsSupported(this.sample)||!this.view.targets.length||(item??null)!==(this.view.rules.find(r=>r.share===kind)??null)))return;
   const row=kind==='channel'?this.target(copy?null:item):this.rule(item);
+  if(isCall)row.callKind=kind;
   if(copy){
    row.id=this.crypto.randomUUID();
    if(kind==='channel'){row.kind=item.kind;row.copyFrom=item.id;}
   }
   this.draft={kind,row,existing:!!item&&!copy};
   this.lastTrigger=trigger??this.$(kind==='channel'?'forwarding-add-target':'forwarding-add-rule');
-  this.$('fw-dialog-title').textContent=(copy?'复制':item?'编辑':'添加')+(kind==='channel'?'发送通道':'转发规则');
+  this.$('fw-dialog-title').textContent=isCall?callKinds[kind]+'通知':(copy?'复制':item?'编辑':'添加')+(kind==='channel'?'发送通道':'转发规则');
   this.$('fw-dialog-error').hidden=true;
   this.$('fw-dialog-remove').hidden=!item||copy;
-  this.$('fw-dialog-remove').textContent='删除';
+  this.$('fw-dialog-remove').textContent=isCall?'关闭通知':'删除';
   this.$('forwarding-save').hidden=false;this.$('fw-dialog-cancel').textContent='取消';
   if(kind==='channel')this.channelFields();else this.ruleFields();
   this.update();this.$('fw-dialog').showModal();
@@ -405,6 +508,11 @@ export class ForwardingPanel {
    box.onchange=()=>{r.targets=box.checked?[...r.targets,t.id]:r.targets.filter(id=>id!==t.id);};
    const label=this.label(this.channelName(t.id),box,'fw-check');label.prepend(box);group.append(label);
   }
+  if(r.callKind){
+   body.replaceChildren(this.element('p','仅通知新发生的'+callKinds[r.callKind]+'。所选通道将收到'+callNumber(r.callKind)+'和时间。'),group);
+   if(!this.sample.enabled)body.append(this.element('p','总开关已关闭。保存后需开启转发才会发送。'));
+   return;
+  }
   const extended=this.sample.rules_revision===2;
   const share=this.options([['notice','仅发送通知'],...(extended?[['masked_text','发送脱敏正文']]:[]),['full_text','发送完整正文和发送方']],r.full?'full_text':r.masked?'masked_text':'notice');
   share.onchange=()=>{r.full=share.value==='full_text';r.masked=share.value==='masked_text';};
@@ -431,26 +539,31 @@ export class ForwardingPanel {
   const {row,kind,existing}=this.draft;
   if(kind==='channel'&&row.keep){this.closeEditor();return;}
   const targets=this.view.targets.map(t=>t.id===row.id&&kind==='channel'?this.payload(row):this.target(t));
-  const rules=this.view.rules.map(r=>r.id===row.id&&kind==='rule'?row:this.rule(r));
+  const rules=this.view.rules.map(r=>r.id===row.id&&kind!=='channel'?row:this.rule(r));
   if(!existing){if(kind==='channel')targets.push(this.payload(row));else rules.push(row);}
   const policy=this.policy(targets,rules);
   if(kind==='rule'&&row.full&&!this.confirm('允许这条规则向所选通道发送完整短信正文和发送方？'))return;
-  if(kind==='channel'&&existing&&!row.keep&&policy.enabled&&!this.confirm('替换发送通道？新收到且符合规则的短信将发往新地址。'))return;
-  await this.mutate(g,'configure',{op:'forwarding_configure',policy},kind==='channel'?'通道已保存。':'规则已保存。');
+  if(row.callKind&&!this.confirm('允许将「'+callKinds[kind]+'」的'+callNumber(kind)+'和时间发送到 '+row.targets.map(id=>this.channelName(id)).join('、')+' 吗？'))return;
+  const linked=this.view.rules.some(r=>callRule(r)&&r.targets.includes(row.id));
+  if(kind==='channel'&&existing&&!row.keep&&(policy.enabled||linked)&&!this.confirm('替换发送通道？'+(linked?'关联的通话号码和时间，以及匹配的短信，将发送到新地址。':'符合规则的短信将发送到新地址。')))return;
+  await this.mutate(g,'configure',{op:'forwarding_configure',policy},kind==='channel'?'通道已保存。':row.callKind?callKinds[kind]+(policy.enabled?'通知已保存。':'通知已保存，请开启转发总开关。'):'规则已保存。');
  }
- async remove(g){
-  this.current(g);requireValue(this.ready&&!this.pending&&this.draft?.existing,'请先读取配置并核对上次请求');
-  const {kind,row}=this.draft;const channel=kind==='channel';
+ async remove(g,draft=this.draft){
+  this.current(g);requireValue(this.ready&&!this.pending&&draft?.existing,'请先读取配置并核对上次请求');
+  const {kind,row}=draft;const channel=kind==='channel',isCall=Object.hasOwn(callKinds,kind);
   const uses=this.view.rules.filter(r=>r.targets.includes(row.id)).length;
   requireValue(!channel||uses===0,`此通道关联 ${uses} 条规则。请先编辑这些规则，取消关联。`);
   const targets=this.view.targets.filter(t=>!channel||t.id!==row.id).map(t=>this.target(t));
   const rules=this.view.rules.filter(r=>channel||r.id!==row.id).map(r=>this.rule(r));
-  requireValue(!this.sample.enabled||rules.length>0,'请先关闭转发，再删除最后一条规则。');
-  if(!this.confirm(channel?'删除这个发送通道？':'删除这条转发规则？'))return;
-  await this.mutate(g,'configure',{op:'forwarding_configure',policy:this.policy(targets,rules)},channel?'通道已删除。':'规则已删除。');
+  const last=this.sample.enabled&&!rules.length;
+  requireValue(!last||isCall,'请先关闭转发，再删除最后一条规则。');
+  const question=isCall?'关闭'+callKinds[kind]+'通知？'+(last?'这是最后一条规则，转发总开关也会关闭。':'其他规则将保留。'):channel?'删除这个发送通道？':'删除这条转发规则？';
+  if(!this.confirm(question))return;
+  const policy=this.policy(targets,rules,this.sample.enabled&&!last);
+  await this.mutate(g,'configure',{op:'forwarding_configure',policy},channel?'通道已删除。':isCall?callKinds[kind]+'通知已关闭。':'规则已删除。');
  }
- policy(targets,rules){
-  return policyInput(targets,rules,this.sample.enabled,this.sample.rules_revision??null,this.sample.email_revision??null);
+ policy(targets,rules,enabled=this.sample.enabled){
+  return policyInput(targets,rules,enabled,this.sample.rules_revision??null,this.sample.email_revision??null,callsSupported(this.sample));
  }
  async archive(record,applied,g){
   await this.archivePending({...record,applied_generation:applied,uncertain:applied===null});this.current(g);
@@ -461,7 +574,8 @@ export class ForwardingPanel {
   const sample=this.status(await this.observe(g,{op:'forwarding_status'}));this.current(g);
   requireValue(sample.owner_session_management===true || sample.recent_owner_verified!==false,
    '当前设备需要新版才能使用统一登录。本次未提交。');
-  requireValue(this.ready&&this.manageable(sample)&&(sample.service_management_api===true)===(this.sample?.service_management_api===true)&&sample.enabled===this.sample.enabled&&sample.generation===this.sample.generation&&sample.quick_test_active!==true,'转发配置或状态已变化，请刷新后重试。本次未提交。');
+  requireValue(this.ready&&this.manageable(sample)&&callsSupported(sample)===callsSupported(this.sample)&&(sample.service_management_api===true)===(this.sample?.service_management_api===true)&&sample.enabled===this.sample.enabled&&sample.generation===this.sample.generation&&sample.quick_test_active!==true,'转发配置或状态已变化，请刷新后重试。本次未提交。');
+  return sample;
  }
  async mutate(g,kind,fields,description){
   this.current(g);requireValue(this.ready&&this.sample&&!this.pending,'请先读取状态并核对上次保存');
@@ -491,7 +605,8 @@ export class ForwardingPanel {
   this.current(g);requireValue(this.ready&&!this.pending,'请先读取状态并核对上次保存');
   requireValue(this.sample?.service_management_api===true&&this.view,'设备未提供转发服务开关。');const enabled=!this.sample.enabled;
   requireValue(!enabled||this.view.targets.length>0&&this.view.rules.length>0,'请先保存至少一个目标和一条规则');
-  if(!this.confirm((enabled?'开启短信转发？默认只处理之后的新短信。':'关闭短信转发并停止转发进程？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')))return;
+  const hint=this.view.rules.filter(callRule).map(r=>callKinds[r.share]+'的'+callNumber(r.share)+'和时间会发送到 '+r.targets.map(id=>this.channelName(id)).join('、')+'。').join('');
+  if(!this.confirm((enabled?'开启转发？'+(this.view.rules.some(r=>!callRule(r))?'按规则处理新短信。':'')+hint:'关闭总开关并停止所有转发？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')))return;
   await this.mutate(g,enabled?'enable':'disable',{op:'set_forwarding_enabled',enabled});
  }
  async query(g){
@@ -521,22 +636,26 @@ export class ForwardingPanel {
   const r=result.receipt;requireValue(r&&r.id===record.id&&r.target_id===record.target_id&&r.generation===record.expected_generation&&r.synthetic===true&&Object.hasOwn(states,r.state));
   if(record.kind==='quick_test'&&result.automatic_stop_verified!==true){
    if(result.quick_active===true||result.accepted===true){this.message('正在核对测试回执和服务停止状态…');return false;}
-   this.message('测试已停止，转发进程关闭尚待核对。');return true;
+   this.message('测试已停止，转发进程关闭尚待核对。回执已保留，请勿重复测试。');return true;
   }
+  const closed=record.kind==='quick_test'?'已确认转发服务回到关闭状态。':'';
+  const hint=failureHint(r);
   if(['confirmed','failed','cancelled'].includes(r.state)){
    await this.archive(record,r.generation,g);this.receiptsLoaded=false;await this.load(g);
    const outcome=r.state==='confirmed'?'合成测试已获目标确认。':'合成测试'+states[r.state]+'。';
-   this.message(outcome+(record.kind==='quick_test'?'已确认转发服务回到关闭状态。':''));return true;
+   this.message(outcome+closed+hint);return true;
   }
-  if(r.state==='unknown'){this.message('合成测试结果不确定，回执已保留；不会自动重发。');return true;}
+  if(r.state==='unknown'){this.message('合成测试结果不确定，回执已保留；不会自动重发。'+closed+hint);return true;}
   this.message('合成测试'+states[r.state]+'，正在核对回执；只提交一次。');return false;
  }
  async test(g,target){
-  this.current(g);requireValue(this.ready&&!this.pending&&this.testReady,'请先刷新服务状态');
+  this.current(g);requireValue(this.ready&&!this.pending&&this.testReady,
+   this.sample?.quick_test_route_ready===false?quickRouteHint:'请先刷新服务状态');
   requireValue(this.view.targets.some(t=>t.id===target),'请选择已保存的测试通道');
   const quick=this.quickTestReady;
   if(!this.confirm('向 '+this.channelName(target)+' 发送一条合成测试通知？'+(quick?'短信转发总开关保持关闭。':'')))return;
-  await this.verifyWriteAuthority(g);
+  const sample=await this.verifyWriteAuthority(g);
+  requireValue(!quick||sample.quick_test_route_ready!==false,quickRouteHint);
   const record={format:1,id:this.crypto.randomUUID(),kind:quick?'quick_test':'test',expected_generation:this.sample.generation,target_id:target};
   this.clearSecrets();
   try{await this.savePending(record,null);}catch{throw new FormError('本机回执未能保存或另一页面已有请求；本次未提交测试');}this.current(g);this.pending=record;this.update();
@@ -556,6 +675,7 @@ export class ForwardingPanel {
   if(!this.confirm('将这笔未确认保存保留在本机回执中，再读取当前配置？这不会撤回、重发或证明旧请求未执行。'))return;
   const s=await this.load(g);
   requireValue(s.quick_test_active!==true,'合成测试仍在运行，结束后再归档。');
+  requireValue(this.pending.kind!=='quick_test'||stopped(s),'转发进程关闭尚待核对。回执已保留，请勿重复测试。');
   await this.archive(this.pending,null,g);this.message('未确认记录已保留；'+processText(s)+'。后续改动使用当前配置代次。');
  }
  resetLogFilter(){
@@ -599,20 +719,22 @@ export class ForwardingPanel {
    title.textContent='还没有转发记录';
    if(!this.ready)return;
    if(!this.view.targets.length){
-    hint.textContent='先添加一个接收短信通知的发送通道。';next.textContent='去添加通道';
+    hint.textContent='先添加一个接收通知的发送通道。';next.textContent='去添加通道';
    }else if(!this.view.rules.length){
-    hint.textContent='为已保存的通道添加一条短信匹配规则。';next.textContent='去添加规则';this.nextPage='rules';
+    hint.textContent=callsSupported(this.sample)?'为已保存的通道添加短信规则，或在设置中配置通话通知。':'为已保存的通道添加短信规则。';next.textContent='去添加规则';this.nextPage='rules';
+   }else if(this.sample.service_management_api!==true){
+    hint.textContent='通道和规则已保存，设备未提供投递服务。';return;
    }else if(!this.sample.enabled){
     hint.textContent='通道和规则已就绪，可以在设置中开启转发。';next.textContent='去转发设置';this.nextPage='settings';
    }else{
-    hint.textContent='符合规则的新短信或已提交的测试会出现在这里。';return;
+    hint.textContent='符合规则的新通知或已提交的测试会出现在这里。';return;
    }
    next.hidden=false;
   }
  }
  renderReceipts(){
   this.$('forwarding-receipts').replaceChildren(...this.receiptRows.map(r=>{
-   const {row,actions}=this.listRow(r.synthetic?'测':'信',r.synthetic?'合成测试':'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
+   const {row,actions}=this.listRow(r.synthetic?'测':r.call_kind?'电':'信',r.synthetic?'合成测试':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
    const badge=this.element('span',r.state==='unknown'?'待核对':states[r.state]);badge.className='fw-receipt-status fw-'+r.state;
    actions.append(badge,this.button('详情',event=>this.receiptDetails(r,event.currentTarget)));
    return row;
@@ -621,13 +743,21 @@ export class ForwardingPanel {
  }
  receiptDetails(r,trigger){
   this.lastTrigger=trigger;this.openReceipt=r;
-  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':'转发详情';
+  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
   this.$('fw-dialog-remove').hidden=!this.terminalReceipt(r);this.$('fw-dialog-remove').textContent='删除记录';this.$('forwarding-save').hidden=true;this.$('fw-dialog-cancel').textContent='完成';
   const fields=this.element('dl');fields.className='fw-details';
   for(const [label,value] of [
-   ['状态',states[r.state]],['发送通道',this.channelName(r.target_id)],['记录时间',r.recorded_at===null?'未记录':new Date(r.recorded_at*1000).toLocaleString()],['SIM 代次',String(r.line)],['记录编号',r.seq],['回执 ID',r.id],
+   ['状态',states[r.state]],['发送通道',this.channelName(r.target_id)],
+   ['记录时间',r.recorded_at===null?'未记录':new Date(r.recorded_at*1000).toLocaleString()],
+   ['SIM 代次',String(r.line)],['记录编号',r.seq],['回执 ID',r.id],
   ])fields.append(this.element('dt',label),this.element('dd',value));
-  this.$('fw-dialog-body').replaceChildren(fields);
+  const body=this.$('fw-dialog-body');
+  body.replaceChildren(fields);
+  if(r.failureHint){
+   const advice=this.element('div');advice.className='fw-receipt-advice';
+   advice.append(this.element('strong','处理建议'),this.element('p',r.failureHint));
+   body.prepend(advice);
+  }
   this.$('fw-dialog').showModal();
  }
  async receipts(g,reset){
@@ -641,8 +771,9 @@ export class ForwardingPanel {
   const rows=result.records.map(r=>{
    requireValue(typeof r.seq==='string'&&/^[1-9][0-9]{0,18}$/.test(r.seq)&&BigInt(r.seq)<=9223372036854775807n&&
     (cursor===null||BigInt(r.seq)<BigInt(cursor))&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));
+   requireValue(r.call_kind==null||(!r.synthetic&&Object.hasOwn(callKinds,r.call_kind)));
    cursor=r.seq;
-   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null};
+   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
   });
   this.receiptRows=reset?rows:this.receiptRows.concat(rows);
   this.cursor=cursor;this.more=rows.length===16&&cursor!=='1';this.receiptsLoaded=true;
@@ -684,6 +815,7 @@ export class ForwardingQuickTest {
     const s=await this.request({op:'forwarding_status'});
     requireValue(s.quick_test_api===true&&s.service_management_api===true,'当前设备尚未支持一键转发测试，请等待新版部署。');
     requireValue(s.enabled===false&&s.process_state_verified===true&&s.state==='disabled'&&s.quick_test_active===false,'转发尚未确认关闭，或另一测试正在运行；本次未发送。');
+    requireValue(s.quick_test_route_ready!==false,quickRouteHint);
     const v=await this.request({op:'forwarding_rules'});
     requireValue(v.generation===s.generation&&v.enabled===false&&Array.isArray(v.targets),'配置已变化；本次未发送。');
     const targets=v.targets.filter(t=>t.kind==='bark'&&t.credentials_redacted===true&&uuid(t.id));
@@ -707,15 +839,16 @@ export class ForwardingQuickTest {
      if(!closed){
       const s=await readDuringPoll(()=>this.request({op:'forwarding_status'}));
       if(s===undefined){await this.delay();continue;}
-      closed=s.quick_test_active===false&&s.enabled===false&&s.state==='disabled'&&s.process_state_verified===true;
+      closed=stopped(s);
      }
      requireValue(closed,'测试已停止，但转发进程关闭尚未确认；回执已保留，请勿重复测试。');
+     const hint=failureHint(receipt);
      if(['confirmed','failed','cancelled'].includes(receipt.state)){
       await this.archivePending({...record,applied_generation:record.expected_generation,uncertain:false});
       await this.savePending(null,record.id);
-      this.notify(receipt.state==='confirmed'?(record.kind==='quick_test'?'测试完成：Bark 已确认，转发已自动关闭。请看手机是否收到“RustSimHub 合成测试”。':'上次合成测试已确认，转发已关闭；本次没有再次发送。'):`测试${states[receipt.state]}；${record.kind==='quick_test'?'转发已自动关闭':'转发已确认关闭'}，不会自动重发。`);return;
+      this.notify(receipt.state==='confirmed'?(record.kind==='quick_test'?'测试完成：Bark 已确认，转发已自动关闭。请看手机是否收到“RustSimHub 合成测试”。':'上次合成测试已确认，转发已关闭；本次没有再次发送。'):`测试${states[receipt.state]}；${record.kind==='quick_test'?'转发已自动关闭':'转发已确认关闭'}，不会自动重发。${hint}`);return;
      }
-     this.notify('测试结果未确认；转发已关闭，回执已保留，不会自动重发。');return;
+     this.notify('测试结果未确认；转发已关闭，回执已保留，不会自动重发。'+hint);return;
     }
     this.notify(receipt.state==='confirmed'?'Bark 已确认，正在自动关闭测试进程…':'正在发送并核对一次合成通知；结束后自动关闭…');
     await this.delay();
@@ -754,20 +887,41 @@ export class ForwardingHistory {
  }
  $(id){return this.doc.getElementById(id);}
  current(g){requireValue(g===this.epoch&&!!this.getToken(),'会话已变化，请重新读取历史补发状态');}
- reset(){this.epoch++;this.busy=false;this.sample=null;this.pending=null;this.result=null;this.view=null;this.nextCursor=null;this.$('forwarding-history-targets').replaceChildren();this.$('forwarding-history-preview').replaceChildren();this.$('forwarding-history-full').checked=false;this.message('读取补发配置后，选择范围和目标再预览。');this.update();}
+ reset(){
+  this.epoch++;this.busy=false;this.pending=null;this.nextCursor=null;
+  this.clearView();this.message('读取补发配置后，选择范围和目标再预览。');this.update();
+ }
+ clearView(){
+  this.sample=null;this.result=null;this.view=null;
+  for(const suffix of ['after','targets','preview','saved'])this.$('forwarding-history-'+suffix).replaceChildren();
+  this.$('forwarding-history-full').checked=false;
+ }
  message(s){this.$('forwarding-history-state').textContent=s;}
  update(){
   const ready=!!this.sample&&!this.busy,prepared=this.result?.state==='prepared'&&!!this.pending?.confirmation_id&&!this.pending.submit_started&&!this.pending.archive_started;
   this.$('forwarding-history-refresh').disabled=this.busy||!this.getToken();
   for(const suffix of ['after','limit','targets'])this.$('forwarding-history-'+suffix).disabled=!ready||!!this.pending;
-  this.$('forwarding-history-prepare').disabled=!ready||!!this.pending||this.sample?.quick_test_active===true;
+  this.$('forwarding-history-prepare').disabled=!ready||!!this.pending||(!this.view||!smsTargets(this.view).size)||this.sample?.quick_test_active===true;
   this.$('forwarding-history-commit').disabled=!ready||!prepared||!this.result?.preview.deliveries.length||!this.sample.enabled||this.pending.expected_generation!==this.sample.generation||this.result.expires_in_seconds===0;
   this.$('forwarding-history-cancel').disabled=!ready||this.result?.state!=='prepared'||!this.pending?.confirmation_id||this.pending.archive_started;
-  this.$('forwarding-history-query').disabled=this.busy||!this.pending;
+  this.$('forwarding-history-query').disabled=!ready||!this.pending;
   this.$('forwarding-history-archive').disabled=!ready||!this.pending||this.result?.state==='prepared';
   this.$('forwarding-history-full').disabled=!ready||!prepared||!this.result?.preview.deliveries.some(d=>d.share==='full_text');
  }
- async action(fn){if(this.busy)return;const g=this.epoch;this.busy=true;this.update();try{await fn(g);}catch(e){if(g===this.epoch)this.message(e instanceof FormError?e.message:'操作结果未确认；请核对本批回执。记录已保留，不会重新提交。');}finally{if(g===this.epoch){this.busy=false;this.update();}}}
+ async action(fn){
+  if(this.busy)return;
+  const g=this.epoch;this.busy=true;this.update();
+  try{await fn(g);}
+  catch(e){
+   if(g!==this.epoch)return;
+   const denied=accessDenied(e);
+   if(denied)this.clearView();
+   this.message(e instanceof FormError?e.message:
+    denied?accessHint+(this.pending?'本批记录已保留，请重新读取后核对。':''):
+    this.pending?'操作结果未确认；请核对本批回执。记录已保留，不会重新提交。':
+    this.sample?'操作未完成，请重新读取补发配置。':'未能读取补发配置，请重试。');
+  }finally{if(g===this.epoch){this.busy=false;this.update();}}
+ }
  async replace(next,expected,g){this.current(g);await this.savePending(next,expected);this.current(g);this.pending=next;}
  rangeOptions(next=null){
   if(next&&next.db_epoch===this.sample?.history_realm&&sequence(next.seq))this.nextCursor=next;
@@ -775,13 +929,22 @@ export class ForwardingHistory {
   if(this.nextCursor?.db_epoch===this.sample?.history_realm&&this.nextCursor.seq!=='0'){const option=this.doc.createElement('option');option.value=this.nextCursor.seq;option.textContent='继续上一批之后的短信';select.append(option);select.value=option.value;}else select.value='0';
  }
  async read(g){
-  this.current(g);this.pending=historyPendingInput(await this.loadPending());this.current(g);this.result=null;
+  this.current(g);this.clearView();
+  const pending=historyPendingInput(await this.loadPending());this.current(g);this.pending=pending;
   const s=await this.request({op:'forwarding_status'});this.current(g);
   requireValue(s?.history_api===true&&s.history_revision===2&&uuid(s.history_realm)&&generation(s.generation)&&typeof s.enabled==='boolean','此设备尚不支持这版历史补发，请保持原记录并升级');
   const v=viewInput(await this.request({op:'forwarding_rules'}),s);this.current(g);this.sample=s;this.view=v;this.rangeOptions();
   const select=this.$('forwarding-history-targets');select.replaceChildren();
-  for(const [i,t] of v.targets.entries()){const o=this.doc.createElement('option');o.value=t.id;o.textContent=`目标 ${i+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`;o.selected=v.targets.length===1;select.append(o);}
-  if(this.pending)await this.query(g);else{this.render();this.message(s.enabled?'选择本批范围和目标，先预览；不会自动发送。':'转发关闭。可预览；如需补发，请先在上方开启，再读取并重新预览。');}await this.showArchives(g);
+  const sms=smsTargets(v);
+  for(const [i,t] of v.targets.entries()){if(!sms.has(t.id))continue;const o=this.doc.createElement('option');o.value=t.id;o.textContent=`目标 ${i+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`;o.selected=sms.size===1;select.append(o);}
+  if(this.pending)await this.query(g);
+  else{
+   this.render();
+   this.message(!v.targets.length?'请先添加发送通道。':!sms.size?'请先添加短信转发规则。通话通知不参与补发。':
+    !s.enabled&&s.service_management_api!==true?'设备未提供投递服务，仅可预览，无法补发。':
+    s.enabled?'选择本批范围和目标，先预览；不会自动发送。':'转发关闭。可预览；如需补发，请先在上方开启，再读取并重新预览。');
+  }
+  await this.showArchives(g);
  }
  async accept(value,g){
   this.current(g);const r=historyReceiptInput(value,this.pending);
@@ -792,7 +955,8 @@ export class ForwardingHistory {
  async prepare(g){
   this.current(g);requireValue(this.sample&&!this.pending&&this.view,'请先读取并核对上次补发');
   const seq=this.$('forwarding-history-after').value,limit=Number(this.$('forwarding-history-limit').value),targets=Array.from(this.$('forwarding-history-targets').options).filter(o=>o.selected).map(o=>o.value);
-  requireValue(sequence(seq)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32&&targets.length>=1&&targets.length<=8&&targets.every(id=>this.view.targets.some(t=>t.id===id)),'请填写有效列表位置、1～32条范围，并选择目标');
+  const sms=smsTargets(this.view);
+  requireValue(sequence(seq)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32&&targets.length>=1&&targets.length<=8&&targets.every(id=>sms.has(id)),'请填写有效列表位置、1～32条范围，并选择目标');
   const record={format:1,id:this.crypto.randomUUID(),expected_generation:this.sample.generation,confirmation_id:null,submit_started:false,archive_started:false};historyPendingInput(record);
   await this.replace(record,null,g);
   await this.accept(await this.request({op:'forwarding_history_prepare',expected_generation:record.expected_generation,request_id:record.id,range:{after:seq==='0'?null:{db_epoch:this.sample.history_realm,seq},limit,targets}}),g);

@@ -95,15 +95,42 @@ const healthy = {mode:'airsim',effective:'airsim',healthy:true,can_switch:true,n
  });
  await h.read();await h.$('bt-nas-binding-read').onclick();
  assert.equal(h.$('bt-nas-binding-code').disabled,true);
+ assert.equal(h.$('bt-nas-binding-revoke').hidden,false);
  await h.$('bt-nas-binding-code').onclick();
  assert.equal(h.requests.filter(c=>c.request?.op==='airsim_open_pairing').length,0);
  await h.$('bt-nas-binding-revoke').onclick();
+ assert.equal(h.$('bt-nas-binding-revoke').hidden,true);
  assert.equal(h.$('bt-nas-binding-code').disabled,false);
  await h.$('bt-nas-binding-code').onclick();
  assert.match(h.$('bt-nas-binding-status').textContent,/000042/);
  h.state.token=null;h.reset();
  assert.equal(h.$('bt-nas-binding-read').disabled,true);
  assert.doesNotMatch(h.$('bt-nas-binding-status').textContent,/000042/);
+}
+{
+ let failure=null;
+ const h=harness('owner',command=>{
+  if(failure)throw failure;
+  if(command.op==='bluetooth_mode_status')return {...healthy,mode:'nassimhub',effective:'nassimhub',nas_configured:true};
+  return {enabled:true,pairings:[{id:'a'.repeat(24)}]};
+ });
+ await h.read();
+ await h.$('bt-nas-binding-read').onclick();
+ failure={httpStatus:403};
+ await h.$('bt-nas-binding-read').onclick();
+ assert.equal(h.$('bt-mode-login').hidden,false);
+ assert.match(h.$('bt-mode-status').textContent,/重新验证/);
+ assert.equal(h.$('bt-nas-state').textContent,'待查询');
+ assert.equal(h.$('bt-nas-binding-revoke').disabled,true);
+ failure=null;
+ await h.$('bt-mode-login').onclick();
+ assert.equal(h.$('bt-nas-state').textContent,'使用中');
+ assert.equal(h.$('bt-mode-login').hidden,true);
+ failure=Error('offline');
+ await h.read();
+ assert.equal(h.$('bt-nas-state').textContent,'待查询');
+ assert.equal(h.$('bt-mode-airsim').disabled,true);
+ assert.equal(h.$('bt-mode-read').disabled,false);
 }
 {
  let release,entered;

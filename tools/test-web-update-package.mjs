@@ -13,27 +13,37 @@ const version = (epoch, char) => ({epoch, manifest_sha256:char.repeat(64)});
 const oldReceipt = {state:'received',request_id:'12345678-1234-4234-8234-123456789abc',phase:'restored',...version(122,'a')};
 const preview = {ok:true,json:async()=>({verified:true,epoch:123,schema_min:6,schema_max:6,manifest_sha256:manifest})};
 
-function fixture({native = false} = {}) {
+function tabStorage() {
+  const records = new Map();
+  return {records, getItem:key=>records.get(key)??null, setItem:(key,value)=>records.set(key,value),
+    removeItem:key=>records.delete(key)};
+}
+
+function fixture({native = false, storage = tabStorage(), pin = 'c'.repeat(64)} = {}) {
   const elements = new Map(ids.map(id => [id, makeElement()]));
   const element = suffix => elements.get('update-package' + suffix);
   let time = 0;
   let timer;
   const state = {token:'a'.repeat(64), consent:true, receipt:{...oldReceipt}, requests:[], calls:[],
-    preview, canDelete:false, reconnects:0};
+    preview, canSubmit:true, canDelete:false, reconnects:0};
   const panel = new UpdatePackage({
     document:{getElementById:id=>elements.get(id),createElement:makeElement},
     getToken:()=>state.token,
+    getDevicePin:()=>pin, storage:()=>storage,
     request:async command=>{
       state.requests.push(command);
       if (state.denied) { state.denied = false; throw Object.assign(Error(),{coreCode:'denied'}); }
       if (command.op === 'delete_update_backup') return {deletion_queued:true,epoch:command.backup.epoch};
-      return {available:true,can_submit:true,can_delete_backup:state.canDelete,receipt:state.receipt,retention:state.retention};
+      if (state.statusError) throw state.statusError;
+      return {available:true,can_submit:state.canSubmit,can_delete_backup:state.canDelete,
+        receipt:state.receipt,retention:state.retention,upload_space:state.uploadSpace};
     },
     reconnect:async()=>{state.reconnects++;},
     confirm:native ? undefined : ()=>state.consent,
     fetch:native ? undefined : async (url, options)=>{
       state.calls.push({url,options});
       if (url.endsWith('/preview')) return state.preview;
+      if (state.submitStatus) return {status:state.submitStatus};
       state.receipt = {state:'received',epoch:123,manifest_sha256:manifest,
         request_id:options.headers['X-RustSimHub-Update-Request']};
       if (state.lost) throw Error('lost response');
@@ -41,7 +51,7 @@ function fixture({native = false} = {}) {
     },
     now:()=>time,schedule:(fn,delay)=>{timer={fn,delay};return timer;},cancel:()=>{timer=null;}
   });
-  return {panel,element,state, select:async file=>{element('').files=[file];await element('').onchange();},
+  return {panel,element,state,storage, advance:ms=>{time+=ms;}, select:async file=>{element('').files=[file];await element('').onchange();},
     async tick(){assert.ok(timer,'status polling scheduled');const next=timer;time+=next.delay;next.fn();await wait();}};
 }
 
@@ -64,6 +74,8 @@ function fixture({native = false} = {}) {
   state.preview=preview;
   await element('-preview').onclick();
   assert.equal(element('-submit').textContent,'安装 123');
+  assert.equal(element('-submit').disabled,true,'a verified preview alone is not install authorization');
+  await panel.query();
   assert.equal(element('-submit').disabled,false);
   assert.equal(element('-epoch').textContent,'123');
   assert.equal(element('-schema').textContent,'6–6');
@@ -81,6 +93,44 @@ function fixture({native = false} = {}) {
   assert.equal(element('-submit').disabled,true);
 }
 console.log('PASS: file selection verifies automatically, invalid packages never enable installation, reset fences stale requests.');
+
+{
+  const {panel,element,state,storage,select} = fixture();
+  const reserve = 16 * 1024 * 1024;
+  state.uploadSpace = {available_bytes:reserve-1024, reserve_bytes:reserve};
+  await panel.query();
+  await select(initialFile);
+  assert.match(element('-state').textContent,/上传暂存空间还差 2 KiB/);
+  assert.match(element('-space').textContent,/可用 .*需要/);
+  assert.equal(element('-submit').disabled,true);
+  await panel.submit();
+  assert.equal(state.calls.length,1);
+  assert.equal(storage.records.size,0);
+
+  state.uploadSpace.available_bytes = reserve + initialFile.size;
+  await panel.query();
+  assert.equal(element('-submit').disabled,false,'exact space should allow submit');
+  state.submitStatus = 507;
+  await panel.submit();
+  assert.equal(state.calls.length,2);
+  assert.equal(storage.records.size,0,'507 did not publish an update');
+  assert.match(element('-state').textContent,/空间不足.*刷新状态/);
+  assert.equal(element('-submit').disabled,true);
+  await panel.submit();
+  assert.equal(state.calls.length,2);
+
+  state.uploadSpace = {available_bytes:-1,reserve_bytes:reserve};
+  await panel.query();
+  assert.equal(element('-submit').disabled,true,'invalid telemetry cannot clear the 507 guard');
+  state.uploadSpace = {available_bytes:reserve+initialFile.size,reserve_bytes:reserve};
+  await panel.query();
+  assert.equal(element('-submit').disabled,false);
+  state.statusError = {coreCode:'denied'};
+  await panel.query();
+  assert.equal(element('-space').textContent,'设备尚未报告');
+  assert.equal(element('-submit').disabled,true);
+}
+console.log('PASS: upload space forecast, authoritative 507 rejection and fresh owner recheck.');
 
 {
   const {panel,element,state,select,tick} = fixture();
@@ -117,6 +167,10 @@ console.log('PASS: file selection verifies automatically, invalid packages never
   assert.equal(element('-current').textContent,'当前 123');
   assert.equal(element('-backups').children[0].button.textContent,'删除固件 121');
   assert.equal(state.requests.some(command=>command.op==='discard_update_upload'),false);
+  state.statusError={coreCode:'unsupported'};
+  await panel.query();
+  assert.equal(panel.pollTimer,null,'finished retention checks should not resume on an unsupported status');
+  assert.match(element('-state').textContent,/未启用网页安装服务/);
   assert.equal(state.calls.length,2);
 }
 console.log('PASS: a finished upload needs no removal, one confirmation submits, polling resumes after a lost reply and device restart.');
@@ -134,6 +188,7 @@ console.log('PASS: a finished upload needs no removal, one confirmation submits,
         request_id:headers['X-RustSimHub-Update-Request'],epoch:123,manifest_sha256:manifest})};
     };
     const {panel,select}=fixture({native:true});
+    await panel.query();
     await select(initialFile);
     await panel.submit();
     assert.equal(requests,2);
@@ -169,3 +224,206 @@ console.log('PASS: browser fetch and confirmation use the Window receiver.');
   assert.equal(element('-discard'),undefined);
 }
 console.log('PASS: backup deletion remains a separate confirmed action and only targets the selected backup.');
+
+{
+  const {panel,element,state,select}=fixture();
+  state.statusError={coreCode:'unsupported'};
+  await panel.query();
+  assert.match(element('-state').textContent,/未启用网页安装服务/);
+  await select(initialFile);
+  assert.match(element('-state').textContent,/已验证.*未启用网页安装服务/);
+  assert.equal(element('-submit').disabled,true);
+  await panel.submit();
+  state.statusError=null;
+  for (const flag of [undefined,false,'true']) {
+    state.canSubmit=flag;
+    await panel.query();
+    assert.match(element('-state').textContent,/仅可检查/);
+    await panel.submit();
+    assert.equal(element('-submit').disabled,true);
+  }
+  assert.deepEqual(state.calls.map(call=>call.url),['/api/update/v1/preview']);
+  state.canSubmit=true;
+  state.canDelete=undefined;
+  state.retention={format:1,current:version(121,'d'),backups:[version(120,'c')]};
+  await panel.query();
+  assert.equal(element('-submit').disabled,false);
+  assert.equal(element('-backups').children[0].button.disabled,true);
+  state.canDelete=true;
+  await panel.query();
+  const remove=element('-backups').children[0].button;
+  assert.equal(remove.disabled,false);
+  for (const [problem,expected] of [[{coreCode:'busy'},/设备忙/],[{coreCode:'update_pending'},/另有更新/],
+        [{coreCode:'denied'},/所有者/],[{httpStatus:403},/所有者/]]) {
+    state.statusError=problem;
+    await panel.query();
+    assert.match(element('-state').textContent,expected);
+    assert.equal(element('-submit').disabled,true);
+    assert.equal(element('-retention').hidden,true);
+    await remove.onclick();
+    await panel.submit();
+  }
+  assert.equal(element('').disabled,true);
+  await select(initialFile);
+  assert.equal(state.calls.length,1);
+  assert.ok(state.requests.every(command=>command.op==='update_upload_status'));
+  state.statusError=null;
+  await panel.query();
+  assert.equal(element('').disabled,false);
+}
+console.log('PASS: unsupported and preview-only devices, separate deletion permission, denied and busy status do not reuse stale capabilities.');
+
+for (const lost of [false,true]) {
+  const {panel,element,state,select,advance}=fixture();
+  await panel.query();
+  await select(initialFile);
+  state.lost=lost;
+  state.statusError={coreCode:'busy'};
+  await panel.submit();
+  await wait();
+  const expected={...state.receipt,phase:'confirmed'};
+  state.statusError=null;
+  advance(70000);
+  for(const receipt of [null,oldReceipt,{...expected,epoch:124},{...expected,manifest_sha256:'e'.repeat(64)},
+      {...expected,phase:'unknown'},{...expected,request_id:'-'.repeat(36)}]){
+    state.receipt=receipt;
+    await panel.query();
+    assert.equal(panel.waiting(),true);
+    assert.equal(element('-submit').disabled,true);
+    assert.doesNotMatch(element('-receipt').textContent,/通过健康检查|恢复原版本/);
+    await panel.submit();
+  }
+  advance(500000);
+  state.receipt=null;
+  await panel.query();
+  assert.equal(element('-progress').hidden,true);
+  assert.equal(element('-submit').disabled,true);
+  assert.equal(element('-query').disabled,false);
+  assert.match(element('-state').textContent,/刷新状态/);
+  state.receipt=expected;
+  await panel.query();
+  assert.equal(panel.waiting(),false);
+  assert.match(element('-receipt').textContent,/通过健康检查/);
+  assert.deepEqual(state.calls.map(call=>call.url),['/api/update/v1/preview','/api/update/v1/submit']);
+}
+console.log('PASS: missing, malformed and unrelated receipts never unlock repeat submission, including after automatic polling stops.');
+
+{
+  const {panel,element,state,select}=fixture();
+  await panel.query();
+  await select(initialFile);
+  state.submitStatus=403;
+  await panel.submit();
+  assert.equal(element('-submit').disabled,true);
+  assert.equal(panel.waiting(),false);
+  assert.match(element('-state').textContent,/所有者/);
+  await panel.submit();
+  assert.equal(state.calls.length,2);
+}
+console.log('PASS: submission denied by device requires a new capability check.');
+
+{
+  const {panel,element,state,select}=fixture();
+  await panel.query();
+  state.preview={ok:false,status:403};
+  await select(initialFile);
+  assert.equal(element('').disabled,true);
+  await panel.query();
+  state.preview=preview;
+  await select(initialFile);
+  state.submitStatus=409;
+  await panel.submit();
+  await wait();
+  assert.equal(element('-submit').disabled,true);
+  assert.equal(panel.candidate,null);
+  await panel.submit();
+  assert.equal(state.calls.filter(item=>item.url.endsWith('/submit')).length,1);
+}
+console.log('PASS: preview authorization failures close file input, and submission conflicts invalidate the checked package.');
+
+for (const lost of [true,false]) {
+  const first=fixture();
+  await first.panel.query();
+  await first.select(initialFile);
+  first.state.lost=lost;
+  first.state.statusError={coreCode:'busy'};
+  await first.panel.submit();
+  await wait();
+  const storage=first.storage;
+  const [[key,raw]]=storage.records;
+  assert.ok(key.endsWith('c'.repeat(64)));
+  const expected=first.state.receipt;
+  assert.deepEqual(JSON.parse(raw),{request_id:expected.request_id,epoch:123,manifest_sha256:manifest});
+  first.panel.reset();
+  assert.equal(storage.records.size,1);
+  const other=fixture({storage,pin:'d'.repeat(64)});
+  await other.panel.query();
+  assert.equal(other.panel.waiting(),false);
+  assert.equal(storage.records.size,1);
+  const next=fixture({storage});
+  await next.panel.query();
+  assert.equal(next.panel.waiting(),true);
+  assert.equal(next.element('').disabled,true);
+  assert.doesNotMatch(next.element('-receipt').textContent,/恢复原版本/);
+  next.state.receipt={...expected,phase:'running'};
+  await next.panel.query();
+  assert.equal(storage.records.size,1);
+  next.state.receipt={...expected,phase:lost?'confirmed':'restored'};
+  await next.panel.query();
+  assert.equal(storage.records.size,0);
+  assert.equal(next.panel.waiting(),false);
+  assert.equal(next.state.calls.length,0);
+  assert.ok(next.state.requests.every(command=>command.op==='update_upload_status'));
+}
+console.log('PASS: tab reload and sign-out preserve only the exact operation reference for the same device until a matching terminal receipt.');
+
+{
+  const {panel,storage,select,state}=fixture();
+  await panel.query();
+  await select(initialFile);
+  let finish;
+  panel.fetch=(url,options)=>{
+    assert.equal(url,'/api/update/v1/submit');
+    assert.equal(JSON.parse([...storage.records.values()][0]).request_id,options.headers['X-RustSimHub-Update-Request']);
+    return new Promise(resolve=>{finish=resolve;});
+  };
+  const action=panel.submit();
+  assert.equal(storage.records.size,1,'request reference is durable for this tab before the upload resolves');
+  state.token=null;
+  panel.reset();
+  finish({status:403});
+  await action;
+  assert.equal(storage.records.size,1,'late replies from the previous login do not clear the record');
+  const fresh=fixture({storage});
+  await fresh.panel.query();
+  assert.equal(fresh.panel.waiting(),true);
+  assert.equal(fresh.state.calls.length,0);
+}
+console.log('PASS: reset during submission keeps the written reference and ignores stale session replies.');
+
+for (const status of [400,401,403,408,409,413,422,429]) {
+  const {panel,storage,state,select}=fixture();
+  await panel.query();
+  await select(initialFile);
+  state.submitStatus=status;
+  await panel.submit();
+  await wait();
+  assert.equal(storage.records.size,0,'explicit rejection '+status);
+}
+
+for (const error of ['missing pin','corrupt','read','write','readback']) {
+  const storage=tabStorage();
+  if (error==='read') storage.getItem=()=>{throw Error('blocked');};
+  if (error==='write') storage.setItem=()=>{throw Error('full');};
+  if (error==='readback') storage.setItem=()=>{};
+  if (error==='corrupt') storage.records.set('rsh-update-v1:'+'c'.repeat(64),'{');
+  const {panel,element,state,select}=fixture({storage,pin:error==='missing pin'?null:'c'.repeat(64)});
+  await panel.query();
+  await select(initialFile);
+  await panel.submit();
+  assert.equal(element('-submit').disabled,true);
+  assert.match(element('-state').textContent,/设备身份|安装记录/);
+  assert.deepEqual(state.calls.map(call=>call.url),['/api/update/v1/preview']);
+  if (error==='corrupt') assert.equal(storage.records.size,1);
+}
+console.log('PASS: definitive rejection clears the record. Missing identity, damaged records and unavailable tab storage prevent submission.');

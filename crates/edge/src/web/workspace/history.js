@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { clientsInput } from '/clients.js';
 const types = {sms:'短信',calls:'通话',contacts:'联系人'};
 const fields = {
   sender:'发件人',recipient:'收件人',peer:'对方',content:'短信正文',type:'类型',state:'状态',
@@ -11,6 +12,7 @@ const fields = {
 const digest = value => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
 const sequence = value => typeof value === 'string' && /^(0|[1-9]\d{0,18})$/.test(value) && BigInt(value) <= 9223372036854775807n;
 function validate(condition) { if (!condition) throw Error('设备历史记录格式有误，请刷新来源'); }
+const temporaryFailure = error => error?.coreCode === 'busy' || [429,503].includes(error?.httpStatus);
 function validatePage(page, source, entity, after) {
   const cursor = page?.cursor;
   validate(page?.archived === true && Array.isArray(page.records) && page.records.length <= 16 &&
@@ -34,8 +36,140 @@ function addFields(list, values, labels) {
     list.append(term,description);
   }
 }
+// A browser cannot enumerate existing grants. Keep the form empty until an
+// owner explicitly loads targets, and never infer access from a client's scopes.
+class HistoryAccess {
+  constructor(request,verify) {
+    this.request = request;
+    this.verify = verify;
+    this.epoch = 0;
+    const field = name => document.getElementById('history'+name);
+    this.panel = field('Access');
+    this.status = field('AccessState');
+    this.read = field('Clients');
+    this.form = field('Permissions');
+    this.target = field('Target');
+    this.user = field('User');
+    this.all = field('AllUsers');
+    this.allRow = field('AllUsersRow');
+    this.choices = field('Types');
+    this.grant = field('Grant');
+    this.revoke = field('Revoke');
+    this.read.onclick = () => this.load();
+    this.target.onchange = () => this.select();
+    this.user.oninput = this.choices.onchange = () => this.update();
+    this.all.onchange = () => {
+      this.user.value = '';
+      this.user.disabled = this.all.checked;
+      this.update();
+    };
+    this.grant.onclick = () => this.submit(false);
+    this.revoke.onclick = () => this.submit(true);
+  }
+  reset(source) {
+    this.epoch++;
+    this.source = source;
+    this.panel.hidden = !source;
+    this.panel.open = false;
+    this.read.disabled = false;
+    this.form.hidden = true;
+    this.form.disabled = false;
+    this.clients = [];
+    this.target.replaceChildren();
+    this.select();
+  }
+  async load() {
+    if (!this.source || this.read.disabled) return;
+    const epoch = this.epoch;
+    this.read.disabled = this.form.hidden = true;
+    this.status.textContent = '正在验证所有者身份…';
+    try {
+      await this.verify();
+      if (epoch !== this.epoch) return;
+      const clients = clientsInput(await this.request({op:'clients'}));
+      if (epoch !== this.epoch) return;
+      this.clients = clients.filter(c => c.kind !== 'owner' && c.active && c.generation > 0);
+      if (new Set(this.clients.map(c => c.hex)).size !== this.clients.length) throw Error('设备公钥重复，请刷新');
+      this.target.replaceChildren(new Option('请选择目标设备',''), ...this.clients.map(c =>
+        new Option((c.kind === 'nas' ? 'NAS' : '客户端')+' · '+c.hex.slice(0,8)+'…'+c.hex.slice(-8)+' · 第 '+c.generation+' 代', c.hex)));
+      this.select();
+      this.form.hidden = !this.clients.length;
+      if (this.form.hidden) this.status.textContent = '没有可管理的设备，请先在访问与安全中批准客户端。';
+    } catch (error) {
+      if (epoch === this.epoch) this.status.textContent = error.message;
+    } finally {
+      if (epoch === this.epoch) this.read.disabled = false;
+    }
+  }
+  select() {
+    this.client = this.clients.find(c => c.hex === this.target.value);
+    this.status.textContent = this.user.value = '';
+    this.user.disabled = this.all.checked = false;
+    this.allRow.hidden = this.client?.kind !== 'nas';
+    this.choices.replaceChildren();
+    for (const entity of this.source?.entities || []) {
+      if (!this.client?.scopes.includes(entity === 'calls' ? 'calls.read' : 'sms.read')) continue;
+      const label = document.createElement('label'), box = document.createElement('input');
+      label.className = 'check-label';
+      box.type = 'checkbox';
+      box.value = entity;
+      label.append(box,types[entity]);
+      this.choices.append(label);
+    }
+    if (this.client && !this.choices.childElementCount) this.status.textContent = '该设备没有相应的读取权限，只能撤销授权。';
+    this.update();
+  }
+  update() {
+    const user = this.user.value;
+    const valid = this.all.checked ? this.client?.kind === 'nas' :
+      user.trim() && !/\p{Cc}/u.test(user) && new TextEncoder().encode(user).length <= 128;
+    this.grant.disabled = !this.client || !valid || !this.choices.querySelector('input:checked');
+    this.revoke.disabled = !this.client;
+  }
+  async submit(revoke) {
+    const c = this.client;
+    if (!c || this.form.hidden || this.read.disabled || c.hex !== this.target.value) return;
+    this.update();
+    if (!revoke && this.grant.disabled) return;
+    const epoch = this.epoch, source = this.source.source;
+    const entities = [...this.choices.querySelectorAll('input:checked')].map(box => box.value);
+    const user = this.all.checked ? null : this.user.value;
+    const action = revoke ? '撤销此设备在该来源的所有历史权限' :
+      '替换此设备的历史授权\n用户范围：'+(user === null ? '全部用户' : '旧用户 ID '+user)+'\n记录：'+entities.map(e => types[e]).join('、');
+    if (!confirm(action+'\n来源：'+source+'\n设备公钥：'+c.hex+'\n请核对以上信息后确认。')) return;
+    this.form.disabled = this.read.disabled = true;
+    this.status.textContent = '正在核对目标设备…';
+    let sent = false;
+    try {
+      const latest = clientsInput(await this.request({op:'clients'})).filter(row => row.hex === c.hex);
+      if (epoch !== this.epoch) return;
+      if (latest.length !== 1 || !latest[0].active || latest[0].generation !== c.generation ||
+          latest[0].kind !== c.kind || latest[0].scopes.join() !== c.scopes.join())
+        throw Error('设备授权已变化，未提交。请重新读取设备。');
+      sent = true;
+      const result = await this.request(revoke ? {op:'revoke_history',source,public_key:c.public_key} :
+        {op:'grant_history',source,public_key:c.public_key,expected_generation:c.generation,legacy_user:user,entities});
+      if (epoch !== this.epoch) return;
+      if (result?.ok !== true || (!revoke && (result.generation !== c.generation || result.explicit_history_delegation !== true)))
+        throw Error('设备回执不匹配');
+      this.status.textContent = revoke ? '已撤销该设备对此来源的访问权限。' : '已更新该设备的历史授权。';
+    } catch (error) {
+      if (epoch !== this.epoch) return;
+      this.status.textContent = !sent ? error.message : error.coreCode === 'denied' ?
+        '设备拒绝了操作，请核对用户 ID 和权限并重新验证身份。' : '授权结果未确认，请在目标设备核对。未自动重试。';
+    } finally {
+      if (epoch === this.epoch) {
+        this.form.hidden = true;
+        this.user.value = '';
+        this.form.disabled = this.read.disabled = false;
+      }
+    }
+  }
+}
+
 export class HistoryArchive {
-  constructor({request}) {
+  constructor({request,verify}) {
+    this.access = new HistoryAccess(request,verify);
     this.request = request;
     this.source = document.getElementById('historySource');
     this.entity = document.getElementById('historyEntity');
@@ -56,12 +190,14 @@ export class HistoryArchive {
     this.loading = false;
     this.cursor = null;
     this.more.hidden = true;
+    this.more.textContent = '读取下一页';
     this.more.disabled = true;
     this.list.replaceChildren();
     this.detail.replaceChildren();
     this.detail.hidden = true;
   }
   reset() {
+    this.access.reset();
     this.clearRows();
     this.sources = [];
     this.source.replaceChildren();
@@ -102,6 +238,7 @@ export class HistoryArchive {
   }
   selectSource(preferred = '') {
     const source = this.sources.find(entry => entry.source === this.source.value);
+    this.access.reset(source);
     this.entity.replaceChildren(...(source?.entities || []).map(type => new Option(types[type],type)));
     this.entity.disabled = !source;
     if (source?.entities.includes(preferred)) this.entity.value = preferred;
@@ -131,10 +268,15 @@ export class HistoryArchive {
       }
       this.cursor = page.cursor;
       this.more.hidden = page.records.length < 16;
+      this.more.textContent = '读取下一页';
       const count = this.list.childElementCount;
       this.status.textContent = count ? '已显示 '+count+' 条记录'+(this.more.hidden?'，已到末尾。':'。') : '此类型暂无历史记录。';
     } catch (error) {
-      if (view === this.view) this.failed(error);
+      if (view !== this.view) return;
+      if (!temporaryFailure(error)) return this.failed(error);
+      this.more.hidden = false;
+      this.more.textContent = after ? '重试读取下一页' : '重试读取记录';
+      this.status.textContent = '设备暂时无法读取记录，请稍后重试。';
     } finally {
       if (view === this.view) { this.loading = false; this.more.disabled = this.more.hidden; }
     }
@@ -181,7 +323,14 @@ export class HistoryArchive {
         title.scrollIntoView({block:'nearest'});
       }
     } catch (error) {
-      if (current()) this.failed(error);
+      if (!current()) return;
+      if (!temporaryFailure(error)) return this.failed(error);
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'button secondary';
+      retry.textContent = '重试读取详情';
+      retry.onclick = () => current() && this.showDetail(row,button);
+      this.detail.replaceChildren('设备暂时无法读取详情，请稍后重试。',retry);
     }
   }
 }

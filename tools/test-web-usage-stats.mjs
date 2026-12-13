@@ -125,3 +125,147 @@ assert.ok(!code.toString().includes('fetch('));console.log('PASS: actual A Query
  assert.deepEqual(cells.map(cell=>cell.textContent), ['2','3','4']);
 }
 console.log('PASS: sidebar starts automatically, restores cached counts, retries after failure and refreshes without a click.');
+
+{
+ const makePanel = () => ({
+  button:{addEventListener(event, fn){assert.equal(event, 'click'); this.click = fn;}},
+  status:{}, cells:Array.from({length:3}, () => ({textContent:'—'})),
+  querySelector(selector){return selector === '[data-refresh]' ? this.button : this.status;},
+  querySelectorAll(){return this.cells;}
+ });
+ const top = makePanel(), tools = makePanel();
+ const panels = [top, tools];
+ const check = (labels, busy, message) => {
+  assert.equal(top.status.textContent, tools.status.textContent);
+  for (const panel of panels) {
+   assert.deepEqual(panel.cells.map(cell => cell.textContent), labels);
+   assert.equal(panel.button.disabled, busy);
+   assert.match(panel.status.textContent, message);
+  }
+ };
+ const timers = new Set(), entries = new Map();
+ const storage = () => ({getItem:key => entries.get(key), setItem:(key,value) => entries.set(key,value)});
+ const env = {
+  setTimeout(fn, delay) { const t = {fn,delay}; timers.add(t); return t; },
+  clearTimeout(t) { timers.delete(t); }
+ };
+ let requests = 0, finish;
+ const read = () => { requests++; return new Promise(resolve => { finish=resolve; }); };
+ bindUsageCounts(panels, read, {storage,env});
+ check(['—','—','—'], true, /正在查询/);
+ await tools.button.click();
+ assert.equal(requests, 1);
+ finish({ok:true,json:async()=>({source:'domestic',counts:[5,7,7]})});
+ await new Promise(setImmediate);
+ check(['5','7','7'], false, /国内节点/);
+ assert.deepEqual([...timers].map(t=>t.delay), [180000]);
+ const manual = tools.button.click();
+ check(['5','7','7'], true, /正在查询/);
+ await top.button.click();
+ assert.equal(requests, 2);
+ finish({ok:false,status:429});
+ await manual;
+ check(['5','7','7'], false, /等待下次更新/);
+ assert.deepEqual([...timers].map(t=>t.delay), [15000]);
+ const retry = top.button.click();
+ finish({ok:true,json:async()=>({source:'official',counts:[0,6,9]})});
+ await retry;
+ check(['0','6','9'], false, /官方主网兜底/);
+ assert.equal(requests, 3);
+ assert.deepEqual([...timers].map(t=>t.delay), [180000]);
+ const restored = [makePanel(),makePanel()];
+ bindUsageCounts(restored,read,{storage,env,autoRefresh:false});
+ for (const panel of restored) {
+  assert.deepEqual(panel.cells.map(cell=>cell.textContent), ['0','6','9']);
+  assert.match(panel.status.textContent,/上次查询/);
+ }
+ assert.equal(requests, 3);
+ console.log('PASS: top bar and tools share NKN counts, cache, manual refresh, rate limits and one retry timer.');
+}
+
+for (const statusCode of [503,429]) {
+ let now=10000, calls=0, scheduled;
+ const cells=Array.from({length:3},()=>({textContent:'—'})), status={};
+ const panel={querySelector:q=>q==='[data-refresh]'?{addEventListener(){}}:status,querySelectorAll:()=>cells};
+ const env={
+  clearTimeout(){scheduled=null;},
+  setTimeout(callback,delay){return scheduled={callback,delay};}
+ };
+ const read=async()=>++calls<=2?{ok:false,status:statusCode}:{ok:true,json:async()=>({source:'official',counts:[5,7,7]})};
+ const refresh=bindUsageCounts(panel,read,{env,now:()=>now,storage:()=>null});
+ await new Promise(setImmediate);
+ assert.equal(scheduled.delay,statusCode===503?5000:15000);
+ assert.deepEqual(cells.map(c=>c.textContent),['—','—','—']);
+ now+=scheduled.delay;
+ await scheduled.callback();
+ assert.equal(scheduled.delay,statusCode===503?15000:30000);
+ now+=scheduled.delay;
+ await scheduled.callback();
+ assert.deepEqual(cells.map(c=>c.textContent),['5','7','7']);
+ assert.equal(scheduled.delay,180000);
+ now-=3600000;
+ await refresh();
+ assert.equal(scheduled.delay,5000);
+ assert.equal(calls,3);
+ now+=scheduled.delay;
+ await scheduled.callback();
+ assert.equal(calls,4);
+ assert.equal(scheduled.delay,180000);
+}
+console.log('PASS NKN first uncached failure retries once at five seconds, respects 429 and recovers from clock rollback');
+
+{
+ const maxAge = 24 * 60 * 60 * 1000;
+ let now = maxAge, finish;
+ const panel = {
+  button:{addEventListener(_, listener){this.click=listener;}},
+  status:{}, cells:Array.from({length:3}, () => ({textContent:'—'})),
+  querySelector(selector){return selector === '[data-refresh]' ? this.button : this.status;},
+  querySelectorAll(){return this.cells;}
+ };
+ const counts = () => panel.cells.map(cell => cell.textContent);
+ const storage = () => ({getItem: () => JSON.stringify({source:'official',counts:[5,7,9],checkedAt:1})});
+ bindUsageCounts(panel, () => new Promise(resolve => {finish=resolve;}), {
+  storage, now:() => now, autoRefresh:false
+ });
+ assert.deepEqual(counts(),['5','7','9']);
+ const inFlight = panel.button.click();
+ now++;
+ finish({ok:false,status:503});
+ await inFlight;
+ assert.deepEqual(counts(),['—','—','—']);
+ assert.match(panel.status.textContent,/上次统计已过期/);
+ now++;
+ const refreshed = panel.button.click();
+ finish({ok:true,json:async()=>({source:'domestic',counts:[0,0,0]})});
+ await refreshed;
+ assert.deepEqual(counts(),['0','0','0']);
+ now--;
+ const clockRollback = panel.button.click();
+ assert.deepEqual(counts(),['—','—','—']);
+ finish({ok:false,status:429});
+ await clockRollback;
+ assert.deepEqual(counts(),['—','—','—']);
+ console.log('PASS NKN active views clear expired totals during a failed request and reject future-dated totals after a clock rollback');
+ const expiry = 5000 + maxAge;
+ const timers = new Set();
+ const env = {
+  clearTimeout(timer){timers.delete(timer);},
+  setTimeout(callback,delay){const timer={callback,delay};timers.add(timer);return timer;}
+ };
+ now = expiry - 1000;
+ const nearExpiry = {source:'domestic',counts:[8,9,10],checkedAt:5000};
+ bindUsageCounts(panel, async () => ({ok:false,status:503}), {
+  now:() => now, env, storage:() => ({getItem:() => JSON.stringify(nearExpiry)})
+ });
+ await new Promise(setImmediate);
+ assert.deepEqual(counts(),['8','9','10']);
+ const [timer] = timers;
+ assert.equal(timer.delay,1000);
+ now = expiry;
+ timers.delete(timer);
+ await timer.callback();
+ assert.deepEqual(counts(),['—','—','—']);
+ assert.match(panel.status.textContent,/上次统计已过期/);
+ console.log('PASS NKN refresh timer clears active cached counts at the configured expiry');
+}

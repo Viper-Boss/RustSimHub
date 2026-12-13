@@ -896,6 +896,7 @@ fn network_manager_is_recent_owner_or_live_approved_client_only() {
     let t = owner(&mut a, &o);
     let owner_principal = a.network_manager(t.expose()).unwrap();
     assert_eq!(owner_principal.kind, Kind::Owner);
+    assert_eq!(a.recent_network_owner(t.expose()).unwrap(), owner_principal);
     let tool = SigningKey::from_bytes(&[122; 32]);
     let key = tool.verifying_key().to_bytes();
     let scopes = [Scope::StatusRead, Scope::NetworkManage];
@@ -908,6 +909,7 @@ fn network_manager_is_recent_owner_or_live_approved_client_only() {
     let first = pair(&mut a, &t, &tool, Kind::Client, &scopes);
     let old = login(&mut a, &tool);
     assert_eq!(a.network_manager(old.expose()).unwrap(), first);
+    assert_eq!(a.recent_network_owner(old.expose()), Err(Error::Forbidden));
     // The tool gains nothing else that is owner-only.
     assert!(a.recent_owner(old.expose()).is_err());
     assert!(a.open_pairing(old.expose()).is_err());
@@ -939,10 +941,12 @@ fn network_manager_is_recent_owner_or_live_approved_client_only() {
     let nas = login(&mut a, &nas);
     assert!(a.authorize(nas.expose(), Scope::NetworkManage).is_ok());
     assert_eq!(a.network_manager(nas.expose()), Err(Error::Forbidden));
+    assert_eq!(a.recent_network_owner(nas.expose()), Err(Error::Forbidden));
     // The owner still needs a fresh interactive login for Wi-Fi changes.
     a.sessions
         .get_mut(&token_digest(t.expose()).unwrap())
         .unwrap()
         .authenticated = Instant::now() - REAUTH_TTL;
     assert_eq!(a.network_manager(t.expose()), Err(Error::Expired));
+    assert_eq!(a.recent_network_owner(t.expose()), Err(Error::Expired));
 }

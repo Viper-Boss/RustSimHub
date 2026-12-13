@@ -12,7 +12,7 @@ const owner={...nas,id:'owner',kind:'owner',public_key:other};
 const intent=()=>({format:1,id:'11111111-1111-4111-8111-111111111111',device_pin:pin,action:'bind',core_id:coreId,public_key:key,generation:2,scopes:11,expected_binding_epoch:null});
 const clone=value=>value===undefined?undefined:structuredClone(value);
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
-class Element{constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;}replaceChildren(...children){this.children=children;}append(...children){this.children.push(...children);}}
+class Element{constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;}setAttribute(k,v){this[k]=v;}replaceChildren(...children){this.children=children;}append(...children){this.children.push(...children);}}
 function fixture(){
  const elements=new Map(),commands=[],writes=[],archives=[],prompts=[],downloads=[],revoked=[];
  const state={pin,saved:null,binding:null,consent:true,rows:[owner,nas],loseBind:false,loseRevoke:false,failArchive:false,reply:null,beforeRequest:null,beforeSave:null};
@@ -124,7 +124,7 @@ for(const reset of [true,false]){
 // A late read after reset cannot expose old metadata or make write controls active.
 {
  const f=fixture(),gate=deferred();f.state.beforeRequest=async c=>{if(c.op==='clients')await gate.promise;};
- const work=f.panel.refresh();f.panel.reset();gate.resolve();await work;assert.equal(f.$('nas-client').children.length,0);assert.equal(f.$('nas-bind').disabled,true);
+ const work=f.panel.refresh();f.panel.reset();gate.resolve();await work;assert.deepEqual(f.$('nas-client').children.map(c=>[c.value,c.disabled]),[['',true]]);assert.equal(f.$('nas-bind').disabled,true);assert.equal(f.$('nas-key').textContent,'');
 }
 // A lost revoke is also query-only until explicitly acknowledged, never automatically resent.
 {
@@ -231,3 +231,59 @@ function journalDb(initial,{failPut=false}={}){
  }
 }
 console.log('NAS bridge: read-only bindings/CAS, durable unknown, pinned journal export, exact transactional cleanup and stale-reply fences passed');
+
+// Unloaded and empty lists are explicit. A known old alias can still be queried
+// and revoked without a currently approved NAS, but can never be newly bound.
+{
+ const f=fixture(),select=f.$('nas-client'),name=f.$('nas-alias'),badge=f.$('nas-status-badge');
+ assert.equal(badge['data-state'],'idle');assert.match(select.children[0].textContent,/请先读取/);
+ for(const id of ['nas-client','nas-alias','nas-bind','nas-revoke','nas-query'])assert.equal(f.$(id).disabled,true);
+ f.state.rows=[owner,{...nas,active:false},{...nas,scopes:4}];
+ await f.panel.refresh();assert.deepEqual(f.commands.map(c=>c.op),['clients']);
+ assert.equal(badge['data-state'],'empty');assert.equal(select.disabled,true);
+ assert.match(select.children[0].textContent,/暂无/);assert.equal(name.disabled,false);
+ assert.equal(f.$('nas-query').disabled,true);
+ name.value='../';name.oninput();assert.equal(f.$('nas-query').disabled,true);assert.match(f.$('nas-state').textContent,/1–128/);
+ name.value=coreId;name.oninput();f.state.binding=binding();
+ assert.equal(f.$('nas-query').disabled,false);await f.panel.query();
+ assert.equal(f.$('nas-bind').disabled,true);assert.equal(f.$('nas-revoke').disabled,false);
+ f.state.consent=false;await f.panel.revoke();assert.equal(f.writes.length,0);
+}
+// Changing keys never inherits an alias or a previous query. Reusing an alias
+// intentionally requires an explicit query and a warning showing both keys.
+{
+ const f=fixture(),select=f.$('nas-client'),name=f.$('nas-alias');
+ const hex=other.map(n=>n.toString(16).padStart(2,'0')).join('');
+ f.state.rows.push({...nas,id:'other',public_key:other});await f.panel.refresh();
+ assert.equal(select.disabled,false);assert.equal(f.$('nas-status-badge')['data-state'],'available');
+ name.value='custom';name.oninput();await f.panel.query();await f.panel.refresh();assert.equal(name.value,'custom');
+ select.value=hex;select.oninput();select.onchange();
+ assert.equal(name.value,'nas-'+hex.slice(0,8));assert.equal(f.$('nas-bind').disabled,true);
+ assert.equal(await f.panel.bind(),false);assert.equal(f.writes.length,0);
+ f.state.binding=binding();name.value=coreId;name.oninput();await f.panel.query();
+ assert.equal(f.$('nas-status-badge')['data-state'],'conflict');assert.match(f.$('nas-bind').textContent,/替换/);
+ f.state.consent=false;await f.panel.bind();
+ assert.ok(f.prompts.at(-1).includes(hex)&&f.prompts.at(-1).includes(keyHex));assert.equal(f.writes.length,0);
+}
+// Never reuse a snapshot after a failed refresh or a failed binding check.
+for(const op of ['clients','legacy_binding_status']){
+ const f=fixture(),gate=deferred();f.state.binding=binding();await f.panel.refresh();
+ f.state.beforeRequest=async c=>{if(c.op===op){await gate.promise;throw Error('synthetic private failure');}};
+ const work=f.panel.refresh();assert.equal(f.$('nas-status-badge')['data-state'],'loading');
+ assert.equal(f.$('nas-bind').disabled,true);gate.resolve();assert.equal(await work,false);
+ assert.equal(f.$('nas-status-badge')['data-state'],'error');
+ assert.equal(f.$('nas-bind').disabled,true);assert.equal(f.$('nas-revoke').disabled,true);
+ assert.equal(f.$('nas-client').disabled,op==='clients');
+ assert.doesNotMatch(f.$('nas-state').textContent,/synthetic/);assert.doesNotMatch(f.$('nas-binding').textContent,new RegExp(epoch));
+ await f.panel.revoke();assert.equal(f.writes.length,0);
+}
+// A pending operation for an unavailable key must not display another NAS as selected.
+{
+ const f=fixture();f.state.rows=[{...nas,public_key:other}];f.state.saved=intent();
+ await f.panel.refresh();assert.equal(f.$('nas-status-badge')['data-state'],'pending');
+ assert.equal(f.$('nas-client').value,'');assert.equal(f.$('nas-client').disabled,true);
+ assert.equal(f.$('nas-alias').value,coreId);assert.equal(f.$('nas-acknowledge').disabled,false);
+ await f.panel.acknowledge();assert.equal(f.$('nas-bind').disabled,true);assert.equal(f.$('nas-client').disabled,false);
+ assert.equal(f.commands.some(c=>c.op==='bind_legacy_checked'),false);
+}
+console.log('PASS NAS empty and pending selectors, old alias inspection, selection isolation, explicit replacement and failed read invalidation.');

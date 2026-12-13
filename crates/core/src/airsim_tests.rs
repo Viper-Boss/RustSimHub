@@ -615,6 +615,10 @@ impl Fixture {
             .await
             .unwrap();
         let code = opened["code"].as_str().unwrap().to_owned();
+        assert_eq!(
+            opened["expires_in_seconds"],
+            rustsimhub_airsim::PAIRING_LIFETIME_SECONDS
+        );
         let info = self.pairing("GET", "/pair/v1/info", "").await;
         assert_eq!(info["status"], 200, "{info}");
         let session = info["body"]["session_id"].as_str().unwrap().to_owned();

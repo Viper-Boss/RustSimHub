@@ -8,10 +8,10 @@ const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-0
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 class Element {constructor(){this.textContent='';this.children=[];this.disabled=false;this.hidden=false;}replaceChildren(...v){this.children=v;this.textContent='';}append(...v){this.children.push(...v);}}
 const page=(messages=[],seq='0')=>({messages,cursor:{db_epoch:id,seq}});
-function fixture(respond=async c=>c.op==='sms_management_status'?{available:true}:c.op==='deleted_inbox'?page():{sms_id:c.sms_id,deleted:c.op==='delete_sms'}){
+function fixture(respond=async c=>c.op==='sms_management_status'?{available:true}:c.op==='deleted_inbox'?page():{sms_id:c.sms_id,deleted:c.op==='delete_sms'},options={}){
  const elements=new Map(),commands=[],sleeps=[];let consent=true,reloads=0;
  const document={getElementById(key){if(!elements.has(key))elements.set(key,new Element());return elements.get(key);},createElement:()=>new Element()};
- const manager=new SmsManager({document,request:async c=>{commands.push(c);return respond(c);},reloadInbox:async()=>{reloads++;},confirm:()=>consent,sleep:async ms=>{sleeps.push(ms);commands.push({op:'sleep',ms});}});
+ const manager=new SmsManager({document,...options,request:async c=>{commands.push(c);return respond(c);},reloadInbox:async()=>{reloads++;},confirm:()=>consent,sleep:async ms=>{sleeps.push(ms);commands.push({op:'sleep',ms});}});
  return {manager,commands,sleeps,$:key=>document.getElementById(key),consent:v=>{consent=v;},get reloads(){return reloads;}};
 }
 {
@@ -25,7 +25,7 @@ function fixture(respond=async c=>c.op==='sms_management_status'?{available:true
 {
  const gate=deferred();const f=fixture(async c=>c.op==='sms_management_status'?{available:true}:c.op==='delete_sms'?gate.promise:page());await f.manager.permissions();f.manager.select(id);const pending=f.manager.deleteSelected();await Promise.resolve();await f.manager.deleteSelected();await f.manager.restore(id);await f.manager.loadTrash();assert.equal(f.commands.filter(c=>c.op==='delete_sms').length,1);assert.equal(f.$('delete-sms').disabled,true);
  gate.reject(Error('offline'));await pending;assert.equal(f.manager.uncertain,true);await f.manager.deleteSelected();assert.equal(f.commands.length,3);assert.match(f.$('sms-management-state').textContent,/不会自动重试/);
- // A read does not silently resolve an unknown write. Fresh session/reset required.
+ // A classic list read does not silently resolve an unknown write.
  await f.manager.loadTrash(true);assert.equal(f.manager.uncertain,true);f.manager.reset();assert.equal(f.manager.uncertain,false);
 }
 {
@@ -96,6 +96,56 @@ for(const invalidate of [f=>f.manager.reset(),f=>f.manager.select(other,detail(o
 }
 console.log('SMS management and candidate review: read-only comparison, explicit trash reads, bounded DTOs, selection/logout/revocation races, consent, restore and uncertain writes passed');
 
+// Workspace recovery is explicit. Verify both directions, changed and unchanged.
+for(const deleted of [true,false])for(const applied of [true,false]){
+ const button=new Element(),target=deleted?'deleted_sms_detail':'sms_detail',source=deleted?'sms_detail':'deleted_sms_detail';
+ let detail='unknown',trashOK=true,inboxOK=true;
+ const f=fixture(async c=>{
+  if(c.op==='sms_management_status')return {available:true};
+  if(c.op==='deleted_inbox'){if(!trashOK)throw Error('offline');return page();}
+  assert.equal(c.sms_id,id);
+  if(c.op==='delete_sms'||c.op==='restore_sms')throw Error('missing response');
+  assert.ok([source,target].includes(c.op));
+  if(detail==='unknown'||c.op!==(applied?target:source))throw Error('not available');
+  return {summary:{id:detail}};
+ },{reviewButton:button});
+ f.manager.reloadInbox=async()=>inboxOK;
+ await f.manager.permissions();f.manager.select(id);
+ if(deleted)await f.manager.deleteSelected();else await f.manager.restore(id);
+ assert.equal(button.hidden,false);assert.equal(f.manager.uncertain,true);
+ await f.manager.loadTrash(true);assert.equal(f.manager.uncertain,true);
+ await button.onclick();assert.equal(f.manager.uncertain,true);
+ detail=other;await button.onclick();assert.equal(f.manager.uncertain,true);
+ detail=id;inboxOK=false;await button.onclick();assert.equal(f.manager.uncertain,true);
+ inboxOK=true;trashOK=false;await button.onclick();assert.equal(f.manager.uncertain,true);
+ trashOK=true;await Promise.all([button.onclick(),button.onclick()]);
+ assert.equal(button.hidden,true);assert.equal(f.manager.uncertain,false);
+ const message=f.$('sms-management-state').textContent;
+ assert.match(message,applied?/已核对，该短信在/:/仍在.*可重新操作/);
+ assert.ok(message.includes(deleted===applied?'回收站':'收件箱'));
+ assert.equal(f.commands.filter(c=>['delete_sms','restore_sms'].includes(c.op)).length,1);
+}
+{
+ const f=fixture();await f.manager.permissions();f.manager.reloadInbox=async()=>false;
+ await f.manager.restore(id);
+ assert.match(f.$('sms-management-state').textContent,/操作已确认，列表刷新未完成/);
+ assert.equal(f.manager.uncertain,false);
+}
+{
+ const gate=deferred(),button=new Element();
+ const f=fixture(async c=>{
+  if(c.op==='sms_management_status')return {available:true};
+  if(c.op==='sms_detail')return gate.promise;
+  throw Error('unconfirmed');
+ },{reviewButton:button});
+ await f.manager.permissions();await f.manager.restore(id);
+ const pending=button.onclick();await new Promise(resolve=>setImmediate(resolve));
+ f.manager.reset();gate.reject(Error('old session'));await pending;
+ assert.equal(button.hidden,true);assert.equal(f.reloads,0);
+ assert.equal(f.commands.at(-1).op,'sms_detail');
+}
+console.log('PASS single SMS reconciliation checks both folders, matching IDs, failed lists, session changes and no resubmission');
+
 // The server's fresh-owner decision must be rechecked on every explicit write.
 for(const restore of [false,true]){
  for(const offline of [false,true]){
@@ -115,10 +165,11 @@ for(const invalidate of [f=>f.manager.reset(),f=>f.manager.select(other)]){
 }
 console.log('Fresh-owner write preflight: expired/offline checks, selection/logout races, no mutation before approval and unchanged uncertain-write lock passed');
 // "全部标为已读": every listed message is marked read, across pages, in order.
+const rateLimited=()=>Object.assign(Error('rate limited'),{httpStatus:429});
 const smsId=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const inbox=(all,after)=>{const start=after?Number(after.seq):0,messages=all.slice(start,start+16);return {messages:messages.map(id=>({id})),cursor:{db_epoch:id,seq:String(start+messages.length)}};};
 {
- const all=Array.from({length:20},(_,n)=>smsId(n+1));const f=fixture(async c=>c.op==='inbox'?inbox(all,c.after):{});
+ const all=Array.from({length:20},(_,n)=>smsId(n+1));const f=fixture(async c=>c.op==='inbox'?inbox(all,c.after):{ok:true});
  await f.$('sms-read-all').onclick();await new Promise(r=>setTimeout(r,0));
  assert.deepEqual(f.commands.filter(c=>c.op==='inbox').map(c=>c.after?.seq??null),[null,'16']);
  assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>[c.entity,c.record_id]),all.map(x=>['sms',x]));
@@ -130,7 +181,7 @@ const inbox=(all,after)=>{const start=after?Number(after.seq):0,messages=all.sli
 }
 {
  // Marks are paced one per second so the whole page stays under Edge's 120 requests a minute.
- const all=Array.from({length:95},(_,n)=>smsId(n+1));const f=fixture(async c=>c.op==='inbox'?inbox(all,c.after):{});
+ const all=Array.from({length:95},(_,n)=>smsId(n+1));const f=fixture(async c=>c.op==='inbox'?inbox(all,c.after):{ok:true});
  await f.manager.markAllRead();
  assert.equal(f.sleeps.length,94);assert.ok(f.sleeps.every(ms=>ms===1000));
  const ops=f.commands.map(c=>c.op);assert.ok(ops.indexOf('sleep')>ops.indexOf('notification_read'));
@@ -138,24 +189,53 @@ const inbox=(all,after)=>{const start=after?Number(after.seq):0,messages=all.sli
  assert.match(f.$('sms-read-state').textContent,/已将 95 条/);
 }
 {
- // One rejected mark (e.g. HTTP 429) waits for the rate window and retries the same record once.
+ // Only HTTP 429 waits for the rate window and retries the same record once.
  const all=[smsId(1),smsId(2),smsId(3)];let failures=0;
- const f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[1]&&failures++===0)throw Error('busy');return {};});
+ const f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[1]&&failures++===0)throw rateLimited();return {ok:true};});
  await f.manager.markAllRead();
  assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>c.record_id),[all[0],all[1],all[1],all[2]]);
  assert.ok(f.sleeps.includes(61000));assert.match(f.$('sms-read-state').textContent,/已将 3 条/);
 }
 {
  // A second failure on the same record stops; earlier marks stay, nothing further is sent.
- const all=[smsId(1),smsId(2),smsId(3)];const f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[1])throw Error('offline');return {};});
+ const all=[smsId(1),smsId(2),smsId(3)];let attempts=0;
+ const f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[1])throw attempts++===0?rateLimited():Error('offline');return {ok:true};});
  await f.manager.markAllRead();
  assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>c.record_id),[all[0],all[1],all[1]]);
  assert.match(f.$('sms-read-state').textContent,/已标记 1 条.*offline/);assert.equal(f.$('sms-read-all').disabled,false);
 }
+for(const error of [Error('offline'),Object.assign(Error('denied'),{coreCode:'denied'}),
+ Object.assign(Error('busy'),{coreCode:'busy'}),Object.assign(Error('forbidden'),{httpStatus:403})]){
+ const f=fixture(async c=>{if(c.op==='inbox')return inbox([id,other],null);throw error;});
+ await f.manager.markAllRead();
+ assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>c.record_id),[id]);
+ assert.deepEqual(f.sleeps,[]);
+ assert.match(f.$('sms-read-state').textContent,/没有全部完成.*已标记 0 条/);
+ assert.ok(f.$('sms-read-state').textContent.includes(error.message));
+ assert.equal(f.$('sms-read-all').disabled,false);
+}
+for(const ack of [undefined,null,{},{ok:false},{ok:'true'}]){
+ const seen=[];
+ const f=fixture(async c=>c.op==='inbox'?inbox([id,other,smsId(3)],null):c.record_id===id?{ok:true}:ack);
+ f.manager.onRead=value=>seen.push(value);
+ await f.manager.markAllRead();
+ assert.deepEqual(seen,[id]);
+ assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>c.record_id),[id,other]);
+ assert.deepEqual(f.sleeps,[1000]);
+ assert.match(f.$('sms-read-state').textContent,/没有全部完成.*已标记 1 条.*未确认/);
+}
+{
+ let attempts=0;
+ const f=fixture(async c=>{if(c.op==='inbox')return inbox([id],null);if(!attempts++)throw rateLimited();return {ok:false};});
+ await f.manager.markAllRead();
+ assert.deepEqual(f.sleeps,[61000]);
+ assert.equal(attempts,2);
+ assert.match(f.$('sms-read-state').textContent,/已标记 0 条.*未确认/);
+}
 {
  // Logout during the rate-limit wait abandons the run without another request or status text.
  const all=[smsId(1),smsId(2)];let f;
- f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[0])throw Error('busy');return {};});
+ f=fixture(async c=>{if(c.op==='inbox')return inbox(all,c.after);if(c.record_id===all[0])throw rateLimited();return {ok:true};});
  const original=f.manager.sleep;f.manager.sleep=async ms=>{if(ms===61000)f.manager.reset();return original(ms);};
  await f.manager.markAllRead();
  assert.deepEqual(f.commands.filter(c=>c.op==='notification_read').map(c=>c.record_id),[all[0]]);

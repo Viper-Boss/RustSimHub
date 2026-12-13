@@ -911,7 +911,19 @@ html[data-page=login] .legacy #account-panel {
 .fw-empty button { margin-top:2px; }
 .fw-page-foot { padding:12px 20px;text-align:center;border-top:1px solid var(--line); }
 .fw-setting { display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 20px; }
-.legacy .fw-setting h3 { margin:0 0 4px;font-size:15px; }
+.legacy .fw-setting { flex-wrap:wrap; }
+.legacy .fw-setting > div { flex:1 1 22rem;min-width:0;overflow-wrap:anywhere; }
+#fw-calls { padding: 16px 20px; border-top: 1px solid var(--line);  }
+#fw-calls h3 { margin: 0 0 6px; }
+#fw-calls p { margin: 0 0 14px; color: var(--ink-2); line-height: 1.65; }
+#fw-call-choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,26rem),1fr)); gap: 12px; }
+.fw-call-option { display: grid; align-items: center; grid-template-columns: minmax(0,1fr) auto; gap: 8px 12px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.fw-call-option small { overflow-wrap: anywhere; color: var(--ink-2); font-size: 14px; }
+.fw-call-option button { justify-self: end; }
+.legacy .fw-call-option button[role=switch] { color:var(--ink); padding: 0; min-height: 36px; border: 0; background: transparent; display: inline-flex; align-items: center; gap: 8px; }
+.fw-call-option button[role=switch]::after { content: ''; width: 40px; height: 24px; border-radius: 16px; background: radial-gradient(circle at 12px center, var(--card) 8px, transparent 9px), var(--ink-2); }
+.fw-call-option button[aria-checked=true]::after { background: radial-gradient(circle at 28px center, #fff 8px, transparent 9px), var(--blue); }
+.legacy .fw-setting h3 { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 4px;font-size:15px; }
 .legacy .fw-page #forwarding-history-panel { margin:0 20px 16px; }
 .legacy .fw-dialog {
  box-sizing:border-box;width:min(530px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);
@@ -924,7 +936,7 @@ html[data-page=login] .legacy #account-panel {
  display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 18px;
  border-color:var(--line);border-style:solid;border-width:0 0 1px;
 }
-.fw-dialog-foot { border-width:1px 0 0; }
+.fw-dialog-foot { flex-wrap:wrap;border-width:1px 0 0; }
 .fw-dialog-foot .fw-actions { margin-left:auto; }
 .legacy .fw-close { padding:3px 10px;font-size:20px;line-height:1; }
 .fw-dialog-body { display:grid;gap:11px;min-height:0;overflow:auto;padding:15px 18px; }
@@ -949,6 +961,8 @@ html[data-page=login] .legacy #account-panel {
 .fw-details { display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 16px;margin:0; }
 .fw-details dt { color:var(--ink-2); }
 .fw-details dd { margin:0;overflow-wrap:anywhere; }
+.fw-receipt-advice { margin-bottom:14px;padding:12px 14px;background:var(--tag);border-radius:8px; }
+.fw-receipt-advice p { margin:4px 0 0;line-height:1.55; }
 .fw-sr-only { position:absolute;width:1px;height:1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 @media (max-width:820px) {
  .legacy #forwarding-section.forwarding-workspace { gap:12px; }

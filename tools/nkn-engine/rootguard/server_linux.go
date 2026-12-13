@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"math"
 	"net"
 	"os"
 	"path/filepath"
@@ -291,12 +292,24 @@ func serveConnection(c *net.UnixConn, m *manager) {
 	}
 }
 
+// socketGroup rejects the chown sentinel and IDs that cannot fit the host int.
+func socketGroup(gid uint32) (int, error) {
+	if gid == 0 || gid == math.MaxUint32 || uint64(gid) > uint64(math.MaxInt) {
+		return 0, ErrDenied
+	}
+	return int(gid), nil
+}
+
 // Serve is explicit candidate activation by an already installed Root unit.
 // It creates no account, policy, seed, nft tool or systemd activation path.
 // Unknown leftover sockets/locks/resources are preserved and rejected.
 func Serve(ctx context.Context, p *Policy) error {
 	if p == nil || os.Getuid() != 0 || os.Geteuid() != 0 || rootDirectory(filepath.Dir(SocketPath)) != nil {
 		return ErrDenied
+	}
+	group, err := socketGroup(p.roles.coreGID)
+	if err != nil {
+		return err
 	}
 	// PR_SET_NO_NEW_PRIVS affects one OS thread. Setting it on a Go goroutine
 	// is insufficient: exec may run on another thread. Require NNP inherited
@@ -334,7 +347,7 @@ func Serve(ctx context.Context, p *Policy) error {
 	}
 	listener.SetUnlinkOnClose(false)
 	defer listener.Close()
-	if os.Chown(SocketPath, 0, int(p.roles.coreGID)) != nil || os.Chmod(SocketPath, 0660) != nil {
+	if os.Chown(SocketPath, 0, group) != nil || os.Chmod(SocketPath, 0660) != nil {
 		return ErrDenied
 	}
 	m := &manager{policy: p}

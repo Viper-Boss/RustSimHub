@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-12T01:43:47.396458+00:00",
+  "updated_at": "2026-12-13T11:59:25.460016+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -646,7 +646,7 @@
           "dependencies": [
             "FWD-03"
           ],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -7102,6 +7102,607 @@
       ],
       "evidence": [
         "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T02:45:54.613318+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "应用 169 已确认，性能卡和 17 页只读检查通过。通信切页、状态恢复、看板与依赖修复在本地通过回归，待业务实测及远端复扫。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md",
+        "docs/VALIDATION-LOCAL-ALERTS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T03:43:26.277770+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地补齐 Wi-Fi 网速、进程刷新、手机短信返回与 NKN 首次失败重试。14 组设备计数回放通过。恢复配置器模拟和离线测试通过。实机保持 169，待新接口与真实通信验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-WIFI-TRAFFIC-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T04:07:49.923413+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "硬件趋势支持逐次查看和返回最新，补齐进程用途搜索、通话与短信可用性、批量选择与转发权限失效处理。新增所有者只读接收器状态。17 页只读巡检、38 组独立网页回归、377 项 Rust 测试和 ARM64 构建通过。新命令未装机，真实通信和投递仍待验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-CONTROLS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T04:19:30.462984+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "修复热点前 Wi-Fi 缓存、USB 供网回执、网页安装权限及刷新后恢复原请求。NKN 引擎管理与公开统计分别按服务能力显示。设备丙 只读验证三项状态，网页安装和引擎管理当前未启用。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-MAINTENANCE-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T04:32:21.050260+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "总览显示系统型号及 Wi-Fi 和蜂窝连接状态。日志分开读取短信、线路及通话，并按类型或序号筛选。历史归档限流可重试原页。设备丙 实机只读验证总览三档宽度，实际通信与切换仍待验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-OVERVIEW-EVENTS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T04:44:37.694024+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "核验本地候选精确源包、ARM64 体积、一次性测试验签及未确认回退。设备丙 的 169、168、167 载荷实机只读验真。130 旧应用备份到 D 盘 Ubuntu，安装前仍需释放空间并复核。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-PREFLIGHT-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T04:53:11.312068+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "正式 170 包在本地验签并以不同板型反向核对。备份 130 已回读，安装、失败回退脚本经过六种模拟。设备丙 仍运行 169，应用区缺口待许可后处理。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-170-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T05:04:13.515946+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "正式签名 170 在隔离 WSL 的 ARM64 Core 和 Edge 启动成功。Chrome 验证 17 页、密码登录及旧身份恢复，43 个 HTTPS 资源一致。实机丙 切换仍待旧应用清理许可。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-170-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T05:14:58.374405+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "工作区 Wi-Fi 试连能力和回执阻塞修复通过页面回归。正式 170 补验维护工具、19 项只读队列诊断及合成音频。Wi-Fi 修复尚待打包和实机确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-170-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T05:22:55.355313+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "已签名 171 通过隔离 ARM64 与 Chrome 实际运行，修复了固件禁用 Wi-Fi 试连时的页面行为。设备丙 仍运行 169，旧应用 130 清理待许可。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-171-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T05:31:27.051109+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "在签名 171 实际 Core/Edge 上验证双浏览器配对批准与撤销。ARM64 音频按正式服务 UID 通过启动和权限拒绝。同源原生转发通过绑定、空队列和撤销；ARM64 转发仍需实际内核验证。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-171-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T09:43:48.899732+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "正式 171 的短信回收站、批量与通话隐藏经过 Chrome 实际操作及 Core 重启复核。单条短信未确认时可核对实际位置，真实 API 和窄屏测试通过，修复待集中打包。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-171-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T09:52:36.021938+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "总览四张性能卡片完成容量、数值和采样空态调整，五档 Chrome 与 171 Core 真实读数和键盘跳转通过。设备安装仍待集中进行。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-OVERVIEW-EVENTS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T10:01:36.672693+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "正式 172 在隔离 ARM64 通过真包浏览器验证，包含性能卡与短信失联核对。实机只读验证回退包并确认旧 130 清理可满足门槛，授权仍待确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:26:18.749716+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "在签名 172 和隔离 WSL 验证历史导入、单用户和单类型授权、重启保持以及撤销。两个浏览器权限分别核验，档案和实时数据均未受影响。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:30:46.204987+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "在 WSL 启动签名 172 的回环预览。Windows Chrome 通过本机地址登录，按实际系统读数和合成短信及通话验证，实机仍待集中安装。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:34:41.530914+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "以正式签名 167、168、169、172 在独立 ARM64 应用区验证确认、单层与双层故障回退、文件保留和版本下限。实机尚待清理授权。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:38:31.593143+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "以签名 172 和仿真 USB 管理端验证两浏览器权限、DNS、IPv6 状态、失败和丢回执后刷新。USB 组件五项同源测试通过，实体转发待测。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:46:11.815685+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 172 已通过 AirSIM 配对管理、合成客户端注册及撤销验证，真实 iPhone 和通话音频待验",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T12:55:12.961003+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 172 的进程实际接口和所有者权限通过，移动端分页通过 54 条记录浏览器验证，待集中打包",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-172-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T13:01:32.613920+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 173 已纳入进程分页，通过 17 页、320 像素分页、只读权限及两层回退，待设备空间授权",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-173-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T13:46:19.961107+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 173 的 NKN 统计已通过模拟节点实际协议验证，旧缓存过期已在本地修复，设备丙 实时统计返回 503",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-173-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T14:15:33.192865+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 174 已通过 NKN 官方节点回退、过期缓存、17 页及二层回退，提供本机预览，实机仍待空间授权",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-174-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T15:40:45.987390+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 174 已一次性安装并确认，实机 17 页和三档宽度、NKN、真实进程分页及七项服务通过，实卡和外设待验",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-174-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T16:59:11.096572+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地修复 Wi-Fi 回执和时限、通话瞬断及二进制短信，41 项独立网页回归通过，实机仍无活动 SIM",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-174-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T22:16:10.249129+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 175 已通过 17 页、二进制短信、Wi-Fi 未知回执及两层回退并提供 WSL 预览，实机 174 仍无可用 SIM",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-175-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T22:24:17.300567+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地网页更新可核对上传暂存空间并处理 507；Core 和 Edge 全量测试及桌面和手机 Chrome 通过",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-175-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T22:28:25.526603+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "实机 174 只读复核 Wi-Fi、USB、蓝牙和 GNSS，改进 USB 关闭时的实际链路提示",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-174-READINESS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T22:36:46.260718+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "设置页四张性能卡片共用总览采样，实机与 WSL 窄屏测试通过，缺少读数时显示空态",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-OVERVIEW-EVENTS-20261212.md"
+      ]
+    },
+    {
+      "at": "2026-12-12T22:43:04.984216+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 176 通过隔离实包 Chrome、设置页性能卡片、USB 状态、上传暂存空间检查及两层回退。WSL 可预览。设备丙 继续运行 174，实卡和外设功能待具备条件后验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-176-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T03:25:10.471064+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地修复手机侧栏与拨号快捷键、运行应用代次及流量限额预提交拒绝。隔离验证 Core、Edge、Chrome 和转发进程。实机只读复查为 174，实卡和外设待对应条件。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-FUNCTIONS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T03:33:42.284974+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 177 已通过独立硬件采样、运行版本和手机侧栏在内的 17 页真包检查及两层回退。WSL 可预览，设备丙 实卡及 GNSS 前置仍不足。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-177-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T03:40:27.226031+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地完成诊断报告预览、复制及直接下载，WSL 备份恢复 15 项业务、5 项离线检查通过。签名 177 预览与设备 174 延用现有版本。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-DIAGNOSTICS-AND-BACKUP-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T03:49:11.478719+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地修复 AirSIM 配对时钟偏差和短时断线状态。Core、Edge、AirSIM 和媒体模块测试共 418 项通过，真实 iPhone 和基带双向音频仍待验。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-AIRSIM-PAIRING-AUDIO-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T03:59:33.596328+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地修复 USB 供网回退失败保护和手动恢复。原生及 ARM64 进程通过隔离验收，浏览器覆盖显式重新应用。实际 USB 数据转发待设备验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-USB-SHARE-ROLLBACK-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T04:07:46.603306+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 178 通过 17 页、诊断下载、AirSIM、ARM64 USB 配套与两级回退，提供 WSL 本机预览。实机仍为 174，已只读核实安装空间和未引用旧版本。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-178-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T04:47:48.804951+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "签名 178 在 设备乙、设备甲、设备丙 均已确认，固定 HTTPS 和 43 项网页资源核验通过。保留回退，设备甲 升级后仍注册，设备乙 未识别 SIM。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-178-FLEET-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T04:56:43.152138+00:00",
+      "type": "state",
+      "title": "FWD-20 · 状态更新：应用/Root配置/outbox兼容回退",
+      "detail": "本地验证格式 3 到格式 4 的回执兼容、未预期结构拒绝及确认丢失回滚。设备仍运行应用 178，真实转发和应用回退待验收。",
+      "task_ids": [
+        "FWD-20"
+      ],
+      "evidence": [
+        "docs/VALIDATION-FORWARDING-MIGRATION-AND-SIM-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T05:08:46.152983+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "整理短信阅读区和手机返回入口，复制与回复放到发件人旁，相似短信核对与原始记录按需展开。三档宽度本地通过。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-WORKSPACE-SMS-READING-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T05:36:11.718640+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "设备顶栏已显示 IP、SIM 号码、运营商、信号与普通蜂窝收发状态。签名 179 在本机通过，设备甲 的设备更新待单独确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-DINGTALK-AND-CELLULAR-TOPBAR-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T05:45:40.869858+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地电话页已调整拨号盘、活动通话和回执显示，已通过四档浏览器验证。钉钉 DNS 修复的 179 已通过同形回环联验，设备甲 应用升级待单独确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-WORKSPACE-PHONE-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T05:53:39.870772+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "设备甲 的版本缺失已定位并在本机修复。签名 179 回退和 Core 非 Root 读取通过隔离验证。设备甲 实机升级仍待确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-SELECTED-APPLICATION-VERSION-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T06:04:27.589920+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "三台应用178所有者只读回读，设备甲钉钉Wi-Fi DNS与TLS通过。本机投递出口提示、实际服务协调与Chrome合成电话验证通过，实机投递和电话待确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-DEVICE-READ-AND-FORWARDING-READINESS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T06:15:38.572019+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本地转发回执可区分钉钉拒收原因，隔离 TLS、Core、旧队列和自动停止通过，实机钉钉收件待确认。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-DINGTALK-RECEIPT-REASONS-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T06:30:24.880506+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "本机精确构建的Core和Edge已在Windows三档宽度验收短信、电话、转发回执与诊断下载；硬件12档布局验收。实机钉钉及通话待验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLIDATED-LOCAL-PREVIEW-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T07:18:38.556954+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "短信三栏和三个删除范围已在合成库验证，应用 181 的钉钉合成及真实来信转发已获用户确认。通话限流修复仍在本地。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T07:52:50.081777+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "应用 182 已在三台设备确认。短信工具栏和顶栏已更新，实机普通数据保持关闭，双确认使用模拟设备验证。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CONSOLE-MOBILE-DATA-182-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T08:15:29.237669+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "183 电话页修复读忙。两次真实拨号均已结束，尚未观察到接通。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-DAILY-PHONE-183-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T08:35:17.136917+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "184 四类通话通知独立开关和通道。合成混合投递与实机页面已核对，真实通话通知未验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CALL-NOTIFICATIONS-184-20261213.md"
+      ]
+    },
+    {
+      "at": "2026-12-13T11:59:25.460016+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "应用 185 三台确认，核验响应式布局、授权流程、诊断回执及回退路径，通信验收范围见验证记录。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-WIDE-CONSOLE-185-20261213.md"
       ]
     }
   ],

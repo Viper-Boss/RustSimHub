@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // No recording, persistent credentials, automatic dialing or automatic reconnect.
+const MEDIA_STAGES={
+ connect:'声音预连接',prepare:'通话声音协商',poll:'核对声音连接',
+ activate:'启用通话声音',stop:'关闭声音',
+};
 export class AudioLink {
  constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;}
  current(g){if(g!==this.generation)throw Error('声音连接已取消');}
@@ -9,7 +13,27 @@ export class AudioLink {
   const timer=this.env.setTimeout(()=>controller.abort(),cleanup?1500:7000);const id=this.env.crypto.randomUUID();
   try{
    const response=await this.env.fetch('/api/media/v1',{method:'POST',headers:{'Content-Type':'application/json','X-RustSimHub-Request':'2'},body:JSON.stringify({protocol:1,id,token:context.token,lease:context.lease,command:{...command,session}}),signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error',keepalive:cleanup});
-   if(!cleanup)this.current(g);if(!response.ok){const error=Error(`声音请求未获确认（HTTP ${response.status}）；请检查通话、音频权限与局域网连接`);error.status=response.status;throw error;}
+   if(!cleanup)this.current(g);
+   if(!response.ok){
+    let code;
+    const offer=command.op==='connect'||command.op==='prepare';
+    if(!cleanup&&(response.status===400&&offer||response.status===410)){
+     try{code=(await response.json())?.error;}catch{}
+     this.current(g);
+    }
+    const stage=MEDIA_STAGES[command.op]||'声音请求';
+    let hint='请检查当前通话与局域网连接。';
+    if(response.status===400&&offer&&code==='media_no_peer_candidate'){
+     hint='浏览器提供的语音地址与设备看到的连接不匹配。请在同一局域网内直接打开设备的 HTTPS 地址，避开代理或远程转发。';
+    }else if(response.status===410&&code==='media_preflight_expired'){
+     hint='此次声音预连接已过期。请先核对当前通话状态。';
+    }else if(response.status===400&&command.op==='poll'&&!context.lease){
+     hint='声音预连接可能已经结束。请先核对当前通话状态。';
+    }
+    const error=Error(`${stage}未获确认（HTTP ${response.status}）。${hint}`);
+    error.status=response.status;
+    throw error;
+   }
    const value=await response.json();if(!cleanup)this.current(g);
    if(value.protocol!==1||value.id!==id||value.result?.session!==session)throw Error('声音响应不匹配');
    return value.result;

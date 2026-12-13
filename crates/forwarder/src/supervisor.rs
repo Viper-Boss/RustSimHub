@@ -204,6 +204,8 @@ pub struct Report {
     pub state: &'static str,
     pub process_state_verified: bool,
     worker_pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quick_test_route_ready: Option<bool>,
 }
 fn boot() -> Result<String> {
     let s = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
@@ -234,7 +236,11 @@ pub async fn action(context: Context, action: &str) -> Result<()> {
         "reconcile" => reconcile(&context).await,
         "status" => {
             let state = context.state().await?;
-            let report = observe(&context, &state).await?;
+            let mut report = observe(&context, &state).await?;
+            if !state.enabled && report.process_state_verified {
+                // Check the same local route as worker admission, without starting it.
+                report.quick_test_route_ready = Some(network::route(&context).is_ok());
+            }
             publish(&context.runtime, "status.json", &report, 0o640)?;
             Ok(())
         }
@@ -316,6 +322,7 @@ async fn observe(c: &Context, state: &CoreState) -> Result<Report> {
         },
         process_state_verified: false,
         worker_pid: None,
+        quick_test_route_ready: None,
     };
     if !state.enabled {
         if optional::<Gate>(&c.gate())?.is_none() && !state.lease_active {

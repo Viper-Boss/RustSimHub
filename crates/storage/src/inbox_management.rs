@@ -1,7 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Device-wide logical deletion. Modem storage and message provenance remain intact.
+use super::inbox::SmsDisplay;
 use super::*;
 use rustsimhub_policy::{allows, Principal, Scope};
+
+mod otp;
+
+#[derive(Serialize)]
+pub struct SmsOtpFolderStatus {
+    pub version: InboxCursor,
+    pub head_seq: String,
+    pub otp_inbox: u64,
+}
+
+#[derive(Serialize)]
+pub struct SmsOtpSummary {
+    pub id: String,
+    pub display: SmsDisplay,
+    pub otp_code: String,
+}
+
+#[derive(Serialize)]
+pub struct SmsOtpPage {
+    pub messages: Vec<SmsOtpSummary>,
+    pub cursor: InboxCursor,
+    pub has_more: bool,
+    pub visibility_seq: String,
+}
 
 #[derive(Debug, Serialize)]
 pub struct SmsVisibility {
@@ -28,11 +53,18 @@ BEGIN
     SELECT RAISE(ABORT,'removed SMS cannot be restored');
 END;";
 
-fn folder_status(connection: &Connection) -> Result<SmsFolderStatus> {
+fn folder_version(connection: &Connection) -> Result<InboxCursor> {
     let (db_epoch, visibility): (String, i64) = connection.query_row(
         "SELECT db_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events WHERE kind IN ('sms_deleted','sms_restored')) FROM meta WHERE singleton=1",
         [], |r| Ok((r.get(0)?,r.get(1)?)),
     )?;
+    Ok(InboxCursor {
+        db_epoch,
+        seq: visibility.to_string(),
+    })
+}
+
+fn folder_status(connection: &Connection) -> Result<SmsFolderStatus> {
     let (head, total): (i64, i64) =
         connection.query_row("SELECT COALESCE(MAX(seq),0),COUNT(*) FROM inbox", [], |r| {
             Ok((r.get(0)?, r.get(1)?))
@@ -42,14 +74,34 @@ fn folder_status(connection: &Connection) -> Result<SmsFolderStatus> {
     let purged: i64 =
         connection.query_row("SELECT COUNT(*) FROM inbox_purged", [], |r| r.get(0))?;
     Ok(SmsFolderStatus {
-        version: InboxCursor {
-            db_epoch,
-            seq: visibility.to_string(),
-        },
+        version: folder_version(connection)?,
         head_seq: head.to_string(),
         inbox: u64::try_from(total - deleted).map_err(|_| Error::Corrupt)?,
         trash: u64::try_from(deleted - purged).map_err(|_| Error::Corrupt)?,
     })
+}
+
+fn visit_otp(
+    connection: &Connection,
+    upper: i64,
+    mut visit: impl FnMut(&rusqlite::Row<'_>, &str) -> Result<bool>,
+) -> Result<()> {
+    let mut statement = connection.prepare(
+        "SELECT i.id,i.seq,i.sender,i.timestamp,i.body FROM inbox i
+         WHERE i.seq<=?1 AND length(i.data)=0
+         AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id)
+         ORDER BY i.seq DESC",
+    )?;
+    let mut rows = statement.query([upper])?;
+    while let Some(row) = rows.next()? {
+        let body: String = row.get(4)?;
+        if let Some(code) = otp::otp_code(&body) {
+            if !visit(row, code)? {
+                break;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn change_sms(
@@ -182,6 +234,112 @@ impl Handle {
         })
     }
 
+    pub fn sms_otp_status(&self, principal: Principal) -> Result<SmsOtpFolderStatus> {
+        self.call(move |db| {
+            let tx = db.connection.transaction()?;
+            owner(&tx, &principal)?;
+            let version = folder_version(&tx)?;
+            let head: i64 = tx.query_row("SELECT COALESCE(MAX(seq),0) FROM inbox", [], |row| {
+                row.get(0)
+            })?;
+            let mut otp_inbox = 0;
+            visit_otp(&tx, head, |_, _| {
+                otp_inbox += 1;
+                Ok(true)
+            })?;
+            tx.commit()?;
+            Ok(SmsOtpFolderStatus {
+                version,
+                head_seq: head.to_string(),
+                otp_inbox,
+            })
+        })
+    }
+
+    pub fn sms_otp_recent(&self, before: Option<InboxCursor>, limit: usize) -> Result<SmsOtpPage> {
+        self.call(move |db| {
+            let tx = db.connection.transaction()?;
+            let (db_epoch, from) = super::inbox::position(&tx, before.as_ref(), "inbox", limit)?;
+            let visibility_seq = folder_version(&tx)?.seq;
+            let upper = if before.is_some() {
+                from.saturating_sub(1)
+            } else {
+                i64::MAX
+            };
+            let mut seq = from;
+            let mut messages = Vec::with_capacity(limit);
+            let mut has_more = false;
+            visit_otp(&tx, upper, |row, code| {
+                if messages.len() == limit {
+                    has_more = true;
+                    return Ok(false);
+                }
+                seq = row.get(1)?;
+                messages.push(SmsOtpSummary {
+                    id: row.get(0)?,
+                    display: SmsDisplay {
+                        sender: row.get::<_, String>(2)?.chars().take(64).collect(),
+                        timestamp: row.get::<_, String>(3)?.chars().take(48).collect(),
+                        preview: row.get::<_, String>(4)?.chars().take(96).collect(),
+                    },
+                    otp_code: code.to_owned(),
+                });
+                Ok(true)
+            })?;
+            tx.commit()?;
+            Ok(SmsOtpPage {
+                messages,
+                cursor: InboxCursor {
+                    db_epoch,
+                    seq: seq.to_string(),
+                },
+                has_more,
+                visibility_seq,
+            })
+        })
+    }
+
+    pub fn apply_sms_otp_folder(
+        &self,
+        principal: Principal,
+        expected_version: InboxCursor,
+        head_seq: String,
+        expected: u64,
+    ) -> Result<u64> {
+        self.call(move |db| {
+            if expected == 0 {
+                return Err(Error::InvalidInput);
+            }
+            let tx = db.connection.transaction()?;
+            owner(&tx, &principal)?;
+            let version = folder_version(&tx)?;
+            let head: i64 = tx.query_row("SELECT COALESCE(MAX(seq),0) FROM inbox", [], |row| {
+                row.get(0)
+            })?;
+            if version.db_epoch != expected_version.db_epoch
+                || version.seq != expected_version.seq
+                || head.to_string() != head_seq
+            {
+                return Err(Error::ResyncRequired);
+            }
+            let mut ids = Vec::new();
+            visit_otp(&tx, head, |row, _| {
+                ids.push(row.get::<_, String>(0)?);
+                Ok(true)
+            })?;
+            if ids.len() as u64 != expected {
+                return Err(Error::ResyncRequired);
+            }
+            for id in &ids {
+                if change_sms(&tx, &principal, id, true)? != 1 {
+                    return Err(Error::ResyncRequired);
+                }
+            }
+            tx.commit()?;
+            Ok(expected)
+        })
+    }
+
     pub fn deleted_inbox(
         &self,
         principal: Principal,
@@ -249,6 +407,152 @@ mod tests {
             data: vec![],
         }
     }
+    #[test]
+    fn otp_pages_and_bulk_move_share_the_full_body_and_snapshot() {
+        let (directory, store, owner, original) = fixture();
+        let h = store.handle();
+        let mut line = h.line_epoch().unwrap();
+        let mut otps = Vec::new();
+        for index in 0..37 {
+            if index == 18 {
+                line = h
+                    .observe_line(LineObservation {
+                        backend: "fixture".into(),
+                        fingerprint: Some([2; 32]),
+                        status: LineStatus::Ready,
+                    })
+                    .unwrap()
+                    .line;
+            }
+            let mut item = message(line);
+            item.source = format!("fixture-otp-{index}");
+            item.text = format!("{}您的验证码是 482916。", "身份校验提示".repeat(25));
+            item.timestamp = format!("fixture-{index}");
+            otps.push(h.receive_sms(item).unwrap().id);
+        }
+        let mut promotion = message(line);
+        promotion.source = "fixture-order".into();
+        promotion.text = "Your discount code is 482916".into();
+        let promotion = h.receive_sms(promotion).unwrap().id;
+        let mut binary = message(line);
+        binary.source = "fixture-binary".into();
+        binary.text.clear();
+        binary.data = b"Your verification code is 482916".to_vec();
+        let binary = h.receive_sms(binary).unwrap().id;
+        let previous = otps.pop().unwrap();
+        h.set_sms_deleted(owner.clone(), previous.clone(), true)
+            .unwrap();
+
+        let first = h.sms_otp_recent(None, 16).unwrap();
+        assert_eq!(first.messages.len(), 16);
+        assert!(first.has_more);
+        assert_eq!(first.messages[0].id, otps[35]);
+        assert_eq!(first.messages[0].otp_code, "482916");
+        assert!(!first.messages[0].display.preview.contains("482916"));
+        let second = h.sms_otp_recent(Some(first.cursor), 16).unwrap();
+        let third = h.sms_otp_recent(Some(second.cursor), 16).unwrap();
+        assert!(second.has_more);
+        assert_eq!(third.messages.len(), 4);
+        assert!(!third.has_more);
+        let all: Vec<_> = first
+            .messages
+            .into_iter()
+            .chain(second.messages)
+            .chain(third.messages)
+            .map(|message| message.id)
+            .collect();
+        assert_eq!(all, otps.iter().rev().cloned().collect::<Vec<_>>());
+
+        let stale = h.sms_otp_status(owner.clone()).unwrap();
+        assert_eq!(stale.otp_inbox, 36);
+        h.set_sms_deleted(owner.clone(), promotion.clone(), true)
+            .unwrap();
+        h.set_sms_deleted(owner.clone(), promotion.clone(), false)
+            .unwrap();
+        assert!(matches!(
+            h.apply_sms_otp_folder(
+                owner.clone(),
+                stale.version,
+                stale.head_seq,
+                stale.otp_inbox
+            ),
+            Err(Error::ResyncRequired)
+        ));
+        let stale_head = h.sms_otp_status(owner.clone()).unwrap();
+        let mut ordinary = message(line);
+        ordinary.source = "fixture-newer".into();
+        let ordinary = h.receive_sms(ordinary).unwrap().id;
+        assert!(matches!(
+            h.apply_sms_otp_folder(
+                owner.clone(),
+                stale_head.version,
+                stale_head.head_seq,
+                stale_head.otp_inbox
+            ),
+            Err(Error::ResyncRequired)
+        ));
+
+        let fresh = h.sms_otp_status(owner.clone()).unwrap();
+        assert!(matches!(
+            h.apply_sms_otp_folder(
+                owner.clone(),
+                fresh.version.clone(),
+                fresh.head_seq.clone(),
+                35
+            ),
+            Err(Error::ResyncRequired)
+        ));
+        let sqlite = Connection::open(directory.path().join("store.sqlite3")).unwrap();
+        sqlite
+            .execute_batch(&format!(
+                "CREATE TRIGGER stop_otp_fixture BEFORE INSERT ON inbox_tombstones
+             WHEN NEW.sms_id='{}' BEGIN SELECT RAISE(ABORT,'injected failure'); END;",
+                otps[0],
+            ))
+            .unwrap();
+        assert!(h
+            .apply_sms_otp_folder(
+                owner.clone(),
+                fresh.version.clone(),
+                fresh.head_seq.clone(),
+                fresh.otp_inbox
+            )
+            .is_err());
+        assert_eq!(h.sms_otp_status(owner.clone()).unwrap().otp_inbox, 36);
+        sqlite
+            .execute_batch("DROP TRIGGER stop_otp_fixture")
+            .unwrap();
+        assert_eq!(
+            h.apply_sms_otp_folder(
+                owner.clone(),
+                fresh.version.clone(),
+                fresh.head_seq.clone(),
+                fresh.otp_inbox
+            )
+            .unwrap(),
+            36
+        );
+        assert!(matches!(
+            h.apply_sms_otp_folder(
+                owner.clone(),
+                fresh.version,
+                fresh.head_seq,
+                fresh.otp_inbox
+            ),
+            Err(Error::ResyncRequired)
+        ));
+        assert_eq!(h.sms_otp_status(owner.clone()).unwrap().otp_inbox, 0);
+        let trash = h.sms_folder_status(owner.clone()).unwrap();
+        assert_eq!(trash.trash, 37);
+        for id in [original, ordinary, promotion, binary] {
+            assert!(h.sms_detail(id).is_ok());
+        }
+        assert!(h.deleted_sms_detail(owner.clone(), previous).is_ok());
+        let restored = otps.pop().unwrap();
+        h.set_sms_deleted(owner.clone(), restored, false).unwrap();
+        assert_eq!(h.sms_otp_status(owner).unwrap().otp_inbox, 1);
+    }
+
     #[test]
     fn clearing_trash_preserves_inbox_and_dedup_but_erases_payload() {
         let (directory, store, owner, id) = fixture();

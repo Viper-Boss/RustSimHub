@@ -490,14 +490,19 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         edge: 65529,
         worker: rustix::process::geteuid().as_raw(),
     };
+    let (observed, busy_reply) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
-        for _ in 0..6 {
+        let mut observed = Some(observed);
+        for connection in 0..7 {
             let (mut stream, _) = listener.accept().await.unwrap();
             let role = access.route(&stream).unwrap();
             assert!(role == Route::Worker);
             handle(&mut stream, auth.clone(), c.clone(), role)
                 .await
                 .unwrap();
+            if connection == 2 {
+                observed.take().unwrap().send(()).unwrap();
+            }
         }
     });
     assert!(wire::request(
@@ -513,7 +518,25 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         token(&lease),
     );
     let claim = client.acquire().await.unwrap().unwrap();
-    for stage in [Stage::BeforeConnect, Stage::BeforeTls, Stage::BeforeSubmit] {
+    let (held, holding) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let auth = f.auth.clone();
+    let holder = std::thread::spawn(move || {
+        let _guard = auth.lock().unwrap();
+        held.send(()).unwrap();
+        released.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    holding.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (checked, ()) = tokio::join!(client.check(Stage::BeforeConnect, &claim), async {
+        tokio::time::timeout(Duration::from_secs(2), busy_reply)
+            .await
+            .unwrap()
+            .unwrap();
+        release.send(()).unwrap();
+        holder.join().unwrap();
+    });
+    checked.unwrap();
+    for stage in [Stage::BeforeTls, Stage::BeforeSubmit] {
         client.check(stage, &claim).await.unwrap();
     }
     client
@@ -527,19 +550,12 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         .await
         .unwrap();
     server.await.unwrap();
-    assert_eq!(
-        f.control
-            .0
-            .lock()
-            .unwrap()
-            .queue
-            .as_ref()
-            .unwrap()
-            .status()
-            .unwrap()
-            .unknown,
-        1
-    );
+    let state = f.control.0.lock().unwrap();
+    let queue = state.queue.as_ref().unwrap();
+    assert_eq!(queue.status().unwrap().unknown, 1);
+    let receipts = queue.receipts(0, 1).unwrap();
+    assert_eq!(receipts[0].state, State::Unknown);
+    assert_eq!(receipts[0].failure_reason, Some(Failure::Cancelled));
 }
 
 #[tokio::test]

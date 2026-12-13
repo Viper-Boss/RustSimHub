@@ -54,7 +54,7 @@ function commitInput(v,r,c){
 }
 const messages={idle:'输入 Wi-Fi 名称和密码，一次点击即可开始。',starting:'正在准备配置。切网可能使页面短暂断开，请勿重复点击。',parent_ready:'设备已准备好，可以开始试连。',testing:'正在试连，设备会自动返回配置热点。页面断开时请重新连接原热点，再查询进度。',trial_ready:'试连成功，尚未保存。确认后设备才会保存 Wi-Fi。',failed:'未能连接，设备已返回热点。请检查密码后重新试连。',saving:'已提交保存。页面可能断开，进度会保留，请勿重复保存。',saved:'设备已确认保存 Wi-Fi，配置完成。',restored_ap:'保存未完成，设备已返回配置热点。可重新填写相同名称和密码，再明确确认。',closing:'已请求结束本次配置，正在核对；不会重新提交。',closed:'设备已确认本次配置会话结束。',unknown:'操作结果未确认。记录已保留，只会查询，不会重新试连或保存。',unavailable:'设备暂未开放热点配网，可使用网络配置区的其他入口。'};
 export class ApConfigurator {
- constructor({document,env=globalThis,crypto=globalThis.crypto,request,login,getToken,loadPending,savePending,archivePending,blocked=()=>false,scan=null}){
+ constructor({document,env=globalThis,crypto=globalThis.crypto,request,login,getToken,loadPending,savePending,archivePending,blocked=()=>false,scan=null,discardButton=null}){
   Object.assign(this,{doc:document,env,crypto,request,login,getToken,loadPending,savePending,archivePending,blocked,scan});
   this.scanRecord=null;this.scanDomain=null;this.scanFacts=null;this.scanTimer=null;
   this.$=id=>document.getElementById(id);this.epoch=0;this.record=null;this.working=false;this.opened=false;this.initialized=false;this.storageError=false;this.phase='idle';this.secret=null;this.trial=null;this.commit=null;this.parent=null;this.terminal=false;
@@ -62,6 +62,8 @@ export class ApConfigurator {
   this.$('ap-wifi-open').onclick=()=>this.action(()=>this.openAp());
   this.$('ap-wifi-confirm').onclick=()=>this.action(()=>this.confirm());
   this.$('ap-wifi-cancel').onclick=()=>this.action(()=>this.scanRecord?this.scanCancel():this.cancel());
+  this.discardButton=discardButton;
+  if(discardButton)discardButton.onclick=()=>this.action(()=>this.discardTrial());
   this.$('ap-wifi-query').onclick=()=>this.action(()=>this.refresh());
   this.$('ap-wifi-finish').onclick=()=>this.action(()=>this.finish());
   this.$('ap-wifi-show').onchange=()=>{this.$('ap-wifi-passphrase').type=this.$('ap-wifi-show').checked?'text':'password';};
@@ -108,6 +110,10 @@ export class ApConfigurator {
   this.$('ap-wifi-reenter').hidden=!(confirm&&!this.secret);
   this.$('ap-wifi-fields').hidden=this.terminal;
   const blocked=!this.opened||this.opened&&this.blocked();
+  if(this.discardButton){
+   this.discardButton.hidden=!confirm||state!=='trial_ready'||!!this.record.commits.length||!!this.scanRecord;
+   this.discardButton.disabled=blocked||this.working||this.discardButton.hidden;
+  }
   for(const id of ['ap-wifi-begin','ap-wifi-open','ap-wifi-confirm','ap-wifi-query','ap-wifi-cancel','ap-wifi-finish'])if(blocked)this.$(id).disabled=true;
   if(this.scan){
    const cooling=this.scanFacts&&this.scanFacts.cooldownUntil>this.clock();
@@ -197,8 +203,25 @@ export class ApConfigurator {
   await this.observe('trial',g);
  }
  acceptTrial(v){
+  if(v.state==='cancelled'&&v.historical===false){
+   this.wipe();this.trial=v;this.phase='parent_ready';
+   this.render('已放弃试连，没有保存网络。可重新填写 Wi-Fi 并试连。');return;
+  }
   this.trial=v;this.phase=v.state==='ready'?(v.requires_confirmation?'trial_ready':'unknown'):v.state==='failed'||v.state==='cancelled'?'failed':v.state;
   if(this.phase==='failed')this.secret=null;this.render();
+ }
+ async discardTrial(){
+  const g=this.epoch;
+  await this.currentRecord(g);
+  need(this.phase==='trial_ready'&&!this.scanRecord&&this.record&&!this.record.commits.length&&!this.record.cancel_sent,'当前试连不可放弃，请查询进度');
+  const operation_id=this.record.operation_id,trial_id=this.record.trials.at(-1);
+  await this.signed(true,g);await this.currentRecord(g);
+  const previous=trialInput(await this.call({op:'setup_ap_wifi_status',operation_id,trial_id},g),this.record);
+  need(previous.state==='ready'&&previous.requires_confirmation,'试连状态已变化，请查询进度');
+  await this.currentRecord(g);this.wipe();
+  const result=trialInput(await this.call({op:'setup_ap_wifi_cancel',operation_id,trial_id},g),this.record);
+  need(result.state==='cancelled'&&result.settings_saved===false&&result.cancel_requested===true&&!result.requires_confirmation);
+  this.acceptTrial(result);
  }
  async confirm(){
   need(!this.scanRecord,'请先查询原扫描结果，不会提交保存');

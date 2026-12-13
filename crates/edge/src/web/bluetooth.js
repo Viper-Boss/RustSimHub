@@ -50,7 +50,9 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
       (mode.last_error ? errors[mode.last_error] || '上次切换未确认，请刷新状态。' : mode.nas_configured?'':'NasSimHub 需要先配置 N1 配对。'));
     $('bt-nas-binding-read').disabled=!ready || !!job;
     $('bt-nas-binding-code').disabled=!ready || !!job || !binding || binding.pairings.length!==0 || codeTimer!==null;
-    $('bt-nas-binding-revoke').disabled=!ready || !!job || binding?.pairings.length!==1;
+    const revoke=$('bt-nas-binding-revoke');
+    revoke.disabled=!ready || !!job || binding?.pairings.length!==1;
+    if (legacyBinding) revoke.hidden=binding?.pairings.length!==1;
     $('bt-nas-binding-status').textContent=bindingMessage || (!ready?'启用 NasSimHub 蓝牙后可管理绑定。':
       binding?.pairings.length?'已绑定一台 NasSimHub。':binding?'尚未绑定。':'请读取绑定状态。');
   }
@@ -73,7 +75,7 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
   }
   function explain(error,fallback) {
     const code=error?.coreCode;
-    if (code==='denied' || code==='owner_reauthentication_required') {
+    if (code==='denied' || code==='owner_reauthentication_required' || [401,403].includes(error?.httpStatus)) {
       needsLogin=true; verified=false; binding=null; clearCode();
       return '请重新验证所有者身份后读取状态。';
     }
@@ -90,8 +92,9 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
       if (!current()) return;
       const detail=explain(error,kind==='read'?'暂时读不到蓝牙状态，请刷新。':
         kind==='mode'?'切换结果待核对，请先刷新状态。':'绑定结果未确认，请先刷新状态。');
-      if (kind==='read' || kind==='mode') {
-        verified=false; binding=null; clearCode(); message=detail;
+      if (kind==='read' || kind==='mode' || needsLogin) {
+        mode=target=binding=null;
+        verified=false; clearCode(); message=detail;
       } else {
         binding=null; clearCode(); bindingMessage=detail;
       }

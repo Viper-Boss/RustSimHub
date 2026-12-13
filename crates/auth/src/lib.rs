@@ -331,6 +331,36 @@ impl Auth {
             .apply_sms_folder(owner, version, head_seq, purge)
             .map_err(history_mutation_error)
     }
+    pub fn sms_otp_status(
+        &mut self,
+        token: &str,
+    ) -> Result<rustsimhub_storage::SmsOtpFolderStatus> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.sms_otp_status(owner)?)
+    }
+    pub fn sms_otp_recent(
+        &mut self,
+        token: &str,
+        before: Option<rustsimhub_storage::InboxCursor>,
+        limit: usize,
+    ) -> Result<rustsimhub_storage::SmsOtpPage> {
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.sms_otp_recent(before, limit)?)
+    }
+    pub fn apply_sms_otp_folder(
+        &mut self,
+        token: &str,
+        version: rustsimhub_storage::InboxCursor,
+        head_seq: String,
+        expected: u64,
+    ) -> Result<u64> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        self.store
+            .apply_sms_otp_folder(owner, version, head_seq, expected)
+            .map_err(history_mutation_error)
+    }
     pub fn deleted_inbox(
         &mut self,
         token: &str,
@@ -437,6 +467,14 @@ impl Auth {
     }
     pub fn recent_owner(&mut self, token: &str) -> Result<Principal> {
         self.owner(token)
+    }
+    /// Requires both a recent owner login and the network management scope.
+    pub fn recent_network_owner(&mut self, token: &str) -> Result<Principal> {
+        let owner = self.recent_owner(token)?;
+        if self.authorize(token, Scope::NetworkManage)? != owner {
+            return Err(Error::Forbidden);
+        }
+        Ok(owner)
     }
     /// Wi-Fi catalogue and trial: a recent owner, or an owner-approved, still active client
     /// holding `network.manage` at its current generation. A NAS never qualifies, whatever

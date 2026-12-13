@@ -5,6 +5,10 @@ const {ConsoleDashboard,PAGES,cpuPercent,usedPercent,signalLabel,rsrpLevel,rsrqL
 // 纯函数
 assert.equal(cpuPercent({cpu_busy_ticks:100,cpu_total_ticks:1000},{cpu_busy_ticks:150,cpu_total_ticks:1200}),25);
 for(const [a,b] of [[null,{cpu_busy_ticks:1,cpu_total_ticks:2}],[{cpu_busy_ticks:9,cpu_total_ticks:9},{cpu_busy_ticks:1,cpu_total_ticks:20}],[{cpu_busy_ticks:1,cpu_total_ticks:9},{cpu_busy_ticks:2,cpu_total_ticks:9}],[{cpu_busy_ticks:'1',cpu_total_ticks:2},{cpu_busy_ticks:2,cpu_total_ticks:9}]])assert.equal(cpuPercent(a,b),null,'first sample, reset counters and bad types stay unknown');
+const first={cpu_busy_ticks:50,cpu_total_ticks:100,uptime_seconds:40};
+assert.equal(cpuPercent(first,{cpu_busy_ticks:65,cpu_total_ticks:110,uptime_seconds:41}),null,'impossible tick delta stays unknown');
+assert.equal(cpuPercent(first,{cpu_busy_ticks:55,cpu_total_ticks:110,uptime_seconds:1}),null,'reboot invalidates the interval even if counters increased');
+assert.equal(cpuPercent(first,{cpu_busy_ticks:50,cpu_total_ticks:110,uptime_seconds:41}),0,'a valid idle interval is a real zero');
 assert.equal(usedPercent(100,45),55);for(const [t,f] of [[0,0],[null,1],[10,20],[10,null]])assert.equal(usedPercent(t,f),null);
 assert.deepEqual([0,1,25,50,75,100].map(p=>signalLabel(p).bars),[0,1,2,3,4,4]);for(const bad of [null,-1,101,NaN,'80'])assert.equal(signalLabel(bad).label,'未知');
 assert.deepEqual([-80,-90,-100,-110,-120,0,null].map(rsrpLevel),[4,3,2,1,0,0,0]);assert.deepEqual([-8,-11,-14,-18,-25,1].map(rsrqLevel),[4,3,2,1,0,0]);assert.deepEqual([25,15,8,2,-5,99].map(sinrLevel),[4,3,2,1,0,0]);
@@ -38,7 +42,7 @@ function dom(){const els=new Map(),get=(id,tag)=>{if(!els.has(id))els.set(id,new
 const timers=[];globalThis.setTimeout=()=>0;globalThis.clearTimeout=()=>{};globalThis.setInterval=f=>{timers.push(f);return timers.length;};globalThis.clearInterval=()=>{};
 const inbox={cursor:{db_epoch:'e',seq:'1'},visibility_seq:'0',total:3,messages:[{id:'a',display:{sender:'95588',timestamp:'11:47',preview:'验证码 482916'}},{id:'b',display:{sender:'10010',timestamp:'11:40',preview:'套餐余量 382 分钟'}},{id:'c',display:{sender:'1069',timestamp:'10:02',preview:'动态码 7351'}}]};
 const sys=(busy=100,total=1000)=>({schema:1,firmware_version:'0.1.0',model:'UFI003',kernel:'6.12',os:'Debian',cpu_cores:4,cpu_busy_ticks:busy,cpu_total_ticks:total,memory_total_bytes:1000,memory_available_bytes:400,storage_total_bytes:2000,storage_free_bytes:500,temperature_c:46,uptime_seconds:90061});
-function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=new El('nav','button');nav.dataset.go='comms';nav.classList.add('nav');doc.navs=[nav];if(opts.dialTheme){get('c-ph-keys').dataset.mode='dial';const b=new El('theme-dark','button');b.dataset.themeMode='dark';doc.themes=[b];}const legacy=get('c-legacy','main');for(const id of ['phone-panel','sms-panel','notice','c-empty','login-section','session-section'])legacy.append(get(id,'details'));get('c-mc-f').value='all';const h=new (opts.Dashboard||ConsoleDashboard)({document:doc,clock:opts.clock||(()=>Date.UTC(2026,10,7,12,0,0)),copy:async()=>{},storage:opts.storage,matchDark:opts.matchDark,onLeave:opts.onLeave,readDelay:opts.readDelay,detailText:opts.detailText,confirm:opts.confirm,request:async c=>{seen.push(c);return handler(c);}});return {h,els,seen,doc,nav,$:id=>doc.getElementById(id)};}
+function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=new El('nav','button');nav.dataset.go='comms';nav.classList.add('nav');doc.navs=[nav];if(opts.dialTheme){get('c-ph-keys').dataset.mode='dial';const b=new El('theme-dark','button');b.dataset.themeMode='dark';doc.themes=[b];}const legacy=get('c-legacy','main');for(const id of ['phone-panel','sms-panel','notice','c-empty','login-section','session-section'])legacy.append(get(id,'details'));get('c-mc-f').value='all';const h=new (opts.Dashboard||ConsoleDashboard)({document:doc,clock:opts.clock||(()=>Date.UTC(2026,10,7,12,0,0)),monotonicClock:opts.monotonicClock||opts.clock,copy:async()=>{},storage:opts.storage,matchDark:opts.matchDark,onLeave:opts.onLeave,readDelay:opts.readDelay,detailText:opts.detailText,confirm:opts.confirm,request:async c=>{seen.push(c);return handler(c);}});return {h,els,seen,doc,nav,$:id=>doc.getElementById(id)};}
 {
  const {h,$}=harness(()=>null);
  h.renderSystem({...sys(),data_storage_total_bytes:109000000,data_storage_free_bytes:21000000});
@@ -239,10 +243,19 @@ assert.ok(!code.includes('fetch(')&&!code.includes('innerHTML'));
  confirmAnswer=true;revoke.listeners.click();await new Promise(r=>setImmediate(r));await new Promise(r=>setImmediate(r));assert.deepEqual(seen.slice(before).map(c=>c.op),['airsim_revoke','airsim_status']);assert.equal(seen[before].pairing_id,'0123456789abcdef01234567');assert.equal($('c-as-list').children.length,0);
  confirmAnswer=false;const n=seen.length;$('c-as-off').listeners.click();await new Promise(r=>setImmediate(r));assert.equal(seen.length,n,'disabling asks first');
  now=1793600000000;await h.airsimPair();assert.equal($('c-as-code').hidden,false);h.reset();assert.equal($('c-as-code').hidden,true,'logout clears the code');assert.equal($('c-as-digits').textContent,'');assert.equal($('c-as-state').textContent,'未读取');assert.equal($('c-as-list').children.length,0);}
+{let wall=1793600000000,elapsed=10000;
+ const {h,$}=harness(c=>c.op==='airsim_open_pairing'?{code:'042917',expires_at:60,expires_in_seconds:120,pairing_port:7594}:{},
+  {clock:()=>wall,monotonicClock:()=>elapsed});
+ await h.signedIn();await h.airsimPair();
+ assert.equal($('c-as-code').hidden,false);assert.match($('c-as-hint').textContent,/剩余 120 秒/);
+ wall+=3600000;elapsed+=31000;for(const f of timers.slice(-1))f();
+ assert.equal($('c-as-code').hidden,false);assert.match($('c-as-hint').textContent,/剩余 89 秒/);
+ elapsed+=89000;for(const f of timers.slice(-1))f();assert.equal($('c-as-code').hidden,true);
+ h.reset();}
 {const {h,$}=harness(c=>{if(String(c.op).startsWith('airsim'))throw Error('需要所有者最近5分钟内登录');return {};});await h.signedIn();
  assert.equal(await h.airsim({op:'airsim_configure',enabled:true,pcm_rate:8000}),null);assert.match($('c-as-msg').textContent,/未完成：需要所有者最近5分钟内登录/);assert.equal($('c-as-state').textContent,'未读取','a refused change never shows as enabled');
  await h.airsimPair();assert.equal($('c-as-code').hidden,true);assert.match($('c-as-msg').textContent,/没有打开配对窗口/);}
-for(const bad of [{code:'12345',expires_at:1793600120,pairing_port:7594},{code:'abcdef',expires_at:1793600120,pairing_port:7594},{code:'042917',pairing_port:7594},{code:'042917',expires_at:1793600120},null]){const {h,$}=harness(c=>c.op==='airsim_open_pairing'?bad:{},{clock:()=>1793600000000});await h.signedIn();await h.airsimPair();assert.equal($('c-as-code').hidden,true);assert.equal($('c-as-digits').textContent,'');}
+for(const bad of [{code:'12345',expires_at:1793600120,pairing_port:7594},{code:'abcdef',expires_at:1793600120,pairing_port:7594},{code:'042917',pairing_port:7594},{code:'042917',expires_at:1793600120},{code:'042917',expires_at:1793600120,expires_in_seconds:121,pairing_port:7594},null]){const {h,$}=harness(c=>c.op==='airsim_open_pairing'?bad:{},{clock:()=>1793600000000});await h.signedIn();await h.airsimPair();assert.equal($('c-as-code').hidden,true);assert.equal($('c-as-digits').textContent,'');}
 
 for(const [label,expected] of [['CHN-UNICOM','中国联通'],['China Mobile','中国移动'],['CHN-TELECOM','中国电信'],['Other Tel','Other Tel']]){
  assert.equal(networkView({cellular:{operator:label}}).operator,expected);

@@ -78,6 +78,12 @@ def proto_parse(raw):
         fields.setdefault(key>>3,[]).append(value)
     return fields
 
+def node_tls_context():
+    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.minimum_version=ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def node():
     os.unshare(os.CLONE_NEWNET)
     write('/tmp/node-ready',os.getpid())
@@ -146,7 +152,7 @@ def node():
             finally:
                 with clients_lock:clients.pop(address,None)
     https=http.server.ThreadingHTTPServer(('9.9.9.9',8443),Handler);https.daemon_threads=True
-    context=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);context.load_cert_chain('/inputs/tls.crt','/inputs/tls.key');https.socket=context.wrap_socket(https.socket,server_side=True)
+    context=node_tls_context();context.load_cert_chain('/inputs/tls.crt','/inputs/tls.key');https.socket=context.wrap_socket(https.socket,server_side=True)
     websocket=http.server.ThreadingHTTPServer(('9.9.9.9',8000),Handler);websocket.daemon_threads=True
     for server in [https,websocket]:threading.Thread(target=server.serve_forever,daemon=True).start()
     # Independently reachable targets distinguish a policy denial from a

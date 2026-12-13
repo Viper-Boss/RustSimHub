@@ -21,10 +21,7 @@ pub(super) fn app(path: PathBuf) -> App {
             remaining: 120,
         })),
         limit: Arc::new(Semaphore::new(8)),
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(ApiRate::new())),
     }
 }
 pub(super) fn request(origin: &str, host: &str, body: Vec<u8>) -> Request {
@@ -429,6 +426,28 @@ async fn legacy_is_explicit_origin_checked_and_missing_device_proof_never_reache
     );
 }
 #[tokio::test]
+async fn legacy_read_rejects_oversized_queries_before_forwarding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path().join("absent.sock"));
+    a.legacy_compat = true;
+    let mut body = br#"{"entity":"sms","after":null,"limit":1}"#.to_vec();
+    body.resize(LEGACY_QUERY_MAX_BYTES + 1, b' ');
+    let r = Request::builder()
+        .method("POST")
+        .uri("/compat/v1/read")
+        .header(header::HOST, "localhost:8443")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(header::AUTHORIZATION, format!("Bearer {}", "a".repeat(64)))
+        .header("x-rsh-legacy-compat", "1")
+        .body(Body::from(body))
+        .unwrap();
+    assert_eq!(
+        router(a).oneshot(r).await.unwrap().status(),
+        StatusCode::BAD_REQUEST
+    );
+}
+
+#[tokio::test]
 async fn legacy_capacity_does_not_consume_the_normal_api_budget() {
     let d = tempfile::tempdir().unwrap();
     let mut a = app(d.path().join("absent.sock"));
@@ -440,7 +459,7 @@ async fn legacy_capacity_does_not_consume_the_normal_api_budget() {
     let headers = axum::http::HeaderMap::new();
     let response = legacy_forward(&a, &headers, AuthCommand::Identity {}).await;
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(a.rate.lock().unwrap().remaining, 120);
+    assert_eq!(a.rate.lock().unwrap().remaining, 114);
 }
 
 #[test]
@@ -625,4 +644,89 @@ async fn member_b_assets_use_existing_static_boundary() {
             StatusCode::NOT_FOUND
         );
     }
+}
+
+#[test]
+fn saturation_keeps_hangup_and_observation_slots_separate() {
+    let mut budget = ApiRate::new();
+    for _ in 0..114 {
+        assert!(budget.take());
+    }
+    assert!(!budget.take());
+    let token = "a".repeat(64);
+    let status = AuthCommand::CallStatus {
+        token: token.clone(),
+    };
+    let prepare = |action| AuthCommand::PrepareCall {
+        token: token.clone(),
+        line_epoch: 1,
+        idempotency_key: "test".into(),
+        action,
+        call_id: Some("a".repeat(36)),
+        payload: String::new(),
+    };
+    let submit = |urgent| AuthCommand::SubmitCall {
+        token: token.clone(),
+        operation_id: "b".repeat(36),
+        lease: None,
+        urgent,
+    };
+    use rustsimhub_domain::CallAction;
+    assert!(!budget.take_cleanup(&prepare(CallAction::Dial)));
+    assert!(!budget.take_cleanup(&submit(false)));
+    assert!(!budget.take_cleanup(&AuthCommand::Identity {}));
+    let line = AuthCommand::LineStatus {
+        token: token.clone(),
+    };
+    let previous = AuthCommand::CallOperation {
+        token: token.clone(),
+        operation_id: "c".repeat(36),
+    };
+    for read in [&previous, &line] {
+        assert!(budget.take_cleanup(read));
+        assert!(!budget.take_cleanup(read));
+    }
+    for _ in 0..2 {
+        assert!(budget.take_cleanup(&status));
+    }
+    assert!(!budget.take_cleanup(&status));
+    assert!(budget.take_cleanup(&prepare(CallAction::Hangup)));
+    assert!(!budget.take_cleanup(&prepare(CallAction::Hangup)));
+    assert!(budget.take_cleanup(&submit(true)));
+    assert!(!budget.take_cleanup(&submit(true)));
+    budget.since = Instant::now() - Duration::from_secs(61);
+    assert!(budget.take());
+    assert!(budget.take_cleanup(&submit(true)));
+}
+
+#[tokio::test]
+async fn saturated_api_only_passes_cleanup_to_core_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = app(dir.path().join("absent.sock"));
+    a.rate.lock().unwrap().remaining = 0;
+    let submit = |urgent| {
+        let body = serde_json::json!({
+            "protocol": 2, "id": "a",
+            "command": {
+                "op": "submit_call", "token": "b".repeat(64), "urgent": urgent,
+                "lease": null, "operation_id": "c".repeat(36)
+            }
+        });
+        request(
+            "https://localhost:8443",
+            "localhost:8443",
+            body.to_string().into_bytes(),
+        )
+    };
+    let send = |r| router(a.clone()).oneshot(r);
+    let limited = StatusCode::TOO_MANY_REQUESTS;
+    let oversized = request("https://localhost:8443", "localhost:8443", vec![0; 2049]);
+    assert_eq!(send(oversized).await.unwrap().status(), limited);
+    assert_eq!(send(submit(false)).await.unwrap().status(), limited);
+    // No Core socket exists. Even an urgent command must reach Core for authorization.
+    assert_eq!(
+        send(submit(true)).await.unwrap().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(send(submit(true)).await.unwrap().status(), limited);
 }

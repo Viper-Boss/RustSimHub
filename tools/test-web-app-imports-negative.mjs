@@ -25,11 +25,20 @@ try{
   assert.equal(positive.status,0,`Positive temporary copy failed: ${name}`);
   const observed=[...new Set(positive.stdout.split('\n').filter(s=>s.startsWith('VM_IMPORTS:')).map(s=>s.slice(11)))];
   assert.equal(observed.length,1,'A fixture must have a stable import injection set');inventory.push({script,missing:JSON.parse(observed[0])});
-  await writeFile(path,source.replace('installAppImports(context);','// Negative control: import injection deliberately removed only in this copy.'));
-  const negative=spawnSync(process.execPath,[path],{cwd:directory,encoding:'utf8',timeout:30000});
-  await writeFile(join(logs,`copy-negative-${name}.log`),(negative.stdout||'')+(negative.stderr||''));
-  assert.equal(negative.status,1,`Missing dependency must fail: ${name}`);
-  assert.match(negative.stderr,/ReferenceError: NknProductPanel is not defined/,`Wrong negative failure: ${name}`);
+  // Full-app VMs now build the forwarding journals before the NKN panel.
+  // The Wi-Fi VM executes just the station functions and uses the real catalogue checker.
+  const missing=JSON.parse(observed[0]);
+  async function expectMissing(binding,replacement,tag){
+   assert(missing.includes(binding),`${script} does not import ${binding} via the loader`);
+   await writeFile(path,source.replace('installAppImports(context);',replacement));
+   const negative=spawnSync(process.execPath,[path],{cwd:directory,encoding:'utf8',timeout:30000});
+   await writeFile(join(logs,`copy-${tag}-${name}.log`),(negative.stdout||'')+(negative.stderr||''));
+   assert.equal(negative.status,1,`Missing ${binding} must fail: ${name}`);
+   assert(negative.stderr.split(/\r?\n/).includes(`ReferenceError: ${binding} is not defined`),
+    `Wrong failure for ${name} without ${binding}: ${negative.stderr.slice(-600)}`);
+  }
+  await expectMissing(name==='wifi'?'checkedWifiCatalogue':'forwardingJournals','', 'negative');
+  if(name!=='wifi')await expectMissing('NknProductPanel','installAppImports(context); delete context.NknProductPanel;', 'negative-nkn');
   assert.equal(await readFile(join(repo,'tools',script),'utf8'),source,'Original script changed during the negative control');
  }
  await writeFile(join(logs,'import-inventory.json'),JSON.stringify(inventory,null,2)+'\n');
@@ -38,4 +47,4 @@ try{
  await assert.rejects(access(directory),{code:'ENOENT'});
  await writeFile(join(logs,'negative-cleanup.json'),JSON.stringify({temporary_copy_removed:true,source_tree_unchanged:true})+'\n');
 }
-console.log('PASS: all six temporary positive copies execute original assertions; removing the real-import connection fails all six with NknProductPanel ReferenceError; temporary copy removed, original logs retained.');
+console.log('PASS: all six temporary positive copies execute original assertions; all six reject missing production imports and all five full-app fixtures separately reject a missing NknProductPanel; temporary copy removed, original logs retained.');

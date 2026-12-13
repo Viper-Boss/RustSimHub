@@ -177,6 +177,10 @@ svg {
   z-index: 40;
 }
 
+.sidebar-brand .sidebar-close {
+  display: none;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -640,10 +644,6 @@ svg {
   letter-spacing: -1.1px;
   line-height: 1.2;
   margin: 9px 0 6px;
-}
-
-.heading-dot {
-  color: var(--lime);
 }
 
 .page-heading p {

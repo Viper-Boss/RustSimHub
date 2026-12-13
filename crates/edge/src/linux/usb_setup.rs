@@ -194,10 +194,7 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
         socket: Arc::new(config.core_socket),
         uid: config.core_uid,
         limit: Arc::new(Semaphore::new(2)),
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(crate::linux::ApiRate::independent())),
         legacy_compat: false,
         legacy_rate: Arc::new(Mutex::new(Rate {
             since: Instant::now(),

@@ -23,6 +23,7 @@ use ipv6::{Rules as V6Rules, Runtime as V6Runtime};
 
 const STORE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system";
 const FILE: &str = "usb-share";
+const APPLY_UNCONFIRMED: &str = "/run/rustsimhub-usb-share/apply-unconfirmed";
 const DHCP: &str = "rustsimhub-usb-dhcp.service";
 const FORWARDING: [&str; 2] = [
     "/proc/sys/net/ipv4/conf/usb0/forwarding",
@@ -197,45 +198,60 @@ fn wlan_default() -> bool {
     })
 }
 
-fn state(setting: Setting, v6: &V6Runtime) -> Value {
+fn state(setting: Setting, v6: &V6Runtime, unconfirmed: bool) -> Value {
     json!({
         "enabled": setting.enabled,
         "dns": setting.dns.name(),
+        "apply_unconfirmed": unconfirmed,
         "wifi_ready": live_link("wlan0") && wlan_default(),
-        "ipv6_ready": setting.enabled && v6.ready(),
+        "ipv6_ready": !unconfirmed && setting.enabled && v6.ready(),
         "usb_connected": live_link("usb0"),
         "gateway": "10.55.0.2",
     })
 }
 
-fn change(store: &Path, old: Setting, next: Setting, v6: &mut V6Runtime) -> io::Result<()> {
-    if old == next {
+fn change(
+    store: &Path,
+    pending: &Path,
+    old: Setting,
+    next: Setting,
+    v6: &mut V6Runtime,
+) -> io::Result<()> {
+    let was_unconfirmed = pending.try_exists()?;
+    if old == next && !was_unconfirmed {
         return Ok(());
     }
-    v6.stop(old.enabled)?;
-    // Install the deny rules before changing DHCP or the device's forwarding
-    // flags. Only open forwarding after DHCP accepts the saved settings.
-    firewall(false, V6Rules::Off)?;
-    let result = (|| {
-        if next.enabled {
+    // Keep an incomplete change visible across a service restart. The
+    // periodic IPv6 path must not reopen forwarding based on a saved file alone.
+    if !was_unconfirmed {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(pending)?;
+    }
+
+    let apply = |setting: Setting, v6: &mut V6Runtime| {
+        v6.stop(false)?;
+        if setting.enabled {
             enable_forwarding()?;
         }
-        save(store, next)?;
+        save(store, setting)?;
         restart_dhcp()?;
-        if next.enabled {
+        if setting.enabled {
             firewall(true, V6Rules::Off)?;
         }
-        Ok(())
-    })();
-    if result.is_err() {
-        if save(store, old)
-            .and_then(|()| restart_dhcp())
-            .and_then(|()| firewall(old.enabled, V6Rules::Off))
-            .is_err()
-        {
-            let _ = firewall(false, V6Rules::Off);
-            return Err(io::Error::other("USB sharing rollback failed"));
-        }
+        fs::remove_file(pending)
+    };
+    let result = apply(next, v6);
+    if result.is_err() && (was_unconfirmed || apply(old, v6).is_err()) {
+        // Leave the marker in place until an owner explicitly reapplies the
+        // saved settings. Retry the deny rules even if IPv6 cleanup failed.
+        let _ = v6.stop(false);
+        let _ = firewall(false, V6Rules::Off);
+        return Err(io::Error::other(
+            "USB sharing settings could not be confirmed",
+        ));
     }
     result
 }
@@ -274,7 +290,13 @@ fn dhcp(setting: Setting) -> io::Error {
         .exec()
 }
 
-fn request(store: &Path, mut stream: UnixStream, owner: u32, v6: &mut V6Runtime) -> io::Result<()> {
+fn request(
+    store: &Path,
+    pending: &Path,
+    mut stream: UnixStream,
+    owner: u32,
+    v6: &mut V6Runtime,
+) -> io::Result<()> {
     if rustix::net::sockopt::socket_peercred(stream.as_fd())?
         .uid
         .as_raw()
@@ -288,14 +310,14 @@ fn request(store: &Path, mut stream: UnixStream, owner: u32, v6: &mut V6Runtime)
     BufReader::new((&stream).take(32)).read_line(&mut line)?;
     let previous = load(store)?;
     let reply = match line.as_str() {
-        "S\n" => state(previous, v6),
+        "S\n" => state(previous, v6, pending.try_exists().unwrap_or(true)),
         mutation if mutation.ends_with('\n') => {
             let next = mutation
                 .strip_prefix("C ")
                 .and_then(parse)
                 .ok_or(io::ErrorKind::InvalidData)?;
-            match change(store, previous, next, v6) {
-                Ok(()) => state(next, v6),
+            match change(store, pending, previous, next, v6) {
+                Ok(()) => state(next, v6, false),
                 Err(error) => {
                     eprintln!("USB sharing configuration: {error}");
                     json!({"error": "apply_failed"})
@@ -324,8 +346,9 @@ pub fn run() -> io::Result<()> {
             Err(error)
         }
     })?;
+    let pending = Path::new(APPLY_UNCONFIRMED);
     let configuration = load(store)?;
-    if configuration.enabled {
+    if configuration.enabled && !pending.try_exists()? {
         enable_forwarding()?;
         firewall(true, V6Rules::Off)?;
     }
@@ -344,8 +367,13 @@ pub fn run() -> io::Result<()> {
     let mut next_check = Instant::now();
     loop {
         if Instant::now() >= next_check {
-            let setting = load(store).unwrap_or(DEFAULT);
-            let delay = match v6.reconcile(setting) {
+            let unconfirmed = pending.try_exists().unwrap_or(true);
+            let delay = match if unconfirmed {
+                v6.stop(false)
+            } else {
+                v6.reconcile(load(store).unwrap_or(DEFAULT))
+            } {
+                Ok(()) if unconfirmed => 10,
                 Ok(()) => 2,
                 Err(error) => {
                     eprintln!("USB IPv6 sharing: {error}");
@@ -356,7 +384,7 @@ pub fn run() -> io::Result<()> {
         }
         match listener.accept() {
             Ok((stream, _)) => {
-                let _ = request(store, stream, uid, &mut v6);
+                let _ = request(store, pending, stream, uid, &mut v6);
             }
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(Duration::from_millis(100));

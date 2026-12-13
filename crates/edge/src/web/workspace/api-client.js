@@ -150,7 +150,7 @@ export class RustSimHubAPI {
         throw error;
       }
       const value = await response.json();
-      if (value.protocol !== 2 || value.id !== id) throw new Error('设备响应不匹配');
+      if (value?.protocol !== 2 || value.id !== id) throw new Error('设备响应不匹配');
       if (value.result?.error) {
         const problem = value.result.error;
         const code = typeof problem === 'string' ? problem : problem.code;
@@ -160,8 +160,9 @@ export class RustSimHubAPI {
       }
       return value.result;
     } catch (error) {
-      if (error.name === 'AbortError') throw new Error('设备响应超时；请查询原操作，不要重复提交');
-      if (error instanceof TypeError) throw new Error('无法连接设备；请确认当前页面来自棒子或已配置的维护地址');
+      // Call polling distinguishes transient transport errors from lost authority.
+      if (error.name === 'AbortError') throw new DOMException('设备响应超时；请查询原操作，不要重复提交','AbortError');
+      if (error instanceof TypeError) throw new TypeError('无法连接设备；请确认当前页面来自棒子或已配置的维护地址');
       throw error;
     } finally { clearTimeout(timer); }
   }

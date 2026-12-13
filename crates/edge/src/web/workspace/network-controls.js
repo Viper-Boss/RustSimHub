@@ -143,15 +143,27 @@ export class NetworkPolicy {
     const policy = policyInput($('policyEnabled').checked,$('policyGb').value,$('policyResetDay').value);
     const ack = snapshot.usage?.uncertain === true && $('policyAckGap').checked;
     const record = {id:crypto.randomUUID(),pin:this.api.pin,at:Date.now(),policy,ack};
-    this.saving = true; this.render();
+    this.saving = true; this.message = ''; this.render();
     try {
       await this.setRecord(record,null,epoch);
       const result = await this.api.auth({op:'set_network_policy',request_id:record.id,...policy,acknowledge_meter_gap:ack});
       if (!this.current(epoch)) return;
       if (result?.state !== 'pending' || result.request_id !== record.id || result.apn_activated !== false)
         throw Error('设备回执格式有误，请查询原状态');
-    } catch (error) { if (this.current(epoch)) this.toast(error.message,'info'); }
-    finally { if (this.current(epoch)) { this.saving = false; this.render(); } }
+    } catch (error) {
+      if (!this.current(epoch)) return;
+      if (this.pending !== record || error?.coreCode !== 'owner_reauthentication_required') {
+        this.toast(error.message,'info');
+      } else {
+        // Core checks the owner's recent authentication before publishing this request.
+        try {
+          await this.setRecord(null,record.id,epoch);
+          if (this.current(epoch)) this.message = '设备未接收这笔设置。请回到网络页，点击「验证所有者身份」后再保存。';
+        } catch (storageError) {
+          if (this.current(epoch)) this.toast(storageError.message,'info');
+        }
+      }
+    } finally { if (this.current(epoch)) { this.saving = false; this.render(); } }
     if (this.current(epoch) && this.pending === record) await this.refresh();
   }
   async dismiss() {

@@ -131,6 +131,68 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
 }
 
 #[test]
+fn receipt_failure_is_atomic_optional_and_follows_retention() {
+    let (d, mut q) = enabled();
+    // An older schema has no diagnostic table. The first open must preserve its state.
+    q.conn.execute_batch("DROP TABLE receipt_failure").unwrap();
+    drop(q);
+    let mut q = Queue::open(d.path(), binding()).unwrap();
+    q.ingest(&binding(), 1, head(6), Some(&message())).unwrap();
+    let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+    let record = q.receipts(0, 1).unwrap().remove(0);
+    assert_eq!(record.state, State::InFlight);
+    assert!(serde_json::to_value(record)
+        .unwrap()
+        .get("failure_reason")
+        .is_none());
+    q.conn
+        .execute_batch(
+            "CREATE TRIGGER reject_failure BEFORE INSERT ON receipt_failure
+         BEGIN SELECT RAISE(ABORT,'synthetic'); END;",
+        )
+        .unwrap();
+    assert!(q
+        .finish_report(&binding(), &claim, State::Failed, Some(crate::Failure::Tls))
+        .is_err());
+    assert_eq!(q.receipts(0, 1).unwrap()[0].state, State::InFlight);
+    q.conn.execute_batch("DROP TRIGGER reject_failure").unwrap();
+    q.finish_report(&binding(), &claim, State::Failed, Some(crate::Failure::Tls))
+        .unwrap();
+    assert!(matches!(
+        q.finish_report(
+            &binding(),
+            &claim,
+            State::Unknown,
+            Some(crate::Failure::Deadline)
+        ),
+        Err(Error::Stale)
+    ));
+    drop(q);
+    let mut q = Queue::open(d.path(), binding()).unwrap();
+    assert_eq!(
+        q.receipts(0, 1).unwrap()[0].failure_reason,
+        Some(crate::Failure::Tls)
+    );
+    let page = q.log_page(LogFilter::default(), None, 1).unwrap();
+    let record = serde_json::to_value(&page.records[0]).unwrap();
+    assert_eq!(record["failure_reason"], "tls");
+    assert_eq!(record["state"], "failed");
+    q.conn
+        .execute(
+            "UPDATE receipt_failure SET reason='synthetic_private_value'",
+            [],
+        )
+        .unwrap();
+    assert!(q.receipts(0, 1).unwrap()[0].failure_reason.is_none());
+    assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 1);
+    let count: i64 = q
+        .conn
+        .query_row("SELECT count(*) FROM receipt_failure", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn failed_extended_edit_keeps_policy_cursor_and_receipts_unchanged() {
     let (_d, mut q) = enabled();
     let before = serde_json::to_value(q.policy_view().unwrap()).unwrap();

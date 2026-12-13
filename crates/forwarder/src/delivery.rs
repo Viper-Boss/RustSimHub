@@ -66,7 +66,77 @@ pub enum Failure {
     Unconfirmed,
     Cancelled,
     Deadline,
+    DingtalkToken,
+    DingtalkRobot,
+    DingtalkKeywords,
+    DingtalkTimestamp,
+    DingtalkSignature,
+    DingtalkIp,
+    DingtalkSecurity,
+    DingtalkRate,
 }
+impl Failure {
+    pub fn is_dingtalk(self) -> bool {
+        matches!(
+            self,
+            Self::DingtalkToken
+                | Self::DingtalkRobot
+                | Self::DingtalkKeywords
+                | Self::DingtalkTimestamp
+                | Self::DingtalkSignature
+                | Self::DingtalkIp
+                | Self::DingtalkSecurity
+                | Self::DingtalkRate
+        )
+    }
+
+    fn dingtalk_response(response: &[u8]) -> Self {
+        let Ok(value) = serde_json::from_slice::<serde_json::Value>(response) else {
+            return Self::Unconfirmed;
+        };
+        match value["errcode"].as_i64() {
+            Some(400101) => Self::DingtalkToken,
+            Some(400013 | 400102 | 400106) => Self::DingtalkRobot,
+            Some(410100) => Self::DingtalkRate,
+            Some(310000) => {
+                let message = value["errmsg"].as_str().unwrap_or_default();
+                if message.starts_with("keywords not in content") {
+                    Self::DingtalkKeywords
+                } else if message.starts_with("invalid timestamp") {
+                    Self::DingtalkTimestamp
+                } else if message.starts_with("sign not match") {
+                    Self::DingtalkSignature
+                } else if message.starts_with("ip ") && message.contains("not in whitelist") {
+                    Self::DingtalkIp
+                } else {
+                    Self::DingtalkSecurity
+                }
+            }
+            _ => Self::Unconfirmed,
+        }
+    }
+}
+
+fn dingtalk_endpoint(request: &crate::PreparedRequest, uri: &http::Uri) -> bool {
+    matches!(request.acknowledgement, crate::Acknowledgement::ErrcodeZero)
+        && uri.scheme_str() == Some("https")
+        && uri
+            .host()
+            .is_some_and(|host| host.eq_ignore_ascii_case("oapi.dingtalk.com"))
+        && uri.port_u16().unwrap_or(443) == 443
+        && uri.path() == "/robot/send"
+}
+
+pub(crate) fn dingtalk_claim(claim: &Claim) -> bool {
+    crate::model::https_request(&claim.request).is_some_and(|request| {
+        request
+            .url
+            .expose()
+            .parse::<http::Uri>()
+            .is_ok_and(|uri| dingtalk_endpoint(request, &uri))
+    })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeliveryOutcome {
@@ -88,13 +158,25 @@ impl DeliveryOutcome {
     pub fn is_not_submitted(&self) -> bool {
         matches!(self, Self::NotSubmitted { .. })
     }
-    pub fn validate_claim(&self, _claim: &Claim) -> Result<()> {
-        if let Self::Confirmed { status } = self {
-            if !(200..300).contains(status) {
-                return Err(Error::Invalid);
-            }
+    pub fn failure_reason(self) -> Option<Failure> {
+        match self {
+            Self::Unknown { reason, .. } | Self::NotSubmitted { reason } => Some(reason),
+            Self::Confirmed { .. } => None,
         }
-        Ok(())
+    }
+    pub fn validate_claim(&self, claim: &Claim) -> Result<()> {
+        match self {
+            Self::Confirmed { status } if !(200..300).contains(status) => Err(Error::Invalid),
+            Self::NotSubmitted { reason } if reason.is_dingtalk() => Err(Error::Invalid),
+            Self::Unknown { status, reason }
+                if reason.is_dingtalk()
+                    && !(status.is_some_and(|code| (200..300).contains(&code))
+                        && dingtalk_claim(claim)) =>
+            {
+                Err(Error::Invalid)
+            }
+            _ => Ok(()),
+        }
     }
     pub fn queue_state(self) -> State {
         match self {
@@ -264,7 +346,13 @@ impl HttpsSender {
                     }
                 }
                 if !request.acknowledged(status, &bytes) {
-                    return Err(Failure::Unconfirmed);
+                    let reason = if (200..300).contains(&status) && dingtalk_endpoint(request, &uri)
+                    {
+                        Failure::dingtalk_response(&bytes)
+                    } else {
+                        Failure::Unconfirmed
+                    };
+                    return Err(reason);
                 }
                 Ok(status)
             };

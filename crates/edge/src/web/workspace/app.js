@@ -33,33 +33,64 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   });
 
   function messageRow(message, compact = false) {
-    return `<div class="message-row ${!compact && message.id === activeMessageId ? 'selected' : ''}" data-message="${escapeHtml(message.id)}" tabindex="0" role="button">
-      <span class="avatar ${message.color}" aria-hidden="true">${escapeHtml(message.from.slice(0, 1))}</span>
-      <div class="message-main"><div class="message-title-line"><span class="message-from">${escapeHtml(message.from)}</span>${message.read===false?'<i class="unread-dot" role="img" aria-label="未读"></i>':''}</div><div class="message-preview">${escapeHtml(message.preview)}</div></div>
-      <time class="message-time">${escapeHtml(message.time)}</time>
-    </div>`;
+    const selected = !compact && message.id === activeMessageId;
+    const avatar = compact ? escapeHtml(message.from.slice(0, 1)) : icon('message');
+    return `<button class="message-row ${selected ? 'selected' : ''}" data-message="${escapeHtml(message.id)}" type="button" ${selected ? 'aria-current="true"' : ''}>
+      <span class="avatar ${message.color}" aria-hidden="true">${avatar}</span>
+      <span class="message-main">
+        <span class="message-title-line">
+          <span class="message-from">${escapeHtml(message.from)}</span>
+          ${message.read===false?'<i class="unread-dot" role="img" aria-label="未读"></i>':''}
+          <time class="message-time">${escapeHtml(message.time)}</time>
+        </span>
+        <span class="message-preview">${escapeHtml(message.preview)}</span>
+      </span>
+    </button>`;
   }
 
   function clearMessage() {
     activeMessageId = null;
     $('#smsSelectionActions').hidden = true;
-    $('#messagesWorkspace').classList.remove('show-detail');
+    $('#messagesWorkspace').classList.remove('show-detail','otp-detail');
     renderMessages();
   }
 
+  function showListNotice(node,kind) {
+    const notice=integration.listNotice[kind];
+    if (!notice) return;
+    const message=document.createElement('div');
+    message.className='record-state list-notice';
+    message.setAttribute('role','status');
+    message.textContent=notice;
+    if (node.querySelector('[data-message],[data-call-detail],[data-summary-call],.record-choice')) node.prepend(message);
+    else node.replaceChildren(message);
+  }
+
   function renderMessages() {
+    // A refresh can remove the open row while its detail is loading.
+    // closeMessage invalidates that request and redraws with no selection.
+    if (activeMessageId !== null && !messages.some(m => m.id === activeMessageId) &&
+        !integration.smsOtp?.rows.some(m => m.id === activeMessageId)) {
+      return integration.closeMessage();
+    }
     const query=$('#messageSearch').value.toLowerCase();
-    const filtered=messages.filter(m => (messageFilter==='all' || (messageFilter==='otp' ? m.code : m.read===false)) && (!query || `${m.from} ${m.body}`.toLowerCase().includes(query)));
+    const matchesSearch=m=>!query || `${m.from} ${m.body}`.toLowerCase().includes(query);
+    const otpRows=(integration.smsOtp?.rows ?? messages.filter(m=>m.code)).filter(matchesSearch);
+    const filtered=messageFilter==='otp' ? otpRows : messages.filter(m=>
+      (messageFilter!=='unread'||m.read===false) && matchesSearch(m));
     const selection=integration.records;
     const selectionEnabled=selection?.modes.sms === true;
+    const workspace=$('#messagesWorkspace');
+    workspace.classList.toggle('show-otp',messageFilter==='otp');
+    workspace.classList.toggle('sms-selecting',selectionEnabled);
+    workspace.classList.toggle('otp-api',integration.smsManager?.otpFolderApi===true);
     $('#messageList').innerHTML = filtered.length ? filtered.map(m=>selectionEnabled
       ? `<label class="record-choice"><input type="checkbox" data-sms-select="${escapeHtml(m.id)}" ${selection.selected.sms.has(m.id)?'checked':''} ${selection.job || selection.needsReview('sms')?'disabled':''}><span><strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.preview)}</small></span></label>`
-      : (messageFilter==='otp' ? `<div class="otp-message">${messageRow(m)}<button class="button secondary otp-copy" data-otp="${escapeHtml(m.id)}" aria-label="复制验证码">${escapeHtml(m.code)}</button></div>` : messageRow(m))).join('')
+      : messageRow(m)).join('')
       : `<div class="empty-state">${messageFilter==='otp'?'当前已加载短信中没有匹配的验证码': messageFilter==='unread' ?
           (messages.some(message=>message.read!==null)?'已加载短信中没有匹配的未读记录':'暂未读到短信的已读状态'):'没有找到匹配的短信'}</div>`;
-    $('#otpClear').hidden = messageFilter!=='otp';
-    const active = messages.find(m => m.id === activeMessageId);
-    if (!active) {
+    renderOtpColumn(otpRows,selectionEnabled);
+    if (activeMessageId === null) {
       $('#messageDetail').innerHTML = '<div class="empty-state">请选择一条短信</div>';
       $('#smsSelectionActions').hidden = true;
     }
@@ -68,10 +99,26 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     nav.hidden=!unread;
     nav.textContent=String(unread);
     nav.title='已加载短信中的未读数';
-    $('#page-overview .metric-card:first-child .metric-change').textContent=unread?
+    $('#page-overview .metric-card:first-child .metric-change').textContent=integration.listNotice.sms ?
+      (messages.length ? '上次读取' : integration.listNotice.sms.startsWith('无权') ? '无读取权限' : '等待读取') : unread?
       '已加载 '+unread+' 条未读':messages.some(message=>message.read!==null)?'已加载短信无未读':'本机收件箱';
     renderSummary();
+    showListNotice($('#messageList'),'sms');
     bindMessageRows($('#messageList'));
+  }
+
+  function renderOtpColumn(rows,selecting) {
+    const node=$('#smsOtpList');
+    node.innerHTML=rows.length ? rows.map(m=>`<div class="sms-otp-row">
+      <button class="sms-otp-source" type="button" data-message="${escapeHtml(m.id)}" ${selecting?'disabled':''}>
+        <strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.time)} · 查看原短信</small>
+      </button>
+      <button class="button secondary otp-copy" type="button" data-otp="${escapeHtml(m.id)}" aria-label="复制验证码 ${escapeHtml(m.code)}">${escapeHtml(m.code)}</button>
+    </div>`).join('') : '<p class="sms-otp-empty">没有匹配的验证码</p>';
+    $('#smsOtpStatus').textContent=integration.smsOtpIssue ||
+      (integration.smsOtp ? '来自设备收件箱' : '来自已加载短信');
+    showListNotice(node,'sms');
+    bindMessageRows(node);
   }
 
   function bindMessageRows(list) {
@@ -82,13 +129,14 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
           setPage('messages');
         }
         activeMessageId = row.dataset.message;
+        $('#messagesWorkspace').classList.toggle('otp-detail',list.id==='smsOtpList');
         $('#messagesWorkspace').classList.add('show-detail');
         renderMessages();
         integration.openMessage(activeMessageId).catch(error => toast(error.message, 'info'));
         $('[data-message-back]')?.focus();
       };
       row.addEventListener('click', open);
-      row.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+
     });
   }
 
@@ -98,12 +146,14 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (summaryFilter==='call') {
       node.innerHTML=calls.slice(0,4).map(call=>`<button class="history-row history-detail-button" type="button" data-summary-call="${escapeHtml(call.id)}"><span class="history-icon ${call.live?'live':''}">${icon('phone')}</span><span><strong>${escapeHtml(call.number)}</strong><small>${escapeHtml(call.label)}</small></span></button>`).join('') ||
         '<div class="empty-state">暂无通话记录</div>';
+      showListNotice(node,'call');
       return;
     }
     const rows=summaryFilter==='otp'?messages.filter(message=>message.code):messages;
     node.innerHTML=rows.slice(0,4).map(message=>summaryFilter==='otp'?
       `<div class="otp-message">${messageRow(message,true)}<button class="button secondary otp-copy" type="button" data-otp="${escapeHtml(message.id)}" aria-label="复制验证码">${escapeHtml(message.code)}</button></div>`:
       messageRow(message,true)).join('') || `<div class="empty-state">${summaryFilter==='otp'?'已加载短信中没有验证码':'暂无短信'}</div>`;
+    showListNotice(node,'sms');
     bindMessageRows(node);
   }
 
@@ -114,6 +164,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (selection?.modes.call && c.ended) return `<label class="history-row record-choice"><input type="checkbox" data-call-select="${escapeHtml(c.id)}" ${selection.selected.call.has(c.id)?'checked':''} ${selection.job || selection.needsReview('call')?'disabled':''}>${body}</label>`;
       return `<button class="history-row history-detail-button" type="button" data-call-detail="${escapeHtml(c.id)}">${body}</button>`;
     }).join('') : '<p class="muted-copy">没有通话记录</p>';
+    showListNotice($('#callHistory'),'call');
     if (summaryFilter==='call') renderSummary();
   }
 
@@ -185,10 +236,18 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   function focusableIn(overlay, selector) {
     return $$(selector, overlay).filter(el => el.getClientRects().length && getComputedStyle(el).visibility === 'visible');
   }
+  function keepTabWithin(event, container) {
+    if (event.key !== 'Tab') return;
+    const elements = focusableIn(container, 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]');
+    const first = elements[0], last = elements.at(-1), active = document.activeElement;
+    if (!first || active === container || !container.contains(active) || active === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  }
   function updateOverlays() {
     const top = topOverlay();
-    $('.app-shell').inert = $('.mobile-nav').inert = Boolean(top);
-    document.body.style.overflow = top ? 'hidden' : '';
+    updateSidebarAccess();
     for (const overlay of overlays.keys()) overlay.inert = overlay !== top;
   }
   function openModal(id) {
@@ -213,6 +272,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
+    if (id === 'mobileDataModal') overlay.dispatchEvent(new Event('dismiss'));
     if (id === 'composeModal') composerGeneration++;
     if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
@@ -254,23 +314,24 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
         e.preventDefault();
         closeModal(overlay.id);
       }
-      if (e.key === 'Tab') {
-        const focusable = focusableIn(overlay, 'button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]');
-        if (!focusable.length) { e.preventDefault(); return; }
-        const first = focusable[0], last = focusable.at(-1);
-        const active = document.activeElement;
-        if (e.shiftKey && (active === first || active === overlay || !overlay.contains(active))) { e.preventDefault(); last.focus(); }
-        else if (!e.shiftKey && (active === last || active === overlay || !overlay.contains(active))) { e.preventDefault(); first.focus(); }
-      }
+      keepTabWithin(e, overlay);
       return;
     }
-    if (e.key === 'Escape') closeSidebar(true);
+    const sidebar = $('#sidebar.open');
+    if (sidebar) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closeSidebar(true);
+      }
+      keepTabWithin(e, sidebar);
+      return;
+    }
     if (e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!$('#page-phone').classList.contains('active')) return;
     if (/^[0-9ABCD*#+]$/i.test(e.key)) { e.preventDefault(); pressDialKey(e.key.toUpperCase()); }
     else if (e.key === 'Backspace') { e.preventDefault(); $('#c-ph-back').click(); }
     else if (e.key === 'Delete') { e.preventDefault(); $('#dialClear').click(); }
-    else if (e.key === 'Enter' && !e.target.closest('button, a, [role="button"]')) { e.preventDefault(); $('#phone-dial').click(); }
+    else if (e.key === 'Enter' && !e.target.closest('button, a, summary, [role="button"]')) { e.preventDefault(); $('#phone-dial').click(); }
   });
 
   function renderSmsComposer() {
@@ -279,14 +340,15 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     $('#smsCount').textContent=String(size);
     const review=integration.reviewableSms(), busy=!!integration.smsBusy;
     const unresolved=!integration.canStartSms();
-    const hold=integration.communicationHold();
+    const hold=integration.smsHold();
     recipient.readOnly=body.readOnly=!!review || busy;
     const issue=smsDraftIssue(recipient.value.trim(),body.value);
     $('#prepareSmsReview').disabled=!!hold || !!issue || unresolved || busy;
     $('#prepareSmsReview').hidden=!!review;
     $('#sendSms').disabled=!!hold || busy || (!review && (!!issue || unresolved));
     $('#sendSmsLabel').textContent=review?'确认提交一次':'发送短信';
-    $('#composeModeNote').textContent=busy?'正在核对设备操作…':hold?hold+'，可继续编辑草稿。':review?
+    $('#composeModeNote').textContent=busy?'正在核对设备操作…':hold?
+      hold+(review?'，已准备的短信已保留，可在工具与诊断中查询或放弃。':'，可继续编辑草稿。'):review?
       '设备已准备这条短信。核对号码与正文后，可确认提交一次。':unresolved?
       '请到工具与诊断查询或关闭当前操作。':size>SMS_MAX_BYTES?
       '短信超过设备支持的 4096 字节。':'短信将由已连接的设备发送。';
@@ -298,6 +360,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       $('#smsRecipient').value=review.recipient;
       $('#smsBody').value=review.body;
     }
+    void integration.readSmsCapability();
     renderSmsComposer();
     openModal('composeModal');
   }
@@ -368,10 +431,11 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   });
   function copyOtp(event) {
     const button=event.target.closest('[data-otp]');
-    const message=button && messages.find(row=>row.id===button.dataset.otp);
+    const message=button && (integration.smsOtp?.rows.find(row=>row.id===button.dataset.otp) ||
+      messages.find(row=>row.id===button.dataset.otp));
     if (message?.code) void integration.copyText(message.code,'验证码已复制');
   }
-  $('#messageList').addEventListener('click',copyOtp);
+  $('#smsOtpList').addEventListener('click',copyOtp);
   $('#recentMessages').addEventListener('click', event=>{
     copyOtp(event);
     const button=event.target.closest('[data-summary-call]');
@@ -394,8 +458,10 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   });
   $('#messageDetail').addEventListener('click', e => {
     if (e.target.closest('[data-message-back]')) {
-      $('#messagesWorkspace').classList.remove('show-detail');
-      const selected = $$('#messageList [data-message]').find(row => row.dataset.message === String(activeMessageId));
+      const previousId = activeMessageId;
+      const list = $('#messagesWorkspace').classList.contains('otp-detail') ? '#smsOtpList' : '#messageList';
+      integration.closeMessage();
+      const selected = $$(list+' [data-message]').find(row => row.dataset.message === String(previousId));
       (selected || $('#messageSearch')).focus();
       return;
     }
@@ -411,7 +477,6 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   $$('[data-open-nkn]').forEach(link => link.addEventListener('click', () => {
     window.addEventListener('hashchange', () => $('#nknControls').focus(), { once:true });
   }));
-  $('#reviewClients').addEventListener('click', () => $('#clients-refresh').focus());
   $('#scanWifi').addEventListener('click', () => integration.scanWifi().catch(error => toast(error.message, 'info')));
   $('#limitButton').addEventListener('click', () => { try { integration.openPolicy(); } catch (error) { toast(error.message, 'info'); } });
   $('#allCalls').addEventListener('click', () => integration.loadMoreCalls().catch(error => toast(error.message, 'info')));
@@ -446,28 +511,33 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     $('#sidebarScrim').classList.add('open');
     $('#menuButton').setAttribute('aria-expanded', 'true');
     updateSidebarAccess();
-    $('#sidebar [aria-current="page"]').focus();
+    ($('#sidebar [aria-current="page"]') || $('#sidebarClose')).focus();
   });
   function updateSidebarAccess() {
-    $('#sidebar').inert = narrowLayout.matches && !$('#sidebar').classList.contains('open');
+    const sidebar = $('#sidebar'), open = narrowLayout.matches && sidebar.classList.contains('open');
+    const overlay = Boolean(topOverlay());
+    sidebar.inert = narrowLayout.matches && !open;
+    $('.main').inert = open;
+    $('.app-shell').inert = overlay;
+    $('.mobile-nav').inert = open || overlay;
+    document.body.style.overflow = open || overlay ? 'hidden' : '';
   }
   function closeSidebar(restoreFocus = false) {
     const wasOpen = $('#sidebar').classList.contains('open');
     $('#sidebar').classList.remove('open');
     $('#sidebarScrim').classList.remove('open');
     $('#menuButton').setAttribute('aria-expanded', 'false');
-    if (wasOpen && restoreFocus) $('#menuButton').focus();
     updateSidebarAccess();
+    if (wasOpen && restoreFocus) $('#menuButton').focus();
   }
   narrowLayout.addEventListener('change', () => closeSidebar());
+  $('#sidebarClose').addEventListener('click', () => closeSidebar(true));
   $('#sidebarScrim').addEventListener('click', () => closeSidebar(true));
   $('#sidebar').addEventListener('click', e => {
     if (!$('#sidebar').classList.contains('open') || !e.target.closest('a[href^="#"]')) return;
     const link = e.target.closest('a');
     if (link.hash === location.hash) closeSidebar(true);
   });
-
-  $('#diagnosticsButton').addEventListener('click', () => { location.hash = 'tools'; });
 
   function renderEventsSafe(){ integration.renderEvents(); }
   renderMessages(); renderCalls(); renderWifi(); renderEventsSafe(); navigate();

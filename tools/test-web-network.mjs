@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
+import {bindDataRoaming} from '../crates/edge/src/web/data-roaming.js';
 if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto});
 const source=await readFile(new URL('../crates/edge/src/web/network.js',import.meta.url));
 const {bytes,rate,policyInput,radioRows,NetworkPanel}=await import('data:text/javascript;base64,'+source.toString('base64'));
@@ -43,6 +44,10 @@ for(const input of [null,[],{serving_cell:null},{serving_cell:{channel_derived:{
  assert.equal(valid['RSRP'],'-95.5 dBm');assert.equal(valid['SINR'],'0.0 dB');
  assert.equal(valid['小区 ID'],'0x00af');assert.equal(valid['注册状态'],'future-state');
  assert.equal(rowMap(radioRows({signal_percent:101}))['信号质量'],null);
+ assert.equal(rowMap(radioRows({available:false,signal_percent:90}))['信号质量'],null);
+ const missingCell=rowMap(radioRows({available:true,signal_percent:0,serving_cell:{available:false,rsrp:-90,channel_derived:{band:3,downlink_mhz:1815}}}));
+ assert.equal(missingCell['信号质量'],'0%');
+ for(const name of ['RSRP','下行频率','当前驻留频段'])assert.equal(missingCell[name],null);
  assert.equal(rowMap(radioRows({serving_cell:{bandwidth_mhz:-1}}))['当前带宽'],'设备暂未提供');
  assert.doesNotMatch(rate(Number.MAX_VALUE),/Infinity/);
  assert.equal(bytes(1024),'1.02 KB');assert.match(rate(0),/^0.00 Mbps/);
@@ -90,3 +95,77 @@ const displaySample=()=>({available:true,sample_unix_seconds:100,boot_id:'synthe
  assert.match(doc.getElementById('network-rates').textContent,/过期/);assert.equal(doc.getElementById('network-policy-save').disabled,true);panel.stop();
 }
 console.log('PASS: B-05/B-06 malformed/zero radio fields, finite rates, text-only DTO rendering, unknown quotas, chart gaps and stale-state cleanup');
+
+// GSM profile permission is independent of active data and network registration.
+const profileVersion='a'.repeat(64),requestId='12345678-1234-4234-8234-123456789abc';
+const profile={available:true,enabled:true,version:profileVersion};
+function roamingFixture(respond){
+ const nodes=new Map(),calls=[];
+ const $=id=>{
+  if(!nodes.has(id))nodes.set(id,{open:false,setAttribute(k,v){this[k]=v;},
+   addEventListener(k,fn){this['on'+k]=fn;},showModal(){this.open=true;},close(){this.open=false;this.onclose();}});
+  return nodes.get(id);
+ };
+ const auth=async command=>{calls.push(command);return respond(command);};
+ const panel=bindDataRoaming({$,auth,signedIn:()=>true,sessionEpoch:()=>1,run:fn=>fn(),login:async()=>{},delay:async()=>{}});
+ return {panel,calls,toggle:$('data-roaming-toggle'),login:$('data-roaming-login'),dialog:$('data-roaming-dialog'),
+  ack:$('data-roaming-ack'),status:$('data-roaming-state'),label:$('data-roaming-label')};
+}
+{
+ let response=profile,finish;
+ const r=roamingFixture(()=>response);
+ await r.panel.read();
+ assert.equal(r.label.textContent,'开启');
+ assert.match(r.status.textContent,/配置允许漫游/);
+ response=new Promise(resolve=>{finish=resolve;});
+ const reading=r.panel.read();
+ assert.equal(r.toggle.disabled,true);
+ await r.toggle.onclick();
+ assert.deepEqual(r.calls.map(c=>c.op),['data_roaming_status','data_roaming_status']);
+ finish({available:false,reason:'SIM 状态暂不可用'});await reading;
+ assert.equal(r.label.textContent,'不可用');
+ assert.equal(r.toggle.disabled,true);
+ assert.match(r.status.textContent,/SIM 状态暂不可用/);
+ response={available:true,enabled:false,version:''};
+ await r.panel.read();
+ assert.equal(r.toggle.disabled,true);
+}
+{
+ let denied=true;
+ const r=roamingFixture(()=>{if(denied)throw {httpStatus:403};return profile;});
+ await r.panel.read();await r.panel.poll();
+ assert.equal(r.calls.length,1);
+ assert.equal(r.login.hidden,false);
+ denied=false;await r.login.onclick();
+ assert.equal(r.login.hidden,true);
+ assert.equal(r.toggle.disabled,false);
+}
+{
+ let status=profile;
+ const r=roamingFixture(c=>c.op==='set_data_roaming'?{state:'pending',request_id:requestId}:status);
+ await r.panel.read();await r.toggle.onclick();
+ assert.equal(r.toggle.disabled,true);
+ assert.match(r.status.textContent,/待核对/);
+ status={...profile,enabled:false,last_request_id:'other',applied:true};
+ await r.panel.poll();
+ assert.match(r.status.textContent,/待核对/);
+ status.last_request_id=requestId;
+ await r.panel.poll();
+ assert.match(r.status.textContent,/配置禁止漫游/);
+ assert.doesNotMatch(r.status.textContent,/待核对/);
+ assert.deepEqual(r.calls.filter(c=>c.op!=='data_roaming_status'),[{op:'set_data_roaming',enabled:false,confirmation:null}]);
+}
+{
+ const original=globalThis.confirm;
+ try{
+  globalThis.confirm=()=>true;
+  const r=roamingFixture(c=>c.op==='prepare_data_roaming'?{version:'b'.repeat(64),confirmation:'a'.repeat(32)}:{...profile,enabled:false});
+  await r.panel.read();await r.toggle.onclick();
+  r.dialog.returnValue='enable';r.dialog.close();await turn();
+  assert.equal(r.calls.length,1,'unchecked fee consent must not request approval');
+  await r.toggle.onclick();r.ack.checked=true;r.ack.onchange();r.dialog.returnValue='enable';r.dialog.close();await turn();
+  assert.deepEqual(r.calls.map(c=>c.op),['data_roaming_status','prepare_data_roaming']);
+  assert.match(r.status.textContent,/配置已变更/);
+ }finally{if(original===undefined)delete globalThis.confirm;else globalThis.confirm=original;}
+}
+console.log('PASS: roaming permission, no stale toggle, reauthentication, delayed matching receipt, changed profile and fee consent');

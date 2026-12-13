@@ -691,6 +691,9 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
         "denied"
     );
     for command in [
+        AuthCommand::GnssStatus {
+            token: "0".repeat(64),
+        },
         AuthCommand::ProcessList {
             token: "0".repeat(64),
         },
@@ -720,15 +723,25 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
     )
     .await;
     let token = result["token"].as_str().unwrap().to_owned();
+    let health = round_trip(
+        AuthCommand::Health {
+            token: token.clone(),
+        },
+        auth.clone(),
+    )
+    .await;
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["nkn_status_api"], false);
+    assert_eq!(health["nkn_control_api"], false);
     assert_eq!(
         round_trip(
-            AuthCommand::Health {
-                token: token.clone()
+            AuthCommand::GnssStatus {
+                token: token.clone(),
             },
-            auth.clone()
+            auth.clone(),
         )
-        .await["ok"],
-        true
+        .await,
+        json!({"schema":1,"available":false})
     );
     let snapshot = round_trip(
         AuthCommand::ProcessList {
@@ -804,6 +817,9 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
     .await;
     let client_token = client_session["token"].as_str().unwrap().to_owned();
     for command in [
+        AuthCommand::GnssStatus {
+            token: client_token.clone(),
+        },
         AuthCommand::ProcessList {
             token: client_token.clone(),
         },
@@ -1030,6 +1046,8 @@ async fn owner_update_receipt_survives_reopening_the_inbox_and_rejects_conflicts
     )
     .await;
     assert_eq!(status["receipt"], receipt);
+    assert_eq!(status["upload_space"]["reserve_bytes"], 16 * 1024 * 1024);
+    assert!(status["upload_space"]["available_bytes"].as_u64().unwrap() > 0);
     assert_eq!(
         send(
             auth.clone(),

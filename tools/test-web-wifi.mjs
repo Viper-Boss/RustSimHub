@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
+import {installAppImports,appImports} from './fixtures/web3-web/app-imports.mjs';
 
 const web=new URL('../crates/edge/src/web/',import.meta.url);
 const app=await readFile(new URL('app.js',web),'utf8');
@@ -41,6 +42,9 @@ function fixture(respond=()=>catalogue,storage=new Map(),pin='device-pin'){
   sessionStorage:{getItem:key=>storage.get(key),setItem:(key,value)=>storage.set(key,value),removeItem:key=>storage.delete(key)},
   auth:async command=>{sent.push(command);return respond(command);},
  };
+ installAppImports(context);
+ // The scan catches errors to try the cached catalogue. Check its actual binding before that fallback.
+ assert.equal(vm.runInNewContext('checkedWifiCatalogue',context),appImports.checkedWifiCatalogue);
  vm.runInNewContext(source+'\nglobalThis.test={openWifiPanel,stopWifiPanel,loadWifiNetworks,beginWifi,checkWifiConnection};',context);
  const openPanel=()=>{$('wifi-section').open=true;context.test.openWifiPanel();};
  const fill=()=>{$('wifi-ssid').value=row.ssid;$('wifi-passphrase').value='synthetic-secret';};
@@ -68,6 +72,32 @@ function fixture(respond=()=>catalogue,storage=new Map(),pin='device-pin'){
  const button=f.$('wifi-networks').children[1].children[0];
  f.$('wifi-section').open=false;f.stopWifiPanel();button.onclick();
  assert.equal(f.$('wifi-ssid').value,'');
+}
+// Core may serve a bounded snapshot captured before setup AP activation.
+for(const source of ['before_setup_ap','before_setup_ap_scan']){
+ const snapshot={...cached,source,snapshot_age_seconds:3600,networks:[row,open]};
+ const f=fixture(command=>{
+  if(command.op==='wifi_scan')throw Error('unavailable');
+  assert.equal(command.op,'wifi_networks');
+  return snapshot;
+ });
+ f.openPanel();await turn();
+ assert.deepEqual(f.sent.map(c=>c.op),['wifi_scan','wifi_networks']);
+ assert.match(f.$('wifi-networks-state').textContent,/上次发现/);
+ const buttons=f.$('wifi-networks').children.map(item=>item.children[0]);
+ assert.equal(buttons.length,2);
+ assert.equal(buttons[0].disabled,false);assert.equal(buttons[1].disabled,true);
+ buttons[0].onclick();assert.equal(f.$('wifi-ssid').value,row.ssid);
+ assert.equal(f.sent.length,2,'A cached choice must only prefill the form');
+ const check=appImports.checkedWifiCatalogue;
+ assert.equal(check(snapshot,false),snapshot);
+ assert.equal(check({...snapshot,snapshot_age_seconds:0},false).source,source);
+ assert.throws(()=>check({...snapshot,scan_requested:true},true),/格式无效/);
+ for(const age of [undefined,null,-1,0.5,3601,'10'])assert.throws(()=>check({...snapshot,snapshot_age_seconds:age},false),/格式无效/);
+ for(const invalid of [{networks:[current]},{wifi_enabled:false},{source:'unexpected'},{hardware_mutations:true},
+   {networks:[{...open,selectable:true}]},{networks:[{...row,security:'unsupported'}]}])
+  assert.throws(()=>check({...snapshot,...invalid},false),/格式无效/);
+ if(source==='before_setup_ap_scan')assert.throws(()=>check({...snapshot,scan_cache_known:false},false),/格式无效/);
 }
 {
  const f=fixture(c=>c.op==='wifi_scan'?{...catalogue,networks:[row,{...row,strength:200}]}:null);
@@ -110,4 +140,4 @@ function fixture(respond=()=>catalogue,storage=new Map(),pin='device-pin'){
  await assert.rejects(f.beginWifi(),/WPA2/);
  assert.equal(f.sent.length,0);assert.equal(f.storage.size,0);
 }
-console.log('Station Wi-Fi: 7 cases passed');
+console.log('Station Wi-Fi: 9 cases passed, including both pre-AP snapshots');

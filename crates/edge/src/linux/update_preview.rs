@@ -119,6 +119,7 @@ fn core_error(error: &serde_json::Value) -> StatusCode {
     match error.as_str() {
         Some("denied" | "reauth_required") => StatusCode::FORBIDDEN,
         Some("update_pending") => StatusCode::CONFLICT,
+        Some("insufficient_upload_space") => StatusCode::INSUFFICIENT_STORAGE,
         Some("invalid_update" | "incomplete_upload") => StatusCode::BAD_REQUEST,
         _ => StatusCode::SERVICE_UNAVAILABLE,
     }

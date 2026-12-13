@@ -171,12 +171,6 @@ impl From<Snapshot> for View {
         }
     }
 }
-fn hex64(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-}
 async fn core(app: &App, id: &str, command: AuthCommand) -> Result<serde_json::Value> {
     let request = rustsimhub_wire::AuthRequest {
         protocol: AUTH_PROTOCOL,
@@ -193,26 +187,36 @@ async fn core(app: &App, id: &str, command: AuthCommand) -> Result<serde_json::V
     }
     Ok(response.result)
 }
+#[derive(Debug)]
+enum OfferError {
+    Invalid,
+    NoPeerCandidate,
+}
+
+fn media_error(status: StatusCode, code: &'static str) -> Response {
+    (status, axum::Json(serde_json::json!({"error":code}))).into_response()
+}
+
 // Literal host candidates must match the TLS peer. Privacy .local candidates
 // map to that same peer, without resolving their names or choosing another IP.
-fn offer_for_peer(offer: &str, peer: IpAddr) -> Result<String> {
+fn offer_for_peer(offer: &str, peer: IpAddr) -> std::result::Result<String, OfferError> {
     if offer.is_empty()
         || offer.len() > wire::MAX_SDP
         || !offer.is_ascii()
         || offer.bytes().any(|b| b < 32 && !matches!(b, b'\r' | b'\n'))
     {
-        return Err("invalid media offer");
+        return Err(OfferError::Invalid);
     }
     let mut result = String::new();
     let mut kept = 0;
     for (index, line) in offer.lines().enumerate() {
         if index >= 160 || line.len() > 1024 {
-            return Err("invalid media offer");
+            return Err(OfferError::Invalid);
         }
         if let Some(candidate) = line.strip_prefix("a=candidate:") {
             let parts: Vec<_> = candidate.split_ascii_whitespace().collect();
             if parts.len() < 8 {
-                return Err("invalid media candidate");
+                return Err(OfferError::Invalid);
             }
             if parts[1] != "1"
                 || !parts[2].eq_ignore_ascii_case("udp")
@@ -240,7 +244,7 @@ fn offer_for_peer(offer: &str, peer: IpAddr) -> Result<String> {
             }
             kept += 1;
             if kept > 8 {
-                return Err("too many media candidates");
+                return Err(OfferError::Invalid);
             }
             if mdns {
                 let mut parts = parts.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
@@ -255,7 +259,7 @@ fn offer_for_peer(offer: &str, peer: IpAddr) -> Result<String> {
         result.push_str("\r\n");
     }
     if kept == 0 {
-        return Err("unsupported media network");
+        return Err(OfferError::NoPeerCandidate);
     }
     Ok(result)
 }
@@ -280,6 +284,7 @@ pub(super) async fn api(
         return denied(StatusCode::BAD_REQUEST);
     };
     if request.protocol != 1
+        || !rustsimhub_wire::valid_request_id(&request.id)
         || !hex64(&request.token)
         || !wire::session_id(request.command.session())
     {
@@ -345,9 +350,14 @@ pub(super) async fn api(
             && active.peer == connection.peer
             && active.local == connection.local
         {
+            let exact_session = active.session == session;
             bridge.stop(&active.session).await;
             *state = None;
-            return denied(StatusCode::GONE);
+            return if exact_session {
+                media_error(StatusCode::GONE, "media_preflight_expired")
+            } else {
+                denied(StatusCode::GONE)
+            };
         }
     }
     let result = match request.command {
@@ -365,7 +375,10 @@ pub(super) async fn api(
             }
             let offer = match offer_for_peer(&offer, connection.peer) {
                 Ok(v) => v,
-                Err(_) => return denied(StatusCode::BAD_REQUEST),
+                Err(OfferError::Invalid) => return denied(StatusCode::BAD_REQUEST),
+                Err(OfferError::NoPeerCandidate) => {
+                    return media_error(StatusCode::BAD_REQUEST, "media_no_peer_candidate");
+                }
             };
             if state.is_none() {
                 *state = Some(Slot {

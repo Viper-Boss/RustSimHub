@@ -51,27 +51,31 @@ export class RecordActions {
   async execute(kind,all=false,visibleIds) {
     if (this.job || this.needsReview(kind)) return '';
     const stillOpen=this.currentView(kind);
-    const ids=all?[]:[...new Set(visibleIds || this.selected[kind])];
-    if (!all && (!ids.length || ids.some(id=>!ID.test(id)))) return '请先选择列表中的记录。';
+    const whole=all || kind==='otp';
+    const ids=whole?[]:[...new Set(visibleIds || this.selected[kind])];
+    if (!whole && (!ids.length || ids.some(id=>!ID.test(id)))) return '请先选择列表中的记录。';
     const marker={};this.job=marker;this.onChange();
-    const calls=kind==='call',trash=kind==='trash', label=calls?'删除':trash?(all?'永久删除':'恢复'):'移到回收站';
+    const calls=kind==='call',trash=kind==='trash',otp=kind==='otp';
+    const label=calls?'删除':trash?(whole?'永久删除':'恢复'):'移到回收站';
     let wrote=false,changed=0,message='';
     try {
       if (!calls && !await this.verifySms()) return '请验证所有者身份后再管理短信。';
       if (!stillOpen()) return '';
-      if (all) {
-        const scope=await this.request({op:calls?'call_history_status':'sms_folder_status'});
+      if (whole) {
+        const scope=await this.request({op:calls?'call_history_status':otp?'sms_otp_status':'sms_folder_status'});
         if (!stillOpen()) return '';
-        const amount=calls?scope.ended:scope[trash?'trash':'inbox'];
+        const amount=calls?scope.ended:scope[otp?'otp_inbox':trash?'trash':'inbox'];
         const version=cursor(calls?scope.through:scope.version);
         if (!count(amount) || !version || (!calls && !sequence(scope.head_seq))) throw Error('设备没有返回有效范围。');
         if (!amount) return '没有可处理的记录。';
         const question=calls?`删除全部 ${amount} 条已结束的通话记录？`:trash?
-          `永久删除回收站的 ${amount} 条短信？这些短信无法从回收站恢复，SIM 存储保持原样。`:
+          `永久删除回收站的 ${amount} 条短信？这些短信无法从回收站恢复，SIM 存储保持原样。`:otp?
+          `将收件箱识别到的 ${amount} 条验证码短信移到本地回收站？`:
           `将收件箱全部 ${amount} 条短信移到本地回收站？`;
         if (!confirm(question) || !stillOpen()) return '';
         wrote=true;
-        const result=await this.request(calls?{op:'clear_call_history',through:version,expected:amount}:
+        const result=await this.request(calls?{op:'clear_call_history',through:version,expected:amount}:otp?
+          {op:'apply_sms_otp_folder',version,head_seq:scope.head_seq,expected:amount}:
           {op:'apply_sms_folder',version,head_seq:scope.head_seq,purge:trash});
         if (result?.changed!==amount) throw Error('设备回执不匹配。');
         changed=amount;

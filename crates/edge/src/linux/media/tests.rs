@@ -198,6 +198,22 @@ impl Fixture {
     }
 }
 #[tokio::test]
+async fn invalid_media_id_is_rejected_before_authorization() {
+    let f = Fixture::new().await;
+    for id in [" ", "a\nb", &"a".repeat(129)] {
+        let mut r = request(command("poll"), 'a');
+        *r.body_mut() = Body::from(
+            serde_json::to_vec(&serde_json::json!({
+                "protocol":1, "id":id, "token":"a".repeat(64), "command":command("poll")
+            }))
+            .unwrap(),
+        );
+        assert_eq!(f.send(r).await.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(f.worker_requests.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
 async fn brief_background_inspection_does_not_reject_poll_or_skip_authority() {
     let f = Fixture::new().await;
     assert_eq!(
@@ -526,6 +542,69 @@ async fn pending_timeout_is_absolute_and_closes_transport_without_a_ticket() {
     assert_eq!(f.phase.load(Ordering::Relaxed), 3);
     assert_eq!(f.issues.load(Ordering::Relaxed), 0);
 }
+#[tokio::test]
+async fn no_matching_peer_reports_a_fixed_reason_only_after_authorization() {
+    let f = Fixture::new().await;
+    let no_match = serde_json::json!({
+        "op":"connect", "session":SESSION, "offer":offer().replace("127.0.0.1", "192.0.2.77")
+    });
+    let bad_sdp = serde_json::json!({"op":"connect", "session":SESSION, "offer":"\0"});
+    for (action, token, status, code) in [
+        (
+            no_match.clone(),
+            'd',
+            StatusCode::FORBIDDEN,
+            "request_denied",
+        ),
+        (
+            no_match,
+            'a',
+            StatusCode::BAD_REQUEST,
+            "media_no_peer_candidate",
+        ),
+        (bad_sdp, 'a', StatusCode::BAD_REQUEST, "request_denied"),
+    ] {
+        let response = f.send(request_lease(action, token, None)).await;
+        assert_eq!(response.status(), status);
+        let body = to_bytes(response.into_body(), 128).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"error":code})
+        );
+    }
+    assert!(f.app.media.as_ref().unwrap().slot.lock().await.is_none());
+    assert_eq!(f.worker_requests.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn only_an_exact_owned_preconnection_can_confirm_expiration() {
+    let f = Fixture::new().await;
+    assert_eq!(
+        f.send(request_lease(connect(), 'a', None)).await.status(),
+        StatusCode::OK
+    );
+    let bridge = f.app.media.as_ref().unwrap();
+    bridge.slot.lock().await.as_mut().unwrap().preflight_until =
+        Some(Instant::now() - Duration::from_secs(1));
+    let wrong_owner = f.send(request_lease(command("poll"), 'b', None)).await;
+    assert_eq!(wrong_owner.status(), StatusCode::FORBIDDEN);
+    let expired = f.send(request_lease(command("poll"), 'a', None)).await;
+    assert_eq!(expired.status(), StatusCode::GONE);
+    let gone = to_bytes(expired.into_body(), 128).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&gone).unwrap(),
+        serde_json::json!({"error":"media_preflight_expired"})
+    );
+    let absent = f.send(request_lease(command("poll"), 'a', None)).await;
+    assert_eq!(absent.status(), StatusCode::BAD_REQUEST);
+    let absent_body = to_bytes(absent.into_body(), 128).await.unwrap();
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&absent_body).unwrap(),
+        serde_json::json!({"error":"request_denied"})
+    );
+    assert_eq!(f.issues.load(Ordering::Relaxed), 0);
+}
+
 #[test]
 fn candidate_filter_never_resolves_dns_or_accepts_other_destinations() {
     let peer = "127.0.0.1".parse().unwrap();

@@ -79,6 +79,7 @@ struct Report {
     state: String,
     process_state_verified: bool,
     worker_pid: Option<u32>,
+    quick_test_route_ready: Option<bool>,
 }
 impl Snapshot {
     fn new(auth: &mut Auth, state: &mut Management, token: &str) -> Result<(Self, Value)> {
@@ -266,6 +267,11 @@ impl Coordinator {
                     value["process_state_verified"] = true.into();
                     value["worker_pid"] = report.worker_pid.into();
                     value["delivery_api"] = after.enabled.into();
+                    if !after.enabled {
+                        if let Some(ready) = report.quick_test_route_ready {
+                            value["quick_test_route_ready"] = ready.into();
+                        }
+                    }
                 }
             }
             Ok(value)

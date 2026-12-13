@@ -91,13 +91,15 @@ fn answer(b: &[u8], q: &[u8]) -> Result<Ipv4Addr> {
     }
     Err("no public DNS address")
 }
-fn interface(v: &serde_json::Value, name: &str) -> Result<(Ipv4Addr, Ipv4Addr, bool)> {
-    if name.is_empty()
-        || name.len() > 15
-        || !name
+fn valid_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 15
+        && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-    {
+}
+fn interface(v: &serde_json::Value, name: &str) -> Result<(Ipv4Addr, Ipv4Addr, bool)> {
+    if !valid_interface(name) {
         return Err("invalid interface");
     }
     let dev = v["devices"]
@@ -200,7 +202,7 @@ pub(super) async fn connect_tls(
 async fn probe(
     snapshot: &serde_json::Value,
     iface: &str,
-    profile: &str,
+    profile: Profile,
     allow_cellular: bool,
 ) -> Result<serde_json::Value> {
     let (source, dns, cellular) = interface(snapshot, iface)?;
@@ -212,9 +214,8 @@ async fn probe(
         return Err("cellular budget exhausted");
     }
     let (host, path, max) = match profile {
-        "connectivity" => ("www.baidu.com", "/robots.txt", 65536usize),
-        "download" => ("speed.cloudflare.com", "/__down?bytes=1048576", 1_100_000),
-        _ => return Err("unknown test profile"),
+        Profile::Connectivity => ("www.baidu.com", "/robots.txt", 65536usize),
+        Profile::Download => ("speed.cloudflare.com", "/__down?bytes=1048576", 1_100_000),
     };
     let start = Instant::now();
     let ip = resolve_ipv4(source, dns, iface, host).await?;
@@ -264,14 +265,28 @@ async fn probe(
         serde_json::json!({"ok":true,"profile":profile,"target":host,"interface":iface,"dns_ms":dns_ms,"tcp_ms":tcp_ms,"tls_ms":tls_ms,"first_byte_ms":first,"total_ms":start.elapsed().as_millis(),"received_bytes":bytes.len(),"payload_bytes":payload,"sample_download_mbps":payload as f64*8./seconds/1_000_000.,"maximum_capacity_test":false,"tls_verified":true,"interface_bound":true,"ordinary_data_activated":false}),
     )
 }
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Profile {
+    Connectivity,
+    Download,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TestRequest {
     token: String,
     interface: String,
-    profile: String,
+    profile: Profile,
     #[serde(default)]
     allow_cellular: bool,
+}
+// Validate this small command before asking Core for a snapshot or consuming a probe slot.
+fn parse_test_request(body: &[u8]) -> Option<TestRequest> {
+    if body.is_empty() || body.len() > 1024 {
+        return None;
+    }
+    let request: TestRequest = serde_json::from_slice(body).ok()?;
+    (hex64(&request.token) && valid_interface(&request.interface)).then_some(request)
 }
 async fn auth_snapshot(app: &App, token: String) -> Result<serde_json::Value> {
     let mut random = [0u8; 16];
@@ -298,9 +313,8 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
     if !app.rate.lock().is_ok_and(|mut r| r.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    let request: TestRequest = match serde_json::from_slice(&body) {
-        Ok(v) => v,
-        Err(_) => return denied(StatusCode::BAD_REQUEST),
+    let Some(request) = parse_test_request(&body) else {
+        return denied(StatusCode::BAD_REQUEST);
     };
     let snapshot = match auth_snapshot(&app, request.token.clone()).await {
         Ok(v) => v,
@@ -323,7 +337,7 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
         probe(
             &snapshot,
             &request.interface,
-            &request.profile,
+            request.profile,
             request.allow_cellular,
         ),
     )
@@ -346,6 +360,29 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn probe_commands_are_checked_before_requesting_a_snapshot() {
+        let mut value = serde_json::json!({
+            "token":"a".repeat(64), "interface":"wlan0", "profile":"connectivity"
+        });
+        let parse = |v: &serde_json::Value| parse_test_request(&serde_json::to_vec(v).unwrap());
+        assert!(!parse(&value).unwrap().allow_cellular);
+        value["profile"] = "download".into();
+        assert!(parse(&value).is_some());
+        for (field, input) in [
+            ("profile", "unknown"),
+            ("interface", ""),
+            ("token", "missing"),
+            ("extra", "ignored"),
+        ] {
+            let mut invalid = value.clone();
+            invalid[field] = input.into();
+            assert!(parse(&invalid).is_none());
+        }
+        let mut padded = serde_json::to_vec(&value).unwrap();
+        padded.resize(1025, b' ');
+        assert!(parse_test_request(&padded).is_none());
+    }
     #[test]
     fn malformed_dns_and_private_destinations_are_rejected() {
         let q = query("www.baidu.com", [1, 2]);

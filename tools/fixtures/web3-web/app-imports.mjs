@@ -46,8 +46,23 @@ export function installAppImports(context){
  const missing=appImportInventory.filter(({local})=>!Object.hasOwn(context,local)).map(i=>i.local);
  for(const name of missing)context[name]=appImports[name];
  assertAppImports(context);
+ // Bluetooth runs in the ESM realm, not in the VM with its browser globals.
+ if(missing.includes('bindBluetooth'))context.bindBluetooth=options=>
+  appImports.bindBluetooth({confirm:()=>assert.fail('Unexpected Bluetooth confirmation'),...options});
  const make=context.document.createElement.bind(context.document);
  context.document.createElement=(...args)=>attributes(make(...args));
+ if(context.document.getElementById){
+  // The classic entry initializes the sidebar before it waits on the synthetic IDB.
+  context.matchMedia??=()=>({matches:false,addEventListener(){}});
+  const panel=context.document.getElementById('side-usage');
+  const controls=new Map(['[data-refresh]','[data-status]'].map(selector=>[selector,context.document.createElement('button')]));
+  const counts=Array.from({length:3},()=>context.document.createElement('span'));
+  panel.querySelector??=selector=>controls.get(selector)??null;
+  panel.querySelectorAll??=selector=>selector==='[data-count]'?counts:[];
+  // External usage polling is covered in its own fixture. Keep this VM's RPC ledger isolated.
+  if(missing.includes('bindUsageCounts'))context.bindUsageCounts=(root,read,options)=>
+   appImports.bindUsageCounts(root,read,{autoRefresh:false,...options});
+ }
  return missing;
 }
 export function appVmSource(text){

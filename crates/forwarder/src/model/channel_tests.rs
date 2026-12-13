@@ -390,7 +390,10 @@ fn views_name_the_kind_and_never_return_credentials() {
         "pushplustoken",
         "A.gotify_token",
     ] {
-        assert!(!raw.contains(secret), "{secret}");
+        assert!(
+            !raw.contains(secret),
+            "redaction missed a channel credential"
+        );
     }
 }
 
@@ -430,5 +433,172 @@ fn synthetic_tests_carry_only_the_fixed_notice() {
         let raw = test_https(&delivery).body.expose().to_string();
         assert!(raw.contains("合成测试"), "{raw}");
         assert!(!raw.contains("synthetic body"), "{raw}");
+    }
+}
+
+fn incoming() -> Message {
+    Message {
+        sender: "+15550101001".into(),
+        timestamp: "2026-12-13T04:05:06Z".into(),
+        body: String::new(),
+        ..message()
+    }
+}
+
+#[test]
+fn missed_call_does_not_match_even_an_empty_sms_and_never_uses_an_sms_rule() {
+    let calls = rule(Share::MissedCall);
+    let channel = target(all().remove(0));
+    assert_eq!(
+        serde_json::to_value(&calls).unwrap()["share"],
+        "missed_call"
+    );
+    assert!(calls.extended());
+    assert!(!calls.matches(&message()));
+    assert!(!calls.matches(&incoming()));
+    assert!(prepare(&channel, &calls, &incoming(), DELIVERY).is_err());
+    assert!(
+        prepare_call_notification(&channel, &rule(Share::FullText), &incoming(), DELIVERY).is_err()
+    );
+    let mut invalid = incoming();
+    invalid.body = "Unexpected text".into();
+    assert!(prepare_call_notification(&channel, &calls, &invalid, DELIVERY).is_err());
+    invalid.body.clear();
+    invalid.timestamp = "Invalid timestamp".into();
+    assert!(prepare_call_notification(&channel, &calls, &invalid, DELIVERY).is_err());
+}
+
+#[test]
+fn missed_call_policy_accepts_one_dedicated_rule_and_no_sms_filters() {
+    let mut policy = Policy {
+        enabled: true,
+        targets: vec![target(all().remove(0))],
+        rules: vec![rule(Share::MissedCall)],
+    };
+    policy.validate().unwrap();
+    let mut other = rule(Share::FullText);
+    other.id = DELIVERY.into();
+    policy.rules.push(other);
+    policy.validate().unwrap();
+    policy.rules[1].share = Share::MissedCall;
+    assert!(policy.validate().is_err());
+    policy.rules.pop();
+    for field in ["sender_equals", "body_contains", "line", "conditions"] {
+        let mut r = rule(Share::MissedCall);
+        match field {
+            "sender_equals" => r.sender_equals = Some("123".into()),
+            "body_contains" => r.body_contains = Some("abc".into()),
+            "line" => r.line = Some(LineEpoch(1)),
+            _ => {
+                r.conditions = Some(crate::RuleConditions {
+                    body_regex: Some(crate::BodyPattern::new("x".into()).unwrap()),
+                    time_window: None,
+                })
+            }
+        }
+        policy.rules[0] = r;
+        assert!(policy.validate().is_err(), "{field}");
+    }
+}
+
+#[test]
+fn missed_call_chats_render_number_and_time_without_sms_label() {
+    let mut destinations = all();
+    destinations.push(Destination::Bark {
+        server: "https://bark.example.invalid".into(),
+        key: secret("synthetic"),
+    });
+    destinations.push(Destination::Telegram {
+        bot_token: secret("123:abc"),
+        chat_id: secret("42"),
+    });
+    let calls = rule(Share::MissedCall);
+    for destination in destinations {
+        let channel = target(destination);
+        let m = incoming();
+        let delivery = prepare_call_notification(&channel, &calls, &m, DELIVERY).unwrap();
+        let raw = test_https(&delivery).body.expose();
+        assert!(raw.contains("RustSimHub 未接来电") && !raw.contains("短信"));
+        assert!(raw.contains(&m.sender) && raw.contains(&m.timestamp));
+        for value in ["", "+", "123\n@all", "https://example.invalid"] {
+            let mut hidden = incoming();
+            hidden.sender = value.into();
+            let delivery = prepare_call_notification(&channel, &calls, &hidden, DELIVERY).unwrap();
+            let raw = test_https(&delivery).body.expose();
+            assert!(raw.contains("未知号码") && !raw.contains("@all") && !raw.contains("https://"));
+        }
+    }
+}
+
+#[test]
+fn missed_call_webhook_has_its_own_event_and_no_message_fields() {
+    let channel = target(Destination::Webhook {
+        url: secret("https://example.invalid/notify"),
+        bearer: None,
+    });
+    let calls = rule(Share::MissedCall);
+    let m = incoming();
+    let delivery = prepare_call_notification(&channel, &calls, &m, DELIVERY).unwrap();
+    let parsed: serde_json::Value =
+        serde_json::from_str(test_https(&delivery).body.expose()).unwrap();
+    assert_eq!(
+        parsed,
+        serde_json::json!({
+            "format":1, "event":"missed_call", "delivery_id":DELIVERY, "call_id":MESSAGE,
+            "line":m.line, "number":m.sender, "timestamp":m.timestamp
+        })
+    );
+}
+
+#[test]
+fn four_call_kinds_are_independent_and_have_distinct_payloads() {
+    let webhook = target(Destination::Webhook {
+        url: secret("https://example.invalid/voice"),
+        bearer: None,
+    });
+    let mut policy = Policy {
+        enabled: true,
+        targets: vec![target(all().remove(0))],
+        rules: vec![],
+    };
+    for (share, event, title, id) in [
+        (Share::MissedCall, "missed_call", "未接来电", RULE),
+        (Share::AnsweredCall, "answered_call", "已接来电", MESSAGE),
+        (Share::RejectedCall, "rejected_call", "主动拒接", DELIVERY),
+        (
+            Share::OutgoingCall,
+            "outgoing_call",
+            "主动呼叫",
+            "66666666-6666-4666-8666-666666666666",
+        ),
+    ] {
+        let mut call = rule(share);
+        call.id = id.into();
+        assert!(share.is_call());
+        assert!(!call.matches(&incoming()));
+        assert!(prepare(&webhook, &call, &incoming(), DELIVERY).is_err());
+        let delivery = prepare_call_notification(&webhook, &call, &incoming(), DELIVERY).unwrap();
+        let body: serde_json::Value =
+            serde_json::from_str(test_https(&delivery).body.expose()).unwrap();
+        assert_eq!(body["event"], event);
+        let ding =
+            prepare_call_notification(&policy.targets[0], &call, &incoming(), DELIVERY).unwrap();
+        let payload = test_https(&ding).body.expose();
+        assert!(payload.contains(title));
+        assert!(payload.contains(if share == Share::OutgoingCall {
+            "所拨号码：+15550101001"
+        } else {
+            "来电号码：+15550101001"
+        }));
+        policy.rules.push(call);
+        policy.validate().unwrap();
+        let mut duplicate = rule(share);
+        duplicate.id = "55555555-5555-4555-8555-555555555555".into();
+        policy.rules.push(duplicate);
+        assert!(policy.validate().is_err());
+        policy.rules.pop();
+    }
+    for share in [Share::Notice, Share::MaskedText, Share::FullText] {
+        assert!(!share.is_call());
     }
 }

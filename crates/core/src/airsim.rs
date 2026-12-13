@@ -929,11 +929,15 @@ impl Controller {
             }
             AuthCommand::AirsimOpenPairing { token } => {
                 owner(&token, true)?;
+                let now = now_ms().div_euclid(1000);
                 let (code, expires_at) = inner
                     .gateway
-                    .open_window(now_ms().div_euclid(1000))
+                    .open_window(now)
                     .map_err(|_| Error::Forbidden)?;
-                Ok(json!({"code": code, "expires_at": expires_at, "pairing_port": PAIRING_PORT}))
+                Ok(json!({
+                    "code": code, "expires_at": expires_at,
+                    "expires_in_seconds": expires_at - now, "pairing_port": PAIRING_PORT,
+                }))
             }
             AuthCommand::AirsimClosePairing { token } => {
                 owner(&token, false)?;

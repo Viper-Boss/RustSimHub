@@ -1,5 +1,101 @@
 # RustSimHub 当前接手入口
 
+应用 185 已在三台设备确认。更新顶栏、电话、蓝牙、安全、事件和诊断工作区。固定里程碑 81.5%。[核验记录](VALIDATION-WIDE-CONSOLE-185-20261213.md)。
+
+应用 184 已在一台 UFI001C 上确认。通话通知四类独立可选，默认关闭。已检查页面及合成投递队列，真实通话通知尚待收件验证。固定里程碑 81.5%。[核验记录](VALIDATION-CALL-NOTIFICATIONS-184-20261213.md)。
+
+应用 183 已在已注册的 UFI001C 上确认。日常电话页可恢复短暂读忙，两次实际短拨均已挂断并核实空闲，尚未接通。待授权验证运行时语音偏好。固定里程碑 81.5%。[核验记录](VALIDATION-DAILY-PHONE-183-20261213.md)。
+
+应用 182 已在三台设备确认。短信操作区、顶栏、运营商与网络制式已更新，普通数据开启加入双确认和 3 秒等待。实机流量保持关闭，固定里程碑 81.5%。[核验记录](VALIDATION-CONSOLE-MOBILE-DATA-182-20261213.md)。
+
+应用 181 已在一台 UFI001C 上确认，保留 178。钉钉合成测试、普通短信自动转发的回执与用户收件均已确认。电话实测遇到 429，已核实通话结束，限流与轮询修改仅在本地通过回归。固定里程碑保持 81.5%。[核验记录](VALIDATION-SMS-AND-FORWARDING-181-20261213.md)。
+
+短信、电话、转发回执和硬件卡片已在同一本机预览补验。Windows Chrome 通过三档宽度，硬件页另补 12 档专项。[预览与核验](VALIDATION-CONSOLIDATED-LOCAL-PREVIEW-20261213.md)。
+
+本地短信转发回执已加入钉钉拒收原因。隔离 TLS 验证单次投递和服务自动关闭，实际群收件待验收。[核验记录](VALIDATION-DINGTALK-RECEIPT-REASONS-20261213.md)。
+
+三台应用 178 已补做所有者只读巡检。设备甲 的 Wi-Fi 到钉钉 DNS/TLS 通过。投递出口提示与 Chrome 合成声音在本机补验，实机钉钉投递和电话仍待确认。[验证记录](VALIDATION-DEVICE-READ-AND-FORWARDING-READINESS-20261213.md)。
+
+已定位 设备甲 设置页版本缺失并在本机修复启动选择器。隔离验证签名 179 的确认、回退及 Core 读取实际版本。[验证记录](VALIDATION-SELECTED-APPLICATION-VERSION-20261213.md)。
+
+本地电话页已调整拨号盘和回执，声音错误可区分连接阶段和部分失败原因。[验证记录](VALIDATION-WORKSPACE-PHONE-20261213.md)。
+
+本地签名 179 已通过 Chrome 登录和收件箱回归，包含短信阅读、设备顶栏和投递 DNS 修复。设备甲 已安装投递配套服务，待批准应用更新。[核验记录](VALIDATION-DINGTALK-AND-CELLULAR-TOPBAR-20261213.md)。
+
+短信工作台已整理桌面和手机阅读布局，相似短信核对默认折叠，正文支持精确复制。[本地验收](VALIDATION-WORKSPACE-SMS-READING-20261213.md)。
+
+本地修复短信转发旧队列升级，隔离环境通过 108 项转发测试。设备乙 的调制解调器报告未检测到 SIM，设备甲 注册正常。[验证记录](VALIDATION-FORWARDING-MIGRATION-AND-SIM-20261213.md)。
+
+签名 178 已安装并确认在 设备乙、设备甲、设备丙，三台网页资源和七项服务回读通过。[实机验收](VALIDATION-APPLICATION-178-FLEET-20261213.md)。
+
+签名 178 已通过 17 页、诊断导出、AirSIM 与独立 ARM64 USB 管理端联验。WSL 可预览，实机仍为 174。[178 验收记录](VALIDATION-APPLICATION-178-READINESS-20261213.md)。
+
+本地修复 USB 供网回退失败时的保护状态及显式恢复。原生和 ARM64 管理端通过隔离演练。[核验记录](VALIDATION-USB-SHARE-ROLLBACK-20261213.md)。
+
+本地修复 AirSIM 配对时钟偏差和暂时读不到设备时的状态提示，配对与 PCM 在隔离环境补验。[核验记录](VALIDATION-AIRSIM-PAIRING-AUDIO-20261213.md)。
+
+本地补齐设置页诊断下载及工具页预览，备份恢复 15 项业务矩阵、5 项离线检查通过。[核验记录](VALIDATION-DIAGNOSTICS-AND-BACKUP-20261213.md)。
+
+签名 177 纳入累计修复和独立硬件采样，通过 17 页、应用代次及回退演练。WSL 可预览，实机交付版本为 174。[177 验收记录](VALIDATION-APPLICATION-177-READINESS-20261213.md)。
+
+本地修复了手机侧栏焦点、运行应用版本、流量限额重验回执，并补验短信转发进程。设备丙 只读复查为 174。[本轮验收](VALIDATION-CONSOLE-FUNCTIONS-20261213.md)。
+
+签名 176 已通过本地真包 Chrome 及回退演练，WSL 可预览。实机交付版本为 174。[176 验收记录](VALIDATION-APPLICATION-176-READINESS-20261213.md)。
+
+设置页系统资源卡与总览共用采样，补齐数据分区容量和窄屏布局，已在实机只读接口复核。[性能卡片验收](VALIDATION-OVERVIEW-EVENTS-20261212.md#设置页性能卡片补验)。
+
+设备丙 已只读复查 Wi-Fi、蓝牙、GNSS 和 USB。修复 USB 未接入却显示管理连接可用的提示。[实机记录](VALIDATION-APPLICATION-174-READINESS-20261212.md#设备丙-外设与网络状态复查)。
+
+网页更新的本地源码已补齐上传暂存空间、缺口提示与明确拒绝处理。实机仍为 174。[补验记录](VALIDATION-APPLICATION-175-READINESS-20261213.md#网页更新的上传空间补验)。
+
+签名 175 已通过隔离真包 Chrome 及回退演练，并提供 WSL 本机预览。实机交付版本仍为 174。[175 验收记录](VALIDATION-APPLICATION-175-READINESS-20261213.md)。
+
+本地已修复通话瞬断、Wi-Fi 未知回执及二进制短信显示。设备丙 的只读查询仍未看到活动 SIM，实卡测试待对应条件。[复查记录](VALIDATION-APPLICATION-174-READINESS-20261212.md#装机后的通信和-wi-fi-回执复查)。
+
+签名 174 已一次性安装并确认在 设备丙。旧应用 130 已按许可备份后移除，169、168 留作回退，167 版本文件仍可验签。43 个 HTTPS 资源、七项服务和实机 NKN 统计已核对。安装后 Chrome 巡检 17 页和三档宽度通过。[验收结果](VALIDATION-APPLICATION-174-READINESS-20261212.md)。
+
+签名 173 的 NKN 顶栏和工具页通过取数、备用节点和故障状态验证。长开页面的过期缓存已在本地修复。设备丙 本次查询返回 HTTP 503。[验收结果](VALIDATION-APPLICATION-173-READINESS-20261212.md#nkn-公开统计补验)。
+
+签名 173 已纳入进程分页和移动端布局，真包 17 页、实时进程及升级回退通过。设备安装待清理 130 授权。[验收结果](VALIDATION-APPLICATION-173-READINESS-20261212.md)。
+
+进程管理已通过签名 172 实包的实时刷新、筛选和只读权限验证。分页和移动端布局已在本地通过浏览器复核，待集中打包。[验收记录](VALIDATION-APPLICATION-172-READINESS-20261212.md#进程管理真包验收与布局改进)。
+
+签名 172 的 AirSIM 已通过浏览器配对管理和隔离网络的客户端配对及撤销验证。[验收记录](VALIDATION-APPLICATION-172-READINESS-20261212.md#airsim-配对管理补验)。
+
+签名 172 的 USB 供网页面和 Core 权限已通过隔离验证，包含失败及断线后的状态核对。[验收结果](VALIDATION-APPLICATION-172-READINESS-20261212.md#usb-供网界面与权限补验)。
+
+正式签名 167、168、169、172 已通过隔离账本的升级确认和双损坏回退演练。[验收结果](VALIDATION-APPLICATION-172-READINESS-20261212.md#正式签名包确认与回退补验)。
+
+签名 172 可通过 WSL 回环预览。Windows Chrome 已验证从入口登录和读取合成记录。[验收记录](VALIDATION-APPLICATION-172-READINESS-20261212.md#可交互的-wsl-本机预览)。
+
+[172 历史档案补验](VALIDATION-APPLICATION-172-READINESS-20261212.md#历史档案授权补验)已在真实 Core 和两套 Chrome 会话验证单用户授权、重启后保持和撤销。
+
+[签名应用 172 的集中验收](VALIDATION-APPLICATION-172-READINESS-20261212.md)已完成。包含短信断线核对和性能卡片，真包 Chrome 与隔离回退通过。设备丙 仍运行 169，仅待已备份的 130 清理授权。
+
+总览性能卡片已更新，分开显示资源占用、已占和可用容量。真实 171 的隔离 WSL 接口、桌面浅色和手机深色布局已验证。[核对记录](VALIDATION-OVERVIEW-EVENTS-20261212.md#总览性能卡片补验)。
+
+已验证签名 171 的短信回收站、批量删除、通话历史和重启持久化。单条短信的失联核对与列表刷新提示已在本地修复，等待后续集中打包。[实测记录](VALIDATION-APPLICATION-171-READINESS-20261212.md#短信与通话记录验证)。
+
+[签名应用 171 的本地验收](VALIDATION-APPLICATION-171-READINESS-20261212.md)已通过。包含 Wi-Fi 试连能力修复，完成 17 个页面和 43 个 HTTPS 资源验证。双浏览器配对与撤销、签名音频服务和同源原生空队列转发补测通过。设备丙 仍运行 169，一次性安装前仍需确认是否清理已备份的旧应用 130。
+
+已修复工作区未确认设备能力时发起 Wi-Fi 试连、导致扫描被旧回执阻塞的问题。实际 170 的维护、转发只读检查及合成音频已补验。[验证记录](VALIDATION-APPLICATION-170-READINESS-20261212.md)。
+
+签名应用 170 已在隔离 WSL 启动，且用真实浏览器验证密码登录、17 个页面、NKN 居中和首页性能面板。[运行记录](VALIDATION-APPLICATION-170-READINESS-20261212.md#签名包的-arm64-运行验证)
+
+[签名应用 170 就绪记录](VALIDATION-APPLICATION-170-READINESS-20261212.md)已补齐签名、空间、候选再校验和回退验证。待许可后仅处理已备份的 130，并为 设备丙 一次性安装。未传包至设备。
+
+[候选包和应用区预检](VALIDATION-APPLICATION-PREFLIGHT-20261212.md)已验证精确源码、ARM64 测试签名、启动选择和回退下限。设备仍运行 169 并保留 168、167。旧应用 130 有已核验本机备份，正式安装前仍需复核实际包长度、空间及保留记录。
+
+[总览与记录页修复](VALIDATION-OVERVIEW-EVENTS-20261212.md)已通过本地模拟与 设备丙 的状态回读。设备仍在运行 169。漫游、USB 及通信操作的真实验收仍待相应条件。
+
+[Wi-Fi 候选、USB 回执和网页更新](VALIDATION-CONSOLE-MAINTENANCE-20261212.md)已本地验证。在 设备丙 上，NKN 公开统计和 USB 供网状态可读，引擎管理与网页安装尚未启用。设备继续运行 169。
+
+[性能趋势与通信操作修复](VALIDATION-CONSOLE-CONTROLS-20261212.md)已在本地复核。仅查看接收器状态，第三方蓝牙定位暂缓。设备丙 继续运行 169。下次集中安装后需核对 GNSS 状态与 Wi-Fi 计数，再按实际条件验收通信与转发。
+
+新版[实时网速和界面修复](VALIDATION-WIFI-TRAFFIC-20261212.md)已在本地构建并回放实机计数。设备保持 169，后续集中安装时再核对新接口。恢复配置器的模拟测试已补齐。
+
+设备丙 已确认[签名应用 169](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)，保留 167 和 168。控制台 17 个页面已在三档宽度只读验证。后续[前端及跨模块修复](VALIDATION-LOCAL-ALERTS-20261212.md)只留本地。未公开同步、未再次安装。后续验收需真实 SIM、配对及转发环境。
+
 签名应用 168 的新版 17 个页面已在 167 完成桌面、窄屏只读巡检，授权列表、短信和通话记录等接口回读通过。真实通信和扩展依赖见[逐页验收表](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。
 
 167 棒子已集中更新到签名应用 168，保留 167 回退。网络接口可用性与回执 ID 校验从 GitHub 到实际浏览器均已核对，高级网络及真实通信待设备条件。见[控制台验收记录](VALIDATION-CONSOLE-UI-INTEGRATION-20261211.md)。

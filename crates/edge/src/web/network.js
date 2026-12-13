@@ -9,19 +9,28 @@ const join=value=>list(value).length?list(value).join('、'):'暂无';
 const measurement=(value,unit,positive=false)=>Number.isFinite(value)&&(!positive||value>0)?`${value.toFixed(1)} ${unit}`:null;
 const chartRate=value=>Number.isFinite(value)&&value>=0?value:null;
 export function servingFrequencies(servingCell){
- const c=record(servingCell),f=record(c.channel_derived);
+ const c=servingCell?.available===false?{}:record(servingCell),f=record(c.channel_derived);
  const frequency=value=>measurement(value,'MHz',true)===null?null:`${measurement(value,'MHz',true)}（按信道计算）`;
  return {downlink:frequency(f.downlink_mhz),uplink:frequency(f.uplink_mhz),bandwidth:measurement(c.bandwidth_mhz,'MHz',true)};
 }
 export function radioRows(cellular={}){
- cellular=record(cellular);const c=record(cellular.serving_cell),f=record(c.channel_derived);
+ cellular=cellular?.available===false?{}:record(cellular);
+ const c=cellular.serving_cell?.available===false?{}:record(cellular.serving_cell),f=record(c.channel_derived);
  const {downlink,uplink,bandwidth}=servingFrequencies(c);
  return [['运营商',text(cellular.operator)],['注册状态',({home:'本地注册',roaming:'漫游',searching:'搜索网络',denied:'注册被拒绝'})[cellular.registration]||text(cellular.registration)],['接入制式',join(cellular.access_technologies)],['信号质量',Number.isFinite(cellular.signal_percent)&&cellular.signal_percent>=0&&cellular.signal_percent<=100?`${cellular.signal_percent}%`:null],['当前驻留频段',Number.isInteger(f.band)&&f.band>0?`LTE B${f.band}`:null],['下行频率',downlink],['上行频率',uplink],['当前带宽',bandwidth||'设备暂未提供'],['小区 ID',typeof c.cell_id==='string'&&/^[0-9a-f]+$/i.test(c.cell_id)?`0x${c.cell_id}`:null],['物理小区 ID',text(c.physical_cell_id)],['TAC',typeof c.tracking_area_code==='string'&&/^[0-9a-f]+$/i.test(c.tracking_area_code)?`0x${c.tracking_area_code}`:null],['EARFCN 信道',Number.isInteger(c.earfcn)&&c.earfcn>=0?c.earfcn:null],['RSRP',measurement(c.rsrp,'dBm')],['RSRQ',measurement(c.rsrq,'dB')],['SINR',measurement(c.sinr,'dB')],['允许使用的频段（不是当前驻留）',join(cellular.configured_bands)]];
 }
 export function checkedWifiCatalogue(result,scanned){
- if(result?.schema!==1||result.source!==(scanned?'station_scan':'networkmanager_cache')||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');
+ // During setup Core can return a pre-AP snapshot instead of the live cache.
+ // These rows never describe a current connection or a new station scan.
+ const snapshot=result?.source==='before_setup_ap'||result?.source==='before_setup_ap_scan';
+ if(snapshot){
+  const age=result.snapshot_age_seconds;
+  if(scanned!==false||result.wifi_enabled!==true||!Number.isInteger(age)||age<0||age>3600||
+    (result.source==='before_setup_ap_scan'&&result.scan_cache_known!==true))throw Error('热点前网络快照格式无效');
+ }else if(result?.source!==(scanned?'station_scan':'networkmanager_cache'))throw Error('网络列表格式无效');
+ if(result.schema!==1||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');
  for(const n of result.networks){
-  if(typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
+  if(!n||(snapshot&&n.connected!==false)||typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
  }
  return result;
 }

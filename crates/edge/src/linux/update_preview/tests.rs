@@ -241,6 +241,15 @@ async fn owner_preview_checks_boundary_before_body_and_rechecks_session_after_ve
         exchange(reply(true), false),
     );
     assert_eq!(result.unwrap().status(), StatusCode::CONFLICT);
+    let (result, ()) = tokio::join!(isolated.clone().oneshot(make_submit(&manifest)), async {
+        exchange(reply(true), false).await;
+        exchange(
+            serde_json::json!({"error":"insufficient_upload_space"}),
+            true,
+        )
+        .await;
+    });
+    assert_eq!(result.unwrap().status(), StatusCode::INSUFFICIENT_STORAGE);
     let (result, ()) = tokio::join!(isolated.oneshot(make_submit(&manifest)), async {
         exchange(
             serde_json::json!({"available":true,"can_submit":true,

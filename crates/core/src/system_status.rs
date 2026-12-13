@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::{fs::File, io::Read, path::Path};
 
 const MAX_READ: u64 = 64 * 1024;
+const MAX_APP_MANIFEST: u64 = 8192;
 const MAX_THERMAL_ZONES: usize = 32;
 
 fn read_bounded(path: &Path) -> Option<String> {
@@ -164,6 +165,22 @@ fn wifi_status() -> Value {
     }
 }
 
+// The updater verifies this selection before systemd binds it read-only
+// into the service. Missing metadata is expected in standalone Core runs.
+fn selected_epoch(path: &Path) -> Option<u64> {
+    let mut manifest = String::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_APP_MANIFEST + 1)
+        .read_to_string(&mut manifest)
+        .ok()?;
+    if manifest.len() as u64 > MAX_APP_MANIFEST {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&manifest).ok()?;
+    value.get("epoch")?.as_u64().filter(|epoch| *epoch > 0)
+}
+
 pub(crate) fn snapshot() -> Value {
     let stat = read_bounded(Path::new("/proc/stat")).unwrap_or_default();
     let mem = read_bounded(Path::new("/proc/meminfo")).unwrap_or_default();
@@ -176,6 +193,7 @@ pub(crate) fn snapshot() -> Value {
     json!({
         "schema": 1,
         "firmware_version": env!("CARGO_PKG_VERSION"),
+        "firmware_epoch": selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json")),
         "model": string("/proc/device-tree/model"),
         "kernel": string("/proc/sys/kernel/osrelease"),
         "os": read_bounded(Path::new("/etc/os-release")).and_then(|t| pretty_name(&t)),
@@ -280,6 +298,33 @@ mod tests {
     }
 
     #[test]
+    fn selected_epoch_requires_a_bounded_positive_integer_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("manifest.json");
+        assert_eq!(selected_epoch(&path), None);
+        for bad in [
+            "",
+            "{}",
+            r#"{"epoch":"176"}"#,
+            r#"{"epoch":0}"#,
+            r#"{"epoch":-1}"#,
+            r#"{"epoch":1.5}"#,
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(selected_epoch(&path), None, "{bad}");
+        }
+        let valid = r#"{"epoch":176}"#;
+        std::fs::write(&path, valid).unwrap();
+        assert_eq!(selected_epoch(&path), Some(176));
+        std::fs::write(
+            &path,
+            format!("{valid:width$}", width = MAX_APP_MANIFEST as usize + 1),
+        )
+        .unwrap();
+        assert_eq!(selected_epoch(&path), None);
+    }
+
+    #[test]
     fn snapshot_has_a_fixed_shape_without_identifiers() {
         let value = snapshot();
         let keys: std::collections::BTreeSet<_> =
@@ -287,6 +332,7 @@ mod tests {
         let expected: std::collections::BTreeSet<_> = [
             "schema",
             "firmware_version",
+            "firmware_epoch",
             "model",
             "kernel",
             "os",

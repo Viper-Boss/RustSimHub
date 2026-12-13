@@ -48,7 +48,10 @@ impl Drop for Server {
 }
 impl Server {
     async fn start(reply: Reply) -> Self {
-        let certificate = generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        Self::for_host(reply, "localhost").await
+    }
+    async fn for_host(reply: Reply, host: &str) -> Self {
+        let certificate = generate_simple_self_signed(vec![host.into()]).unwrap();
         let root = certificate.cert.der().clone();
         let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
@@ -584,6 +587,73 @@ async fn provider_json_error_is_not_a_successful_delivery() {
             }
         );
         server.joined().await;
+    }
+}
+
+#[tokio::test]
+async fn dingtalk_loopback_returns_only_fixed_reasons_and_never_retries() {
+    for (body, expected) in [
+        (
+            r#"{"errcode":400101,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkToken,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"keywords not in content SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkKeywords,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"invalid timestamp"}"#,
+            Failure::DingtalkTimestamp,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"sign not match"}"#,
+            Failure::DingtalkSignature,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"ip 192.0.2.1 not in whitelist"}"#,
+            Failure::DingtalkIp,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkSecurity,
+        ),
+        (r#"{"errcode":400106}"#, Failure::DingtalkRobot),
+        (r#"{"errcode":410100}"#, Failure::DingtalkRate),
+        (
+            r#"{"errcode":999999,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::Unconfirmed,
+        ),
+    ] {
+        let mut server =
+            Server::for_host(response("200 OK", body.as_bytes()), "oapi.dingtalk.com").await;
+        let mut job =
+            claim("https://oapi.dingtalk.com/robot/send?access_token=SYNTHETIC_TOKEN".into());
+        crate::model::test_https_mut(&mut job.request).acknowledgement =
+            Acknowledgement::ErrcodeZero;
+        let sender = HttpsSender::new(vec![server.certificate.clone()]).unwrap();
+        let (_stop, cancel) = watch::channel(false);
+        let mut connector = route(&server);
+        let outcome = sender
+            .deliver(&job, &mut connector, &mut check(), cancel)
+            .await;
+        assert_eq!(
+            outcome,
+            DeliveryOutcome::Unknown {
+                status: Some(200),
+                reason: expected
+            }
+        );
+        outcome.validate_claim(&job).unwrap();
+        let encoded = serde_json::to_string(&outcome).unwrap();
+        assert!(!encoded.contains("SYNTHETIC"));
+        assert!(!encoded.contains("192.0.2.1"));
+        server.joined().await;
+        assert_eq!(connector.calls, 1);
+        assert_eq!(server.seen.lock().unwrap().len(), 1);
+        let other = claim("https://not-dingtalk.invalid/robot/send".into());
+        if expected.is_dingtalk() {
+            assert!(outcome.validate_claim(&other).is_err());
+        }
     }
 }
 

@@ -21,25 +21,37 @@ function pageCursor(page,after){
 }
 export class EventSync {
  constructor({request,reload}){this.request=request;this.reload=reload;this.reset();}
- reset(){this.generation=(this.generation||0)+1;this.cursors={sms:null,calls:null};this.active=null;}
+ cancel(){this.generation=(this.generation||0)+1;this.active=null;}
+ reset(){this.cancel();this.cursors={sms:null,calls:null};}
  current(generation){if(generation!==this.generation)throw Error('同步已取消');}
- async run(){
+ async readStream(name,op,generation){
+  const batch=[];let cursor=this.cursors[name],more=true;
+  for(let i=0;i<MAX_PAGES;i++){
+   this.current(generation);
+   const page=await this.request({op,after:cursor,limit:LIMIT});this.current(generation);
+   cursor=pageCursor(page,cursor);batch.push(...page.events);
+   if(page.events.length<LIMIT){more=false;break;}
+  }
+  const count=batch.length;
+  if(count){this.current(generation);await this.reload[name](batch);this.current(generation);}
+  // A failed fetch/render leaves the previous cursor intact for an explicit retry.
+  this.cursors[name]=cursor;
+  return {count,more};
+ }
+ async run({independent=false}={}){
   if(this.active)throw Error('补同步正在进行');
   const active={},generation=this.generation,result={};this.active=active;
   try{
    for(const [name,op] of [['sms','inbox_events'],['calls','call_events']]){
-    const batch=[];let cursor=this.cursors[name],more=true;
-    for(let i=0;i<MAX_PAGES;i++){
+    try{result[name]=await this.readStream(name,op,generation);}
+    catch(error){
      this.current(generation);
-     const page=await this.request({op,after:cursor,limit:LIMIT});this.current(generation);
-     cursor=pageCursor(page,cursor);batch.push(...page.events);
-     if(page.events.length<LIMIT){more=false;break;}
+     if(!independent)throw error;
+     // SMS and call logs have separate permissions, cursors and views.
+     result[name]={error};
     }
-    const count=batch.length;
-    if(count){this.current(generation);await this.reload[name](batch);this.current(generation);}
-    // A failed fetch/render leaves the previous cursor intact for an explicit retry.
-    this.cursors[name]=cursor;result[name]={count,more};
    }
+   this.current(generation);
    return result;
   }finally{if(this.active===active)this.active=null;}
  }

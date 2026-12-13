@@ -17,7 +17,7 @@ const workspaceIds=[...workspace.matchAll(/\bid="([^"]+)"/g)].map(match=>match[1
 assert.equal(new Set(workspaceIds).size,workspaceIds.length);
 for(const match of bytes.toString().matchAll(/\$\('([^']+)'\)/g)){
  const id=match[1];
- assert((id.startsWith('phone-manual-')?workspaceIds:ids).includes(id),'Production HTML must contain '+id);
+ assert((id.startsWith('phone-manual-')||id==='phone-audio-state'?workspaceIds:ids).includes(id),'Production HTML must contain '+id);
 }
 const routes=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');assert(routes.includes('"/phone.js"')&&routes.includes('include_str!("web/phone.js")'));
 const uuid=n=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
@@ -36,7 +36,7 @@ function fixture(options={}){
  const elements=new Map(),sent=[],saved=[],receipts=[],uncertain=[],tracks=[],audioSteps=[];
  const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const document={getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}};
- let pending=options.pending||null,lease=null,now=0,next=10,owned=false;
+ let pending=options.pending||null,lease=null,now=0,next=10,owned=false,interval=null,intervalMs=null;
  const records=new Map();let calls=options.incoming?[{id:callId,line,direction:1,state:'ringing_in',modem_state:3,availability:'observed',number:'<img src=x> 合成号码'}]:[];
  const grant=()=>({call_id:callId,line,boot:'a'.repeat(64),generation:1,expires_in_seconds:30});
  const audio={state:'closed',muted:false,
@@ -58,7 +58,7 @@ function fixture(options={}){
    case 'submit_call':{
     if(!options.skipMarkerCheck)assert(saved.some(p=>p?.id===c.operation_id&&p.submit_started),'Client marker must be durable before hardware submission');
     const op=records.get(c.operation_id);assert(op);
-    if(op.action==='dial'){assert.equal(audio.state,options.manual?'closed':'ready');calls=[{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}];op.call_id=callId;owned=true;}
+    if(op.action==='dial'){assert.equal(audio.state,options.manual?'closed':'ready');calls=[{id:callId,line,direction:2,state:options.ringing?'ringing_out':'active',modem_state:options.ringing?2:4,availability:'observed',number:'12025550123'}];op.call_id=callId;owned=true;}
     if(op.action==='accept'){assert.equal(audio.state,options.manual?'closed':'primed');calls[0]={...calls[0],state:'active',modem_state:4};owned=true;}
     if(op.action==='hangup'){calls[0]={...calls[0],state:'ended',modem_state:7};owned=false;}
     op.state=options.unknown&&op.action==='dial'?'unknown':'submitted';
@@ -75,15 +75,17 @@ function fixture(options={}){
    default:throw Error('Unexpected synthetic command '+c.op);
   }
  }
- const phone=new DailyPhone({document,env:{crypto:webcrypto,performance:{now:()=>now},setInterval:()=>1,clearInterval(){}},audio,ensureSession:options.ensureSession,
-  ...(options.manual?{reviewContext:options.reviewContext||(()=>1),confirmManual:options.confirmManual||(()=>true)}:{}),
+ const phone=new DailyPhone({document,env:{crypto:webcrypto,setTimeout:options.delay||((fn)=>fn()),performance:{now:()=>now},
+  setInterval(fn,ms){interval=fn;intervalMs=ms;return 1;},clearInterval(){interval=null;}},audio,ensureSession:options.ensureSession,
+  ...(options.manual||options.reviewContext?{reviewContext:options.reviewContext||(()=>1),confirmManual:options.confirmManual||(()=>true)}:{}),
   audioReady:()=>true,context:value=>({token:'synthetic-session',lease:value}),blocked:()=>options.blocked===true,
   getPending:()=>pending,setPending:async value=>{pending=structuredClone(value);await options.onSave?.(value);saved.push(structuredClone(value));},
   archiveKnown:async value=>receipts.push(structuredClone(value)),archivePending:async value=>uncertain.push(structuredClone(value)),setLease:value=>{lease=value;},
   request:async c=>{sent.push(structuredClone(c));const result=await options.respond?.(c,{backend,calls,records});return result??backend(c);},
  });
  phone.enabled=true;$('phone-number').value='12025550123';phone.render();
- return {phone,document,backend,$,sent,saved,receipts,uncertain,tracks,audio,audioSteps,records,pending:()=>pending,lease:()=>lease,advance:value=>{now+=value;},setCalls:value=>{calls=value;},setOwned:value=>{owned=value;}};
+ return {phone,document,backend,$,sent,saved,receipts,uncertain,tracks,audio,audioSteps,records,pending:()=>pending,lease:()=>lease,
+  advance:value=>{now+=value;},scheduledDelay:()=>intervalMs,poll:()=>interval?.(),setCalls:value=>{calls=value;},setOwned:value=>{owned=value;}};
 }
 {
  const f=fixture({manual:true});
@@ -183,6 +185,48 @@ function fixture(options={}){
  assert.equal(f.audio.state,'active');assert.match(f.$('phone-state').textContent,/按键结果未确认/);
  assert.equal(f.sent.filter(c=>c.op==='prepare_call'&&c.action==='dtmf').length,1);
 }
+// Ordinary dial/answer must not outlive the phone view while permission,
+// device preparation or the durable submit marker is still pending.
+for(const incoming of [false,true])for(const stage of ['input','prepare','marker']){
+ let page=0;
+ const gate=deferred();
+ const f=fixture({incoming,reviewContext:()=>page,input:stage==='input'?gate:null,
+  respond:async c=>{if(stage==='prepare'&&c.op==='prepare_call')await gate.promise;},
+  onSave:async value=>{if(stage==='marker'&&value?.submit_started)await gate.promise;}
+ });
+ if(incoming)await f.phone.refresh();
+ const button=incoming?f.$('phone-live').children[0].children[1]:f.$('phone-dial');
+ const starting=button.onclick();await turn();
+ if(stage==='input')assert(f.audioSteps.includes('input'));
+ if(stage==='prepare')assert(f.sent.some(c=>c.op==='prepare_call'));
+ if(stage==='marker')assert.equal(f.pending().submit_started,true);
+ page=stage==='prepare'?1:null; // Navigating away and back also changes the epoch.
+ const track={stopped:false,stop(){this.stopped=true;}};
+ gate.resolve({getTracks:()=>[track]});await starting;
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,0,stage);
+ assert.equal(f.audio.state,'closed');assert(!f.phone.managing);assert.match(f.$('phone-state').textContent,/电话页面已变化/);
+ if(stage==='input'){
+  assert(track.stopped);assert(!f.sent.some(c=>c.op==='prepare_call'));
+  assert(!f.audioSteps.some(step=>step==='connect'||step==='prime'));
+ }else{
+  assert(f.tracks.every(t=>t.stopped));assert.equal(f.pending().state,'prepared');
+  page=2;await f.$('phone-close').onclick();assert.equal(f.pending(),null);
+  assert.equal(f.sent.filter(c=>c.op==='cancel_prepared_call').length,1);
+ }
+}
+{
+ let page=0;
+ const gate=deferred();
+ const f=fixture({reviewContext:()=>page,respond:async c=>{if(c.op==='submit_call')await gate.promise;}});
+ const starting=f.$('phone-dial').onclick();await turn();
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ page=null;gate.resolve();await starting;await f.phone.refresh();
+ assert(f.phone.managing);assert.equal(f.audio.state,'active');
+ f.advance(8001);await f.phone.refresh();assert.equal(f.sent.filter(c=>c.op==='renew_call').length,1);
+ await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
+ assert.equal(f.sent.filter(c=>c.op==='prepare_call'&&c.action==='hangup').length,1);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
+}
 for(const action of ['accept','reject']){
  const f=fixture({incoming:true});await f.phone.refresh();assert.equal(f.sent.filter(x=>x.op==='prepare_call').length,0,'Observation never answers');
  const row=f.$('phone-live').children[0];assert.match(row.children[0].textContent,/<img/);
@@ -226,6 +270,43 @@ for(const marker of [false,true]){
  fault={op:'line_status',error:Object.assign(Error('denied'),{httpStatus:403})};
  await f.phone.refresh();assert.equal(f.audio.state,'closed');assert.equal(f.lease(),null);
 }
+// Exercise the real workspace API translation before the phone handles a failed poll.
+{
+ const source=await readFile(new URL('../crates/edge/src/web/workspace/api-client.js',import.meta.url),'utf8');
+ const apiCode=new vm.Script(source.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nRustSimHubAPI;',{filename:'api-client.js'});
+ for(const [op,failure,terminalFault] of [
+  ['line_status','offline','malformed'],['call_status','timeout','denied'],['renew_call','offline','expired']
+ ]){
+  let fault=failure;
+  const f=fixture();
+  await f.$('phone-dial').onclick();await f.phone.refresh();
+  const lease=f.lease();
+  const API=apiCode.runInNewContext({crypto:webcrypto,TypeError,DOMException,AbortController,setTimeout,clearTimeout,
+   fetch:async(_,init)=>{
+    const {command}=JSON.parse(init.body);
+    assert.equal(command.op,op);
+    if(fault==='denied')return {ok:false,status:403};
+    if(fault==='malformed')return {ok:true,json:async()=>null};
+    if(fault==='timeout')throw new DOMException('Aborted','AbortError');
+    throw new TypeError('Failed to fetch');
+   }
+  });
+  const api=Object.assign(Object.create(API.prototype),{token:'synthetic-session'});
+  const request=f.phone.request;
+  f.phone.request=c=>fault&&c.op===op?api.auth(c):request(c);
+  f.advance(9000);await f.phone.refresh();
+  assert.equal(f.audio.state,'active',op);assert.deepEqual(f.lease(),lease);
+  assert.equal(f.$('phone-hangup').disabled,false);
+  assert.match(f.$('phone-state').textContent,/正在核对/);
+  fault=false;await f.phone.refresh();
+  assert.match(f.$('phone-state').textContent,/已接通/);
+  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+  fault=terminalFault;
+  f.advance(fault==='expired'?30000:1000);await f.phone.refresh();
+  assert.equal(f.lease(),null);assert.equal(f.audio.state,'closed');
+  assert.equal(f.$('phone-hangup').disabled,true);
+ }
+}
 {
  let unavailable=false;
  const f=fixture({respond:async c=>{if(unavailable&&c.op==='call_status')return {available:false};}});
@@ -253,6 +334,41 @@ for(const stage of ['prepare_call','submit_call']){
  f.audio.hold=async()=>{throw Error('synthetic preconnection expired');};await f.phone.refresh();assert.equal(f.audio.state,'closed');
  f.setCalls([{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}]);await f.phone.refresh();
  assert.equal(f.audioSteps.filter(x=>x==='start').length,0,'Expired preconnection never automatically reconnects');await f.$('phone-connect').onclick();assert.equal(f.audio.state,'active');
+}
+{
+ const f=fixture({ringing:true});
+ f.phone.start();await turn();assert.equal(f.scheduledDelay(),4000);
+ await f.$('phone-dial').onclick();
+ const ordinaryStart=f.sent.length;
+ for(let i=0;i<7;i++){f.advance(4000);f.poll();await turn();}
+ const requests=f.sent.slice(ordinaryStart);
+ assert.equal(requests.filter(c=>c.op==='call_status').length,7);
+ assert.equal(requests.filter(c=>c.op==='call_detail').length,4);
+ assert.equal(f.audioSteps.filter(s=>s==='hold').length,3);
+ assert.equal(f.audio.state,'closed');assert.equal(f.lease().call_id,callId);
+ f.setCalls([{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}]);
+ f.advance(4000);f.poll();await turn();
+ assert(!f.audioSteps.includes('start'),'The expired preconnection never silently negotiates another session');
+ await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
+}
+{
+ let overloaded=false;
+ const f=fixture({ringing:true,respond:async command=>{
+  if(overloaded&&command.op==='call_status')throw Object.assign(Error('limited'),{httpStatus:429});
+ }});
+ f.phone.start();await turn();await f.$('phone-dial').onclick();
+ overloaded=true;f.advance(4000);f.poll();await turn();
+ assert.equal(f.lease().call_id,callId);assert.equal(f.$('phone-hangup').disabled,false);
+ const reads=f.sent.length;
+ for(let i=0;i<2;i++){f.advance(4000);f.poll();await turn();}
+ assert.equal(f.sent.length,reads,'429 postpones automatic requests without submitting any operation');
+ await f.$('phone-hangup').onclick();
+ assert.match(f.$('phone-state').textContent,/挂断未提交/);
+ assert.equal(f.lease().call_id,callId);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ overloaded=false;await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
 }
 {
  const f=fixture({unknown:true});await f.$('phone-dial').onclick();await f.$('phone-hangup').onclick();assert(f.pending().prior_operation);
@@ -306,3 +422,106 @@ for(const stage of ['prepare_call','submit_call']){
  f.phone.enabled=true;await f.$('phone-missed-ack').onclick();assert.match(f.$('phone-state').textContent,/没有需要确认/);
 }
 console.log('PASS: production daily call controls, missed-call confirmation, incoming/reject, preconnection, ACTIVE audio, lease renewal, durable single submits, uncertainty, cancellation/logout/storage/poll races; synthetic only.');
+
+// A readable catalogue does not imply dial/answer permission. Exercise the
+// real workspace summary, diagnostic buttons and call controller together.
+const integrationSource=await readFile(new URL('../crates/edge/src/web/workspace/integration.js',import.meta.url),'utf8');
+function workspacePhone(f){
+ const buttons=['outgoing','incoming','sms'].map(test=>({dataset:{test}}));
+ const document={getElementById:f.$,querySelector:()=>({querySelector:f.$}),querySelectorAll:()=>buttons};
+ const Controller=vm.runInNewContext(integrationSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,confirm:()=>true});
+ const ui=Object.assign(Object.create(Controller.prototype),{phone:f.phone,line:{status:'ready',line},real:true,viewEpoch:1,
+  callTest:{running:false},mediaAvailable:true,apWifi:{},wifiReceipt:()=>null,restorePendingOperation:async()=>{}});
+ f.phone.onCallStatus=status=>ui.renderCallStatus(status);
+ return {ui,buttons};
+}
+for(const fault of ['read-only','unavailable','failed']){
+ let denied=true;
+ const f=fixture({manual:true,respond:async(c,{backend})=>{
+  if(c.op!=='call_status'||!denied)return;
+  if(fault==='failed')throw Error('synthetic read failed');
+  return {...await backend(c),available:fault==='read-only',control_api:false};
+ }});
+ const {ui,buttons}=workspacePhone(f);
+ f.$('phone-manual-kind').value='dial';
+ await f.phone.refresh();
+ assert.equal(f.$('.metric-bottom strong').textContent,fault==='read-only'?'电话只读':'状态未知');
+ assert.deepEqual(buttons.map(button=>button.disabled),[true,true,false]);
+ assert.equal(f.$('phone-dial').disabled,true);
+ assert.equal(f.$('phone-manual-prepare').disabled,true);
+ await f.$('phone-dial').onclick();
+ assert(!f.audioSteps.includes('input'));
+ assert(!f.sent.some(c=>c.op==='prepare_call'));
+ denied=false;
+ await f.phone.refresh(); // Older firmware does not advertise control_api.
+ assert.equal(f.$('phone-dial').disabled,false);
+ assert.equal(f.$('.metric-bottom strong').textContent,'可接听');
+ assert.deepEqual(buttons.map(button=>button.disabled),[false,false,false]);
+ ui.renderCallStatus({available:true,control_api:true,live_calls:[]});
+ let started=false;
+ ui.callTest.start=async()=>{started=true;};
+ ui.api={auth:async()=>({available:true,control_api:false,live_calls:[]})};
+ await ui.runTest('outgoing');
+ assert.equal(started,false);
+ assert.match(f.$('testReport').textContent,/电话只读/);
+}
+{
+ const f=fixture({incoming:true,manual:true,respond:async(c,{backend})=>c.op==='call_status'?{...await backend(c),control_api:false}:undefined});
+ f.$('phone-manual-kind').value='accept';
+ await f.phone.refresh();
+ const [,answer,reject]=f.$('phone-live').children[0].children;
+ assert(answer.disabled&&reject.disabled&&f.$('phone-manual-prepare').disabled);
+ await answer.onclick();await reject.onclick();
+ assert(!f.audioSteps.includes('input'));
+ assert(!f.sent.some(c=>c.op==='prepare_call'));
+}
+{
+ let readOnly=false;
+ const f=fixture({respond:async(c,{backend})=>c.op==='call_status'?{...await backend(c),control_api:!readOnly}:undefined});
+ await f.$('phone-dial').onclick();await f.phone.refresh();
+ const lease=f.lease();assert(lease);
+ readOnly=true;await f.phone.refresh();
+ assert.equal(f.audio.state,'active');
+ assert.deepEqual(f.lease(),lease);
+ assert.equal(f.$('phone-hangup').disabled,false);
+ await f.$('phone-hangup').onclick();
+ assert.equal(f.sent.filter(c=>c.op==='prepare_call').at(-1).action,'hangup');
+}
+console.log('PASS read-only and unavailable call controls, pre-microphone checks and established call handling');
+
+for(const op of ['line_status','call_status','prepare_call','submit_call']){
+ let attempts=0;
+ const f=fixture({respond:c=>{
+  if(c.op===op&&++attempts===1)throw Object.assign(Error('busy'),{coreCode:'busy'});
+ }});
+ await f.$('phone-dial').onclick();
+ const read=op.endsWith('_status');
+ assert.equal(f.sent.filter(c=>c.op==='prepare_call').length,1);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,op==='prepare_call'?0:1);
+ assert.equal(!!f.lease(),read);
+}
+{
+ const f=fixture({respond:c=>{if(c.op==='line_status')throw Object.assign(Error('busy'),{coreCode:'busy'});}});
+ await f.$('phone-dial').onclick();
+ assert.deepEqual(f.sent.map(c=>c.op),['line_status','line_status','line_status']);
+}
+{
+ let resume;
+ const f=fixture({delay:fn=>{resume=fn;},respond:c=>{if(c.op==='line_status')throw Object.assign(Error('busy'),{coreCode:'busy'});}});
+ const task=f.$('phone-dial').onclick();await turn();
+ await f.$('phone-hangup').onclick();resume();await task;
+ assert.deepEqual(f.sent.map(c=>c.op),['line_status']);
+}
+console.log('PASS short Core contention retries reads only, stop cancels pending dial');
+
+{
+ const f=fixture({ringing:true});
+ await f.$('phone-dial').onclick();await f.phone.refresh();
+ assert(f.$('phone-connect').disabled&&f.$('phone-play').disabled);
+ f.$('phone-audio-state').textContent='加密声音已就绪';
+ f.setCalls([{id:callId,line,direction:2,state:'ended',modem_state:7,availability:'observed'}]);
+ await f.phone.refresh();
+ assert.match(f.$('phone-state').textContent,/未观察到接通/);
+ assert.equal(f.$('phone-audio-state').textContent,'');
+ assert.equal(f.audio.state,'closed');
+}

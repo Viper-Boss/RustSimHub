@@ -28,6 +28,7 @@ type Outcome<T> = Result<T, &'static str>;
 const SPARE: &str = ".receiving";
 const COMPLETED: &str = "completed.json";
 const COMPLETED_NEXT: &str = ".completed.next";
+const UPLOAD_RESERVE_BYTES: u64 = 16 * 1024 * 1024;
 
 pub(crate) struct Inbox {
     directory: PathBuf,
@@ -242,8 +243,8 @@ impl Inbox {
             sync_dir(self.directory.parent().ok_or("inbox_unavailable")?)?;
         }
         let available = fs2::available_space(&self.directory).map_err(|_| "inbox_unavailable")?;
-        if available < bytes.len() as u64 + 16 * 1024 * 1024 {
-            return Err("inbox_unavailable");
+        if available < bytes.len() as u64 + UPLOAD_RESERVE_BYTES {
+            return Err("insufficient_upload_space");
         }
         let pending = self.directory.join(SPARE);
         if read_file(&pending)?.is_some() {
@@ -506,9 +507,12 @@ pub(crate) async fn handle(
                         _ => None,
                     },
                 };
+                let upload_space = fs2::available_space(&inbox.directory).ok().map(|available| {
+                    json!({"available_bytes":available,"reserve_bytes":UPLOAD_RESERVE_BYTES})
+                });
                 Ok(
                     json!({"available":true,"can_submit":true,"can_delete_backup":true,
-                    "receipt":receipt,"retention":backup_status()?}),
+                    "receipt":receipt,"retention":backup_status()?,"upload_space":upload_space}),
                 )
             })
             .await

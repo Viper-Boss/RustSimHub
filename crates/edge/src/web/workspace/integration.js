@@ -6,10 +6,10 @@ import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
 import { DailyPhone, checkedCallOperation } from '/phone.js';
-import { SmsManager } from '/sms-management.js';
+import { SmsManager, smsBodyText } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
-import { callView, checkedAirsimStatus, otpOf, smsTime, transientReadError } from '/console.js';
+import { airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
@@ -27,9 +27,92 @@ const $ = selector => selector.startsWith('.') || selector.startsWith('[') || se
 const $$ = selector => [...document.querySelectorAll(selector)];
 const text = (value, fallback = '—') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const applicationVersion = sample => Number.isSafeInteger(sample?.firmware_epoch) && sample.firmware_epoch > 0
+  ? '应用 '+sample.firmware_epoch : null;
 const bytes = value => { let n = finite(value); if (n === null || n < 0) return '—'; const units = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; } return `${n.toFixed(i ? 2 : 0)} ${units[i]}`; };
-const rate = value => value === null ? '—' : (value * 8 / 1e6).toFixed(2) + ' Mbps';
-const networkRate = value => Number.isFinite(value) && value >= 0 ? value : null;
+function rate(value) {
+  if (value === null) return '—';
+  const bits = value * 8;
+  if (bits > 0 && bits < 1) return '<1 bps';
+  if (bits < 1000) return Math.round(bits)+' bps';
+  if (bits < 1e6) return (bits/1000).toFixed(1)+' kbps';
+  if (bits >= 1e9) return (bits/1e9).toFixed(2)+' Gbps';
+  return (bits/1e6).toFixed(2)+' Mbps';
+}
+const networkRate = value => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : null;
+const imsApns = new Set(['ims','sos','emergency']);
+const disconnectedModemStates = new Set([20,30,120]);
+const nmState = value => Number.isInteger(value) ? value : Number(/^[0-9]{2,3}(?= |$)/.exec(String(value))?.[0]);
+
+function ordinaryDataStatus(sample,basic) {
+  if (sample?.available !== true && basic?.schema === 1 &&
+      (basic.networking === false || basic.cellular_enabled === false)) return 'off';
+  const devices = sample?.available === true ? sample.devices : basic?.schema === 1 ? basic.devices : null;
+  if (!Array.isArray(devices)) return 'unknown';
+  const modems = devices.filter(device => device?.kind === 'cellular');
+  let allDisconnected = modems.length > 0;
+  for (const modem of modems) {
+    const state = nmState(modem.state), apn = text(modem.apn,'').toLowerCase();
+    if (sample?.available === true && imsApns.has(apn)) continue;
+    if (sample?.available === true && state === 100 && /^[a-z0-9.-]{1,100}$/.test(apn)) return 'on';
+    if (!disconnectedModemStates.has(state) || (sample?.available !== true && modem.managed !== true)) allDisconnected = false;
+  }
+  return allDisconnected ? 'off' : 'unknown';
+}
+
+function radioGeneration(value) {
+  const technologies = Array.isArray(value) ? value.filter(item => typeof item === 'string').map(item => item.toLowerCase()) : [];
+  if (technologies.some(item => item === '5g' || item === '5gnr' || item === 'nr5g' || item === 'nr')) return '5G';
+  if (technologies.some(item => item === '4g' || item === 'lte' || item === 'lte-advanced' || item === 'lte-cat-m' || item === 'lte-nb-iot')) return '4G';
+  return '';
+}
+
+// Keep cumulative kernel bytes exact until after subtraction. at_ms is a
+// monotonic time in the current Core, independent of client clock corrections.
+function wifiSample(value) {
+  const valid = n => Number.isSafeInteger(n) && n >= 0;
+  if (!valid(value?.at_ms) || !valid(value.link_generation) || !valid(value.ifindex) || !value.ifindex) return null;
+  const counters = [value.rx_bytes, value.tx_bytes];
+  if (!counters.every(n => typeof n === 'string' && /^[0-9]{1,20}$/.test(n))) return null;
+  const [rx,tx] = counters.map(n => BigInt(n));
+  const max = (1n << 64n) - 1n;
+  if (rx > max || tx > max) return null;
+  return {at:value.at_ms, index:value.ifindex, generation:value.link_generation, rx, tx};
+}
+
+class TrafficSamples {
+  wifi = [];
+  cellular = [];
+  previous = null;
+  preferred = 'wifi';
+  available = false;
+
+  append(sample) {
+    const current = wifiSample(sample?.wifi_counters);
+    const last = this.previous;
+    const elapsed = current && last ? current.at - last.at : 0;
+    let wifi = [null,null];
+    // The normal polling interval is five seconds. A resume, reconnect,
+    // counter reset or immediate second refresh must not create a spike.
+    if (elapsed >= 500 && elapsed <= 15000 && current.index === last.index &&
+        current.generation === last.generation && current.rx >= last.rx && current.tx >= last.tx) {
+      wifi = ['rx','tx'].map(key => networkRate(Number(current[key]-last[key])*1000/elapsed));
+    }
+    this.previous = current;
+    this.available = sample?.available === true;
+    const cellular = this.available ?
+      [networkRate(sample.rx_bytes_per_second),networkRate(sample.tx_bytes_per_second)] : [null,null];
+    this.wifi = [...this.wifi,wifi].slice(-60);
+    this.cellular = [...this.cellular,cellular].slice(-60);
+  }
+
+  get dual() {
+    return !!this.previous && this.cellular.at(-1).some(n => n !== null);
+  }
+  get source() {
+    return this.dual ? this.preferred : this.previous ? 'wifi' : 'cellular';
+  }
+}
 
 // Leave a gap wherever the device did not provide a sample.
 function plot(samples,{width,top,bottom,min,max}) {
@@ -62,7 +145,7 @@ function drawSeries(line,area,samples,bounds) {
 const uptime = value => { const n = finite(value); if (n === null || n < 0) return '—'; const p = x => String(x).padStart(2, '0'); return `${Math.floor(n / 86400)} 天 ${p(Math.floor(n / 3600) % 24)}:${p(Math.floor(n / 60) % 60)}:${p(Math.floor(n) % 60)}`; };
 const escapeHtml = value => String(value).replace(/[&<>'"]/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;',"'":'&#39;','"':'&quot;' }[c]));
 const icon = name => `<svg class="i" aria-hidden="true"><use href="#i-${name}"/></svg>`;
-const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', observing:'正在确认 SIM', absent:'未插 SIM', unavailable:'SIM 不可用' };
+const LINE = { ready:'SIM 就绪', locked:'SIM 已锁定', observing:'正在确认 SIM', absent:'未检测到 SIM', unavailable:'SIM 不可用' };
 
 export const SMS_MAX_BYTES = 4096;
 const smsId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -90,18 +173,135 @@ function smsOperation(result,id,line) {
   return value;
 }
 
+function networkTechnology(c) {
+  const values = Array.isArray(c.access_technologies) ? c.access_technologies : [];
+  if (radioGeneration(values) !== '4G') return values.filter(item => text(item,'')).join(' / ').toUpperCase();
+  // Only the serving band identifies duplex mode. Configured bands can contain both.
+  const cell = c.serving_cell;
+  const band = cell?.available === false ? null : cell?.channel_derived?.band;
+  if (Number.isInteger(band)) {
+    if (band >= 33 && band <= 53) return '4G TD-LTE';
+    if ([1,2,3,4,5,6,7,8,9,10,11,12,13,14,17,18,19,20,21,22,23,24,25,26,27,28,30,31,65,66,68,70,71,72,73,74,85,87,88].includes(band)) return '4G FDD-LTE';
+  }
+  return '4G LTE';
+}
+
+function bindMobileData(view) {
+  const toggle = $('topbarDataSwitch'), confirm = $('mobileDataConfirm');
+  let sample, dialog, pending;
+  function reset() {
+    clearInterval(dialog?.timer);
+    dialog = null;
+    confirm.disabled = true;
+  }
+  function cancel() {
+    if (dialog) view.closeModal('mobileDataModal');
+    reset();
+  }
+  $('mobileDataModal').addEventListener('dismiss',reset);
+  window.addEventListener('pagehide',cancel);
+  window.addEventListener('hashchange',cancel);
+  function paint() {
+    toggle.disabled = !sample || !!pending;
+    toggle.title = pending ? '正在等待设备确认' : !sample ? '当前无法控制蜂窝数据' :
+      sample.enabled ? '关闭蜂窝数据' : '开启蜂窝数据';
+  }
+  function finish(message) {
+    clearTimeout(pending?.timer);
+    pending = null;
+    paint();
+    if (message) view.toast(message,'info');
+  }
+  async function submit(enabled, confirmation, version) {
+    if (pending || !sample || sample.version !== version || sample.enabled === enabled) return;
+    const job = pending = {epoch:view.viewEpoch, enabled};
+    cancel();
+    paint();
+    try {
+      const result = await view.api.auth({op:'set_mobile_data', enabled, version, confirmation});
+      if (pending !== job) return;
+      if (result?.state !== 'pending' || !result.request_id) throw Error();
+      job.id = result.request_id;
+      job.timer = setTimeout(() => {
+        if (pending === job) finish('尚未收到设备回执，请刷新核对数据状态');
+      },25000);
+      void view.refreshStatus();
+    } catch {
+      if (pending === job) finish('未确认操作结果，请刷新设备状态后重试');
+    }
+  }
+  toggle.addEventListener('click',() => {
+    if (!sample || pending || dialog) return;
+    if (sample.enabled) return void submit(false,null,sample.version);
+    dialog = {version:sample.version};
+    $('mobileDataStep').textContent = '蜂窝数据 · 1 / 2';
+    $('mobileDataTitle').textContent = '开启蜂窝数据？';
+    $('mobileDataLine').textContent = [$('topbarOperator'),$('topbarLineNumber')].map(el=>el.textContent).join(' · ');
+    $('mobileDataNote').textContent = '设备将使用这张 SIM 卡上网，可能消耗套餐流量或产生额外费用。';
+    confirm.textContent = '继续';
+    confirm.disabled = false;
+    view.openModal('mobileDataModal');
+  });
+  confirm.addEventListener('click',async () => {
+    const step = dialog;
+    if (!step || confirm.disabled || sample?.version !== step.version || pending) return;
+    if (step.token) {
+      if (performance.now() >= step.deadline) await submit(true,step.token,step.version);
+      return;
+    }
+    confirm.disabled = true;
+    try {
+      const result = await view.api.auth({op:'prepare_mobile_data',version:step.version});
+      if (step !== dialog) return;
+      if (!result?.confirmation) throw Error();
+      step.token = result.confirmation;
+      step.deadline = performance.now() + 3000;
+      $('mobileDataStep').textContent = '蜂窝数据 · 2 / 2';
+      $('mobileDataTitle').textContent = '确认使用这张卡的流量？';
+      $('mobileDataNote').textContent = '请核对号码和套餐。倒计时结束后，仍需点击确认才会开启。';
+      const tick = () => {
+        if (step !== dialog) return;
+        const left = Math.ceil((step.deadline - performance.now()) / 1000);
+        if (left <= -11) { cancel(); view.toast('确认已过期，请重新操作','info'); return; }
+        confirm.textContent = left > 0 ? '确认开启（' + left + ' 秒）' : '确认开启';
+        confirm.disabled = left > 0;
+      };
+      tick();
+      step.timer = setInterval(tick,100);
+    } catch {
+      if (step !== dialog) return;
+      cancel();
+      view.toast('无法准备开启，请核对所有者登录和设备网络状态','info');
+    }
+  });
+  return (data,state) => {
+    sample = view.real && view.line?.status === 'ready' && data?.available === true &&
+      typeof data.enabled === 'boolean' && /^[a-f0-9]{64}$/.test(data.version) ? data : null;
+    toggle.setAttribute('aria-checked', String(state === 'on'));
+    if (dialog && (sample?.version !== dialog.version || sample.enabled)) cancel();
+    if (pending && !view.current(pending.epoch)) finish();
+    if (pending?.id && data?.request_id === pending.id && ['applied','rejected','unknown'].includes(data.state)) {
+      finish(data.state === 'applied' && data.enabled === pending.enabled ?
+        (data.enabled ? '蜂窝数据已开启' : '蜂窝数据已关闭') : '操作未确认，请核对当前数据状态');
+    }
+    paint();
+  };
+}
+
 export class DeviceIntegration {
   constructor({ api, toast, openModal, closeModal, onAuthenticated, onSmsChange, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks }) {
     Object.assign(this, { api, toast, openModal, closeModal, onAuthenticated, onSmsChange, clearMessage, renderMessages, renderCalls, renderWifi, getMessages, getCalls, getWifiNetworks });
     this.real = false;
     this.events = [];
     this.airsimView = 0;
+    this.airsimStale = false;
     this.receiptView = 0;
     let savedLimit;
     try { savedLimit = Number(localStorage.getItem('rustsimhub-log-limit')); } catch {}
     this.logLimit = Number.isInteger(savedLimit) && savedLimit >= 1 && savedLimit <= 500 ? savedLimit : 100;
     $('sessionLogLimit').value = String(this.logLimit);
     this.deviceEvents = { sms:[], calls:[] };
+    this.deviceEventFailures = {};
     this.eventSync = new EventSync({
       request:async command => {
         const generation = this.eventSync.generation, epoch = this.viewEpoch;
@@ -118,9 +318,9 @@ export class DeviceIntegration {
       reload:{ sms:batch => this.appendDeviceEvents('sms',batch), calls:batch => this.appendDeviceEvents('calls',batch) }
     });
     this.systemPrev = null;
-    this.temps = [];
+    this.trendSelection = null;
     this.resources = [];
-    this.traffic = [];
+    this.traffic = new TrafficSamples();
     this.network = null;
     this.line = null;
     this.poll = null;
@@ -142,6 +342,7 @@ export class DeviceIntegration {
     this.inboxTotal = null;
     this.callsTotal = null;
     this.listsBusy = false;
+    this.listNotice = {sms:'正在读取短信…',call:'正在读取通话记录…'};
     this.pendingOperation = null;
     this.smsReview = null;
     this.messageDetailGeneration = 0;
@@ -162,7 +363,7 @@ export class DeviceIntegration {
     });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
-      document, requireStatus:true, getToken: () => this.api.token, request: command => this.api.auth(command),
+      document, getToken: () => this.api.token, getDevicePin: () => this.real ? this.api.pin : null, request: command => this.api.auth(command),
       reconnect: () => {
         this.requireLogin();
         if (this.phoneBusy()) throw Error('当前有通话占用设备');
@@ -177,7 +378,7 @@ export class DeviceIntegration {
     const common = { document, getToken:() => this.api.token, request:command => this.api.auth(command), confirm:message => window.confirm(message) };
     const storage = { stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change) };
     this.apWifi = new ApConfigurator({
-      ...common, ...apWifiJournal(storage), login:() => this.api.loginApproved(),
+      ...common, discardButton:$('ap-wifi-discard'), ...apWifiJournal(storage), login:() => this.api.loginApproved(),
       blocked:() => !this.real || this.testRunning || this.phoneBusy() || this.wifiBusy || !!this.wifiReceipt() ||
         (!!this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
     });
@@ -185,7 +386,22 @@ export class DeviceIntegration {
     const getDevicePin = () => this.real && this.api.token ? this.api.pin : null;
     this.clientsPanel = new ClientsPanel({
       ...common,
-      onClients:clients => { $('clientCount').textContent = String(clients.filter(client => client.active && client.kind !== 'owner').length); }
+      request:async command => {
+        if (!['pending_pairings','clients'].includes(command.op)) return this.api.auth(command);
+        const epoch = this.viewEpoch;
+        const current = () => this.current(epoch) && this.activePage==='security';
+        return this.readSnapshot(command,current);
+      },
+      onUnavailable:error => {
+        $('clientCount').textContent = '—';
+        const denied = this.needsOwnerLogin(error);
+        $('clientsReauth').hidden = !denied;
+        if (denied) return '查看配对和授权列表需要重新验证所有者身份。';
+      },
+      onClients:clients => {
+        $('clientsReauth').hidden = true;
+        $('clientCount').textContent = String(clients.filter(client => client.active && client.kind !== 'owner').length);
+      }
     });
     this.nasPanel = new NasBridgePanel({ ...common, getDevicePin, ...nasJournal({
       ...storage, getDevicePin, getDb:() => this.api.db, getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
@@ -222,6 +438,7 @@ export class DeviceIntegration {
       document, audio:this.audio, audioReady:() => this.mediaAvailable,
       keypadInputId:'phone-number', pollWhen:() => this.activePage === 'phone' || this.phone.managing,
       canDial:() => !this.communicationHold(),
+      onCallStatus:status => this.renderCallStatus(status),
       reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
       confirmManual:message=>confirm(message),
       ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
@@ -241,10 +458,11 @@ export class DeviceIntegration {
     });
     window.addEventListener('pageshow', event => { if (event.persisted && this.real) this.phone.start(); });
     this.smsManager = new SmsManager({
-      document, request:command => {
-        if ((this.records?.job || this.records?.needsReview('sms')) && ['delete_sms','restore_sms'].includes(command.op)) throw Error('正在执行批量操作');
-        return this.api.auth(command);
-      }, reloadInbox:() => this.refreshLists(true),
+      document, request:command => this.api.auth(command),
+      canChange:() => !this.records?.job && !this.records?.needsReview('sms'),
+      verifyOwner:() => this.verifySmsAction(),
+      reviewButton:$('smsReviewChange'), onReviewChange:() => this.renderRecordActions(),
+      reloadInbox:async () => (await this.refreshLists(true))?.sms === true,
       confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions(), onRead:id => this.markSmsRead(id)
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
@@ -260,6 +478,7 @@ export class DeviceIntegration {
     document.addEventListener('visibilitychange', () => {
       if (this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
       if (document.hidden) this.configurationState.reset();
+      else if (this.real && !this.statusPending) void this.refreshStatus();
     });
     window.addEventListener('pagehide', () => {
       if (this.configurationEnabled) void this.configurationIndicator.set(false);
@@ -270,7 +489,7 @@ export class DeviceIntegration {
     });
     this.records = new RecordActions({
       request:command => this.api.auth(command),
-      verifySms:() => this.smsManager.permissions(),
+      verifySms:() => this.verifySmsAction(),
       refresh:kind => this.refreshRecords(kind),
       onChange:() => this.renderRecordActions(),
       currentView:kind => {
@@ -284,6 +503,7 @@ export class DeviceIntegration {
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
+    this.updateMobileData = bindMobileData(this);
     click('endSession', () => this.signOut());
     click('accountLogout', () => this.signOut());
     click('accountReauth', () => this.reauthenticateAccount());
@@ -313,7 +533,11 @@ export class DeviceIntegration {
         if (!this.records.needsReview(kind)) $(kind+'RecordsState').textContent='已刷新设备记录，请核对列表。';
       });
     }
-    click('otpClear', () => this.runRecordAction('sms',false,this.getMessages().filter(message=>message.code).map(message=>message.id)));
+    click('otpClear', () => {
+      if (!this.smsManager.otpFolderApi) throw Error('当前设备未提供全量验证码删除。');
+      return this.runRecordAction('otp',true);
+    });
+    click('moreOtpMessages', () => this.readSmsOtp(true));
     click('callDetailClose', () => this.closeCallDetail());
     click('pendingOperationQuery', () => this.queryPendingOperation());
     click('pendingOperationClear', () => this.clearPendingOperation());
@@ -325,23 +549,31 @@ export class DeviceIntegration {
     click('policySave', () => this.networkPolicy.save());
     click('policyQuery', () => this.refreshStatus());
     click('policyDismiss', () => this.networkPolicy.dismiss());
+    click('clientsReauth', async () => {
+      if (this.clientsPanel.busy || $('clientsReauth').disabled) return;
+      $('clientsReauth').disabled = true;
+      try {
+        await this.reauthenticateAccount();
+        if (this.activePage==='security') await this.loadSecurityPage();
+      } finally { $('clientsReauth').disabled = false; }
+    });
     click('networkOwnerLogin', async () => {
       if (this.phoneBusy() || this.callTest.running || this.wifiBusy) throw Error('请先结束正在处理的操作');
       await this.api.loginApproved();
       await this.refreshStatus();
+      if (this.activePage==='network') await this.readSavedWifiCapability();
     });
-    click('networkDetailsRefresh', () => this.refreshStatus());
+    click('networkDetailsRefresh', async () => {
+      await this.refreshStatus();
+      if (this.activePage==='network') await this.readSavedWifiCapability();
+    });
     click('trashButton', () => this.openTrash());
     click('trashBack', () => this.closeTrash());
-    click('sms-login', async () => {
-      if (this.phoneBusy() || this.callTest.running || this.smsManager.active) throw Error('请先结束正在执行的操作');
-      const epoch = this.viewEpoch;
-      await this.api.loginApproved();
-      this.requireCurrent(epoch);
-      const ready = await this.smsManager.permissions();
-      this.requireCurrent(epoch);
-      $('sms-management-state').textContent = ready ? '已验证所有者身份。' : '当前设备或账号暂未提供短信管理权限。';
-      if (ready && !$('trashCard').hidden) await this.smsManager.loadTrash(true);
+    click('savedWifiStart', () => this.startSavedWifiTest());
+    click('savedWifiAcknowledge', () => {
+      if (this.savedWifiJob) return;
+      sessionStorage.removeItem(this.savedWifiStorageKey());
+      this.renderSavedWifiTest();
     });
     click('networkConnectivity', () => this.runNetworkTest('connectivity'));
     click('networkDownload', () => this.runNetworkTest('download'));
@@ -377,10 +609,12 @@ export class DeviceIntegration {
     window.addEventListener('pagehide', () => this.bluetoothPanel.reset());
     window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'bluetooth') void this.bluetoothPanel.read(); });
     click('eventsRefresh', () => this.readDeviceEvents());
+    $('deviceEventFilter').addEventListener('input', () => this.renderDeviceEvents());
     click('eventsRestart', () => {
       if (this.eventSync.active) return;
       this.eventSync.reset();
       this.deviceEvents = {sms:[], calls:[]};
+      this.deviceEventFailures = {};
       this.renderDeviceEvents();
       return this.readDeviceEvents();
     });
@@ -391,15 +625,44 @@ export class DeviceIntegration {
         this.renderEvents();
       }
     });
+    $$('[data-monitor]').forEach(button => button.addEventListener('click', () => {
+      for (const tab of $$('[data-monitor]')) {
+        const active = tab === button;
+        tab.setAttribute('aria-pressed',String(active));
+        tab.classList.toggle('active',active);
+        $(tab.dataset.monitor).hidden = !active;
+      }
+    }));
+    $$('[data-traffic-source]').forEach(button => button.addEventListener('click', () => {
+      if (!this.traffic.dual) return;
+      this.traffic.preferred = button.dataset.trafficSource;
+      this.renderTraffic();
+    }));
+    $('processSort').onchange = () => this.renderProcesses(1);
     click('processRefresh', () => this.readProcesses());
-    $('processFilter').addEventListener('input', () => this.renderProcesses());
-    $('processHideSleeping').addEventListener('change', () => this.renderProcesses());
+    click('processPrevious', () => this.renderProcesses(this.processPage - 1));
+    click('processNext', () => this.renderProcesses(this.processPage + 1));
+    click('gnssRefresh', () => this.readGnss());
+    $('trendCursor').oninput = event => this.selectTrend(this.resources[event.target.valueAsNumber]);
+    click('trendLive', () => {
+      this.selectTrend(null);
+      $('trendCursor').focus();
+    });
+    $('processFilter').addEventListener('input', () => this.renderProcesses(1));
+    $('processHideSleeping').addEventListener('change', () => this.renderProcesses(1));
     $$('[data-test]').forEach(button => button.addEventListener('click', () => this.runTest(button.dataset.test).catch(error => this.toast(error.message, 'info'))));
     click('testCopy', () => this.copyText($('testReport').textContent, '测试结果已复制'));
     click('testStop', () => { this.stopTestRequested = true; return this.callTest.stop(); });
     click('receiptQuery', () => this.queryReceipt());
-    click('diagnosticsCopy', () => this.copyDiagnostics());
-    this.archive = new HistoryArchive({request:command => this.api.auth(command)});
+    $('diagnosticsReport').addEventListener('toggle', () => {
+      if ($('diagnosticsReport').open && this.real) this.renderDiagnostics();
+    });
+    click('diagnosticsCopy', () => this.copyText(this.renderDiagnostics(),'脱敏诊断已复制'));
+    for (const id of ['diagnosticsDownload','diagnosticsButton']) click(id, () => this.downloadDiagnostics());
+    this.archive = new HistoryArchive({
+      request:command => this.api.auth(command),
+      verify:() => this.reauthenticateAccount()
+    });
     window.addEventListener('pagehide', () => this.archive.reset());
     window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'history') void this.archive.open(); });
     $$('[data-refresh-page]').forEach(button => button.addEventListener('click', () => this.refreshAll().catch(error => this.toast(error.message, 'info'))));
@@ -407,9 +670,15 @@ export class DeviceIntegration {
       if (active || !this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.resetWifiEntry();
+      this.usbShare.reset();
       this.smsReview = null;
       this.smsRead.clear();
       document.documentElement.dataset.session = 'signed-out';
+      this.line = null;
+      this.renderDeviceAddress('');
+      this.renderDeviceLine();
+      this.renderDeviceNetwork();
       $('.app-shell').hidden = $('.mobile-nav').hidden = true;
       $('loginPage').hidden = false;
       this.resetAirsim();
@@ -423,6 +692,7 @@ export class DeviceIntegration {
       this.cancelNetworkTest();
       this.networkPolicy.reset();
       this.smsManager.reset();
+      this.resetSmsOtp();
       this.eventSync.reset();
       this.roaming.reset();
       void this.callTest.stop(false);
@@ -430,6 +700,7 @@ export class DeviceIntegration {
       this.clientsPanel.reset();
       this.firmware.reset();
       this.nasPanel.reset(); this.nknPanel.reset();
+      this.resetProcesses();
       this.stopPolling(); this.phone.reset();
       window.location.reload();
     };
@@ -629,25 +900,60 @@ export class DeviceIntegration {
     this.phone?.render();
     const op = this.pendingOperation;
     $('pendingOperationCard').hidden = !op;
-    $('pendingPhoneLink').hidden = op?.type !== 'call';
+    $('pendingPhoneLink').hidden = $('phoneReceipt').hidden = op?.type !== 'call';
     $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
     $('phone-sms-pending').hidden = op?.type !== 'sms';
     $('pendingSmsReview').hidden = !this.reviewableSms();
     this.onSmsChange?.();
+    const reference = $('pendingOperationReference'), number = $('pendingOperationId');
+    if (!op || op.id !== number.textContent) reference.open = false;
+    number.textContent = op?.id || '';
     if (!op) return;
-    $('pendingOperationState').textContent = ['submitted', 'cancelled', 'failed', 'unknown'].includes(op.state) ? ({ submitted:'已提交', cancelled:'已取消', failed:'已失败', unknown:'状态未知' }[op.state]) : op.submit_started ? '结果待确认' : '已准备';
-    $('pendingOperationDetail').textContent = `类型：${op.type === 'sms' ? '短信发送' : '通话操作'}\n操作 ID：${op.id}\n动作：${op.action}\n状态：${op.state}\n创建时间：${new Date(op.created_at).toLocaleString('zh-CN')}\n\n此记录只含操作编号，不含短信正文、密码或会话令牌。`;
+    const call = op.type === 'call';
+    const action = !call ? '短信发送' : op.action === 'hangup' && op.rejection ? '拒接' :
+      ({dial:'拨号', accept:'接听', reject:'拒接', hangup:'挂断', dtmf:'通话按键'})[op.action] || '通话';
+    const prepared = op.state === 'prepared' && op.submit_started === false;
+    const state = prepared ? '已准备' : op.state === 'submitted' ? '已提交' :
+      op.state === 'cancelled' ? '已取消' : op.state === 'failed' ? '已失败' :
+      op.state === 'unknown' ? '状态未知' : '结果待确认';
+    const time = new Date(op.created_at);
+    $('pendingOperationTitle').textContent = action + '回执';
+    $('pendingOperationIcon').setAttribute('href', call ? '#i-phone' : '#i-message');
+    $('pendingOperationTime').textContent = Number.isFinite(time.getTime()) ? '创建于 ' + time.toLocaleString('zh-CN') : '';
+    $('pendingOperationState').textContent = state;
+    $('pendingOperationState').className = 'pill ' + (this.canCloseOperation(op) ?
+      (op.state === 'failed' ? 'operation-failed' : 'neutral') : 'operation-uncertain');
+    const next = call ? '请到电话页核对原操作，确认后保存回执并关闭。' : '核对后可归档并关闭。';
+    let hint = next;
+    if (op.state === 'submitted') {
+      hint = !call ? '设备已接受短信发送请求，送达情况请另行核实。' + next :
+        op.action === 'dial' ? '拨号请求已提交，不代表电话已接通。' + next : next;
+    } else if (prepared) {
+      hint = call ? '尚未提交。请到电话页核对，或取消这次准备。' :
+        this.reviewableSms() ? '尚未发送。请核对收件人和内容，或放弃这次操作。' :
+          '尚未发送。可查询原操作，或放弃这次操作并保留草稿。';
+    } else if (!this.canCloseOperation(op)) {
+      hint = call ? '请到电话页查询原通话操作，核对结果前不要重复操作。' :
+        '请保留回执并查询原操作，核对结果前不要重复发送。';
+    }
+    $('pendingOperationDetail').textContent = hint;
     $('pendingOperationQuery').disabled = !!this.smsBusy;
     $('pendingOperationClear').disabled = !!this.smsBusy || !this.canCloseOperation(op);
-    $('pendingOperationClear').textContent=op.state==='prepared'?'放弃未发送操作':'归档并关闭';
+    $('pendingOperationClear').textContent=prepared?'放弃未发送操作':'归档并关闭';
     $('receiptType').value = op.type === 'sms' ? 'sms_operation' : 'call_operation';
     $('receiptId').value = op.id;
   }
   async restorePendingOperation() {
-    this.pendingOperation = await this.api.loadOperation('current');
+    const epoch = this.viewEpoch;
+    const operation = await this.api.loadOperation('current');
+    if (!this.current(epoch)) return;
+    this.pendingOperation = operation;
     this.persistedOperation = this.pendingOperation && {...this.pendingOperation};
     this.renderPendingOperation();
-    if (this.pendingOperation?.submit_started) this.toast('发现上次未确认的操作，请在“工具与诊断”查询原操作，不要重复发送', 'info');
+    if (operation && !this.canCloseOperation(operation)) {
+      this.toast(operation.type === 'call' ? '上次通话操作的结果尚未确认，请到电话页核对，避免重复操作' :
+        '上次短信发送的结果尚未确认，请在工具与诊断查询原操作，避免重复发送', 'info');
+    }
   }
   async queryPendingOperation() {
     await this.withSmsTask(async () => {
@@ -675,8 +981,9 @@ export class DeviceIntegration {
   }
 
   async afterLogin() {
-    this.viewEpoch++;
+    const epoch = ++this.viewEpoch;
     this.real = true;
+    this.resetWifiEntry();
     this.nknPanel.reset();
     this.firmware.reset();
     $('connectionLabel').textContent = '已连接设备';
@@ -693,33 +1000,53 @@ export class DeviceIntegration {
     $('.app-shell').hidden = $('.mobile-nav').hidden = false;
     if (!this.refreshNknTopbar) {
       const readUsage = signal => this.requestUsageCounts(signal);
-      this.refreshNknTopbar = bindUsageCounts($('nknTopbarCounts'), readUsage);
-      bindUsageCounts($('nknToolsCounts'), readUsage, {autoRefresh:false});
+      this.refreshNknTopbar = bindUsageCounts([$('nknTopbarCounts'), $('nknToolsCounts')], readUsage);
     }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
 
+    this.systemPrev = this.trendSelection = this.trendUptime = null;
+    this.resources = [];
+    this.statusIssue = '';
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
-    this.getWifiNetworks().splice(0); this.renderWifi();
+    this.getWifiNetworks().splice(0);
+    this.renderWifi();
+    $('.wifi-card .pill').textContent = '未扫描';
     this.prepareRealModeView();
     this.forwardPanel.reset();
     this.forwardHistory.reset();
     this.clientsPanel.reset();
     $('clientCount').textContent = '—';
-    this.emit('所有者登录成功', 'g');
-    await this.restorePendingOperation();
-    await this.networkPolicy.restore();
-    await this.refreshAll();
+    this.emit('设备会话已建立', 'g');
+    try {
+      await this.restorePendingOperation();
+      if (!this.current(epoch)) return;
+      await this.networkPolicy.restore();
+      if (!this.current(epoch)) return;
+      await this.refreshAll();
+    } catch (error) {
+      if (this.current(epoch)) throw error;
+      return;
+    }
+    if (!this.current(epoch)) return;
     this.phone.start();
     this.startPolling();
     this.onPage(document.querySelector('.page.active').id.slice(5));
-    this.toast('已连接真实设备');
+
   }
 
   prepareRealModeView() {
+    this.renderDeviceAddress(location.hostname);
+    this.renderDeviceLine();
+    this.renderDeviceNetwork();
     $('syncTime').textContent = '等待设备数据';
+    const protocol = location.protocol === 'https:' ? 'HTTPS' : 'HTTP';
+    $('flowProtocol').textContent = protocol;
+    $('heroTransport').textContent = $('networkAccessMode').textContent = $('sessionTransport').textContent = protocol+' 会话';
+    $('heroModel').textContent = 'RustSimHub 设备';
+    $('heroSystem').textContent = '正在读取系统信息';
     $('.chart-total strong').textContent = '正在读取';
     $('.network-primary p').textContent = '正在读取当前网络…';
     $('.network-primary .pill').textContent = '读取中';
@@ -727,9 +1054,12 @@ export class DeviceIntegration {
 
   startPolling() {
     this.stopPolling();
-    this.poll = setInterval(() => { if (!document.hidden) this.refreshStatus(); }, 5000);
+    // The phone controller observes the active call itself. Avoid competing
+    // with its lease renewal and hangup while the modem is ringing.
+    const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
+    this.poll = setInterval(() => { if (!defer() && !this.statusPending) void this.refreshStatus(); }, 5000);
     this.listPoll = setInterval(() => {
-      if (document.hidden) return;
+      if (defer()) return;
       this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
     }, 12000);
@@ -750,12 +1080,15 @@ export class DeviceIntegration {
       }
       this.closeTrash(false);
     }
-    if (page === 'messages') void this.smsManager.permissions();
+    if (this.activePage === 'messages' && page !== 'messages') this.resetSmsOtp();
     if (this.activePage === 'history' && page !== 'history') this.archive.reset();
     if (page === 'history') void this.archive.open();
     if (this.activePage === 'network' && page !== 'network') this.cancelNetworkTest();
+    if (this.activePage === 'processes' && page !== 'processes') this.resetProcesses();
+    if (this.activePage === 'events' && page !== 'events') this.eventSync.cancel();
     if (this.activePage === 'sim' && page !== 'sim') this.roaming.reset();
     if (page === 'sim') void this.roaming.read();
+    if (this.activePage === 'settings' && page !== 'settings') this.usbShare.suspend();
     if (page === 'settings') void this.usbShare.read();
     if (this.activePage === 'forwarding' && page !== 'forwarding') {
       this.forwardPanel.suspend();
@@ -768,12 +1101,18 @@ export class DeviceIntegration {
     if (this.activePage === 'tools' && page !== 'tools') {
       this.receiptView++;
       $('receiptResult').textContent = '尚未查询';
+      $('diagnosticsReport').open = false;
+      $('diagnosticsPreview').textContent = '';
       this.configurationState.read = null;
       this.configurationState.reset();
       this.nknPanel.reset();
     }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     this.activePage = page;
+    if (page === 'messages') void this.readSmsOtp();
+    if (page === 'gnss') void this.readGnss();
+    else this.gnssJob = null;
+    if (page === 'network') void this.readSavedWifiCapability();
     if (page === 'account') this.renderAccount();
     if (page === 'phone') {
       void this.readTestCapabilities();
@@ -790,13 +1129,21 @@ export class DeviceIntegration {
       this.configurationState.read = options => this.readConfiguration(options);
       this.configurationState.reset();
       this.emit('打开工具与诊断', 'b');
+      void this.readSmsCapability();
       void this.readTestCapabilities();
     }
   }
 
   async refreshAll() {
     if (!this.real) { this.openLogin(); return; }
-    await Promise.allSettled([this.refreshStatus(), this.refreshLists()]);
+    const reads = [this.refreshStatus(), this.refreshLists()];
+    if (this.activePage === 'processes') reads.push(this.readProcesses());
+    if (this.activePage === 'events') reads.push(this.readDeviceEvents());
+    if (this.activePage === 'gnss') reads.push(this.readGnss());
+    if (this.activePage === 'settings') reads.push(this.usbShare.read());
+    if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
+    if (this.activePage === 'messages' && $('trashCard').hidden) reads.push(this.readSmsOtp());
+    await Promise.allSettled(reads);
   }
   async readSnapshot(command, current) {
     // Core uses a shared state lock. Give short overlapping reads time to finish.
@@ -811,38 +1158,100 @@ export class DeviceIntegration {
   }
   async refreshStatus() {
     if (!this.real) return;
-    const epoch = this.viewEpoch, generation = ++this.statusGeneration;
+    const generation = ++this.statusGeneration;
+    this.statusPending = true;
+    try { await this.readStatus(generation); }
+    finally { if (generation === this.statusGeneration) this.statusPending = false; }
+  }
+  async readStatus(generation) {
+    const epoch = this.viewEpoch;
     const current=()=>this.current(epoch)&&generation===this.statusGeneration;
     const read=op=>this.readSnapshot({op},current);
     $('syncTime').textContent = '更新中…';
-    const [system, line, call] = await Promise.allSettled(['system_status','line_status','call_status'].map(read));
+    // Publish hardware as soon as its current reply arrives. NetworkManager
+    // and the modem can take longer or fail independently.
+    const publishSystem = value => {
+      const sample = value?.schema === 1 ? value : null;
+      if (current()) {
+        $('healthLabel').textContent = sample ? '设备在线' : '设备状态待确认';
+        $('heroConnection').textContent = sample ? '设备在线' : '状态待确认';
+        this.renderSystem(sample,Date.now());
+        this.renderDeviceAddress(location.hostname,sample?.wifi);
+      }
+      return sample;
+    };
+    const publishLine = value => {
+      if (current()) this.renderLine(value ?? {status:'unavailable'});
+      return value;
+    };
+    const [system, line, call] = await Promise.allSettled([
+      read('system_status').then(publishSystem, error => { publishSystem(null); throw error; }),
+      read('line_status').then(publishLine, error => { publishLine(null); throw error; }),
+      read('call_status')
+    ]);
     if (!current()) return;
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
     let basic;
-    if (network.value?.available !== true && $('#page-network').classList.contains('active')) {
+    if (network.value?.available !== true) {
+      this.renderDeviceNetwork();
       basic = await read('network_status').catch(() => null);
       if (!current()) return;
     }
     const failures = [];
-    $('healthLabel').textContent = system.status === 'fulfilled' ? '设备在线' : '设备状态待确认';
-    $('heroConnection').textContent = system.status === 'fulfilled' ? '设备在线' : '状态待确认';
-    if (system.status === 'fulfilled') {
-      try { this.renderSystem(system.value); } catch { failures.push('硬件'); }
-    } else {
-      this.drawHardwareTrend(null,null,null);
-      failures.push('硬件');
-    }
-    if (line.status === 'fulfilled') this.renderLine(line.value); else failures.push('SIM');
-    if (network.status === 'fulfilled') { try { this.renderNetwork(network.value,basic); } catch { failures.push('网络'); } }
-    else {
-      this.renderNetwork({available:false,reason:network.reason?.message},basic);
+    const responded = [system,line,call,network].some(result => result.status === 'fulfilled');
+    document.documentElement.dataset.connection = responded ? 'online' : 'uncertain';
+    $('connectionLabel').textContent = responded ? '已连接设备' : '连接待确认';
+    $('workspaceDeviceState').textContent = responded ? '已连接' : '连接待确认';
+    $('connectDevice').classList.toggle('connected',responded);
+    if (!system.value) failures.push('硬件');
+    if (line.status !== 'fulfilled') failures.push('SIM');
+    this.renderDeviceNetwork(network.value,basic);
+    const pageBasic = this.activePage === 'network' ? basic : null;
+    try {
+      if (network.status !== 'fulfilled' || typeof network.value?.available !== 'boolean') throw Error('缺少网络状态');
+      this.renderNetwork(network.value,pageBasic);
+    } catch {
+      this.renderNetwork({available:false,reason:network.reason?.message},pageBasic);
       failures.push('网络');
     }
-    if (call.status === 'fulfilled') this.renderCallStatus(call.value); else failures.push('通话');
-    $('settingsRelease').textContent = this.systemPrev?.firmware_version ? `v${this.systemPrev.firmware_version}` : '版本待读取';
-    $('syncTime').textContent = failures.length ? `${failures.join('、')}更新失败` : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
-    if (failures.length) this.emit(`状态更新失败：${failures.join('、')}；保留上次数据`, 'n');
+    if (call.status === 'fulfilled') this.renderCallStatus(call.value);
+    else { this.renderCallStatus({available:false}); failures.push('通话'); }
+    const issue = failures.join('、');
+    $('syncTime').textContent = issue ? issue+'更新失败' : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
+    if (issue !== (this.statusIssue || '')) {
+      this.statusIssue = issue;
+      if (issue) this.emit('状态更新失败：'+issue,'n');
+      else this.emit('设备状态已恢复更新');
+    }
+  }
+  closeMessage() {
+    this.messageDetailGeneration++;
+    this.smsManager.select(null);
+    this.clearMessage();
+  }
+  listReadFailed(kind,error) {
+    const sms=kind==='sms', label=sms?'短信':'通话记录';
+    const denied=error?.coreCode==='denied' || [401,403].includes(error?.httpStatus);
+    const rows=sms?this.getMessages():this.getCalls();
+    this.listNotice[kind]=denied ? '无权读取'+label+'，请核对当前账号权限' :
+      label+'读取失败，'+(rows.length?'当前显示上次读取的内容':'请稍后刷新');
+    if (denied) {
+      rows.splice(0);
+      if (sms) {
+        this.inboxTotal=this.inboxCursor=this.inboxVisibility=null;
+        this.smsRead.clear();
+        this.closeMessage();
+        $('moreMessages').hidden=true;
+        $('#page-overview .metric-card:first-child .metric-bottom strong').textContent='—';
+      } else {
+        this.callsTotal=this.callsCursor=null;
+        this.closeCallDetail();
+        this.syncCallPaging();
+      }
+    }
+    this.renderRecordActions();
+    this.emit(label+'更新失败：'+(error?.message || '请求失败'),'n');
   }
   async refreshLists(force = false) {
     if (!this.real) return;
@@ -854,107 +1263,284 @@ export class DeviceIntegration {
       const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
         this.readSnapshot({op,before:null,limit:16},current)));
       if (!current()) return;
-      if (inbox.status === 'fulfilled') this.applyInbox(inbox.value,force);
-      else this.emit(`短信列表更新失败：${inbox.reason?.message || '请求失败'}`, 'n');
-      if (calls.status === 'fulfilled') this.applyCalls(calls.value,force);
-      else this.emit(`通话列表更新失败：${calls.reason?.message || '请求失败'}`, 'n');
-      return {sms:inbox.status==='fulfilled',call:calls.status==='fulfilled'};
+      const results={sms:false,call:false};
+      for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
+        try {
+          if (result.status==='rejected') throw result.reason;
+          const page=result.value;
+          if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
+            throw Error('设备返回的记录列表不完整');
+          this.listNotice[kind]='';
+          if (kind==='sms') this.applyInbox(page,force);
+          else this.applyCalls(page,force);
+          results[kind]=true;
+        } catch (error) { this.listReadFailed(kind,error); }
+      }
+      return results;
     } finally { if (generation === this.listGeneration) this.listsBusy = false; }
+  }
+  resetSmsOtp() {
+    this.smsOtpJob=null;
+    this.smsOtp=null;
+    this.smsOtpIssue='';
+    $('moreOtpMessages').hidden=true;
+  }
+  async readSmsOtp(more=false) {
+    if (!this.real || this.activePage!=='messages' || !$('trashCard').hidden) return;
+    if (more && (this.smsOtpJob || !this.smsOtp?.hasMore)) return;
+    const job={}, epoch=this.viewEpoch, view=this.recordsViewEpoch;
+    const current=()=>this.current(epoch) && this.recordsViewEpoch===view && this.smsOtpJob===job;
+    const previous=more?this.smsOtp:null, button=$('moreOtpMessages');
+    this.smsOtpJob=job;
+    button.disabled=true;
+    try {
+      if (!more) {
+        await this.smsManager.permissions();
+        if (!current()) return;
+        if (!this.smsManager.otpFolderApi) { this.resetSmsOtp(); this.renderRecordActions(); return; }
+      }
+      const page=await this.readSnapshot({op:'sms_otp_recent',before:previous?.cursor??null,limit:16},current);
+      if (!current()) return;
+      const cursor=page?.cursor, sequence=value=>typeof value==='string' && /^(0|[1-9][0-9]{0,18})$/.test(value);
+      if (!Array.isArray(page?.messages) || page.messages.length>16 || typeof page.has_more!=='boolean' ||
+          !sequence(page.visibility_seq) || !sequence(cursor?.seq) ||
+          typeof cursor.db_epoch!=='string' || !cursor.db_epoch || cursor.db_epoch.length>64 ||
+          page.has_more && !page.messages.length) throw Error('验证码列表响应无效');
+      if (previous && (page.visibility_seq!==previous.visibility || cursor.db_epoch!==previous.cursor.db_epoch)) {
+        this.resetSmsOtp();
+        return await this.readSmsOtp();
+      }
+      if (previous && page.messages.length && BigInt(cursor.seq)>=BigInt(previous.cursor.seq)) throw Error('验证码分页未继续');
+      const rows=previous?[...previous.rows]:[], ids=new Set(rows.map(row=>row.id));
+      for (const message of page.messages) {
+        if (typeof message?.id!=='string' || !smsId.test(message.id) || ids.has(message.id) ||
+            typeof message.otp_code!=='string' || !/^[0-9]{4,8}$/.test(message.otp_code)) throw Error('验证码记录无效');
+        ids.add(message.id);
+        rows.push({...this.mapMessage(message),code:message.otp_code});
+      }
+      this.smsOtp={rows,cursor,visibility:page.visibility_seq,hasMore:page.has_more};
+      this.smsOtpIssue='';
+      button.hidden=!page.has_more;
+      this.renderRecordActions();
+    } catch (error) {
+      if (!current()) return;
+      this.smsOtp=null;
+      this.smsOtpIssue='设备验证码列表读取失败，暂显示已加载的短信。';
+      button.hidden=true;
+      this.renderRecordActions();
+    } finally {
+      if (current()) { this.smsOtpJob=null; button.disabled=false; }
+    }
   }
   async loadMoreMessages() {
     this.requireLogin();
-    if (!this.inboxCursor || this.listsBusy) return;
+    if (!this.inboxCursor || this.listsBusy || $('moreMessages').disabled) return;
     const epoch = this.viewEpoch, generation = this.listGeneration;
     $('moreMessages').disabled = true; $('moreMessages').textContent = '加载中…';
     try {
       const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent(epoch);
       if (generation !== this.listGeneration) return;
-      if (page.visibility_seq !== this.inboxVisibility || !page.cursor ||
-          page.cursor.db_epoch !== this.inboxCursor?.db_epoch) {
+      if (page.visibility_seq !== this.inboxVisibility || !page.cursor || !page.messages?.length ||
+          page.cursor.db_epoch !== this.inboxCursor?.db_epoch || page.cursor.seq===this.inboxCursor?.seq) {
         await this.refreshLists(true);
         return;
       }
       this.appendInbox(page); this.inboxCursor = page.cursor; this.inboxTotal = page.total;
       $('moreMessages').hidden = this.getMessages().length >= Number(page.total);
-    } catch (error) { this.toast(error.message, 'info'); }
+    } catch (error) {
+      if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('sms',error);
+    }
     finally { $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
+  }
+  syncCallPaging() {
+    const done = !this.callsCursor || this.getCalls().length >= this.callsTotal;
+    $('moreCalls').hidden = done;
+    $('moreCalls').disabled = $('allCalls').disabled = done || !!this.loadingCalls;
+    $('moreCalls').textContent = this.loadingCalls ? '加载中…' : '加载更多通话';
   }
   async loadMoreCalls() {
     this.requireLogin();
-    if (!this.callsCursor || this.listsBusy) return;
-    const epoch = this.viewEpoch, generation = this.listGeneration;
-    $('moreCalls').disabled = true; $('moreCalls').textContent = '加载中…';
+    if (!this.callsCursor || this.listsBusy || this.loadingCalls || this.getCalls().length >= this.callsTotal) return;
+    const epoch = this.viewEpoch, generation = this.listGeneration, before = this.callsCursor;
+    this.loadingCalls = true;
+    this.syncCallPaging();
     try {
-      const page = await this.api.auth({ op:'calls_recent', before:this.callsCursor, limit:16 }); this.requireCurrent(epoch);
-      if (generation !== this.listGeneration) return;
-      this.appendCalls(page); this.callsCursor = page.cursor; this.callsTotal = page.total;
-      $('moreCalls').hidden = this.getCalls().length >= Number(page.total);
-    } catch (error) { this.toast(error.message, 'info'); }
-    finally { $('moreCalls').disabled = false; $('moreCalls').textContent = '加载更多通话'; }
+      const page = await this.api.auth({op:'calls_recent',before,limit:16});
+      if (!this.current(epoch) || generation!==this.listGeneration || before!==this.callsCursor) return;
+      if (!page.cursor || page.cursor.db_epoch!==before.db_epoch || page.total!==this.callsTotal ||
+          page.cursor.seq===before.seq || !page.calls?.length) {
+        await this.refreshLists(true);
+        return;
+      }
+      this.appendCalls(page);
+      this.callsCursor = page.cursor;
+    } catch (error) {
+      if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('call',error);
+    } finally {
+      this.loadingCalls = false;
+      this.syncCallPaging();
+    }
   }
 
-  renderSystem(s) {
+  renderSystem(sample,receivedAt) {
+    const s = sample || {};
+    // Never join a sleeping tab, a reboot or a clock change to live readings.
+    const at = receivedAt ?? Date.now();
+    const last = this.resources?.at(-1);
+    const uptimeValid = Number.isSafeInteger(s.uptime_seconds) && s.uptime_seconds >= 0;
+    if ((last && (at < last.at || at - last.at > 15000)) ||
+        (uptimeValid && s.uptime_seconds < this.trendUptime)) {
+      this.resources = [];
+      this.systemPrev = this.trendSelection = this.trendUptime = null;
+    }
+    if (uptimeValid) this.trendUptime = s.uptime_seconds;
     const previous = this.systemPrev;
-    this.systemPrev = s;
-    if (s.wifi && (!this.network || this.network.available === false)) this.renderWifiLink(s.wifi);
-    $('settingsVersion').textContent = `当前运行 v${text(s.firmware_version)}。应用包需经过签名验证。`;
-    $('.hero-footer span:nth-child(2) strong').textContent = finite(s.uptime_seconds) === null ? '—' : new Date(Date.now() - s.uptime_seconds * 1000).toLocaleString('zh-CN');
-    const cpu = this.cpuPercent(previous, s);
-    const memTotal = finite(s.memory_total_bytes), memAvailable = finite(s.memory_available_bytes);
-    const memUsed = memTotal > 0 && memAvailable !== null && memAvailable >= 0 && memAvailable <= memTotal ? Math.round((memTotal - memAvailable) / memTotal * 100) : null;
-    const diskTotal = finite(s.storage_total_bytes), diskFree = finite(s.storage_free_bytes);
-    const diskUsed = diskTotal > 0 && diskFree !== null && diskFree >= 0 && diskFree <= diskTotal ? Math.round((diskTotal - diskFree) / diskTotal * 100) : null;
-    const temp = finite(s.temperature_c);
-    const model = text(s.model, '型号未知'), version = text(s.firmware_version, '未知版本');
-    const pairs = {
-      hwModel:model, hwCores:Number.isSafeInteger(s.cpu_cores) ? `${s.cpu_cores} 核` : '—', hwOs:text(s.os), hwKernel:text(s.kernel), hwVersion:version,
-      hwUptime:uptime(s.uptime_seconds), hwLoad:finite(s.load_1m) !== null ? s.load_1m.toFixed(2) : '—', hwCpu:cpu === null ? '采样中' : `${cpu}%`,
-      hwMemory:memUsed === null ? '—' : `${memUsed}%`, hwStorage:diskUsed === null ? '—' : `${diskUsed}%`, hwTemp:temp === null ? '—' : `${Math.round(temp)} °C`
+    this.systemPrev = sample;
+    const cpu = cpuPercent(previous,s);
+    const cores = Number.isSafeInteger(s.cpu_cores) && s.cpu_cores > 0 ? s.cpu_cores+' 核' : '—';
+    const load = finite(s.load_1m) !== null && s.load_1m >= 0 ? s.load_1m.toFixed(2) : '—';
+    const degrees = finite(s.temperature_c);
+    const temp = degrees !== null && degrees >= -40 && degrees <= 150 ? degrees : null;
+    const temperature = temp === null ? '—' : Math.round(temp)+' °C';
+    const uptimeText = uptime(s.uptime_seconds);
+    const sampled = sample ? new Date(at).toLocaleTimeString('zh-CN',{hour12:false}) : null;
+    const cpuText = cpu !== null ? cpu+'%' : hasCpuCounters(s) ? '采样中' : '—';
+    const capacity = (total,free) => {
+      const percent = usedPercent(total,free);
+      if (percent === null) return {percent,detail:'暂无读数'};
+      return {percent,usage:bytes(total-free)+' / '+bytes(total),detail:'可用 '+bytes(free)};
     };
-    Object.entries(pairs).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
-    $('hwCpuBar').style.width = `${cpu || 0}%`; $('hwMemoryBar').style.width = `${memUsed || 0}%`; $('hwStorageBar').style.width = `${diskUsed || 0}%`;
-    $('.workspace-card strong').textContent = model;
-    $('.sidebar-footer b').textContent = `v${version}`;
-    $('.device-copy p').textContent = `${text(s.os)} · 独立 Linux 通信设备`;
-    $('.hero-footer strong').textContent = uptime(s.uptime_seconds);
-    const settingsValues = { '设备型号':model, '处理器':Number.isSafeInteger(s.cpu_cores) ? `Snapdragon 410 · ${s.cpu_cores} 核` : '—', '系统架构':text(s.os), '内核版本':text(s.kernel), '存储空间':`${bytes(diskTotal && diskFree !== null ? diskTotal - diskFree : null)} / ${bytes(diskTotal)}`, '运行时间':uptime(s.uptime_seconds) };
-    $$('#page-settings .info-list>div').forEach(row => { const label = row.querySelector('span')?.textContent; if (settingsValues[label]) row.querySelector('strong').textContent = settingsValues[label]; });
-    const resources = $$('#page-settings .resource-list>div');
-    [cpu, memUsed, diskUsed].forEach((percent, index) => {
-      resources[index].querySelector('.progress-track i').style.width = (percent ?? 0) + '%';
+    const memory = capacity(s.memory_total_bytes,s.memory_available_bytes);
+    const storage = capacity(s.storage_total_bytes,s.storage_free_bytes);
+    const data = capacity(s.data_storage_total_bytes,s.data_storage_free_bytes);
+    const cpuDetail = [cores === '—' ? null : cores, load === '—' ? null : '1 分钟负载 '+load]
+      .filter(Boolean).join('\n') || '暂无读数';
+    const readings = {Cpu:{percent:cpu,detail:cpuDetail}, Memory:memory, Storage:storage, Data:data};
+    const keepUnitsTogether = value => value.replace(/(\d) ([KMGT]?B)\b/g,'$1\u00a0$2');
+    for (const [name,reading] of Object.entries(readings)) {
+      const value = name==='Cpu' ? cpuText : reading.percent===null ? '—' : reading.percent+'%';
+      const width = (reading.percent ?? 0)+'%';
+      const state = reading.percent !== null ? 'ready' : value === '采样中' ? 'sampling' : 'missing';
+      const usageText = keepUnitsTogether(reading.usage ?? '');
+      const detail = sample ? reading.detail : '更新失败';
+      for (const prefix of ['perf','settings']) {
+        const tile = $(prefix+name);
+        const usage = tile.querySelector('.performance-usage');
+        tile.querySelector('strong').textContent = value;
+        tile.querySelector('small').textContent = detail;
+        usage.hidden = !usageText;
+        usage.textContent = usageText;
+        tile.setAttribute('data-reading',state);
+        tile.style.setProperty('--amount',width);
+      }
+      $('hw'+name).textContent = value;
+      $('hw'+name+'Bar').style.width = width;
+      $('hw'+name+'State').textContent = usageText ?
+        usageText+'\n'+keepUnitsTogether(detail) : detail.replace('\n',' · ');
+    }
+    $('settingsSample').textContent = $('perfTime').textContent = sampled ? '采样于 '+sampled : '设备读数更新失败';
+    $('settingsDeviceReading').textContent = sample ? '已读取' : '读数不可用';
+    $('settingsDeviceReading').classList.toggle('success',!!sample);
+    $('settingsDeviceReading').classList.toggle('neutral',!sample);
+    $('settingsTemperature').textContent = $('hwTemp').textContent = temperature;
+    $('hwLoad').textContent = load;
+    $('hwCores').textContent = cores;
+    $('hwUptime').textContent = $('.hero-footer strong').textContent = uptimeText;
+    const model = text(s.model,'RustSimHub 设备');
+    const app = applicationVersion(s), software = text(s.firmware_version,'');
+    const softwareVersion = software ? '软件 v'+software : '';
+    $('settingsRelease').textContent = app || (sample ? '应用版本未报告' : '版本待读取');
+    $('settingsVersion').textContent = sample ?
+      [app ? '正在运行'+app : '应用版本未报告',softwareVersion].filter(Boolean).join(' · ') :
+      '暂未读取到版本。';
+    $('hwModel').textContent = sample ? model : '—';
+    $('heroModel').textContent = $('.workspace-card strong').textContent = model;
+    $('hwOs').textContent = text(s.os);
+    $('hwKernel').textContent = text(s.kernel);
+    $('hwVersion').textContent = sample ? app || '未报告' : '—';
+    $('.sidebar-footer b').textContent = app || '应用版本未知';
+    $('heroSystem').textContent = !sample ? '系统读数更新失败' :
+      [text(s.os,''),app,softwareVersion].filter(Boolean).join(' · ') || '系统信息未提供';
+    $('.hero-footer span:nth-child(2) strong').textContent = uptimeValid ?
+      new Date(at-s.uptime_seconds*1000).toLocaleString('zh-CN') : '—';
+    const settingsValues = { '设备型号':$('hwModel').textContent,'在线核心':cores,'操作系统':$('hwOs').textContent,
+      '内核版本':$('hwKernel').textContent,'运行时间':uptimeText };
+    $$('#page-settings .info-list>div').forEach(row => {
+      const label=row.querySelector('span')?.textContent;
+      if (Object.hasOwn(settingsValues,label)) row.querySelector('strong').textContent=settingsValues[label];
     });
-    if (resources[0]) resources[0].querySelector('strong').textContent = cpu === null ? '采样中' : `${cpu}%`;
-    if (resources[1]) resources[1].querySelector('strong').textContent = memTotal && memAvailable !== null ? `${bytes(memTotal - memAvailable)} / ${bytes(memTotal)}` : '—';
-    if (resources[2]) resources[2].querySelector('strong').textContent = diskTotal && diskFree !== null ? `${bytes(diskTotal - diskFree)} / ${bytes(diskTotal)}` : '—';
-    if (resources[3]) resources[3].querySelector('strong').textContent = temp === null ? '—' : `${Math.round(temp)} °C`;
-    const overviewTemp = $('#page-overview .metric-card:nth-child(4)');
-    overviewTemp.querySelector('.metric-bottom strong').textContent = temp === null ? '—' : String(Math.round(temp));
-    overviewTemp.querySelector('.pill').textContent = temp === null ? '未提供' : '实时';
-    this.drawHardwareTrend(cpu,memUsed,temp);
+    const overviewTemp = $('overviewTemperature');
+    const temperatureState = overviewTemp.querySelector('.pill');
+    overviewTemp.querySelector('.metric-bottom strong').textContent = temp===null ? '—' : String(Math.round(temp));
+    overviewTemp.querySelector('.metric-bottom > span').hidden = temp===null;
+    temperatureState.textContent = !sample ? '更新失败' : temp===null ? '未提供' : '已采样';
+    temperatureState.classList.toggle('success',temp!==null);
+    temperatureState.classList.toggle('neutral',temp===null);
+    this.drawHardwareTrend(cpu,memory.percent,temp,at,!!sample);
   }
-  cpuPercent(prev, next) {
-    const values = [prev?.cpu_busy_ticks, prev?.cpu_total_ticks, next?.cpu_busy_ticks, next?.cpu_total_ticks];
-    if (!prev || values.some(v => !Number.isSafeInteger(v) || v < 0) || next.cpu_total_ticks <= prev.cpu_total_ticks || next.cpu_busy_ticks < prev.cpu_busy_ticks) return null;
-    return Math.max(0, Math.min(100, Math.round((next.cpu_busy_ticks - prev.cpu_busy_ticks) / (next.cpu_total_ticks - prev.cpu_total_ticks) * 100)));
-  }
-  drawHardwareTrend(cpu,memory,temp) {
-    this.temps=[...this.temps,temp].slice(-30);
-    const validTemps=this.temps.filter(value=>value!==null);
-    const spark=validTemps.length>1 ? plot(this.temps,{
-      width:100,top:2,bottom:26,min:Math.min(...validTemps)-1,max:Math.max(...validTemps)+1
-    }).line : '';
+  drawHardwareTrend(cpu,memory,temp,at,sampleAvailable) {
+    this.resources=[...this.resources,{cpu,memory,temp,at}].slice(-60);
+    const temps=this.resources.slice(-30).map(point=>point.temp);
+    const validTemps=temps.filter(value=>value!==null);
+    let spark='',range='';
+    if (validTemps.length>1) {
+      const min=Math.min(...validTemps), max=Math.max(...validTemps);
+      spark=plot(temps,{width:100,top:2,bottom:26,min:min-1,max:max+1}).line;
+      const low=Math.round(min), high=Math.round(max);
+      range=(low===high ? low : low+'–'+high)+' °C';
+    }
     $('hwTempLine').setAttribute('d',spark);
-    $('overviewTempLine').setAttribute('d',spark);
+    $('overviewTempLine').setAttribute('d',temp===null ? '' : spark);
     const tempState=$('hwTempState');
-    tempState.textContent=temp===null?'等待采样':'实时';
+    if (temp===null) {
+      const status=sampleAvailable ? '暂无读数' : '更新失败';
+      tempState.textContent=spark ? status+' · 历史 '+range : status;
+    } else {
+      tempState.textContent=spark ? '近期 '+range : '实时采样';
+    }
     tempState.classList.toggle('success',temp!==null);
 
-    this.resources=[...this.resources,[cpu,memory]].slice(-60);
     const bounds={width:600,top:6,bottom:154,min:0,max:100};
-    const haveCpu=drawSeries('hwTrendPath','hwAreaPath',this.resources.map(pair=>pair[0]),bounds);
-    const haveMemory=drawSeries('hwMemoryTrendPath',null,this.resources.map(pair=>pair[1]),bounds);
-    $('hwTrendState').textContent=cpu===null && memory===null?'当前采样缺失':
-      haveCpu || haveMemory?'本次会话采样':'等待更多样本';
+    drawSeries('hwTrendPath','hwAreaPath',this.resources.map(point=>point.cpu),bounds);
+    drawSeries('hwMemoryTrendPath',null,this.resources.map(point=>point.memory),bounds);
+    this.selectTrend(this.trendSelection);
+  }
+
+  selectTrend(selection) {
+    const points=this.resources, last=points.length-1;
+    if (last<0) return;
+    // Retain the selected object when the sliding window drops an older sample.
+    const selected=points.indexOf(selection);
+    const index=selected>=0 ? selected : last;
+    const point=points[index], live=index===last;
+    this.trendSelection=live ? null : point;
+    const clock=p=>new Date(p.at).toLocaleTimeString('zh-CN',{hour12:false});
+    const percent=n=>n===null?'—':n+'%';
+    const cpu=percent(point.cpu), memory=percent(point.memory);
+    const temp=point.temp===null?'—':Math.round(point.temp)+' °C';
+    const position=last ? index/last*100 : 100;
+    const cursor=$('trendCursor'), guide=$('trendGuide');
+    cursor.max=String(Math.max(1,last));
+    cursor.value=String(last ? index : 1);
+    cursor.disabled=last<1;
+    cursor.setAttribute('aria-valuetext',clock(point)+'，CPU '+cpu+'，内存 '+memory+'，温度 '+temp);
+    guide.hidden=last<1;
+    guide.style.left=position+'%';
+    for (const [id,value] of [['trendCpuDot',point.cpu],['trendMemoryDot',point.memory]]) {
+      const dot=$(id);
+      dot.hidden=value===null;
+      if (value!==null) dot.style.top=((154-1.48*value)/160*100)+'%';
+    }
+    $('trendCpu').textContent=cpu;
+    $('trendMemory').textContent=memory;
+    $('trendTemp').textContent=temp;
+    $('trendStart').textContent=last?clock(points[0]):'';
+    $('trendEnd').textContent=clock(points[last]);
+    $('trendTime').textContent=(live?'最新 · ':'历史 · ')+clock(point);
+    $('trendLive').hidden=live;
+    $('trendHint').hidden=!live || last<1;
+    $('hwTrendState').textContent=point.cpu===null && point.memory===null?'该次占用读数缺失':
+      last<1?'等待更多样本':live?'最近 '+points.length+' 次采样':'第 '+(index+1)+' / '+points.length+' 次';
   }
 
   communicationHold() {
@@ -963,8 +1549,10 @@ export class DeviceIntegration {
   }
 
   renderLine(line) {
-    const previous=this.communicationHold();
+    const previous=this.communicationHold(), oldLine=this.line;
     this.line = line;
+    this.renderDeviceLine(line);
+    if (line.status !== oldLine?.status || line.line !== oldLine?.line) this.renderDeviceNetwork();
     if (previous!==this.communicationHold()) {
       this.onSmsChange?.();
       this.phone.render();
@@ -972,20 +1560,61 @@ export class DeviceIntegration {
     }
     const label = LINE[line.status] || 'SIM 状态未知';
     $('simLineState').textContent = label;
-    $('.device-tags span:first-child').innerHTML = `${icon('signal')}${label}`;
     $('phoneLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
   }
 
+  renderDeviceAddress(host,wifi) {
+    const hostIsIp = /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.startsWith('[');
+    const wifiIpv4 = typeof wifi?.ipv4 === 'string' ? wifi.ipv4 : '';
+    const octets = wifiIpv4.split('.');
+    const wifiHasIpv4 = wifi?.connected === true && octets.length === 4 &&
+      octets.every(value => /^\d{1,3}$/.test(value) && Number(value) <= 255) &&
+      Number(octets[0]) > 0 && Number(octets[0]) < 224 && Number(octets[0]) !== 127;
+    const address = !hostIsIp && wifiHasIpv4 ? wifiIpv4 : host;
+    $('topbarAddressLabel').textContent = host && !hostIsIp && !wifiHasIpv4 ? '访问地址' : '设备 IP';
+    $('topbarAddress').textContent = address || '—';
+    $('topbarAddress').title = address === host ? host : `${address} · 通过 ${host} 访问`;
+  }
+
+  renderDeviceLine(line) {
+    const number = line?.status === 'ready' && typeof line.own_number === 'string' &&
+      /^\+?[0-9]{3,15}$/.test(line.own_number) ? line.own_number : null;
+    $('topbarLineNumber').textContent = number?.replace(/^(?:\+?86)?(1[3-9]\d)(\d{4})(\d{4})$/, '+86 $1 $2 $3') || '号码未提供';
+  }
+
+  renderDeviceNetwork(sample,basic) {
+    // Core radio data belongs to the ready line. Reuse monitor data only while
+    // the current line is ready so a cached operator cannot survive SIM removal.
+    const ready = this.line?.status === 'ready';
+    const passive = ready ? this.line.radio : null;
+    const monitored = ready && sample?.available === true && sample.cellular?.available !== false ? sample.cellular : null;
+    const operators = [passive?.operator,monitored?.operator,passive?.operator_code,monitored?.operator_code];
+    const operator = operators.find(value => typeof value === 'string' && !/^(?:unknown|未注册|未知|[-—]+)?$/i.test(value.trim()));
+    $('topbarOperator').textContent = networkView({cellular:{operator}}).operator || '未知';
+    const data = ready && sample?.available === true ? sample.mobile_data : null;
+    const state = typeof data?.enabled === 'boolean' ? (data.enabled ? 'on' : 'off') : ordinaryDataStatus(sample,basic);
+    this.updateMobileData?.(data,state);
+    const generation = radioGeneration(passive?.access_technologies) || radioGeneration(monitored?.access_technologies);
+    $('deviceTopbar').dataset.dataState = state;
+    $('topbarDataLabel').textContent = generation ? `${generation} 数据` : '蜂窝数据';
+    const [rx,tx] = state === 'on' ? [networkRate(sample.rx_bytes_per_second),networkRate(sample.tx_bytes_per_second)] : [null,null];
+    const showRates = state === 'on' && (rx !== null || tx !== null);
+    $('topbarDataState').textContent = state === 'off' ? '数据关闭' : state === 'on' ? '等待速率采样' : '状态未知';
+    $('topbarDataState').hidden = showRates;
+    $('topbarDataRates').hidden = !showRates;
+    $('topbarDataRx').textContent = rate(rx);
+    $('topbarDataTx').textContent = rate(tx);
+  }
+
   applySignal(percent) {
-    const value = finite(percent);
-    const rounded = value === null ? null : Math.max(0, Math.min(100, Math.round(value)));
+    const rounded = Number.isFinite(percent) && percent >= 0 && percent <= 100 ? Math.round(percent) : null;
     const gauge = $('.gauge-number strong'); if (gauge) gauge.textContent = rounded === null ? '—' : String(rounded);
-    const unit = $('.gauge-number span'); if (unit) unit.textContent = '%';
+    const unit = $('.gauge-number span'); if (unit) unit.hidden = rounded === null;
     const arc = $('.signal-card .gauge-value'); if (arc) arc.style.strokeDasharray = rounded === null ? '0 100' : `${rounded} 100`;
     const bars = $$('.signal-bars i');
-    const active = rounded === null ? 0 : Math.max(1, Math.round(rounded / 100 * bars.length));
+    const active = rounded === null || rounded === 0 ? 0 : Math.max(1, Math.round(rounded / 100 * bars.length));
     bars.forEach((bar, i) => bar.classList.toggle('on', i < active));
     const quality = rounded === null ? '未知' : rounded >= 75 ? '优秀' : rounded >= 50 ? '良好' : rounded >= 25 ? '一般' : '较弱';
     $$('.signal-card .pill').forEach(pill => { pill.textContent = quality; pill.classList.toggle('success', rounded !== null && rounded >= 50); pill.classList.toggle('neutral', rounded === null || rounded < 50); });
@@ -993,34 +1622,58 @@ export class DeviceIntegration {
   }
 
   renderWifiLink(link) {
-    const connected = link.connected === true;
-    $('.network-primary h2').textContent = text(link.interface, 'Wi-Fi');
-    $('.network-primary p').textContent = connected ? `局域网 · ${text(link.ipv4, '地址未提供')}` : '当前 Wi-Fi 未连接';
+    const connected = link?.connected === true, known = typeof link?.connected === 'boolean';
+    $('overviewWifi').dataset.state = connected ? 'online' : known ? 'offline' : 'unknown';
+    $('heroWifi').textContent = connected ? '已连接' : known ? '未连接' : '状态未确认';
+    $('overviewWifiDetail').textContent = connected ?
+      [text(link.interface,''),text(link.ipv4,'IPv4 未报告')].filter(Boolean).join(' · ') :
+      known ? text(link?.interface,'当前无 Wi-Fi 链路') : '暂未读取到 Wi-Fi 状态';
+    $('.network-primary h2').textContent = text(link?.interface, 'Wi-Fi');
+    $('.network-primary p').textContent = connected ? `局域网 · ${text(link.ipv4, '地址未提供')}` : known ? '当前 Wi-Fi 未连接' : '等待设备报告 Wi-Fi 状态';
     const badge=$('.network-primary .pill');
-    badge.textContent=connected?'已连接':'未连接';
+    badge.textContent=connected?'已连接':known?'未连接':'状态未确认';
     badge.classList.toggle('success',connected);
     badge.classList.toggle('neutral',!connected);
-    $('.connection-flow .flow-node:nth-child(3) small').textContent = text(link.ipv4, location.hostname);
+    $('.connection-flow .flow-node:nth-child(3) small').textContent = connected ? text(link.ipv4, location.hostname) : location.hostname;
   }
 
-  drawTraffic(sample) {
-    const available=sample.available===true;
-    const rx=available?networkRate(sample.rx_bytes_per_second):null;
-    const tx=available?networkRate(sample.tx_bytes_per_second):null;
-    $('.chart-total strong').textContent=rx===null&&tx===null?
-      (sample.available===true?'等待蜂窝采样':'设备暂未提供网络监测'):rate(rx)+' / '+rate(tx);
-    $('networkReceiveRate').textContent=rate(rx);
-    $('networkSendRate').textContent=rate(tx);
-    this.traffic=[...this.traffic,[rx,tx]].slice(-60);
-    const measured=this.traffic.flat().filter(value=>value!==null);
-    const max=Math.max(125000,...measured);
+  renderTraffic() {
+    const {source,dual,available,previous} = this.traffic;
+    const samples = this.traffic[source];
+    const [rx,tx] = samples.at(-1);
+    // Skip only leading gaps. A gap after the first reading separates runs.
+    const measuredPair = pair => pair.some(n => n !== null);
+    const first = samples.findIndex(measuredPair);
+    const history = first === -1 ? [] : samples.slice(first);
+    const link = source === 'wifi' ? 'Wi-Fi' : available ? '蜂窝' : '';
+    $('trafficSources').hidden = !dual;
+    for (const tab of $$('[data-traffic-source]')) {
+      const active = tab.dataset.trafficSource === source;
+      tab.setAttribute('aria-pressed',String(active));
+      tab.classList.toggle('active',active);
+    }
+    $('trafficSource').hidden = dual || !link;
+    $('trafficSource').textContent = link;
+    const waiting = rx === null && tx === null;
+    $('.chart-total strong').textContent = !waiting ? '' : previous ? '等待下一次 Wi-Fi 采样' :
+      available ? '等待蜂窝采样' : '设备暂未提供网络监测';
+    $('trafficReceive').textContent = $('networkReceiveRate').textContent = rate(rx);
+    $('trafficSend').textContent = $('networkSendRate').textContent = rate(tx);
+    $('networkReceiveLabel').textContent = source === 'wifi' ? 'Wi-Fi 接收' : link+'下载';
+    $('networkSendLabel').textContent = source === 'wifi' ? 'Wi-Fi 发送' : link+'上传';
+    $('#trafficChart svg').setAttribute('aria-label',(link || '网络')+'收发速率趋势，接收 '+rate(rx)+'，发送 '+rate(tx));
+    const measured = history.flat().filter(value => value !== null);
+    const max = Math.max(1,...measured);
+    const count = history.filter(measuredPair).length;
+    $('trafficCount').textContent = link && count ? link+' · '+count+' 次读数' : '本次会话收发速率';
     const bounds={width:700,top:10,bottom:158,min:0,max};
+    let trend = false;
     $$('.traffic-chart .chart-y span').forEach((axis,index)=>{
       axis.textContent=index===4?'0':measured.length?rate(max*(4-index)/4):'—';
     });
     for (const [index,line,area,barSeries] of [[0,'lineCell','areaCell','networkReceiveBars'],[1,'lineWifi','areaWifi','networkSendBars']]) {
-      const series=this.traffic.map(pair=>pair[index]);
-      drawSeries(line,area,series,bounds);
+      const series=history.map(pair=>pair[index]);
+      if (drawSeries(line,area,series,bounds)) trend = true;
       const recent=series.slice(-8);
       const values=[...Array(8-recent.length).fill(null),...recent];
       [...$(barSeries).children].forEach((bar,i)=>{
@@ -1028,6 +1681,8 @@ export class DeviceIntegration {
         bar.style.setProperty('--sample-height',value>0?Math.max(4,100*value/max)+'%':'0%');
       });
     }
+    $('trafficChart').hidden = waiting || !trend;
+    if (!trend && !waiting) $('.chart-total strong').textContent = '正在采样，稍后显示趋势';
   }
 
   renderNetwork(sample,basic) {
@@ -1035,23 +1690,41 @@ export class DeviceIntegration {
     renderNetworkLinks(sample,basic);
     this.renderNetworkTestLinks(sample);
     void this.networkPolicy.observe(sample);
-    this.drawTraffic(sample);
-    if (sample.available === false && this.systemPrev?.wifi) this.renderWifiLink(this.systemPrev.wifi);
-    const c = sample.cellular || {}, cell = c.serving_cell || {}, devices = Array.isArray(sample.devices) ? sample.devices : [];
-    const wifi = devices.find(d => d.kind === 'wifi' && String(d.state).startsWith('100 '));
-    const modem = devices.find(d => d.kind === 'cellular' && String(d.state).startsWith('100 '));
-    const ip = d => Array.isArray(d?.ipv4) ? String(d.ipv4[0] || '').split('/')[0] : '';
-    if (wifi) this.renderWifiLink({ connected:true, interface:wifi.interface, ipv4:ip(wifi) });
+    this.traffic.append(sample);
+    this.renderTraffic();
+    const raw = sample.available === true && sample.cellular?.available !== false ? sample.cellular || {} : {};
+    const c = {...raw,operator:networkView({cellular:raw}).operator};
+    const cell = c.serving_cell || {};
+    const detailed = sample.available===true;
+    const devices = detailed ? sample.devices : basic?.schema === 1 ? basic.devices : null;
+    const linksKnown = Array.isArray(devices);
+    const links = linksKnown ? devices.filter(Boolean) : [];
+    const online = d => d.state===100 || String(d.state).startsWith('100 ');
+    const wifi = links.find(d => d.kind==='wifi' && online(d)) || links.find(d => d.kind==='wifi');
+    const modem = links.find(d => d.kind==='cellular' && online(d));
+    const addresses = wifi?.ipv4 || wifi?.local_ipv4;
+    this.renderWifiLink(wifi ? {connected:online(wifi),interface:wifi.interface,
+      ipv4:Array.isArray(addresses) ? String(addresses[0] || '').split('/')[0] : ''} :
+      linksKnown ? {connected:false} : this.systemPrev?.wifi);
+    const tech = networkTechnology(c);
+    const signal = Number.isFinite(c.signal_percent) && c.signal_percent >= 0 && c.signal_percent <= 100 ? c.signal_percent : null;
+    this.renderOverviewCell(modem,linksKnown,c,tech,signal);
+    $('flowRadio').textContent = tech.split(' / ')[0] || '—';
+    $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
     const usage = sample.usage || {}, policy = sample.policy || {};
-    const total = finite(usage.total_bytes), limit = policy.enabled ? finite(policy.limit_bytes) : null;
-    const metric = $$('.metric-card')[2];
-    if (metric) { metric.querySelector('.metric-bottom strong').textContent = total === null ? '—' : (total / 1e9).toFixed(2); metric.querySelector('.metric-bottom>span').textContent = limit ? `/ ${(limit / 1e9).toFixed(0)} GB` : '/ 未设限额'; const bar = metric.querySelector('.mini-progress i'); if (bar) bar.style.width = `${limit && total !== null ? Math.min(100, total / limit * 100) : 0}%`; }
-    const signal = finite(c.signal_percent);
+    const total = detailed && finite(usage.total_bytes)!==null && usage.total_bytes>=0 ? usage.total_bytes : null;
+    const limit = detailed && policy.enabled===true && finite(policy.limit_bytes)>0 ? policy.limit_bytes : null;
+    const metric = $('#page-overview .metric-card:nth-child(3)');
+    metric.querySelector('.metric-bottom strong').textContent = total===null ? '—' : bytes(total);
+    metric.querySelector('.metric-bottom>span').textContent = limit ? '/ '+bytes(limit) : detailed && policy.enabled===false ? '未设限额' : '限额未知';
+    metric.querySelector('.metric-change').textContent = !detailed ? '暂无监测' : usage.uncertain ? '计量不完整' : '本周期';
+    metric.querySelector('.mini-progress').hidden = !limit || total===null;
+    metric.querySelector('.mini-progress i').style.width = (limit && total!==null ? Math.min(100,total/limit*100) : 0)+'%';
     const quality = this.applySignal(signal);
     $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
-    $('.signal-meta>div:first-child strong').textContent = Array.isArray(c.access_technologies) ? c.access_technologies.join(' / ').toUpperCase() : '—';
+    $('.signal-meta>div:first-child strong').textContent = tech || '—';
     const frequencies=servingFrequencies(cell);
-    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:Array.isArray(c.access_technologies) ? c.access_technologies.join(' / ').toUpperCase() : '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:Array.isArray(c.configured_bands) ? c.configured_bands.join(', ') : '—', simData:sample.available===true ? (modem?'已连接':'未连接') : '状态未确认' };
+    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:tech || '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:sample.available===true ? (modem?'已连接':'未连接') : '状态未确认' };
     Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
     const summary = $('.usage-summary');
     summary.querySelector('strong').textContent = total === null ? '—' : bytes(total);
@@ -1059,8 +1732,19 @@ export class DeviceIntegration {
     $('.network-side .progress-track i').style.width = `${limit && total !== null ? Math.min(100, total / limit * 100) : 0}%`;
   }
 
+  renderOverviewCell(link,linksKnown,cell,technology,signal) {
+    const simState = this.line?.status;
+    const noSim = simState === 'absent', locked = simState === 'locked';
+    $('overviewCell').dataset.state = noSim || locked ? 'offline' : link ? 'online' : linksKnown ? 'offline' : 'unknown';
+    $('overviewCellState').textContent = noSim || locked ? LINE[simState] :
+      link ? '已连接' : linksKnown ? '未连接' : '状态未确认';
+    const operator = [text(cell.operator,''),technology,signal === null ? '' : '信号 '+Math.round(signal)+'%'].filter(Boolean).join(' · ');
+    $('overviewCellDetail').textContent = noSim || locked ? '查看 SIM 与调制解调器' :
+      operator || (linksKnown ? '查看调制解调器' : '蜂窝链路尚未核对');
+  }
+
   mapMessage(m) {
-    const preview=text(m.display?.preview,'（正文为空）'), time=smsTime(m.display?.timestamp);
+    const preview=text(m.display?.preview,m.binary===true?'二进制短信':'（正文为空）'), time=smsTime(m.display?.timestamp);
     return {id:m.id,from:text(m.display?.sender,'未知发件人'),preview,body:preview,time:time.short,date:time.full,
       code:otpOf(preview),read:this.smsRead.has(m.id)||m.read===true?true:m.read===false?false:null,color:'green',real:true};
   }
@@ -1090,7 +1774,8 @@ export class DeviceIntegration {
     const message=this.getMessages().find(row=>row.id===id);
     if (message && message.read!==true) {
       message.read=true;
-      this.renderMessages();
+      if (this.records?.modes.sms) this.renderRecordActions();
+      else this.renderMessages();
     }
   }
   appendInbox(page) {
@@ -1100,12 +1785,17 @@ export class DeviceIntegration {
   }
   applyCalls(page,force = false) {
     const list = Array.isArray(page.calls) ? page.calls : [];
-    if (!force && this.getCalls().length > 16) return;
-    this.getCalls().splice(0, this.getCalls().length, ...list.map(c => this.mapCall(c)));
-    this.callsCursor = page.cursor; this.callsTotal = page.total;
+    const rows = this.getCalls();
+    // A cursor only describes this snapshot. Keep earlier pages when the
+    // first page is still the same set in the same order, updating live calls.
+    const preserve = !force && rows.length>16 && list.length===16 && page.total===this.callsTotal &&
+      typeof page.cursor?.db_epoch==='string' && page.cursor.db_epoch===this.callsCursor?.db_epoch &&
+      list.every((call,index) => call.id===rows[index].id) && rows.slice(16).every(row => row.ended);
+    rows.splice(0,preserve ? 16 : rows.length,...list.map(c => this.mapCall(c)));
+    if (!preserve) this.callsCursor = page.cursor;
+    this.callsTotal = page.total;
     this.renderRecordActions();
-    $('moreCalls').hidden = !page.cursor || this.getCalls().length >= Number(page.total);
-    $('allCalls').disabled = $('moreCalls').hidden;
+    this.syncCallPaging();
   }
   appendCalls(page) {
     const ids = new Set(this.getCalls().map(c => c.id));
@@ -1122,21 +1812,36 @@ export class DeviceIntegration {
     let detail;
     try {
       detail = await this.api.auth({ op:'sms_detail', sms_id:id });
+      if (detail?.summary?.id!==id) throw Error('短信详情与所选记录不匹配，请刷新收件箱');
     } catch (error) {
-      if (this.current(epoch) && generation === this.messageDetailGeneration) panel.querySelector('[role="status"]').textContent = error.message;
+      const status=panel.querySelector('[role="status"]');
+      if (status && this.current(epoch) && generation === this.messageDetailGeneration) status.textContent = error.message;
       return;
     }
     if (!this.current(epoch) || generation !== this.messageDetailGeneration) return;
-    const message = this.getMessages().find(m => m.id === id);
-    const body = typeof detail.text==='string'&&detail.text ? detail.text : '（没有文字正文）';
+    const message = this.getMessages().find(m => m.id === id) || this.smsOtp?.rows.find(m=>m.id===id);
+    if (!message || this.activePage!=='messages') return;
+    const body = smsBodyText(detail);
     const date = smsTime(detail.timestamp).full;
-    const sender = text(detail.sender, message?.from || '短信');
-    if (message) Object.assign(message, { body, date, from:sender });
+    const sender = text(detail.sender, message.from || '短信');
+    Object.assign(message, { body, date, from:sender });
     const status = panel.querySelector('[role="status"]');
     const header = panel.querySelector('.detail-top');
     if (!status || !header) return;
-    header.insertAdjacentHTML('beforeend', `<div class="detail-person"><span class="avatar ${message?.color || 'green'}" aria-hidden="true">${escapeHtml(sender.slice(0,1))}</span><div><h2>${escapeHtml(sender)}</h2><p>设备 SIM 1 · 收件箱</p></div></div><span class="detail-date">${escapeHtml(date)}</span>`);
-    status.outerHTML = `<div class="message-body">${escapeHtml(body)}</div><div class="message-meta"><span>${icon('sim')} SIM 1</span><span>${icon('check')} 已保存到设备</span><span>本地存储</span></div><div class="detail-actions"><button class="button primary" data-detail-action="reply">${icon('message')}回复</button></div>`;
+    const canCopy = typeof detail.text === 'string' && detail.text.length > 0;
+    header.insertAdjacentHTML('beforeend', `
+      <div class="detail-person">
+        <span class="avatar green" aria-hidden="true">${icon('message')}</span>
+        <div><h2>${escapeHtml(sender)}</h2><p class="detail-date">${escapeHtml(date)}</p></div>
+      </div>
+      <div class="detail-actions">
+        <button class="button secondary" type="button" id="message-copy-body" ${canCopy?'':'hidden'}>${icon('copy')}复制正文</button>
+        <button class="button primary" type="button" data-detail-action="reply">${icon('message')}回复</button>
+      </div>`);
+    status.outerHTML = `<div class="message-body">${escapeHtml(body)}</div>`;
+    if (canCopy) panel.querySelector('#message-copy-body')?.addEventListener('click', () => {
+      void this.copyText(detail.text,'短信正文已复制');
+    });
     this.smsManager.select(id,detail);
     $('smsSelectionActions').hidden = false;
     try {
@@ -1148,6 +1853,37 @@ export class DeviceIntegration {
     }
   }
 
+  smsHold() {
+    const state=this.smsCapability;
+    const lineHold=this.communicationHold();
+    if (lineHold) return lineHold;
+    if (!state || state.epoch!==this.viewEpoch) return '';
+    return state.pending?'正在确认短信发送能力':state.disabled?'设备未启用短信发送':'';
+  }
+  async readSmsCapability() {
+    const epoch=this.viewEpoch, previous=this.smsCapability;
+    if (!this.real || (previous?.epoch===epoch && previous?.pending)) return;
+    // Read only when the composer or test center opens, never on a poll.
+    const state=this.smsCapability={epoch,pending:true,disabled:previous?.epoch===epoch && previous?.disabled===true};
+    this.updateTestButtons();
+    try {
+      const health=await this.api.auth({op:'health'});
+      // Older firmware can omit this flag. Only an explicit false means read-only.
+      state.disabled=health?.messaging_api===false;
+    } catch {
+      // A failed read cannot override an earlier explicit denial in this session.
+    } finally {
+      if (this.current(epoch) && this.smsCapability===state) {
+        state.pending=false;
+        this.onSmsChange?.();
+        this.updateTestButtons();
+      }
+    }
+  }
+  requireSmsSending() {
+    const hold=this.smsHold();
+    if (hold) throw Error(hold);
+  }
   canStartSms() {
     const op=this.pendingOperation;
     return !op || terminalSms(op) ||
@@ -1167,6 +1903,7 @@ export class DeviceIntegration {
     finally { this.smsBusy=false; this.renderPendingOperation(); }
   }
   async prepareSms(recipient,body,check) {
+    this.requireSmsSending();
     const issue=smsDraftIssue(recipient,body);
     if (issue) throw Error(issue);
     const previous=this.pendingOperation,epoch=this.viewEpoch;
@@ -1177,6 +1914,7 @@ export class DeviceIntegration {
     const line=await this.api.auth({op:'line_status'});
     this.requireCurrent(epoch); check();
     if (line.status!=='ready' || !Number.isSafeInteger(line.line) || line.line<=0) throw Error('SIM 尚未就绪');
+    this.requireSmsSending();
     const result=await this.api.auth({op:'prepare_sms',line_epoch:line.line,idempotency_key:crypto.randomUUID(),recipient,text:body});
     this.requireCurrent(epoch);
     const operation=smsOperation(result,null,line.line);
@@ -1187,6 +1925,7 @@ export class DeviceIntegration {
     return next;
   }
   async submitSms(op,check) {
+    this.requireSmsSending();
     const epoch=this.viewEpoch;
     check();
     if (!op || this.pendingOperation!==op || op.state!=='prepared' || op.submit_started || !this.reviewableSms())
@@ -1194,6 +1933,7 @@ export class DeviceIntegration {
     const line=await this.api.auth({op:'line_status'});
     this.requireCurrent(epoch); check();
     if (line.status!=='ready'||line.line!==op.line) throw Error('SIM 线路已变化，尚未发送。请放弃后重新准备。');
+    this.requireSmsSending();
     const started={...op,state:'submitting',submit_started:true};
     await this.saveSmsOperation(started,op,check);
     this.smsReview=null;
@@ -1223,6 +1963,16 @@ export class DeviceIntegration {
       return this.submitSms(this.pendingOperation,check);
     });
   }
+  async verifySmsAction() {
+    const epoch=this.viewEpoch, view=this.recordsViewEpoch;
+    const current=()=>this.current(epoch) && this.recordsViewEpoch===view && this.activePage==='messages';
+    const ready=await this.smsManager.permissions();
+    if (!current() || ready) return current() && ready;
+    if (!confirm('此操作需要重新验证所有者身份。是否继续？')) return false;
+    if (!current()) return false;
+    await this.reauthenticateAccount();
+    return current() && await this.smsManager.permissions() && current();
+  }
   async openTrash() {
     this.requireLogin();
     if (this.records.job) return;
@@ -1234,13 +1984,13 @@ export class DeviceIntegration {
     $('messagesWorkspace').hidden = true;
     $('trashCard').hidden = false;
     $('sms-management-state').textContent = '正在核对短信管理权限…';
-    const ready = await this.smsManager.permissions();
-    if ($('trashCard').hidden) return;
-    if (!ready) {
-      $('sms-management-state').textContent = '当前会话无法读取回收站，请验证所有者身份。';
-      return;
+    try {
+      if (await this.verifySmsAction() && !$('trashCard').hidden) await this.smsManager.loadTrash(true);
+      else if (!$('trashCard').hidden) this.closeTrash();
+    } finally {
+      if ($('sms-management-state').textContent === '正在核对短信管理权限…')
+        $('sms-management-state').textContent = '';
     }
-    await this.smsManager.loadTrash(true);
   }
   closeTrash(returnFocus = true) {
     const wasVisible = !$('trashCard').hidden;
@@ -1263,16 +2013,16 @@ export class DeviceIntegration {
     const update=(kind,records) => {
       state.restrict(kind,records);
       $(kind+'Select').textContent=state.modes[kind]?'取消选择':'选择多条';
-      const locked=!!state.job || state.needsReview(kind);
+      if (kind==='sms') $(kind+'Select').setAttribute('aria-pressed',String(state.modes.sms));
+      const locked=!!state.job || state.needsReview(kind) || !!this.listNotice[kind] || (kind!=='call' && this.smsManager.uncertain);
       $(kind+'Select').disabled=locked || (!state.modes[kind] && !records.size);
-      $(kind+'Batch').hidden=!state.modes[kind];
-      $(kind+'Batch').disabled=locked || !state.selected[kind].size;
+      $(kind+'Batch').hidden=kind!=='sms' && !state.modes[kind];
+      $(kind+'Batch').disabled=locked || !state.modes[kind] || !state.selected[kind].size;
       $(kind+'Clear').disabled=locked;
       $(kind+'Reconcile').hidden=!state.needsReview(kind);
       $(kind+'Reconcile').disabled=!!state.job;
       $(kind+'AllShown').hidden=!state.modes[kind];
     };
-    update('sms',new Set(this.getMessages().map(row=>row.id)));
     const trashRows=$$('#trash-list [data-sms-record]').filter(row=>row.dataset.smsRecord);
     update('trash',new Set(trashRows.map(row=>row.dataset.smsRecord)));
     update('call',new Set(this.getCalls().filter(row=>row.ended).map(row=>row.id)));
@@ -1285,11 +2035,16 @@ export class DeviceIntegration {
       checkbox.onchange=()=>{state.choose('trash',row.dataset.smsRecord,checkbox.checked);row.querySelector('.record-select input')?.focus();};
       label.append(checkbox); row.prepend(label);
     }
-    $('otpClear').disabled=!!state.job || state.needsReview('sms') || !this.getMessages().some(message=>message.code);
+    $('otpClear').disabled=!!state.job || this.smsManager.uncertain || state.needsReview('sms') ||
+      !!this.listNotice.sms || this.smsManager.otpFolderApi!==true;
+    $('otpClear').title=this.smsManager.otpFolderApi!==true?'当前设备未提供全量验证码删除':'';
     this.renderMessages();
     this.renderCalls();
     for (const kind of ['sms','trash','call']) {
       const shown=this.visibleRecordIds(kind), button=$(kind+'AllShown');
+      // Read receipts and polling can remove checked rows from a filter even
+      // when the messages are still loaded in the inbox.
+      if (kind==='sms') update('sms',new Set(state.modes.sms?shown:this.getMessages().map(row=>row.id)));
       button.disabled=!!state.job || state.needsReview(kind) || !shown.length;
       button.textContent=shown.length && shown.every(id=>state.selected[kind].has(id))?'取消全选':'选择当前列表';
     }
@@ -1306,15 +2061,18 @@ export class DeviceIntegration {
     }
     const result=await this.refreshLists(true);
     if (!result?.[kind==='call'?'call':'sms']) throw Error('未能重新读取设备记录');
+    if (kind!=='call' && $('trashCard').hidden) await this.readSmsOtp();
   }
   async runRecordAction(kind,all,ids) {
     this.requireLogin();
-    if (this.smsManager.active || this.smsManager.loading || this.smsManager.uncertain || this.phoneBusy() || this.callTest.running)
+    const panel=kind==='otp'?'sms':kind;
+    if (this.listNotice[panel]) throw Error('请先刷新并核对记录');
+    if ((kind!=='call' && (this.smsManager.active || this.smsManager.loading || this.smsManager.uncertain)) || this.phoneBusy() || this.callTest.running)
       throw Error('请先结束或核对正在进行的操作');
     const epoch=this.viewEpoch, view=this.recordsViewEpoch;
-    $(kind+'RecordsState').textContent='正在核对操作范围…';
+    $(panel+'RecordsState').textContent='正在核对操作范围…';
     const message=await this.records.execute(kind,all,ids);
-    if (this.current(epoch) && view===this.recordsViewEpoch) $(kind+'RecordsState').textContent=message;
+    if (this.current(epoch) && view===this.recordsViewEpoch) $(panel+'RecordsState').textContent=message;
   }
   closeCallDetail() {
     this.callDetailView=(this.callDetailView || 0)+1;
@@ -1340,9 +2098,16 @@ export class DeviceIntegration {
 
   async scanWifi() {
     this.requireLogin();
-    if (this.wifiScanBusy || this.wifiBusy || this.wifiReceipt()) return;
-    const epoch = this.viewEpoch, button = $('scanWifi');
-    this.wifiScanBusy = button.disabled = true;
+    if (this.wifiScanBusy) return;
+    if (this.wifiBusy) throw Error('Wi-Fi 正在切换，请稍后扫描。');
+    if (this.wifiReceipt()) throw Error('请先在「配置 Wi-Fi」中查询上次试连进度。');
+    const epoch=this.viewEpoch, button=$('scanWifi'), state=$('.wifi-card .pill');
+    const networks=this.getWifiNetworks();
+    this.wifiScanBusy=button.disabled=true;
+    // Do not offer old candidates while their availability is being checked.
+    networks.splice(0);
+    this.renderWifi();
+    state.textContent='正在扫描';
     try {
       let result;
       try {
@@ -1353,15 +2118,26 @@ export class DeviceIntegration {
         result = checkedWifiCatalogue(await this.api.auth({op:'wifi_networks'}),false);
       }
       this.requireCurrent(epoch);
-      const networks = this.getWifiNetworks();
-      networks.splice(0,networks.length,...result.networks.map(n => ({
-        name:n.ssid, detail:`${n.frequency_mhz} MHz · 信号 ${n.strength}% · ${({wpa2_personal:'WPA2',open:'开放网络',unsupported:'不支持此加密'})[n.security]}`,
+      networks.push(...result.networks.map(n => ({
+        name:n.ssid, detail:n.frequency_mhz+' MHz · 信号 '+n.strength+'% · '+
+          ({wpa2_personal:'WPA2',open:'开放网络',unsupported:'不支持此加密'})[n.security],
         selectable:n.selectable && !n.connected, connected:n.connected
       })));
       this.renderWifi();
-      $('.wifi-card .pill').textContent = !result.wifi_enabled ? 'Wi-Fi 已关闭' : result.scan_requested ? `本次发现 ${networks.length} 个` : `缓存 ${networks.length} 个`;
+      if (!result.wifi_enabled) state.textContent='Wi-Fi 已关闭';
+      else if (result.source === 'before_setup_ap' || result.source === 'before_setup_ap_scan') {
+        const age=result.snapshot_age_seconds;
+        state.textContent='热点前缓存 · '+(age < 60 ? age+' 秒前' : Math.floor(age/60)+' 分钟前');
+      }
+      else if (result.scan_requested) state.textContent='本次发现 '+networks.length+' 个';
+      else state.textContent=result.scan_cache_known?'缓存 '+networks.length+' 个':'暂无扫描缓存';
+    } catch (error) {
+      if (!this.current(epoch)) return;
+      const unavailable=error?.coreCode==='unsupported';
+      state.textContent=unavailable?'扫描不可用':'读取失败';
+      throw Error(unavailable?'当前固件未提供 Wi-Fi 列表，可手动输入网络名称。':'无法读取 Wi-Fi 列表，请重新扫描或手动输入网络名称。');
     } finally {
-      this.wifiScanBusy = button.disabled = false;
+      this.wifiScanBusy=button.disabled=false;
     }
   }
   wifiReceipt() {
@@ -1371,21 +2147,47 @@ export class DeviceIntegration {
         Number.isSafeInteger(entry.started) && entry.started <= Date.now() && Date.now() - entry.started < 300000 ? entry : null;
     } catch { return null; }
   }
+  resetWifiEntry() {
+    this.wifiCapabilityRead = this.wifiProvisioning = null;
+    this.savedWifiAvailable = false;
+    this.closeModal('wifiModal');
+    $('wifiCapability').textContent = this.wifiEntryNotice();
+    $('savedWifiTest').hidden = $('savedWifiStart').disabled = true;
+    this.prepareWifiEntry('', null);
+  }
   openWifi(ssid = '') {
     this.requireLogin();
+    this.prepareWifiEntry(ssid, this.wifiReceipt());
+    this.openModal('wifiModal');
+  }
+  prepareWifiEntry(ssid, receipt) {
     $('wifiSsid').value = ssid;
     $('wifiPassphrase').value = '';
     $('wifiSaveWhenReady').checked = false;
+    clearTimeout(this.wifiTrialTimer);
     this.wifiTrial = null;
-    const receipt = this.wifiReceipt();
-    $('wifiTrialState').textContent = receipt ? '发现上次试连回执，可查询原进度。' : '切换网络可能使当前页面暂时断开，请准备备用维护连接。';
-    $('wifiBegin').disabled = !!receipt;
+    this.drawWifiEntry(receipt);
+    $('wifiTrialState').textContent = receipt ? '发现上次试连回执，可查询原进度。' : this.wifiEntryNotice();
     $('wifiTrialQuery').disabled = !receipt;
     $('wifiConfirm').hidden = $('wifiCancelTrial').hidden = true;
-    this.openModal('wifiModal');
   }
+  wifiEntryNotice() {
+    return this.wifiProvisioning === true ? '切换网络可能使当前页面暂时断开，请准备备用维护连接。' :
+      this.wifiProvisioning === false ? '当前设备未启用 Wi-Fi 试连。可继续扫描网络或查询已有回执。' :
+      '尚未确认 Wi-Fi 试连能力。请在网络接口中刷新状态。';
+  }
+
+  drawWifiEntry(receipt) {
+    const disabled = this.wifiProvisioning !== true || !!receipt;
+    for (const id of ['wifiBegin','wifiSsid','wifiPassphrase','wifiSaveWhenReady']) $(id).disabled = disabled;
+  }
+
   async beginWifi() {
     this.requireLogin();
+    if (this.wifiProvisioning !== true) {
+      $('wifiTrialState').textContent = this.wifiEntryNotice();
+      return;
+    }
     if (this.wifiBusy || this.wifiScanBusy || this.wifiReceipt() || this.phoneBusy() || this.callTest.running) return;
     const epoch = this.viewEpoch, ssid = $('wifiSsid').value, passphrase = $('wifiPassphrase').value;
     const autoSave = $('wifiSaveWhenReady').checked;
@@ -1396,14 +2198,14 @@ export class DeviceIntegration {
     sessionStorage.setItem('rsh-station-wifi',JSON.stringify(receipt));
     this.wifiBusy = true;
     $('wifiPassphrase').value = '';
-    $('wifiBegin').disabled = true;
+    this.drawWifiEntry(receipt);
     $('wifiTrialQuery').disabled = false;
     try {
       const result = await this.api.auth({op:'wifi_begin',idempotency_key:receipt.key,ssid,passphrase,save_when_ready:autoSave});
       this.requireCurrent(epoch);
       this.renderWifiTrial(result,receipt);
     } catch (error) {
-      if (this.current(epoch)) $('wifiTrialState').textContent = '连接结果未确认，请查询原进度。';
+      if (this.current(epoch) && this.wifiReceipt()?.key === receipt.key) this.requireWifiTrialStatus();
       throw error;
     } finally { this.wifiBusy = false; }
   }
@@ -1412,32 +2214,67 @@ export class DeviceIntegration {
     if (this.wifiBusy || this.phoneBusy() || this.callTest.running) return;
     const receipt = this.wifiReceipt(), epoch = this.viewEpoch;
     if (!receipt) throw Error('试连回执已到期，请重新打开配网窗口');
-    const reads = op === 'wifi_status', state = this.wifiTrial?.state;
-    if (!reads && (!this.wifiTrial || (op === 'wifi_confirm' && (state !== 'ready' || receipt.autoSave)) ||
-        (op === 'wifi_cancel' && !['starting','connecting','ready'].includes(state)))) return;
+    const reads = op === 'wifi_status', trial = this.wifiTrial;
+    if (!reads) {
+      if (!trial || !['starting','connecting','ready'].includes(trial.state) ||
+          (op === 'wifi_confirm' && (trial.state !== 'ready' || receipt.autoSave))) return;
+      if (performance.now() >= trial.deadline) {
+        this.requireWifiTrialStatus('试连确认窗口已到期，请查询原进度。');
+        return;
+      }
+    }
+    const command = reads ? {op:'wifi_connect_status',idempotency_key:receipt.key} : {op,trial_id:trial.trial_id};
+    if (!reads) this.requireWifiTrialStatus('正在核对试连操作…');
     this.wifiBusy = true;
     try {
-      const command = reads ? {op:'wifi_connect_status',idempotency_key:receipt.key} : {op,trial_id:this.wifiTrial.trial_id};
       const result = await this.api.auth(command);
       this.requireCurrent(epoch);
       this.renderWifiTrial(result,receipt);
+    } catch (error) {
+      if (this.current(epoch) && this.wifiReceipt()?.key === receipt.key) this.requireWifiTrialStatus();
+      throw error;
     } finally { this.wifiBusy = false; }
+  }
+  requireWifiTrialStatus(message = '试连结果未确认，请查询原进度。') {
+    clearTimeout(this.wifiTrialTimer);
+    if (this.wifiTrial) this.wifiTrial = {trial_id:this.wifiTrial.trial_id,state:'unknown'};
+    $('wifiConfirm').hidden = $('wifiCancelTrial').hidden = true;
+    $('wifiTrialState').textContent = message;
   }
   renderWifiTrial(result,receipt) {
     const names = {starting:'正在开始',connecting:'正在连接',ready:'已连接，等待确认',saving:'正在保存',saved:'已保存',rolled_back:'已恢复原连接',unknown:'结果待确认'};
     if (!/^[a-f0-9]{64}$/.test(result?.trial_id) || !Object.hasOwn(names,result.state) ||
         (this.wifiTrial && this.wifiTrial.trial_id !== result.trial_id)) throw Error('试连回执不匹配，请查询原进度');
     if (this.wifiReceipt()?.key !== receipt.key) return;
-    this.wifiTrial = result;
+    clearTimeout(this.wifiTrialTimer);
+    const label = receipt.autoSave && result.state === 'ready' ? '连接成功，正在保存' : names[result.state];
+    $('wifiTrialState').textContent = label;
+    const actionable = ['starting','connecting','ready'].includes(result.state);
+    $('wifiConfirm').hidden = result.state !== 'ready' || receipt.autoSave === true;
+    $('wifiCancelTrial').hidden = !actionable;
     if (['saved','rolled_back'].includes(result.state)) {
       sessionStorage.removeItem('rsh-station-wifi');
       this.wifiTrial = null;
-      $('wifiBegin').disabled = false;
+      this.drawWifiEntry(null);
       $('wifiTrialQuery').disabled = true;
+      return;
     }
-    $('wifiTrialState').textContent = `${receipt.autoSave && result.state === 'ready' ? '连接成功，正在保存' : names[result.state]} · 剩余 ${finite(result.expires_in_seconds) || 0} 秒`;
-    $('wifiConfirm').hidden = result.state !== 'ready' || receipt.autoSave === true;
-    $('wifiCancelTrial').hidden = !['starting','connecting','ready'].includes(result.state);
+    const trial = {trial_id:result.trial_id,state:result.state};
+    this.wifiTrial = trial;
+    if (!actionable) return;
+    const seconds = result.expires_in_seconds;
+    trial.deadline = performance.now() + (Number.isSafeInteger(seconds) && seconds > 0 && seconds <= 300 ? seconds * 1000 : 0);
+    const tick = () => {
+      if (this.wifiTrial !== trial) return;
+      const remaining = trial.deadline - performance.now();
+      if (remaining <= 0) {
+        this.requireWifiTrialStatus('试连确认窗口已到期，请查询原进度。');
+        return;
+      }
+      $('wifiTrialState').textContent = `${label} · 剩余 ${Math.ceil(remaining / 1000)} 秒`;
+      this.wifiTrialTimer = setTimeout(tick, Math.min(remaining, 1000));
+    };
+    tick();
   }
 
   openPolicy() {
@@ -1447,12 +2284,18 @@ export class DeviceIntegration {
 
   renderCallStatus(status) {
     const metric = $('#page-overview .metric-card:nth-child(2)');
-    const calls = Array.isArray(status.live_calls) ? status.live_calls.filter(call => call.modem_state !== 7) : [];
+    this.phone.observeCallStatus(status);
+    this.updateTestButtons();
+    const available = status?.available === true;
+    const readOnly = available && status.control_api === false;
+    const calls = available && Array.isArray(status.live_calls) ? status.live_calls.filter(call => call.modem_state !== 7) : [];
     const incoming = calls.some(call => call.modem_state === 3 && call.state === 'ringing_in');
     const active = calls.length > 0;
-    const label = incoming ? '有来电' : active ? '通话中' : this.line?.status === 'ready' ? '可接听' : LINE[this.line?.status] || '状态未知';
+    const label = incoming ? '有来电' : active ? '通话中' : this.line?.status === 'ready' ?
+      readOnly ? '电话只读' : available ? '可接听' : '状态未知' : LINE[this.line?.status] || '状态未知';
     metric.querySelector('.metric-bottom strong').textContent = label;
-    metric.querySelector('.pill').textContent = active ? '活动通话' : '当前空闲';
+    metric.querySelector('.pill').textContent = readOnly ? '控制未启用' : active ? '活动通话' :
+      available && this.line?.status === 'ready' ? '当前空闲' : '暂不可用';
     $('phoneActivity').hidden = !active || this.callTest.running;
     $('phoneActivity').textContent = label+' · 打开电话';
   }
@@ -1486,8 +2329,79 @@ export class DeviceIntegration {
     return this.networkTestLinks?.find(link => link.interface === $('networkTestInterface').value);
   }
 
+  savedWifiStorageKey() {
+    return 'rsh-wifi-check:'+this.api.pin+':'+this.browserKey();
+  }
+  async readSavedWifiCapability() {
+    const epoch = this.viewEpoch, read = {};
+    this.wifiCapabilityRead = read;
+    const current = () => this.current(epoch) && this.activePage === 'network' && this.wifiCapabilityRead === read;
+    const update = (health, loading = false) => {
+      this.savedWifiAvailable = health?.saved_wifi_trial_api === true;
+      this.wifiProvisioning = typeof health?.wifi_provisioning_api === 'boolean' ? health.wifi_provisioning_api : null;
+      const notice = loading ? '正在读取试连能力…' : this.wifiEntryNotice();
+      $('wifiCapability').textContent = this.wifiProvisioning ? '选择网络后可试连并保存。' : notice;
+      // Existing trials remain queryable independently of new-trial capability.
+      const receipt = this.wifiReceipt();
+      this.drawWifiEntry(receipt);
+      if (!receipt && !this.wifiBusy) $('wifiTrialState').textContent = notice;
+      this.renderSavedWifiTest();
+    };
+    update(null,true);
+    let health;
+    try { health = await this.readSnapshot({op:'health'},current); }
+    catch { /* A missing capability must never authorize a new trial. */ }
+    if (current()) update(health);
+  }
+  renderSavedWifiTest(message) {
+    let key;
+    try { key = sessionStorage.getItem(this.savedWifiStorageKey()); }
+    catch { $('savedWifiTest').hidden = true; return; }
+    const busy = !!this.savedWifiJob;
+    $('savedWifiTest').hidden = !this.savedWifiAvailable && !key;
+    $('savedWifiStart').disabled = !this.savedWifiAvailable || !!key || busy || !!this.networkTestJob;
+    $('savedWifiAcknowledge').hidden = !key || busy;
+    if (key) $('savedWifiTest').open = true;
+    $('savedWifiState').textContent = message || (busy ? '正在核对连接恢复情况…' :
+      key ? '上次自检的恢复结果尚未确认。请先核对网络，勿重复启动。操作编号 '+key : '');
+  }
+  async startSavedWifiTest() {
+    this.requireLogin();
+    if (this.activePage !== 'network' || !this.savedWifiAvailable || this.savedWifiJob ||
+        this.networkTestJob || sessionStorage.getItem(this.savedWifiStorageKey())) return;
+    if (this.wifiBusy || this.wifiScanBusy || this.wifiReceipt() || this.apWifi.working || this.apWifi.managing ||
+        this.phoneBusy() || this.phone.calls.length || this.testRunning) throw Error('请先结束通话、配网或其他测试');
+    if (!confirm('确认 USB 管理连接可用，并临时重新激活当前 Wi-Fi？网页可能断开，设备会尝试恢复原连接。')) return;
+    const epoch = this.viewEpoch, key = crypto.randomUUID(), slot = this.savedWifiStorageKey();
+    sessionStorage.setItem(slot,key);
+    this.savedWifiJob = key;
+    this.wifiBusy = true;
+    this.updateNetworkTestControls();
+    this.renderSavedWifiTest();
+    let message;
+    try {
+      const result = await this.api.auth({op:'wifi_trial',idempotency_key:key},18000);
+      if (!this.current(epoch) || sessionStorage.getItem(slot) !== key) return;
+      if (result?.schema === 1 && result.wifi_only === true && result.activation_requested === true &&
+          result.rollback_verified === true && result.hardware_mutations === true && result.cellular_activation === false) {
+        sessionStorage.removeItem(slot);
+        message = '已执行 Wi-Fi 自检，设备确认已恢复原连接。';
+      }
+    } catch { /* An interrupted activation cannot be retried as a read. */ }
+    finally {
+      if (this.savedWifiJob === key) {
+        this.savedWifiJob = null;
+        this.wifiBusy = false;
+        if (this.current(epoch)) {
+          this.renderSavedWifiTest(message);
+          this.updateNetworkTestControls();
+        }
+      }
+    }
+  }
   updateNetworkTestControls() {
-    const link = this.selectedNetworkTestLink(), busy = !!this.networkTestJob;
+    const link = this.selectedNetworkTestLink(), busy = !!this.networkTestJob || !!this.savedWifiJob;
+    $('savedWifiStart').disabled = busy || !this.savedWifiAvailable || !$('savedWifiAcknowledge').hidden;
     const consent = $('networkTestCellular'), cellular = link?.kind === 'cellular';
     $('networkTestInterface').disabled = busy || !link;
     consent.closest('label').hidden = !cellular;
@@ -1510,7 +2424,7 @@ export class DeviceIntegration {
   async runNetworkTest(profile) {
     this.requireLogin();
     const link = this.selectedNetworkTestLink();
-    if (this.networkTestJob || !link || this.activePage !== 'network') return;
+    if (this.networkTestJob || this.savedWifiJob || !link || this.activePage !== 'network') return;
     const cellular = link.kind === 'cellular';
     if (cellular && !$('networkTestCellular').checked) return;
     const epoch = this.viewEpoch, controller = new AbortController(), job = {controller,obsolete:false};
@@ -1545,8 +2459,16 @@ export class DeviceIntegration {
     }
   }
 
+  needsOwnerLogin(error) {
+    return ['denied','owner_reauthentication_required'].includes(error?.coreCode) ||
+      [401,403].includes(error?.httpStatus);
+  }
+
   async loadSecurityPage() {
-    await Promise.allSettled([this.clientsPanel.refresh(), this.readAirsim()]);
+    // Avoid two authorization checks competing for the same Core lock.
+    const epoch = this.viewEpoch;
+    await this.clientsPanel.refresh();
+    if (this.current(epoch) && this.activePage==='security') await this.readAirsim();
   }
 
   async requestPairing() {
@@ -1567,6 +2489,7 @@ export class DeviceIntegration {
   resetAirsim() {
     this.airsimView++;
     this.airsimStatus = null;
+    this.airsimStale = false;
     this.clearAirsimTicket();
     $('airsimPairs').replaceChildren();
     $('airsimState').textContent = '未读取';
@@ -1576,17 +2499,18 @@ export class DeviceIntegration {
 
   updateAirsimControls() {
     const status = this.airsimStatus, busy = !!this.airsimJob;
+    const locked = busy || this.airsimStale;
     $('airsimRead').disabled = busy;
-    $('airsimRate').disabled = busy || !status;
+    $('airsimRate').disabled = locked || !status;
     $('airsimEnable').hidden = status?.enabled !== false;
-    $('airsimEnable').disabled = busy;
+    $('airsimEnable').disabled = locked;
     for (const id of ['airsimSaveRate','airsimPair','airsimDisable']) {
       $(id).hidden = status?.enabled !== true;
-      $(id).disabled = busy;
+      $(id).disabled = locked;
     }
-    $('airsimPair').disabled = busy || !!this.airsimPairing;
-    $('airsimClosePairing').disabled = busy;
-    $$('[data-airsim-revoke]').forEach(button => { button.disabled = busy || !status; });
+    $('airsimPair').disabled = locked || !!this.airsimPairing;
+    $('airsimClosePairing').disabled = locked;
+    $$('[data-airsim-revoke]').forEach(button => { button.disabled = locked || !status; });
   }
 
   renderAirsim(value, keepRate = false) {
@@ -1595,6 +2519,7 @@ export class DeviceIntegration {
       rate.value = String(status.pcm_rate);
     }
     this.airsimStatus = status;
+    this.airsimStale = false;
     $('airsimState').textContent = status.enabled ? '已启用' : '未启用';
     if (!status.enabled || !(status.window_seconds > 0)) this.clearAirsimTicket();
     $('airsimPairs').innerHTML = status.pairings.map(pair => {
@@ -1617,7 +2542,7 @@ export class DeviceIntegration {
   }
 
   async runAirsim(reading, action) {
-    if (this.airsimJob || !this.real || this.activePage !== 'security') return;
+    if (this.airsimJob || (!reading && this.airsimStale) || !this.real || this.activePage !== 'security') return;
     const view = this.airsimView, epoch = this.viewEpoch;
     const current = () => this.current(epoch) && this.airsimView === view && this.activePage === 'security';
     this.airsimJob = true;
@@ -1627,10 +2552,20 @@ export class DeviceIntegration {
       await action(current);
     } catch (error) {
       if (!current()) return;
+      const denied = this.needsOwnerLogin(error);
+      this.airsimStale = reading && !denied && !!this.airsimStatus;
+      if (this.airsimStale) {
+        $('airsimState').textContent = '等待刷新';
+        $('airsimFeedback').textContent = '暂未读取到最新状态，显示上次的配对记录。刷新后可继续操作。';
+        return;
+      }
       this.airsimStatus = null;
+      this.clearAirsimTicket();
+      $('airsimPairs').replaceChildren();
+      if (denied) $('clientsReauth').hidden = false;
       $('airsimState').textContent = '状态待确认';
-      $('airsimFeedback').textContent = error.coreCode === 'owner_reauthentication_required' ?
-        '请重新登录管理员账号，再读取 AirSIM 状态。' :
+      $('airsimFeedback').textContent = denied ?
+        '操作未获授权，请在配对审批中重新验证所有者身份后核对状态。' :
         reading ? '暂时无法读取状态，请稍后刷新。' : '操作结果未确认，请先读取状态核对。';
     } finally {
       this.airsimJob = false;
@@ -1677,21 +2612,21 @@ export class DeviceIntegration {
   openAirsimPairing() {
     if (this.airsimStatus?.enabled !== true || this.airsimPairing) return;
     return this.runAirsim(false, async current => {
+      const started = performance.now();
       const ticket = await this.api.auth({op:'airsim_open_pairing'});
       if (!current()) return;
-      if (!/^[0-9]{6}$/.test(ticket?.code) || !Number.isSafeInteger(ticket.expires_at) ||
-          ticket.expires_at * 1000 <= Date.now() || !Number.isInteger(ticket.pairing_port) ||
-          ticket.pairing_port < 1 || ticket.pairing_port > 65535) {
-        throw Error('配对码响应无效');
-      }
+      const duration = airsimPairingLifetime(ticket);
+      const now = performance.now();
+      const deadline = (ticket.expires_in_seconds === undefined ? now : started) + duration;
+      if (deadline <= now) throw Error('配对窗口已到期，请读取设备状态。');
       this.airsimPairing = ticket;
       $('airsimPairingTicket').hidden = false;
       $('airsimPairingCode').textContent = ticket.code;
       $('airsimFeedback').textContent = '配对窗口已打开。';
-      let nextRead = Date.now() + 5000;
+      let nextRead = now + 5000;
       const tick = () => {
-        const now = Date.now();
-        const seconds = Math.ceil((ticket.expires_at * 1000 - now) / 1000);
+        const now = performance.now();
+        const seconds = Math.ceil((deadline - now) / 1000);
         if (!current() || seconds <= 0) {
           this.clearAirsimTicket();
           this.updateAirsimControls();
@@ -1709,38 +2644,152 @@ export class DeviceIntegration {
     });
   }
 
-  async readProcesses() {
-    this.requireLogin();
-    if ($('processRefresh').disabled) return;
-    $('processRefresh').disabled = true;
-    $('processState').textContent = '正在读取进程…';
-    const epoch = this.viewEpoch;
+  async readGnss() {
+    if (!this.real || this.activePage !== 'gnss' || this.gnssJob) return;
+    const epoch = this.viewEpoch, job = {};
+    this.gnssJob = job;
+    const current = () => this.current(epoch) && this.gnssJob === job && this.activePage === 'gnss';
+    $('gnssRefresh').disabled = true;
+    this.renderGnss(null);
     try {
-      const value = await this.api.auth({ op:'process_list' });
-      this.requireCurrent(epoch);
-      if (!Array.isArray(value.processes)) throw new Error('设备未提供进程列表');
-      this.processes = value.processes.slice(0, 240).filter(row => Number.isSafeInteger(row.pid) && row.pid > 0 && typeof row.name === 'string');
-      this.processTruncated = value.truncated === true;
-      this.renderProcesses();
+      const value = await this.readSnapshot({op:'gnss_status'},current);
+      if (!current()) return;
+      const valid = value?.schema === 1 && value.available === true &&
+        ['raw','nmea','unmanaged'].every(key => typeof value[key] === 'boolean' &&
+          typeof value[key+'_enabled'] === 'boolean' && (!value[key+'_enabled'] || value[key]));
+      this.renderGnss(valid ? value : null, '设备暂未返回有效的接收器状态，请稍后刷新。');
     } catch (error) {
-      if (this.current(epoch)) $('processState').textContent = error.message;
-    } finally { $('processRefresh').disabled = false; }
+      if (!current()) return;
+      const denied = this.needsOwnerLogin(error);
+      const unsupported = ['unsupported','invalid'].includes(error?.coreCode) || [400,404].includes(error?.httpStatus);
+      this.renderGnss(null,denied ? '设备拒绝了读取请求，请使用所有者账户查看。' :
+        unsupported ? '当前固件未提供接收器状态接口。' : '读取失败，请检查设备连接后刷新。');
+    } finally {
+      if (this.gnssJob === job) {
+        this.gnssJob = null;
+        $('gnssRefresh').disabled = false;
+      }
+    }
   }
 
-  renderProcesses() {
+  renderGnss(value,notice = '') {
+    const supported = value && (value.raw || value.nmea || value.unmanaged);
+    const enabled = value && (value.raw_enabled || value.nmea_enabled || value.unmanaged_enabled);
+    $('gnssCard').dataset.state = !value ? 'unknown' : enabled ? 'enabled' : 'inactive';
+    $('gnssTitle').textContent = !value ? (notice ? '状态未确认' : '正在读取') :
+      enabled ? '定位来源已开启' : supported ? '支持定位，尚未开启' : '未报告卫星定位能力';
+    $('gnssDescription').textContent = !value ? (notice || '正在读取接收器状态…') : enabled ?
+      '接收器已启用。当前仅能查看数据来源，无法确认是否已取得卫星定位。' :
+      supported ? '调制解调器支持卫星定位，当前没有启用定位来源。' :
+      '调制解调器未报告可用的卫星定位来源。';
+    for (const [key,id] of [['raw','gnssRaw'],['nmea','gnssNmea'],['unmanaged','gnssExternal']]) {
+      const active = value?.[key+'_enabled'] === true;
+      $(id).dataset.enabled = String(active);
+      $(id).textContent = !value ? '—' : active ? '已开启' : value[key] ? '未开启' : '不支持';
+    }
+    $('gnssExternalRow').hidden = !value?.unmanaged;
+    const seconds = value?.refresh_seconds;
+    $('gnssInterval').textContent = (value?.raw || value?.nmea) && Number.isInteger(seconds) &&
+      seconds >= 0 && seconds <= 0xffffffff ? (seconds === 0 ? '每次上报' : seconds+' 秒') : '—';
+    $('gnssChecked').textContent = value ? '读取于 '+new Date().toLocaleTimeString('zh-CN',{hour12:false}) : '尚无有效读数';
+  }
+
+  resetProcesses() {
+    this.processJob = null;
+    this.processes = null;
+    this.processSample = null;
+    this.processTruncated = false;
+    this.processSkipped = 0;
+    this.processPage = 1;
+    $('processPager').hidden = true;
+    $('processRows').replaceChildren();
+    $('processRows').closest('table').hidden = true;
+    $('processState').textContent = '';
+    $('processRefresh').disabled = false;
+  }
+
+  async readProcesses() {
+    this.requireLogin();
+    if (this.processJob || this.activePage !== 'processes') return;
+    this.resetProcesses();
+    const epoch = this.viewEpoch, job = {};
+    const current = () => this.current(epoch) && this.processJob === job && this.activePage === 'processes';
+    this.processJob = job;
+    $('processRefresh').disabled = true;
+    $('processState').textContent = '正在读取进程…';
+    try {
+      const value = await this.readSnapshot({op:'process_list'},current);
+      if (!current()) return;
+      if (!Array.isArray(value?.processes)) throw new Error('设备未提供进程列表');
+      const sample = value.processes.slice(0, 240);
+      this.processes = sample.filter(row => Number.isSafeInteger(row?.pid) && row.pid > 0 &&
+        typeof row.name === 'string' && row.name.trim()).map(row => {
+        const name = row.name.trim();
+        return {
+          pid:row.pid, name, state:typeof row.state === 'string' ? row.state : '',
+          note:Object.hasOwn(PROCESS_NOTES,name) ? PROCESS_NOTES[name] : '',
+          resident_bytes:Number.isSafeInteger(row.resident_bytes) && row.resident_bytes >= 0 ? row.resident_bytes : null
+        };
+      });
+      this.processSkipped = sample.length - this.processes.length;
+      this.processTruncated = value.truncated === true || value.processes.length > 240;
+      this.processSample = new Date().toLocaleTimeString('zh-CN',{hour12:false});
+      this.renderProcesses();
+    } catch (error) {
+      if (!current()) return;
+      this.resetProcesses();
+      $('processState').textContent = error?.coreCode === 'denied' || error?.httpStatus === 403 ?
+        '仅所有者可以查看进程' : text(error?.message,'无法读取进程，请重试');
+    } finally {
+      if (this.processJob === job) {
+        this.processJob = null;
+        $('processRefresh').disabled = false;
+      }
+    }
+  }
+
+  renderProcesses(page = this.processPage) {
     if (!this.processes) return;
     const query = $('processFilter').value.trim().toLowerCase();
     const hideSleeping = $('processHideSleeping').checked;
-    const states = { R:'运行', S:'休眠', D:'等待', Z:'僵尸', T:'停止', I:'空闲' };
-    const rows = this.processes.filter(row => (!hideSleeping || row.state !== 'S') &&
-      (!query || String(row.pid).includes(query) || row.name.toLowerCase().includes(query)));
-    $('processState').textContent = rows.length ? `显示 ${rows.length} 个进程${this.processTruncated ? ' · 设备列表已截断' : ''}` : '没有匹配的进程';
+    const matches = this.processes.filter(row => !query || String(row.pid).includes(query) ||
+      row.name.toLowerCase().includes(query) || row.note.toLowerCase().includes(query));
+    const rows = hideSleeping ? matches.filter(row => row.state !== 'S') : matches;
+    const hidden = matches.length - rows.length;
+    const sort = $('processSort').value;
+    const names = sort === 'name' ? new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'}) : null;
+    rows.sort((a,b) => (sort === 'memory' ? (b.resident_bytes ?? -1)-(a.resident_bytes ?? -1) :
+      names ? names.compare(a.name,b.name) : 0) || a.pid-b.pid);
+    const pageSize = 24;
+    const pages = Math.max(1, Math.ceil(rows.length / pageSize));
+    this.processPage = Math.min(Math.max(1, page), pages);
+    const start = (this.processPage - 1) * pageSize;
+    $('processPager').hidden = pages === 1;
+    $('processPageLabel').textContent = `第 ${this.processPage} / ${pages} 页`;
+    $('processPrevious').disabled = this.processPage === 1;
+    $('processNext').disabled = this.processPage === pages;
+    const found = pages === 1 ? `显示 ${rows.length} 个进程` :
+      `显示第 ${start + 1}–${Math.min(start + pageSize, rows.length)} 项，共 ${rows.length} 个进程`;
+    const count = !this.processes.length ? '当前没有可显示的进程' :
+      rows.length ? found + (hidden ? ` · 已隐藏 ${hidden} 个休眠进程` : '') :
+      hidden ? `已隐藏 ${hidden} 个休眠进程，取消勾选即可查看` :
+      this.processTruncated ? `已返回的 ${this.processes.length} 个进程中无匹配` : '没有匹配的进程';
+    $('processState').textContent = count + (this.processSkipped ? ` · 跳过 ${this.processSkipped} 条无效记录` : '') +
+      (this.processTruncated ? ' · 设备列表已截断' : '') + ' · 采样于 ' + this.processSample;
     $('processRows').closest('table').hidden = !rows.length;
-    $('processRows').replaceChildren(...rows.map(row => {
+    $('processRows').replaceChildren(...rows.slice(start, start + pageSize).map(row => {
       const tr = document.createElement('tr');
-      for (const value of [row.pid, row.name, Object.hasOwn(states, row.state) ? states[row.state] : '未知', bytes(row.resident_bytes)]) {
+      const state = Object.hasOwn(PROCESS_STATES,row.state) ? PROCESS_STATES[row.state] : '未知';
+      for (const value of [row.pid, row.name, state, bytes(row.resident_bytes)]) {
         const td = document.createElement('td');
+        if (tr.children.length===2 && row.state==='R') td.dataset.running='';
         td.textContent = String(value);
+        if (tr.children.length===1 && row.note) {
+          const note = document.createElement('div');
+          note.className = 'muted';
+          note.textContent = row.note;
+          td.append(note);
+        }
         tr.append(td);
       }
       return tr;
@@ -1757,8 +2806,15 @@ export class DeviceIntegration {
   saveLogLimit() {
     const limit = $('sessionLogLimit').valueAsNumber;
     if (!Number.isInteger(limit) || limit < 1 || limit > 500) throw Error('请输入 1 至 500 之间的整数');
-    if (limit < this.events.length && !confirm('降低上限会移除较早的会话日志，继续保存？')) return;
-    localStorage.setItem('rustsimhub-log-limit', String(limit));
+    if (limit < this.events.length && !confirm('降低上限会移除较早的会话日志，继续保存？')) {
+      $('sessionLogLimit').value=String(this.logLimit);
+      return;
+    }
+    try { localStorage.setItem('rustsimhub-log-limit', String(limit)); }
+    catch {
+      $('sessionLogLimit').value=String(this.logLimit);
+      throw Error('无法保存会话日志上限，原日志已保留');
+    }
     this.logLimit = limit; this.events = this.events.slice(0,limit); this.renderEvents();
     this.toast('会话日志上限已保存');
   }
@@ -1779,40 +2835,75 @@ export class DeviceIntegration {
     this.renderNotifications();
   }
   appendDeviceEvents(stream, batch) {
+    const names = {
+      line_changed:'SIM 线路变更', line_status:'线路状态变化',
+      sms_received:'收到短信', sms_deleted:'删除短信', sms_restored:'恢复短信',
+      observed:'发现通话', changed:'通话状态变化', unavailable:'通话状态不可用'
+    };
     const items = batch.map(event => {
-      if (typeof event.kind !== 'string' || !event.kind || event.kind.length > 128) throw Error('设备事件类型无效');
-      return { seq:event.seq, kind:event.kind };
+      const {seq,kind}=event;
+      if (typeof kind !== 'string' || !kind.trim() || kind.length > 128) throw Error('设备事件类型无效');
+      return {seq,kind,label:Object.hasOwn(names,kind) ? names[kind] : kind};
     });
-    this.deviceEvents[stream] = items.reverse().concat(this.deviceEvents[stream]).slice(0,256);
-    this.renderDeviceEvents();
+    // A cancelled render can be replayed from the last committed cursor.
+    const previous=this.deviceEvents[stream];
+    const seen=new Set(items.map(item=>item.seq));
+    this.deviceEvents[stream] = items.reverse().concat(previous.filter(item=>!seen.has(item.seq))).slice(0,256);
+    try { this.renderDeviceEvents(); }
+    catch (error) { this.deviceEvents[stream]=previous; throw error; }
   }
   renderDeviceEvents() {
-    const names = { sms_received:'收到短信', sms_deleted:'删除短信', sms_restored:'恢复短信', observed:'发现通话', changed:'通话状态变化', unavailable:'通话状态不可用' };
+    const query=$('deviceEventFilter').value.trim().toLowerCase();
+    const seq=/^#?([0-9]+)$/.exec(query)?.[1];
     for (const stream of ['sms','calls']) {
-      const list = $(stream+'DeviceEvents');
-      list.replaceChildren(...this.deviceEvents[stream].map(entry => {
+      const list = $(stream+'DeviceEvents'), empty = $(stream+'DeviceEventsEmpty');
+      const entries=this.deviceEvents[stream].filter(entry=>seq!==undefined ? entry.seq===seq :
+        entry.label.toLowerCase().includes(query) || entry.kind.toLowerCase().includes(query));
+      list.replaceChildren(...entries.map(entry => {
         const row = document.createElement('li'), sequence = document.createElement('span');
-        row.textContent = Object.hasOwn(names,entry.kind) ? names[entry.kind] : entry.kind;
+        row.textContent = entry.label;
         sequence.textContent = '#'+entry.seq;row.append(sequence);return row;
       }));
       list.hidden = !list.children.length;
-      $(stream+'DeviceEventsEmpty').hidden = !list.hidden;
+      const failed=this.deviceEventFailures[stream];
+      empty.hidden = !list.hidden && !failed;
+      empty.textContent = failed ? (list.hidden?'读取失败，本次未更新':'读取失败，以下为上次读取的记录') :
+        query?'已读取的事件中无匹配':'暂无已读取的事件';
     }
   }
   async readDeviceEvents() {
     if (!this.real || this.eventSync.active) return;
-    const epoch = this.viewEpoch;
+    const epoch = this.viewEpoch, generation=this.eventSync.generation;
+    const current=()=>this.current(epoch)&&generation===this.eventSync.generation;
     $('eventsRefresh').disabled = $('eventsRestart').disabled = true;
     $('eventSyncState').textContent = '正在读取设备事件…';
     try {
-      const {sms,calls} = await this.eventSync.run();
-      this.requireCurrent(epoch);
-      $('eventSyncState').textContent = `本次读取 ${sms.count} 条短信事件、${calls.count} 条通话事件。`+
-        (sms.more || calls.more ? '可继续读取下一批。' : '已读到当前末尾。');
+      const {sms,calls} = await this.eventSync.run({independent:true});
+      if (!current()) return;
+      this.deviceEventFailures={sms:'error' in sms,calls:'error' in calls};
+      const counts=[], failures=[];
+      if ('error' in sms) failures.push('短信与线路');
+      else {
+        const lines=this.deviceEvents.sms.slice(0,sms.count).filter(e=>e.kind==='line_changed'||e.kind==='line_status').length;
+        counts.push(`${sms.count-lines} 条短信事件`);
+        if (lines) counts.push(`${lines} 条线路事件`);
+      }
+      if ('error' in calls) failures.push('通话');
+      else counts.push(`${calls.count} 条通话事件`);
+      this.renderDeviceEvents();
+      const progress=counts.length ? '本次读取 '+counts.join('、')+'。' : '';
+      const more=sms.more||calls.more;
+      let failure='';
+      if (failures.length) {
+        const denied=[sms.error,calls.error].some(e=>e?.coreCode==='denied'||e?.httpStatus===403);
+        failure=failures.join('、')+'事件读取失败，'+(denied?'请核对权限后重试。':'请重试。')+
+          '设备事件库变更后请从头读取。';
+      }
+      $('eventSyncState').textContent=progress+failure+(more?'可继续读取下一批。':failure?'':'已读到当前末尾。');
     } catch (error) {
-      if (this.current(epoch)) $('eventSyncState').textContent = `读取未完成：${error.message}。可继续读取；设备事件库变更后请从头读取。`;
+      if (current()) $('eventSyncState').textContent = `读取未完成：${error.message}。请重试。`;
     } finally {
-      if (this.current(epoch)) $('eventsRefresh').disabled = $('eventsRestart').disabled = false;
+      if (current()) $('eventsRefresh').disabled = $('eventsRestart').disabled = false;
     }
   }
 
@@ -1827,7 +2918,12 @@ export class DeviceIntegration {
   updateTestButtons() {
     for (const button of $$('[data-test]')) {
       const kind=button.dataset.test, phone=['outgoing','incoming'].includes(kind);
-      const hold=phone||kind==='sms'?this.communicationHold():'';
+      const hold=kind==='sms'?this.smsHold():phone?(this.communicationHold() || this.phone.controlHold):'';
+      const hint=kind==='sms' && button.querySelector?.('small');
+      if (hint) {
+        button.dataset.smsHint ??= hint.textContent;
+        hint.textContent=hold || button.dataset.smsHint;
+      }
       button.disabled=this.testRunning || !!hold || (phone&&!this.mediaAvailable);
       if (phone||kind==='sms') button.title=hold||(phone&&!this.mediaAvailable?'设备暂未提供浏览器通话音频':'');
     }
@@ -1852,6 +2948,8 @@ export class DeviceIntegration {
     this.requireLogin();
     if (this.testRunning) return;
     const phone = ['outgoing','incoming'].includes(kind);
+    if (kind === 'sms') this.requireSmsSending();
+    if (phone && this.phone.controlHold) throw Error(this.phone.controlHold);
     if (phone && !this.mediaAvailable) throw Error('设备暂未提供浏览器通话音频');
     if (kind !== 'check' && (this.phoneBusy() || this.phone.calls.length || this.smsBusy ||
         this.apWifi.working || this.apWifi.managing || this.wifiBusy || this.wifiReceipt())) throw Error('请先结束正在进行的通话或配网操作');
@@ -1873,8 +2971,11 @@ export class DeviceIntegration {
         const line = await this.api.auth({op:'line_status'});
         const system = await this.api.auth({op:'system_status'});
         this.requireCurrent(epoch);
+        this.smsCapability={epoch,pending:false,disabled:health.messaging_api===false};
+        this.onSmsChange?.();
         $('testReport').textContent = [health.ok === true ? '设备健康检查通过' : '设备健康状态未确认',
-          'SIM：'+(LINE[line.status] || '状态未知'),'固件：'+(system.firmware_version || '未知')].join('\n');
+          'SIM：'+(LINE[line.status] || '状态未知'),'运行版本：'+(applicationVersion(system) || '未报告'),
+          '软件版本：'+text(system.firmware_version,'未知')].join('\n');
       } else if (kind === 'forwarding') {
         await this.quickTest.run();
       } else if (kind === 'sms' || phone) {
@@ -1882,6 +2983,17 @@ export class DeviceIntegration {
         this.requireCurrent(epoch);
         if (this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
           throw Error('请先在下方核对原操作，确认后再开始新测试');
+        // CallTest.start requests a microphone immediately. Recheck the device
+        // after confirmation, before handing over to the audio controller.
+        if (phone && !this.stopTestRequested) {
+          const status = await this.api.auth({op:'call_status'}).catch(error => {
+            if (this.current(epoch)) this.renderCallStatus({available:false});
+            throw error;
+          });
+          this.requireCurrent(epoch);
+          this.renderCallStatus(status);
+          if (this.phone.controlHold) throw Error(this.phone.controlHold);
+        }
         if (phone && this.stopTestRequested) $('testReport').textContent = '已停止通话测试。';
         else if (phone) await this.callTest.start(kind);
         else {
@@ -1938,13 +3050,32 @@ export class DeviceIntegration {
     }
   }
 
-  async copyDiagnostics() {
+  diagnosticsSnapshot() {
     this.requireLogin();
-    const report = diagnosticText({
+    return diagnosticText({
       origin:location.origin, device_pin:this.api.pin, session:'authenticated',
       business:this.systemPrev ? 'available' : 'unknown', operation:this.pendingOperation
     });
-    await this.copyText(report, '脱敏诊断已复制');
+  }
+
+  renderDiagnostics() {
+    const report = this.diagnosticsSnapshot();
+    $('diagnosticsPreview').textContent = report;
+    return report;
+  }
+
+  downloadDiagnostics() {
+    const report = $('diagnosticsReport').open ? this.renderDiagnostics() : this.diagnosticsSnapshot();
+    const url = URL.createObjectURL(new Blob([report+'\n'],{type:'application/json'}));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'rustsimhub-diagnostics.json';
+    document.body.append(link);
+    try { link.click(); }
+    finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    }
   }
 
   async requestUsageCounts(signal) {

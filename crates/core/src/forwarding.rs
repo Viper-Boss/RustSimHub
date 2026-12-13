@@ -149,6 +149,7 @@ impl Management {
         value["email_revision"] = serde_json::to_value(rustsimhub_forwarder::email_revision())
             .map_err(|_| Error::Forbidden)?;
         value["rules_revision"] = rustsimhub_forwarder::RULES_REVISION.into();
+        value["missed_call_supported"] = true.into();
         value["history_api"] = true.into();
         value["history_revision"] = 2.into();
         value["history_realm"] = history_realm.into();

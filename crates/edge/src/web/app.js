@@ -99,7 +99,7 @@ const notice=text=>{
  $('notice').textContent=text;
  if(dashboard?.page==='login')$('owner-login-message').textContent=text;
 };
-const updatePackage=new UpdatePackage({document,getToken:()=>token,request:command=>auth(command),reconnect:()=>{
+const updatePackage=new UpdatePackage({document,getToken:()=>token,getDevicePin:()=>authenticatedDevicePin,request:command=>auth(command),reconnect:()=>{
  if(!token||busy||lease)throw Error('暂时无法恢复更新会话');
  return login({destination:null,keepUpdate:true});
 }});

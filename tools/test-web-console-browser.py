@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Fresh ephemeral Chromium profiles, loopback synthetic API, actual HTML and ESM."""
-import json, os, sys, urllib.request
+import json, os, sys, time, urllib.request
 from pathlib import Path
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 origin=sys.argv[1]
 assert origin.startswith('http://127.0.0.1:')
 def fixture(mode=None, **fields):
@@ -58,6 +58,89 @@ def check_appearance(page, width):
         assert page.locator('html').get_attribute('data-theme')==theme, theme
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), f'theme overflow {width} {theme}'
 
+def verify_history_access(page, width):
+    panel = page.locator('#historyAccess')
+    panel.locator('summary').click()
+    target = panel.locator('select')
+    grant = page.locator('#historyGrant')
+    user = page.locator('#historyUser')
+    everyone = page.locator('#historyAllUsers')
+    def read(key):
+        page.locator('#historyClients').click()
+        target.wait_for()
+        assert target.locator('option').count() == 3
+        target.select_option(key * 32)
+        assert grant.is_disabled() and not everyone.is_checked() and not user.input_value()
+        page.locator('#historyTypes input[value=sms]').check()
+        assert grant.is_disabled()
+    def notice(text):
+        page.wait_for_function("(s) => document.querySelector('#historyAccessState').textContent.includes(s)",arg=text)
+    def submitted():
+        return [c['op'] for c in fixture()['calls'][start:] if c['op'] in ('grant_history','revoke_history')]
+    start = len(fixture()['calls'])
+    read('02')
+    assert everyone.is_hidden() and page.locator('#historyTypes input').count()==1
+    user.fill('旧'*43)
+    assert grant.is_disabled()
+    user.fill('sample-owner')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+    page.once('dialog',lambda dialog:dialog.dismiss())
+    grant.click()
+    assert not submitted()
+    page.once('dialog',lambda dialog:dialog.accept())
+    grant.click()
+    notice('已更新')
+    assert submitted()==['grant_history']
+    if width==390:
+        read('01')
+        everyone.check()
+        assert user.is_disabled()
+        fixture('archive-changed')
+        page.once('dialog',lambda dialog:dialog.accept())
+        grant.click()
+        notice('未提交')
+        assert submitted()==['grant_history']
+        for mode, text in [('archive-wrong-generation','未确认'),('archive-denied','拒绝'),('archive-ready','已更新')]:
+            fixture(mode)
+            read('01')
+            everyone.check()
+            page.once('dialog',lambda dialog:dialog.accept())
+            grant.click()
+            notice(text)
+        read('01')
+        page.once('dialog',lambda dialog:dialog.accept())
+        page.locator('#historyRevoke').click()
+        notice('已撤销')
+        assert submitted()==['grant_history']*4+['revoke_history']
+        read('02')
+        user.fill('sample-owner')
+    print('PASS workspace history delegation and target checks',width)
+
+def verify_call_paging(page):
+    fixture('paged-calls')
+    page.locator('#refreshButton').evaluate('b=>b.click()')
+    page.wait_for_function("() => document.querySelectorAll('#callHistory [data-call-detail]').length===16")
+    page.evaluate("""() => {
+        document.querySelector('#allCalls').click();
+        document.querySelector('#moreCalls').click();
+    }""")
+    page.wait_for_function("() => document.querySelectorAll('#callHistory [data-call-detail]').length===18")
+    assert page.locator('#allCalls').is_disabled() and page.locator('#moreCalls').is_hidden()
+    assert page.locator('#callHistory .live').count()>0
+    fixture('paged-calls-ended')
+    page.locator('#refreshButton').evaluate('b=>b.click()')
+    page.wait_for_function("() => !document.querySelector('#callHistory .live')")
+    assert page.locator('#callHistory [data-call-detail]').count()==18
+    fixture('paged-calls-new')
+    page.locator('#refreshButton').evaluate('b=>b.click()')
+    page.wait_for_function("() => document.querySelector('#callHistory [data-call-detail]').dataset.callDetail.endsWith('019')")
+    assert page.locator('#callHistory [data-call-detail]').count()==16
+    assert page.locator('#allCalls').is_enabled() and page.locator('#moreCalls').is_visible()
+    fixture('ready')
+    page.locator('#refreshButton').evaluate('b=>b.click()')
+    page.wait_for_function("() => document.querySelectorAll('#callHistory [data-call-detail]').length===2")
+    print('PASS call paging and live history refresh')
+
 def verify_archive(page, width):
     fixture('archive-ready')
     page.locator('#page-tools a[href="#history"]').click()
@@ -75,6 +158,7 @@ def verify_archive(page, width):
     rows.nth(1).click()
     page.get_by_text('fixture-time',exact=True).wait_for()
     assert 'must stay hidden' not in page.locator('#historyDetail').inner_text()
+    verify_history_access(page,width)
     fixture('archive-slow')
     def detail(request):
         return request.url==origin+'/api/v2' and request.post_data_json['command']['op']=='history_detail'
@@ -83,6 +167,7 @@ def verify_archive(page, width):
     with page.expect_response(lambda res:detail(res.request) and res.request.post_data_json['command']['entity']=='sms'):
         page.locator('#historySource').select_option('b'*64)
     status('1 条')
+    assert page.locator('#historyPermissions').is_hidden() and not page.locator('#historyUser').input_value()
     assert page.locator('#historyDetail').is_hidden()
     assert page.locator('#historyEntity option').all_text_contents()==['联系人']
     fixture('archive-ready')
@@ -100,6 +185,10 @@ def verify_archive(page, width):
     if width == 390:
         page.locator('#historyEntity').select_option('sms')
         status('16 条')
+        fixture('archive-busy')
+        page.locator('#historyMore').click()
+        status('稍后重试')
+        assert rows.count()==16 and page.locator('#historyMore').is_enabled()
         fixture('archive-mismatch')
         page.locator('#historyMore').click()
         status('刷新来源')
@@ -120,7 +209,78 @@ def verify_archive(page, width):
     page.locator('#page-history a[href="#tools"]').click()
     page.wait_for_url('**/#tools')
 
-def verify_sms_management(page):
+def verify_sms_comparison(page, width):
+    current_id = '00000000-0000-4000-8000-000000000040'
+    prior_id = '00000000-0000-4000-8000-000000000039'
+    current_row = page.locator(f'#messageList [data-message="{current_id}"]')
+    prior_row = page.locator(f'#messageList [data-message="{prior_id}"]')
+    detail = page.locator('#messageDetail')
+    comparison = page.locator('#sms-comparison')
+    summary = comparison.locator('summary').first
+    raw = comparison.locator('#sms-comparison-raw')
+    current = comparison.locator('#sms-comparison-current')
+    prior = comparison.locator('#sms-comparison-prior')
+    compare = comparison.locator('#sms-compare')
+
+    current_row.click()
+    detail.locator('.message-body').filter(has_text='模拟当前短信').wait_for()
+    summary.filter(has_text='相似短信核对').wait_for()
+    assert detail.locator('.detail-top [data-detail-action="reply"]').is_visible()
+    assert detail.locator('#message-copy-body').is_visible()
+    assert comparison.get_attribute('open') is None
+    assert compare.is_hidden() and current.is_hidden() and prior.is_hidden()
+    assert raw.is_hidden()
+
+    detail_reads = sum(call['op']=='sms_detail' for call in fixture()['calls'])
+    summary.focus()
+    page.keyboard.press('Enter')
+    compare.wait_for()
+    assert comparison.get_attribute('open') is not None
+    assert '模拟当前短信' in current.inner_text()
+    assert '模拟候选旧短信' not in prior.inner_text()
+    assert sum(call['op']=='sms_detail' for call in fixture()['calls'])==detail_reads
+
+    def reads_candidate(response):
+        if not response.url.endswith('/api/v2'):
+            return False
+        command = response.request.post_data_json.get('command', {})
+        return command.get('op')=='sms_detail' and command.get('sms_id')==prior_id
+
+    with page.expect_response(reads_candidate):
+        compare.click()
+    prior.filter(has_text='模拟候选旧短信').wait_for()
+    assert raw.get_attribute('open') is None
+    raw.locator('summary').click()
+    raw.locator('pre').first.wait_for()
+    raw_values = raw.locator('pre').evaluate_all('nodes => nodes.map(node => JSON.parse(node.textContent))')
+    assert [row['id'] for row in raw_values]==[current_id, prior_id]
+    raw.locator('summary').click()
+    assert raw.locator('pre').first.is_hidden()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
+
+    out = Path('.local/workspace-console')
+    out.mkdir(parents=True, exist_ok=True)
+    page.locator('#messagesWorkspace').screenshot(path=str(out/f'sms-comparison-{width}.png'),animations='disabled')
+
+    if width <= 760:
+        detail.locator('[data-message-back]').click()
+    prior_row.click()
+    detail.locator('.message-body').filter(has_text='模拟候选旧短信').wait_for()
+    assert comparison.is_hidden()
+    if width <= 760:
+        detail.locator('[data-message-back]').click()
+    current_row.click()
+    summary.wait_for()
+    assert comparison.get_attribute('open') is None
+    assert raw.get_attribute('open') is None
+    summary.click()
+    compare.wait_for()
+    assert '模拟当前短信' in current.inner_text()
+    assert '模拟候选旧短信' not in prior.inner_text()
+    print(f'PASS SMS comparison {width}px: collapsed reading view, explicit candidate read, raw detail and selection reset')
+
+
+def verify_sms_management(page, width):
     fixture('sms-management',consoleData=dict(deleted=list(range(1,18)),visibility='2'))
     page.locator('#trashButton').click()
     page.wait_for_function("() => document.querySelectorAll('#trash-list .sms-row').length===16")
@@ -130,17 +290,17 @@ def verify_sms_management(page):
     trash.get_by_role('button',name='查看').click()
     page.get_by_text('模拟回收站正文',exact=False).wait_for()
     page.once('dialog',lambda dialog:dialog.dismiss())
-    trash.get_by_role('button',name='恢复').click()
+    restore = trash.get_by_role('button',name='恢复')
+    restore.click()
+    expect(restore).to_be_enabled()
     assert not any(c['op']=='restore_sms' for c in fixture()['calls'])
     page.once('dialog',lambda dialog:dialog.accept())
-    trash.get_by_role('button',name='恢复').click()
+    restore.click()
     page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('已恢复')")
     page.locator('#trashBack').click()
     assert page.locator('#trashCard').is_hidden() and page.locator('#messagesWorkspace').is_visible()
     row = page.locator('#messageList [data-message="00000000-0000-4000-8000-000000000040"]')
-    row.click()
-    page.locator('#sms-compare').click()
-    page.get_by_text('模拟候选旧短信',exact=False).wait_for()
+    verify_sms_comparison(page, width)
     page.once('dialog',lambda dialog:dialog.accept())
     page.locator('#delete-sms').click()
     page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('已移到')")
@@ -149,8 +309,28 @@ def verify_sms_management(page):
     assert sum(c['op']=='restore_sms' for c in fixture()['calls'])==1
     page.locator('#sms-read-all').click()
     page.get_by_text('收件箱没有短信',exact=True).wait_for()
+    page.locator('#trashButton').click()
+    restore = page.locator('#trash-list .sms-row').first.get_by_role('button',name='恢复')
+    restore.wait_for()
+    fixture('sms-management',consoleData=dict(denyInbox=True))
+    page.once('dialog',lambda dialog:dialog.accept())
+    restore.click()
+    page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('列表刷新未完成')")
+    assert page.locator('#smsReviewChange').is_hidden()
+    fixture('sms-management',consoleData=dict(denyInbox=False,loseSmsReceipt=True))
+    before = sum(c['op']=='restore_sms' for c in fixture()['calls'])
+    page.once('dialog',lambda dialog:dialog.accept())
+    restore.click()
+    page.locator('#smsReviewChange').wait_for()
+    assert restore.is_disabled() and page.locator('#trashClear').is_disabled()
+    page.locator('#smsReviewChange').click()
+    page.wait_for_function("() => document.querySelector('#sms-management-state').textContent.includes('已核对，该短信在收件箱中')")
+    assert sum(c['op']=='restore_sms' for c in fixture()['calls'])==before+1
+    assert page.locator('#smsReviewChange').is_hidden() and restore.is_enabled()
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    fixture('ready',consoleData=dict(deleted=[],visibility='3'))
+    page.locator('#trashBack').click()
+    fixture('ready',consoleData=dict(deleted=[],visibility='3',loseSmsReceipt=False))
+    print('PASS single SMS restore with failed inbox refresh and explicit reconciliation without another write')
 
 def verify_sms_review(page):
     baseline=len(fixture()['calls'])
@@ -277,6 +457,7 @@ def verify_comms_summary(page):
     fixture('ready',consoleData=dict(head=40,visibility='71'))
     click(page,'refreshButton')
     wait_unread(0)
+    page.wait_for_function("() => document.querySelector('#messageList [data-message]')?.dataset.message==='40'")
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     print('PASS unread flags, unknown state, acknowledged reads, new arrivals with older pages and overview summaries')
 
@@ -301,17 +482,43 @@ def verify_bulk_records(page):
         page.locator(button).click()
         page.wait_for_function('n => window.recordConfirm.messages.length===n',arg=count+1)
 
+    fixture('records-unread',consoleData=dict(head=1,visibility='7',deleted=[],hiddenCalls=[]))
+    page.locator('#refreshButton').evaluate('button => button.click()')
+    page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length===1")
+    page.locator('[data-filter="unread"]').click()
+    page.locator('#smsSelect').click()
+    page.locator('#smsAllShown').click()
+    assert page.locator('#messageList input:checked').count()==1
+    page.locator('#sms-read-all').click()
+    page.wait_for_function("() => document.querySelector('#sms-read-state').textContent.includes('已将 1 条')")
+    assert page.locator('#messageList input:checked').count()==0
+    assert page.locator('#smsAllShown').is_disabled() and page.locator('#smsBatch').is_disabled()
+    page.locator('#smsSelect').click()
+    page.locator('[data-filter="all"]').click()
+    print('PASS an acknowledged read removes hidden batch selections in the unread filter')
+
     fixture('records',consoleData=dict(head=3,visibility='8',deleted=[],hiddenCalls=[]))
+    # Switching the mock data source does not deliver an event. Read it explicitly
+    # before filtering so the test does not race the 12-second background poll.
+    page.locator('#refreshButton').evaluate('button => button.click()')
+    page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length===3")
     page.locator('[data-filter="otp"]').click()
-    page.locator('[data-otp]').wait_for()
-    assert page.locator('[data-otp]').all_text_contents()==['482610']
-    confirm('#otpClear',False)
-    page.wait_for_function("() => !document.getElementById('otpClear').disabled && !document.getElementById('smsRecordsState').textContent")
+    page.locator('#smsOtpList [data-otp]').wait_for()
+    assert page.locator('#smsOtpList [data-otp]').all_text_contents()==['482610']
+    assert page.locator('#otpClear').is_disabled(), 'legacy device has no whole-inbox OTP operation'
+    selected=page.locator('#smsBatch')
+    assert selected.is_visible() and selected.is_disabled() and selected.text_content()=='删除所选短信'
+    assert page.locator('#smsClear').text_content()=='删除全部短信'
+    page.locator('#smsSelect').click()
+    assert selected.is_disabled()
+    page.locator('#smsAllShown').click()
+    confirm('#smsBatch',False)
+    page.wait_for_function("() => !document.getElementById('smsBatch').disabled && !document.getElementById('smsRecordsState').textContent")
     assert not any(c['op']=='set_sms_deleted_batch' for c in fixture()['calls'])
     fixture('records-mismatch')
-    confirm('#otpClear')
+    confirm('#smsBatch')
     status('sms','操作结果待核对')
-    assert page.locator('#otpClear').is_disabled()
+    assert page.locator('#smsBatch').is_disabled()
     fixture('records')
     page.locator('#smsReconcile').click()
     status('sms','已刷新设备记录')
@@ -320,8 +527,11 @@ def verify_bulk_records(page):
     assert page.locator('#messageList input:checked').count()==1
     confirm('#smsBatch')
     status('sms','已移到回收站 1')
-    assert page.locator('[data-otp]').count()==0
+    assert page.locator('#smsOtpList [data-otp]').count()==0
+    assert page.locator('#smsBatch').is_disabled()
+    assert not any(c['op']=='apply_sms_folder' for c in fixture()['calls'])
     page.locator('[data-filter="all"]').click()
+    assert page.locator('#messageList [data-message]').count()==2
     page.locator('#trashButton').click()
     page.locator('#trashSelect').click()
     page.locator('#trashAllShown').click()
@@ -360,6 +570,94 @@ def verify_bulk_records(page):
         delete window.recordConfirm;
     }''')
     print('PASS workspace record ranges, mismatch reconciliation and active call exclusion at 390px')
+
+def verify_otp_inbox(page, width):
+    fixture('records-otp',consoleData=dict(head=40,deleted=[],visibility='83'))
+    page.evaluate("location.hash='messages'")
+    page.locator('#page-messages.active').wait_for()
+    click(page,'refreshButton')
+    page.wait_for_function("()=>document.querySelectorAll('#smsOtpList [data-otp]').length===16")
+    expect(page.locator('#sms-login')).to_have_count(0)
+    # Compare layout boxes, excluding hover transforms and fractional CSS grid rounding.
+    buttons = [page.locator('#'+button).evaluate('''el => ({
+        x:el.offsetLeft, y:el.offsetTop, width:el.offsetWidth, height:el.offsetHeight
+    })''') for button in ('smsSelect','smsBatch','smsClear','otpClear')]
+    assert all(b['width'] and b['height'] for b in buttons), (width, buttons)
+    assert buttons[0]['x']==buttons[2]['x'] and buttons[1]['x']==buttons[3]['x'], (width, buttons)
+    assert buttons[0]['y']==buttons[1]['y'] and buttons[2]['y']==buttons[3]['y'], (width, buttons)
+    assert buttons[2]['y']>buttons[0]['y']+buttons[0]['height'], (width, buttons)
+    assert max(b['width'] for b in buttons)-min(b['width'] for b in buttons)<=1, (width, buttons)
+    if width in (390,1440,3422):
+        assert page.locator('#otpClear span').evaluate("""element => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            return new Set([...range.getClientRects()].filter(rect => rect.width > 0).map(rect => rect.top)).size === 1;
+        }"""), width
+    if width>1200:
+        panels=page.locator('#messagesWorkspace > :is(.inbox-panel,.message-detail,.sms-otp-panel)').evaluate_all(
+            'nodes=>nodes.map(node=>node.getBoundingClientRect().toJSON())')
+        assert len(panels)==3,panels
+        assert all(panels[i]['right']<=panels[i+1]['x'] for i in range(2)),(width,panels)
+        if width>=2400:
+            assert panels[-1]['right']>width-80,(width,panels)
+    else:
+        page.locator('[data-filter="otp"]').click()
+    assert page.locator('#smsOtpList').is_visible()
+    before=len(fixture()['calls'])
+    fixture('records-otp-expired')
+    click(page,'refreshButton')
+    page.wait_for_function("""async before => (await (await fetch('/fixture')).json()).calls
+        .slice(before).some(call => call.op==='sms_otp_recent')""",arg=before)
+    assert page.locator('#smsOtpList [data-otp]').count()==16
+    expect(page.locator('#otpClear')).to_be_enabled()
+    declined=[]
+    def decline(dialog):
+        declined.append(dialog.message)
+        dialog.dismiss()
+    page.once('dialog',decline)
+    page.locator('#otpClear').click()
+    page.get_by_text('请验证所有者身份后再管理短信。',exact=True).wait_for()
+    assert len(declined)==1 and '重新验证所有者身份' in declined[0]
+    assert not any(call['op'] in ('authenticate','sms_otp_status','apply_sms_otp_folder')
+                   for call in fixture()['calls'][before:])
+    code=page.locator('#smsOtpList [data-otp]').first
+    page.evaluate("() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text => {window.copiedOtp=text}}})")
+    code.click()
+    assert page.evaluate('window.copiedOtp')=='410036'
+    page.evaluate('delete navigator.clipboard; delete window.copiedOtp')
+    page.locator('#moreOtpMessages').click()
+    page.wait_for_function("()=>document.querySelectorAll('#smsOtpList [data-otp]').length===18")
+    assert page.locator('#moreOtpMessages').is_hidden()
+    last=page.locator('#smsOtpList [data-message]').last
+    last.click()
+    page.locator('#messageDetail .message-body').filter(has_text='验证码 410002').wait_for()
+    if width<=760:
+        page.locator('[data-message-back]').click()
+        assert page.locator('#smsOtpList [data-message]').last.evaluate('e=>e===document.activeElement')
+    before=len(fixture()['calls'])
+    confirmation=[]
+    def answer(dialog):
+        confirmation.append(dialog.message)
+        dialog.accept()
+    page.on('dialog',answer)
+    try:
+        page.locator('#otpClear').click()
+        page.get_by_text('已移到回收站 18 条记录。',exact=True).wait_for()
+    finally:
+        page.remove_listener('dialog',answer)
+    assert len(confirmation)==2 and '重新验证所有者身份' in confirmation[0] and '18 条验证码短信' in confirmation[1]
+    assert page.locator('#smsOtpList [data-otp]').count()==0
+    ops=[call['op'] for call in fixture()['calls'][before:]]
+    assert ops.count('apply_sms_otp_folder')==1 and 'apply_sms_folder' not in ops and 'set_sms_deleted_batch' not in ops
+    assert ops.index('authenticate') < ops.index('sms_otp_status') < ops.index('apply_sms_otp_folder')
+    page.locator('[data-filter="all"]').click()
+    assert page.locator('#messageList [data-message="00000000-0000-4000-8000-000000000039"]').count()==1
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+    fixture('ready',consoleData=dict(head=40,deleted=[],visibility='84'))
+    click(page,'refreshButton')
+    page.wait_for_function("()=>document.querySelector('#messageList [data-message]')?.dataset.message==='40'")
+    print(f'PASS OTP column {width}px, full-scope pagination and atomic OTP-only deletion')
+
 
 def verify_password_reconnect(page):
     old_pin='b'*64
@@ -411,6 +709,48 @@ def verify_password_reconnect(page):
     assert page.locator('#pendingOperationCard').is_hidden()
     print('PASS password-only login after changed device key, failed login preserves identity and old receipt')
 
+def verify_phone_layout(page, width):
+    if page.locator('.phone-layout').bounding_box()['width'] >= 1216:
+        tops = [page.locator(sel).bounding_box()['y'] for sel in
+                ('.dialer-card', '.live-phone-card', '.phone-history-card')]
+        assert max(tops) - min(tops) <= 1, (width, tops)
+    keypad = page.locator('#c-ph-keys')
+    keys = keypad.locator('.dialer-keys button')
+    assert keys.count()==12
+    sizes = keys.evaluate_all('keys => keys.map(k => [k.offsetWidth,k.offsetHeight])')
+    assert all(w>=44 and h>=44 for w,h in sizes), (width,sizes)
+    assert keypad.locator('.dialer-tones').is_hidden()
+    assert page.locator('.phone-tone-options').is_hidden()
+    assert page.locator('.phone-audio-actions').is_hidden()
+    assert page.locator('#phoneReceipt').is_hidden()
+    assert page.locator('#phone-hangup').is_hidden()
+    plus = keypad.locator('[data-key="+"]').bounding_box()
+    primary = keypad.locator('#phone-dial').bounding_box()
+    assert abs(plus['y']-primary['y'])<=1 and plus['width']<primary['width'], (width,plus,primary)
+    assert keypad.locator('#phone-dial').text_content().strip()=='拨号'
+
+    manual = page.locator('.phone-manual > summary')
+    manual.focus()
+    page.keyboard.press('Enter')
+    assert page.locator('#phone-manual-kind').is_visible()
+    page.keyboard.press('Enter')
+    assert page.locator('#phone-manual-kind').is_hidden()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
+    out = Path('.local/workspace-console')
+    out.mkdir(parents=True, exist_ok=True)
+    manual.evaluate('element => element.blur()')
+    page.mouse.move(1,1)
+    chrome = page.locator('.topbar, .mobile-nav')
+    hidden = chrome.evaluate_all('nodes => nodes.map(node => { const previous=node.hidden; node.hidden=true; return previous; })')
+    try:
+        page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+        bounds = page.locator('.phone-layout').bounding_box()
+        page.screenshot(path=str(out/f'phone-{width}.png'),animations='disabled',full_page=True,clip=bounds)
+    finally:
+        chrome.evaluate_all('(nodes, states) => nodes.forEach((node,index) => { node.hidden=states[index]; })',hidden)
+    print(f'PASS phone layout {width}px: compact keypad, single action row, and keyboard disclosure')
+
+
 def verify_manual_phone(page):
     before=len(fixture()['calls'])
     fixture('phone-review')
@@ -426,8 +766,9 @@ def verify_manual_phone(page):
     page.wait_for_function("() => !document.getElementById('phone-manual-submit').disabled")
     page.reload()
     page.locator('#page-phone.active').wait_for()
-    page.locator('.phone-manual > summary').click()
+    assert page.locator('.phone-manual').get_attribute('open') is None
     page.get_by_text('已恢复准备回执，可查询或取消。',exact=True).wait_for()
+    assert page.locator('#phoneReceipt').is_visible()
     assert page.locator('#phone-manual-submit').is_disabled()
     page.locator('#phone-manual-cancel').click()
     page.wait_for_function("() => document.getElementById('phone-manual-cancel').hidden")
@@ -450,6 +791,10 @@ def verify_phone(page):
     live=page.locator('#phone-live')
     live.get_by_text('0100000000',exact=False).wait_for()
     assert page.locator('#c-ph-keys').get_attribute('data-mode')=='call'
+    assert page.locator('#c-ph-keys .dialer-tones').is_visible()
+    assert page.locator('#c-ph-keys [data-key="+"]').is_hidden()
+    assert page.locator('.phone-tone-options').is_visible()
+    assert page.locator('#phone-tone').is_hidden()
     assert page.locator('#phone-tone-send').is_disabled()
     assert page.locator('#phone-number').get_attribute('readonly') is not None
     assert live.get_by_role('button',name='接听',exact=True).is_visible()
@@ -458,13 +803,14 @@ def verify_phone(page):
     assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
     page.reload()
     page.wait_for_url('**/#phone')
-    page.get_by_text('操作回执',exact=True).click()
+    page.locator('#phoneReceipt').get_by_text('操作回执',exact=True).wait_for()
     page.locator('#phone-query').click()
     page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('操作状态：已提交')")
     assert sum(c['op']=='submit_call' for c in fixture()['calls'])==1
     page.locator('#phone-close').click()
     page.wait_for_function("() => document.querySelector('#phone-state').textContent.includes('已保存回执')")
     assert page.locator('#phone-query').is_disabled()
+    assert page.locator('#phoneReceipt').is_hidden()
     fixture('ready')
 
 def verify_network_policy(page):
@@ -474,12 +820,61 @@ def verify_network_policy(page):
     page.locator('#scanWifi').click()
     page.wait_for_function("() => document.querySelector('.wifi-card .pill').textContent.includes('缓存')")
     assert page.locator('#wifiList .wifi-row').last.get_attribute('aria-disabled')=='true'
+    for mode,label in [('wifi-catalogue-failed','读取失败'),('wifi-before-ap','热点前缓存 · 2 分钟前')]:
+        fixture(mode)
+        page.locator('#scanWifi').click()
+        page.wait_for_function("label=>document.querySelector('.wifi-card .pill').textContent===label",arg=label)
+        if mode=='wifi-catalogue-failed':
+            assert page.locator('#wifiList [data-wifi]').count()==0
+        else:
+            assert page.locator('#wifiList [data-wifi]').count()==1
+            assert 'Fixture-Before-AP' in page.locator('#wifiList').inner_text()
+            assert page.locator('#wifiList .connected').count()==0
+    fixture('network-fallback')
+    print('PASS stale Wi-Fi candidates clear on failure and the hotspot snapshot retains its source and age')
     page.locator('#limitButton').click()
     assert page.locator('#policyAckRow').is_visible()
     page.locator('#policyEnabled').check()
     page.locator('#policyGb').fill('6.5')
     page.locator('#policyResetDay').fill('15')
     page.locator('#policyAckGap').check()
+    fixture('network-policy-reauth')
+    page.locator('#policySave').click()
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('设备未接收')")
+    assert page.locator('#policySave').is_enabled()
+    assert page.locator('#policyQuery').is_hidden()
+    assert '验证所有者身份' in page.locator('#policyStatus').text_content()
+    page.keyboard.press('Escape')
+    auth_count = sum(c['op']=='authenticate' for c in fixture()['calls'])
+    page.locator('#networkOwnerLogin').click()
+    page.wait_for_function(
+        "async count => (await (await fetch('/fixture')).json()).calls.filter(c=>c.op==='authenticate').length === count+1",
+        arg=auth_count)
+    page.locator('#limitButton').click()
+    page.locator('#policyEnabled').check()
+    page.locator('#policyGb').fill('6.5')
+    page.locator('#policyResetDay').fill('15')
+    page.locator('#policyAckGap').check()
+    fixture('network-policy-denied')
+    page.locator('#policySave').click()
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('正在核对')")
+    page.reload()
+    page.wait_for_url('**/#network')
+    page.locator('#limitButton').click()
+    assert page.locator('#policySave').is_disabled()
+    # Generic denial retains the journal, unlike the explicit pre-submission rejection.
+    page.evaluate("window.originalPolicyNow = Date.now; Date.now = () => originalPolicyNow() + 31000")
+    page.locator('#policyQuery').click()
+    page.wait_for_function("() => !document.getElementById('policyDismiss').hidden")
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.locator('#policyDismiss').click()
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('已按设备现有状态关闭')")
+    page.evaluate("Date.now = window.originalPolicyNow; delete window.originalPolicyNow")
+    page.locator('#policyEnabled').check()
+    page.locator('#policyGb').fill('6.5')
+    page.locator('#policyResetDay').fill('15')
+    page.locator('#policyAckGap').check()
+    fixture('network-fallback')
     page.locator('#policySave').click()
     page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('正在核对')")
     page.reload()
@@ -489,7 +884,7 @@ def verify_network_policy(page):
     fixture('network-applied')
     page.locator('#policyQuery').click()
     page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('已应用')")
-    assert sum(c['op']=='set_network_policy' for c in fixture()['calls'])==1
+    assert sum(c['op']=='set_network_policy' for c in fixture()['calls'])==3
     page.keyboard.press('Escape')
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     fixture('ready')
@@ -516,8 +911,325 @@ def audit_workspace_accessibility(page,width):
     page.evaluate("location.hash='overview'")
     page.locator('#page-overview.active').wait_for()
 
+def verify_wifi_traffic(page, width):
+    def refresh():
+        page.locator('#refreshButton').evaluate('b=>b.click()')
+        page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+    fixture('network-passive')
+    for _ in range(3):
+        refresh()
+    page.wait_for_function("() => document.querySelector('#trafficReceive').textContent==='8.0 kbps'")
+    assert page.locator('#trafficSend').text_content() == '200 bps'
+    assert page.locator('#trafficSource').inner_text() == 'Wi-Fi'
+    assert page.locator('#networkReceiveLabel').text_content() == 'Wi-Fi 接收'
+    assert page.locator('#networkSendRate').text_content() == '200 bps'
+    assert page.locator('#trafficSources').is_hidden()
+    assert page.locator('#limitButton').is_disabled() and page.locator('#networkConnectivity').is_disabled()
+    assert 'L' in page.locator('#lineCell').get_attribute('d')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    fixture('network-dual')
+    refresh()
+    page.locator('[data-traffic-source=cellular]').click()
+    assert page.locator('#trafficReceive').text_content()=='10.00 Mbps'
+    assert page.locator('#networkReceiveLabel').text_content()=='蜂窝下载'
+    page.locator('[data-traffic-source=wifi]').click()
+    assert page.locator('#trafficReceive').text_content()=='8.0 kbps'
+    assert page.locator('#networkReceiveRate').text_content()=='8.0 kbps'
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    if width in (320,390,1440):
+        out=Path('.local/workspace-console')
+        out.mkdir(parents=True,exist_ok=True)
+        page.locator('.traffic-card').screenshot(path=str(out/f'network-speed-{width}.png'),animations='disabled')
+    fixture('ready')
+    refresh()
+    assert page.locator('#trafficReceive').text_content()=='—'
+    assert page.locator('#networkSendRate').text_content()=='—'
+    assert page.locator('#trafficSources').is_hidden() and page.locator('#trafficSource').is_hidden()
+    assert page.locator('#trafficChart').is_hidden()
+    print('PASS Wi-Fi counter fallback, separate live charts and passive controls',width)
+
+def verify_gnss(page,width):
+    def title(label):
+        page.wait_for_function("v=>document.querySelector('#gnssTitle').textContent===v",arg=label)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    title('支持定位，尚未开启')
+    assert page.locator('#gnssRaw').text_content()=='未开启'
+    assert page.locator('#gnssNmea').text_content()=='未开启'
+    assert page.locator('#gnssInterval').text_content()=='30 秒'
+    if width in (320,390,1440):
+        out=Path('.local/workspace-console')
+        out.mkdir(parents=True,exist_ok=True)
+        page.locator('#gnssCard').screenshot(path=str(out/f'gnss-{width}.png'),animations='disabled')
+    if width!=390:
+        return
+    fixture('gnss-enabled')
+    click(page,'refreshButton')
+    title('定位来源已开启')
+    assert page.locator('#gnssRaw').text_content()=='已开启'
+    assert page.locator('#gnssInterval').text_content()=='每次上报'
+    assert '无法确认' in page.locator('#gnssDescription').text_content()
+    fixture('gnss-cell')
+    page.locator('#gnssRefresh').click()
+    title('未报告卫星定位能力')
+    assert page.locator('#gnssRaw').text_content()=='不支持'
+    for mode,detail in [('gnss-missing','有效'),('gnss-invalid','有效'),('gnss-denied','所有者'),('gnss-unsupported','固件')]:
+        fixture(mode)
+        page.locator('#gnssRefresh').click()
+        title('状态未确认')
+        assert detail in page.locator('#gnssDescription').text_content()
+        assert all(page.locator('#gnss'+name).text_content()=='—' for name in ('Interval','Raw','Nmea'))
+    fixture('ready')
+    page.locator('#gnssRefresh').click()
+    title('支持定位，尚未开启')
+    print('PASS GNSS disabled, enabled without fix claim, cell-only, invalid, denied, legacy and recovery')
+
+def verify_phone_readonly(page):
+    def sample(mode,expected):
+        fixture(mode)
+        click(page,'refreshButton')
+        page.wait_for_function("label=>document.querySelector('#page-overview .metric-card:nth-child(2) .metric-bottom strong').textContent===label",arg=expected)
+    for mode,label in [('calls-readonly','电话只读'),('calls-unavailable','状态未知')]:
+        sample(mode,label)
+        for button in ('#phone-dial','#phone-manual-prepare','[data-test=outgoing]','[data-test=incoming]'):
+            assert page.locator(button).is_disabled(),button
+        assert page.locator('#quickSmsButton').is_enabled()
+    sample('ready','可接听')
+    page.wait_for_function("()=>!document.querySelector('#phone-dial').disabled")
+    print('PASS uninstalled and read-only call control, SMS separation and restoration')
+
+def verify_forward_access(page):
+    def enter(mode):
+        page.evaluate("location.hash='hardware'")
+        page.locator('#page-hardware.active').wait_for()
+        fixture(mode)
+        page.evaluate("location.hash='forwarding'")
+        page.locator('#page-forwarding.active').wait_for()
+    enter('forward-config')
+    page.wait_for_function("()=>document.querySelector('#fw-record-hint').textContent.includes('设备未提供投递服务')")
+    assert page.locator('#fw-next').is_hidden() and page.locator('#forwarding-toggle').is_disabled()
+    assert page.locator('#forwarding-add-rule').is_enabled()
+    enter('forward-denied')
+    page.wait_for_function("()=>document.querySelector('#forwarding-state').textContent.includes('所有者')")
+    assert page.locator('#forwarding-target-empty').is_hidden() and page.locator('#forwarding-rule-empty').is_hidden()
+    assert page.locator('#fw-log-kind').is_disabled() and page.locator('#forwarding-add-rule').is_disabled()
+    assert page.locator('#fw-next').is_hidden()
+    fixture('ready')
+    page.locator('#forwarding-receipts-refresh').click()
+    page.wait_for_function("()=>!document.querySelector('#forwarding-add-rule').disabled")
+    print('PASS forwarding configuration without delivery and permission loss with recovery')
+
+def download_diagnostics(page,button):
+    with page.expect_download() as downloaded:
+        page.locator('#'+button).click()
+    artifact=downloaded.value
+    assert artifact.suggested_filename=='rustsimhub-diagnostics.json'
+    body=artifact.path().read_text(encoding='utf-8')
+    data=json.loads(body)
+    assert data['format']==1 and data['address']=={'valid':True,'scheme':'http','host':'redacted'}
+    assert data['device_pin_present'] is True and data['session']=='authenticated'
+    assert set(data)=={'format','address','device_pin_present','certificate','session','remote_path','business','operation','safety'}
+    assert origin not in body and ('127.0.0.1' not in body) and 'fixture-admin' not in body
+    return data
+
+
+def verify_mobile_sidebar(page):
+    viewport = page.viewport_size
+    menu = page.locator('#menuButton')
+    sidebar = page.locator('#sidebar')
+    close = page.locator('#sidebarClose')
+    theme = page.locator('#themeButton')
+    initial_theme = page.locator('html').get_attribute('data-theme')
+    page.locator('.mobile-nav [data-page="phone"]').click()
+    page.locator('#page-phone.active').wait_for()
+    number = page.locator('#phone-number')
+    number.fill('0123')
+    menu.click()
+
+    page.keyboard.press('5')
+    assert number.input_value() == '0123'
+    page.keyboard.press('Backspace')
+    assert number.input_value() == '0123'
+    assert menu.get_attribute('aria-expanded') == 'true'
+    assert page.locator('.main').evaluate('el => el.inert')
+    assert page.locator('.mobile-nav').evaluate('el => el.inert')
+    assert page.locator('#sidebar [aria-current="page"]').evaluate('el => el === document.activeElement')
+    links = sidebar.locator('a[href]:visible, button:enabled:visible')
+    links.last.focus()
+    page.keyboard.press('Tab')
+    assert links.first.evaluate('el => el === document.activeElement')
+    page.keyboard.press('Shift+Tab')
+    assert links.last.evaluate('el => el === document.activeElement')
+
+    page.keyboard.press('Escape')
+    assert menu.get_attribute('aria-expanded') == 'false'
+    assert menu.evaluate('el => el === document.activeElement')
+    assert not page.locator('.main').evaluate('el => el.inert')
+    assert sidebar.evaluate('el => el.inert')
+    number.fill('')
+
+    menu.click()
+    close.click()
+    assert menu.get_attribute('aria-expanded') == 'false'
+    assert menu.evaluate('el => el === document.activeElement')
+    menu.click()
+    sidebar.locator('[data-page="gnss"]').click()
+    heading = page.locator('#page-gnss.active h1')
+    heading.wait_for()
+    assert heading.evaluate('el => el === document.activeElement')
+    assert menu.get_attribute('aria-expanded') == 'false'
+
+    theme.click()
+    page.locator('[data-theme-choice="arctic"]').click()
+    page.keyboard.press('Escape')
+    assert theme.evaluate('el => el === document.activeElement')
+    menu.click()
+    page.set_viewport_size(dict(width=960, height=viewport['height']))
+    page.wait_for_function("() => document.querySelector('#menuButton').getAttribute('aria-expanded') === 'false'")
+    assert close.is_hidden() and menu.is_hidden()
+    assert not sidebar.evaluate('el => el.inert')
+    assert not page.locator('.main').evaluate('el => el.inert')
+    assert page.locator('html').get_attribute('data-theme') == 'arctic'
+    sidebar.locator('[data-page="overview"]').click()
+    page.locator('#page-overview.active').wait_for()
+
+    page.set_viewport_size(viewport)
+    page.wait_for_function("() => document.querySelector('#sidebar').inert")
+    theme.click()
+    page.locator(f'[data-theme-choice="{initial_theme}"]').click()
+    page.keyboard.press('Escape')
+    assert theme.evaluate('el => el === document.activeElement')
+    assert page.locator('html').get_attribute('data-theme') == initial_theme
+    print('PASS mobile sidebar focus, phone-key isolation, desktop resize and theme')
+
+
+def verify_topbar_counts(page, width):
+    assert page.locator('.heading-dot').count() == 0
+    status = page.locator('#nknTopbarCounts [data-status]')
+    expect(status).to_be_visible()
+    assert status.evaluate("""el => {
+        const previous = el.textContent;
+        try {
+            el.textContent = '官方主网兜底 · 19:38:58';
+            const range = document.createRange();
+            range.selectNodeContents(el);
+            const card = el.closest('#nknTopbarCounts').getBoundingClientRect();
+            const r = range.getBoundingClientRect();
+            return el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1 &&
+                r.right <= card.right && r.bottom <= card.bottom + 1;
+        } finally {
+            el.textContent = previous;
+        }
+    }"""), width
+
+
+def verify_topbar_device(page, width):
+    verify_topbar_counts(page, width)
+    address = page.locator('#topbarAddress')
+    number = page.locator('#topbarLineNumber')
+    operator = page.locator('#topbarOperator')
+    technology = page.locator('#page-overview .signal-meta > div:first-child strong')
+    rates = page.locator('#topbarDataRates')
+    switch = page.locator('#topbarDataSwitch')
+    modal = page.locator('#mobileDataModal')
+    confirm = page.locator('#mobileDataConfirm')
+    expect(address).to_have_text('127.0.0.1')
+    assert address.evaluate("""element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length === 1;
+    }"""), width
+    expect(page.locator('#topbarSignal')).to_have_count(0)
+
+    def refresh(mode, expected):
+        fixture(mode)
+        click(page,'refreshButton')
+        page.wait_for_function(
+            "state => document.querySelector('#deviceTopbar').dataset.dataState === state",
+            arg=expected)
+
+    refresh('topbar-active','on')
+    expect(number).to_have_text('+12025550123')
+    expect(operator).to_have_text('中国联通')
+    expect(page.locator('#overviewCellDetail')).to_contain_text('中国联通')
+    expect(technology).to_have_text('4G LTE')
+    expect(page.locator('#topbarDataRx')).to_have_text('10.00 Mbps')
+    expect(page.locator('#topbarDataTx')).to_have_text('5.00 Mbps')
+    expect(rates).to_be_visible()
+    for mode, label in (
+        ('topbar-local', '4G FDD-LTE'),
+        ('topbar-cn-prefix', '4G TD-LTE'),
+        ('topbar-cn-plus', '4G LTE'),
+    ):
+        refresh(mode,'on')
+        expect(number).to_have_text('+86 131 0000 1234')
+        expect(technology).to_have_text(label)
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
+    out = Path(os.getenv('RSH_TOPBAR_SCREENSHOTS', '.local/workspace-console'))
+    out.mkdir(parents=True, exist_ok=True)
+
+    refresh('topbar-ims','off')
+    assert page.locator('#topbarDataState').text_content()=='数据关闭'
+    expect(rates).to_be_hidden()
+    refresh('topbar-basic-ambiguous','unknown')
+    assert page.locator('#topbarDataState').text_content()=='状态未知'
+    refresh('topbar-basic-down','off')
+    assert page.locator('#topbarDataState').text_content()=='数据关闭'
+    expect(operator).to_have_text('中国联通')
+    refresh('topbar-denied','unknown')
+    expect(number).to_have_text('号码未提供')
+    expect(operator).to_have_text('未知')
+    expect(rates).to_be_hidden()
+    expect(switch).to_be_disabled()
+
+    refresh('topbar-control','off')
+    expect(switch).to_have_attribute('role','switch')
+    expect(switch).to_have_attribute('aria-checked','false')
+    expect(switch).to_be_enabled()
+    start = len(fixture()['calls'])
+    def control_ops():
+        return [call['op'] for call in fixture()['calls'][start:]
+                if call['op'] in ('prepare_mobile_data','set_mobile_data')]
+
+    switch.click()
+    expect(modal).to_be_visible()
+    page.locator('#mobileDataCancel').click()
+    expect(modal).to_be_hidden()
+    expect(switch).to_have_attribute('aria-checked','false')
+    assert 'set_mobile_data' not in control_ops()
+
+    switch.click()
+    expect(modal).to_be_visible()
+    confirm.click()
+    armed_at = time.monotonic()
+    expect(confirm).to_be_disabled()
+    assert 'set_mobile_data' not in control_ops()
+    expect(confirm).to_be_enabled()
+    assert time.monotonic() - armed_at >= 2.8
+    expect(confirm).to_have_text('确认开启')
+    modal.screenshot(path=str(out/f'mobile-data-confirm-{width}.png'),animations='disabled')
+    confirm.click()
+    expect(modal).to_be_hidden()
+    expect(switch).to_have_attribute('aria-checked','true')
+    expect(rates).to_be_visible()
+    assert control_ops().count('set_mobile_data') == 1
+    assert 'prepare_mobile_data' in control_ops()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
+    page.locator('.topbar').screenshot(path=str(out/f'device-topbar-{width}.png'),animations='disabled')
+
+    switch.click()
+    expect(modal).to_be_hidden()
+    expect(switch).to_have_attribute('aria-checked','false')
+    expect(rates).to_be_hidden()
+    assert control_ops()[-2:] == ['set_mobile_data','set_mobile_data']
+    fixture('ready')
+    click(page,'refreshButton')
+    page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+    print(f'PASS device topbar {width}px: single-line IP, numbers, operator, LTE bands, data switch and failed-read clearing')
+
+
 def verify_workspace(browser):
     widths=tuple(map(int,os.getenv("RSH_WORKSPACE_WIDTHS","320,390,960,1440,1536,2400").split(",")))
+    topbar_only = os.getenv('RSH_TOPBAR_ONLY') == '1'
     for width in widths:
         fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
         ctx = browser.new_context(viewport=dict(width=width, height=1000), timezone_id='Asia/Shanghai')
@@ -531,6 +1243,15 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if topbar_only:
+            page.locator('#browserLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
+            verify_topbar_device(page,width)
+            assert not errors, (width, errors)
+            assert page.evaluate('window.cspErrors') == [], width
+            ctx.close()
+            continue
         if width == 390:
             page.locator('#browserPairDetails > summary').click()
             page.locator('#pairPin').fill('0'*64)
@@ -548,14 +1269,24 @@ def verify_workspace(browser):
         page.keyboard.press('Escape')
         assert page.get_by_role('heading', name='登录设备').is_visible()
         assert not page.locator('#page-settings').is_visible()
+        if width == 390:
+            fixture('count-retry')
         page.locator('#browserLogin').click()
         page.wait_for_url('**/#settings')
+        if width == 390:
+            page.wait_for_function("() => document.querySelector('#nknTopbarCounts [data-status]').textContent.includes('5 秒')")
+            assert page.locator('#nknTopbarCounts [data-count]').all_text_contents()==['—','—','—']
+            fixture('ready')
+            page.wait_for_function("() => document.querySelector('#nknTopbarCounts [data-count]').textContent==='1'")
+            print('PASS first NKN request unavailable, automatic recovery without another login')
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
         assert page.locator('#loginPage').is_hidden()
         assert page.locator('#page-settings .usb-share-card').is_visible()
         assert page.locator('.workspace-card').get_attribute('href') == '#settings'
-        assert page.locator('#page-settings .resource-list .progress-track i').evaluate_all(
-            "els => els.every(e => e.getBoundingClientRect().width === 0)")
+        tiles = page.locator('.settings-resources .performance-tile')
+        assert tiles.count() == 4
+        assert tiles.locator('.performance-track').evaluate_all(
+            "els => els.every(e => getComputedStyle(e, '::before').width === '0px')")
         card = page.locator('.usb-share-card').bounding_box()
         title = page.locator('#usb-share-heading').bounding_box()
         assert title['x'] >= card['x'] + 14 and title['y'] >= card['y'] + 14
@@ -573,53 +1304,219 @@ def verify_workspace(browser):
             print('PASS busy status and history reads recover during refresh')
             fixture('sim-absent')
             page.locator('#refreshButton').click()
-            page.wait_for_function("() => document.querySelector('#simLineState').textContent==='未插 SIM'")
+            page.wait_for_function("() => document.querySelector('#simLineState').textContent==='未检测到 SIM'")
             page.locator('#quickSmsButton').click()
             page.locator('#smsRecipient').fill('12345')
             page.locator('#smsBody').fill('模拟草稿')
             assert page.locator('#sendSms').is_disabled() and page.locator('#prepareSmsReview').is_disabled()
-            assert '未插 SIM' in page.locator('#composeModeNote').text_content()
+            assert '未检测到 SIM' in page.locator('#composeModeNote').text_content()
             page.keyboard.press('Escape')
             assert page.locator('#phone-dial').is_disabled()
             assert page.locator('#phone-manual-prepare').is_disabled()
-            fixture('ready')
+            fixture('sms-readonly')
+            start=len(fixture()['calls'])
             page.locator('#refreshButton').click()
             page.wait_for_function("() => document.querySelector('#simLineState').textContent==='SIM 就绪'")
             page.locator('#quickSmsButton').click()
+            page.wait_for_function("() => document.querySelector('#composeModeNote').textContent.includes('设备未启用短信发送')")
             assert page.locator('#smsBody').input_value()=='模拟草稿'
-            assert page.locator('#sendSms').is_enabled()
+            assert page.locator('#sendSms').is_disabled() and page.locator('#prepareSmsReview').is_disabled()
+            page.keyboard.press('Escape')
+            page.evaluate("location.hash='tools'")
+            page.locator('#page-tools.active').wait_for()
+            page.wait_for_function("() => document.querySelector('[data-test=sms] small').textContent==='设备未启用短信发送'")
+            assert page.locator('[data-test=sms]').is_disabled()
+            assert not any(c['op'] in ('prepare_sms','submit_sms') for c in fixture()['calls'][start:])
+            fixture('ready')
+            page.evaluate("location.hash='overview'")
+            page.locator('#page-overview.active').wait_for()
+            page.locator('#quickSmsButton').click()
+            page.wait_for_function("() => !document.querySelector('#sendSms').disabled")
+            assert page.locator('#smsBody').input_value()=='模拟草稿'
             page.locator('#smsRecipient').fill('')
             page.locator('#smsBody').fill('')
             page.keyboard.press('Escape')
-            print('PASS confirmed SIM absence disables new communication but preserves drafts')
+            print('PASS absent SIM, read-only SMS, test center, draft preservation and recovery')
         assert page.locator('#page-overview .device-hero').is_visible()
+        page.locator('#heroModel').get_by_text('UFI003 4G Modem Stick',exact=True).wait_for()
+        assert page.locator('#heroTransport').inner_text()=='HTTP 会话'
+        assert page.locator('#flowProtocol').text_content()=='HTTP'
+        assert page.locator('#networkAccessMode').text_content()=='HTTP 会话'
+        assert page.locator('#heroWifi').inner_text()=='已连接'
+        assert page.locator('#overviewWifiDetail').inner_text()=='wlan0 · 192.168.1.9'
+        assert page.locator('#overviewCellState').inner_text()=='状态未确认'
+        assert page.locator('#overviewWifi').get_attribute('href')=='#network'
+        assert page.locator('#overviewCell').get_attribute('href')=='#sim'
+        assert page.locator('#page-overview .hero-footer a').get_attribute('href')=='#hardware'
+        if width==390:
+            for mode,label,number in [('network-zero-signal','较弱','0'),('network-bad-signal','未知','—')]:
+                fixture(mode)
+                click(page,'refreshButton')
+                page.wait_for_function("label=>document.querySelector('#page-overview .signal-card .pill').textContent===label",arg=label)
+                assert page.locator('.gauge-number strong').inner_text()==number
+                assert page.locator('.signal-bars i.on').count()==0
+                assert page.locator('#heroWifi').inner_text()=='未连接'
+            fixture('sim-absent')
+            click(page,'refreshButton')
+            page.locator('#overviewCellState').get_by_text('未检测到 SIM',exact=True).wait_for()
+            assert page.locator('#overviewCellDetail').text_content()=='查看 SIM 与调制解调器'
+            assert page.locator('#page-overview .metric-card:nth-child(2) .metric-bottom strong').text_content()=='未检测到 SIM'
+            fixture('ready')
+            click(page,'refreshButton')
+            page.locator('#overviewCellState').get_by_text('状态未确认',exact=True).wait_for()
+            print('PASS overview uses observed model, access protocol, Wi-Fi and SIM; invalid and zero signal differ')
         assert page.locator('#page-overview .metric-card').count() == 4
         page.locator('#themeButton').click()
         page.locator('[data-theme-choice=porcelain]').click()
         page.keyboard.press('Escape')
-        assert page.locator('#page-overview .metric-card:nth-child(4) strong').text_content() == '39'
+        assert page.locator('#overviewTemperature strong').text_content()=='39'
+        assert page.locator('#overviewTemperature .pill.success').text_content()=='已采样'
+        assert page.locator('#overviewTemperature .metric-bottom > span').is_visible()
         page.wait_for_function("() => document.querySelector('.chart-total strong').textContent === '设备暂未提供网络监测'")
         page.wait_for_function("() => [...document.querySelectorAll('#nknTopbarCounts [data-count]')].map(e=>e.textContent).join() === '1,2,3'")
         assert '国内节点' in page.locator('#nknTopbarCounts [data-status]').text_content()
+        assert page.locator('#nknToolsCounts [data-count]').all_text_contents()==['1','2','3']
+        assert page.locator('#performancePanel').is_visible()
+        assert page.locator('#perfData strong').text_content()=='—'
+        assert page.locator('#perfData').get_attribute('data-reading')=='missing'
+        assert page.locator('#perfData .performance-usage').is_hidden()
+        assert page.locator('#perfData .performance-track').evaluate("e=>getComputedStyle(e).borderTopStyle")=='dashed'
+        assert page.locator('.performance-tile').evaluate_all("tiles=>tiles.every(e=>e.scrollWidth<=e.clientWidth+1)")
+        page.locator('[data-monitor=trafficPanel]').click()
+        assert page.locator('#trafficPanel').is_visible() and page.locator('#performancePanel').is_hidden()
+        assert page.locator('[data-monitor=trafficPanel]').get_attribute('aria-pressed')=='true'
+        assert page.locator('[data-monitor=performancePanel]').get_attribute('aria-pressed')=='false'
+        verify_wifi_traffic(page, width)
+        page.locator('[data-monitor=performancePanel]').click()
         stats=page.locator('#nknTopbarCounts').bounding_box()
         bar=page.locator('.topbar').bounding_box()
-        assert abs((stats['x']+stats['width']/2)-(bar['x']+bar['width']/2))<3,(width,stats,bar)
+        device=page.locator('#deviceTopbar').bounding_box()
+        if width>=2250:
+            assert abs((stats['x']+stats['width']/2)-(bar['x']+bar['width']/2))<3,(width,stats,bar)
         right=page.locator('.topbar-right').bounding_box()
-        if width<=1520:
+        if width<=1720:
             assert stats['y']>right['y']+right['height']-1
         else:
             left=page.locator('.breadcrumb').bounding_box()
-            assert left['x']+left['width']<stats['x'] and stats['x']+stats['width']<right['x'],(width,left,stats,right)
+            assert left['x']+left['width']<stats['x'] and device['x']+device['width']<=right['x'],(width,left,stats,device,right)
+        if width<=1199:
+            assert stats['y']+stats['height']<=device['y'],(width,stats,device)
+        else:
+            assert stats['x']+stats['width']<=device['x'],(width,stats,device)
+        if width in (320,390,1440,2400,3422):
+            verify_topbar_device(page,width)
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,page.locator('.app-shell *').evaluate_all(
             "els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+.5).slice(0,16).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
         audit_workspace_accessibility(page,width)
-        if width >= 1440:
-            device = page.locator('.device-hero').bounding_box()
-            signal = page.locator('#page-overview .signal-card').bounding_box()
-            assert device['x'] + device['width'] < signal['x'] and abs(device['y'] - signal['y']) < 2
+        if width == 390:
+            verify_mobile_sidebar(page)
+        if width in (320,390,960,1440,2400):
+            fixture('network-samples')
+            for count in range(2):
+                page.locator('#refreshButton').evaluate('b=>b.click()')
+                page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+            page.wait_for_function("() => document.querySelector('#perfCpu strong').textContent==='25%'")
+            assert page.locator('#perfStorage strong').text_content()=='63%'
+            assert page.locator('#perfData strong').text_content()=='25%'
+            assert page.locator('#perfData .performance-usage').text_content().replace('\u00a0',' ')=='1.00 GB / 4.00 GB'
+            assert '3.00 GB' in page.locator('#perfData small').text_content()
+            assert page.locator('#perfCpu .performance-usage').is_hidden()
+            assert page.locator('#perfCpu .performance-track').evaluate('e=>Math.abs(parseFloat(getComputedStyle(e,"::before").width)/e.clientWidth-.25)<.02')
+            actual = page.locator('#performancePanel .performance-grid').evaluate('e=>getComputedStyle(e).gridTemplateColumns.split(" ").length')
+            content_width = page.locator('.traffic-card').evaluate('e=>parseFloat(getComputedStyle(e).width)-parseFloat(getComputedStyle(e).paddingInlineStart)-parseFloat(getComputedStyle(e).paddingInlineEnd)')
+            assert actual == (4 if content_width >= 820 else 2), (width, actual, content_width)
+            assert page.locator('.performance-tile').evaluate_all("tiles=>tiles.every(e=>e.scrollWidth<=e.clientWidth+1)")
+            assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             out = Path('.local/workspace-console')
             out.mkdir(parents=True, exist_ok=True)
-            page.screenshot(path=str(out/f'overview-{width}.png'), full_page=True)
+            page.locator('.traffic-card').evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+            page.mouse.move(1,1)
+            page.locator('.traffic-card').screenshot(path=str(out/f'performance-{width}.png'), animations='disabled')
+            page.evaluate("location.hash='settings'")
+            settings = page.locator('.settings-resources')
+            settings.wait_for()
+            for name in ('Cpu','Memory','Storage','Data'):
+                assert page.locator(f'#settings{name} strong').text_content()==page.locator(f'#perf{name} strong').text_content()
+            assert page.locator('#settingsData .performance-usage').text_content().replace('\u00a0',' ')=='1.00 GB / 4.00 GB'
+            assert page.locator('#settingsTemperature').text_content()=='39 °C'
+            assert page.locator('#settingsRelease').text_content()=='应用 176'
+            assert page.locator('#settingsVersion').text_content()=='正在运行应用 176 · 软件 v0.1.0'
+            assert page.locator('#hwVersion').text_content()=='应用 176'
+            assert settings.locator('.performance-tile').evaluate_all("tiles=>tiles.every(e=>e.scrollWidth<=e.clientWidth+1)")
+            assert settings.evaluate("e=>e.getBoundingClientRect().right<=innerWidth")
+            settings.screenshot(path=str(out/f'settings-resources-{width}.png'), animations='disabled')
+            if width == 390:
+                fixture('ready')
+                page.locator('#refreshButton').evaluate('b=>b.click()')
+                page.wait_for_function("() => document.getElementById('settingsRelease').textContent==='应用版本未报告'")
+                assert page.locator('#settingsVersion').text_content()=='应用版本未报告 · 软件 v0.1.0'
+                assert page.locator('#hwVersion').text_content()=='未报告'
+            page.evaluate("location.hash='overview'")
+            fixture('ready')
+        if width >= 1440:
+            # Sample both cards in the same frame during the overview entrance animation.
+            device, signal = page.locator('#page-overview .hero-grid > .card').evaluate_all(
+                "els => els.map(el => el.getBoundingClientRect().toJSON())")
+            assert device['right'] < signal['x'] and abs(device['y'] - signal['y']) < 2, (width, device, signal)
+            out = Path('.local/workspace-console')
+            out.mkdir(parents=True, exist_ok=True)
+            page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+            page.mouse.move(1,1)
+            page.screenshot(path=str(out/f'overview-{width}.png'), full_page=True, animations='disabled')
+        if width==390:
+            fixture('hold-message')
+            before=sum(c['op']=='notification_read' for c in fixture()['calls'])
+            page.locator('#recentMessages [data-message]').first.click()
+            page.wait_for_function("async ()=>Boolean((await (await fetch('/fixture')).json()).held)")
+            page.locator('[data-message-back]').click()
+            assert page.locator('#messageList [data-message]').first.evaluate('e=>e===document.activeElement')
+            with page.expect_response(lambda res: res.url.endswith('/api/v2') and res.request.post_data_json['command']['op']=='sms_detail') as detail:
+                fixture('ready')
+            assert detail.value.json()['result']['summary']['id']=='40'
+            page.evaluate("()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve())))")
+            assert page.locator('#smsSelectionActions').is_hidden()
+            assert not page.locator('#messageDetail .message-body').count()
+            assert sum(c['op']=='notification_read' for c in fixture()['calls'])==before
+            # The selected SMS can disappear during a background inbox refresh.
+            fixture('ready',consoleData=dict(head=1,visibility='1'))
+            click(page,'refreshButton')
+            page.wait_for_function("()=>document.querySelectorAll('#messageList [data-message]').length===1")
+            page.locator('#messageList [data-message]').first.click()
+            page.locator('#messageDetail .message-body').wait_for()
+            fixture('ready',consoleData=dict(head=0,visibility='2'))
+            click(page,'refreshButton')
+            page.locator('#messageList .empty-state').wait_for()
+            assert not page.locator('#messagesWorkspace.show-detail').count()
+            assert page.locator('#smsSelectionActions').is_hidden()
+            fixture('ready',consoleData=dict(head=40,visibility='0'))
+            click(page,'refreshButton')
+            page.wait_for_function("()=>document.querySelectorAll('#messageList [data-message]').length===16")
+            print('PASS mobile inbox returns to list when its last open message disappears')
+            for mode,notice,keep in [('fail-lists','上次读取',True),('deny-lists','无权读取',False)]:
+                fixture(mode)
+                click(page,'refreshButton')
+                for panel in ('#messageList','#callHistory'):
+                    page.wait_for_function("([panel,notice])=>document.querySelector(panel+' .list-notice')?.textContent.includes(notice)",arg=[panel,notice])
+                assert bool(page.locator('#messageList [data-message]').count())==keep
+                assert bool(page.locator('#callHistory [data-call-detail]').count())==keep
+                assert page.locator('#smsClear').is_disabled() and page.locator('#callClear').is_disabled()
+            assert page.locator('#moreMessages').is_hidden()
+            assert not page.locator('#recentMessages [data-message]').count()
+            fixture('ready')
+            click(page,'refreshButton')
+            page.wait_for_function("()=>document.querySelectorAll('#messageList [data-message]').length===16 && !document.querySelector('.list-notice')")
+            page.evaluate("location.hash='overview'")
+            page.locator('#page-overview.active').wait_for()
+            print('PASS unread on early back, stale and denied lists, recovery',flush=True)
+            fixture('wrong-message')
+            before=sum(c['op']=='notification_read' for c in fixture()['calls'])
+            page.locator('#recentMessages [data-message]').first.click()
+            page.get_by_text('短信详情与所选记录不匹配，请刷新收件箱',exact=True).wait_for()
+            assert not page.locator('#messageDetail .message-body').count()
+            assert sum(c['op']=='notification_read' for c in fixture()['calls'])==before
+            fixture('ready')
+            page.evaluate("location.hash='overview'")
+            page.locator('#page-overview.active').wait_for()
         page.locator('#recentMessages [data-message]').first.click()
         page.wait_for_function("() => document.querySelector('#messageDetail .message-body')?.textContent.startsWith('通知40')")
         if width <= 760:
@@ -627,14 +1524,31 @@ def verify_workspace(browser):
         page.locator('#moreMessages').click()
         page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
         if width == 390:
-            verify_sms_management(page)
+            verify_sms_management(page, width)
             verify_comms_summary(page)
             verify_bulk_records(page)
+            verify_otp_inbox(page,width)
+        elif width == 1440:
+            fixture('sms-management')
+            click(page,'refreshButton')
+            verify_sms_comparison(page, width)
+            fixture('ready')
+            click(page,'refreshButton')
+            page.locator('#messageList [data-message="40"]').wait_for()
+            verify_otp_inbox(page,width)
+        elif width>=2400:
+            verify_otp_inbox(page,width)
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
+            if name == 'gnss':
+                verify_gnss(page,width)
+            if name == 'phone' and width in (320,390,960,1440,2400):
+                verify_phone_layout(page,width)
             if name == 'phone' and width == 390:
+                verify_phone_readonly(page)
+                verify_call_paging(page)
                 verify_phone(page)
                 verify_manual_phone(page)
             if name == 'sim':
@@ -653,13 +1567,33 @@ def verify_workspace(browser):
                 page.wait_for_function("() => !document.querySelector('#data-roaming-toggle').disabled && document.querySelector('#data-roaming-label').textContent === '关闭'")
             if name == 'events':
                 page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('已读到当前末尾')")
-                assert '收到短信' in page.locator('#smsDeviceEvents li').inner_text()
+                assert page.locator('#smsDeviceEvents li').count()==3
+                assert '收到短信' in page.locator('#smsDeviceEvents li').last.inner_text()
                 assert '发现通话' in page.locator('#callsDeviceEvents li').inner_text()
+                assert '2 条线路事件' in page.locator('#eventSyncState').inner_text()
+                page.locator('#deviceEventFilter').fill('线路变化不存在')
+                assert page.locator('#smsDeviceEventsEmpty').inner_text()=='已读取的事件中无匹配'
+                page.locator('#deviceEventFilter').fill('#2')
+                assert page.locator('#smsDeviceEvents li').count()==1
+                assert 'SIM 线路变更' in page.locator('#smsDeviceEvents li').inner_text()
+                page.locator('#deviceEventFilter').fill('')
                 page.locator('#eventsRefresh').click()
                 page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('0 条短信事件')")
                 page.locator('#eventsRestart').click()
                 page.wait_for_function("() => document.querySelector('#eventSyncState').textContent.includes('1 条短信事件')")
-                assert page.locator('#smsDeviceEvents li').count()==1
+                assert page.locator('#smsDeviceEvents li').count()==3
+                if width==390:
+                    fixture('events-denied')
+                    page.locator('#eventsRestart').click()
+                    page.locator('#eventSyncState').get_by_text('短信与线路事件读取失败',exact=False).wait_for()
+                    assert '发现通话' in page.locator('#callsDeviceEvents li').inner_text()
+                    assert page.locator('#smsDeviceEvents').is_hidden()
+                    fixture('ready')
+                    click(page,'refreshButton')
+                    page.locator('#eventSyncState').get_by_text('已读到当前末尾',exact=False).wait_for()
+                    assert page.locator('#smsDeviceEvents li').count()==3
+                    assert page.locator('#callsDeviceEvents li').count()==1
+                    print('PASS device event streams remain independent, search existing rows and recover from denied reads')
             if name == 'bluetooth':
                 if width == 390:
                     fixture('bluetooth-unconfigured')
@@ -691,6 +1625,17 @@ def verify_workspace(browser):
                 assert page.locator('#ap-wifi-passphrase').get_attribute('type')=='text'
                 page.locator('#ap-wifi-begin').click()
                 page.wait_for_function("() => !document.querySelector('#ap-wifi-confirm').hidden")
+                if width==390:
+                    page.locator('#ap-wifi-discard').click()
+                    page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('已放弃试连')")
+                    assert page.locator('#ap-wifi-passphrase').input_value()==''
+                    assert page.locator('#ap-wifi-confirm').is_hidden()
+                    assert sum(c['op']=='setup_ap_wifi_cancel' for c in fixture()['calls'])==1
+                    assert not any(c['op'] in ('setup_ap_cancel','setup_ap_wifi_confirm') for c in fixture()['calls'])
+                    page.locator('#ap-wifi-ssid').fill('Fixture-LAN')
+                    page.locator('#ap-wifi-passphrase').fill('synthetic-password')
+                    page.locator('#ap-wifi-begin').click()
+                    page.locator('#ap-wifi-confirm').wait_for()
                 page.locator('#page-wifi-setup a[href="#bluetooth"]').click()
                 page.locator('#page-bluetooth.active').wait_for()
                 assert page.locator('#ap-wifi-passphrase').input_value()==''
@@ -707,6 +1652,41 @@ def verify_workspace(browser):
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if name == 'network':
                 assert '192.168.1.9' in page.locator('.network-primary p').text_content()
+                if width==390:
+                    page.locator('#savedWifiTest summary').click()
+                    check = page.locator('#savedWifiStart')
+                    page.once('dialog',lambda dialog:dialog.dismiss())
+                    check.click()
+                    assert not any(c['op']=='wifi_trial' for c in fixture()['calls'])
+                    fixture('wifi-unknown')
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    check.click()
+                    page.locator('#savedWifiAcknowledge').wait_for()
+                    assert check.is_disabled()
+                    page.reload()
+                    page.locator('#savedWifiAcknowledge').click()
+                    assert sum(c['op']=='wifi_trial' for c in fixture()['calls'])==1
+                    fixture('ready')
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    check.click()
+                    page.wait_for_function("() => document.querySelector('#savedWifiState').textContent.includes('已恢复原连接')")
+                    assert sum(c['op']=='wifi_trial' for c in fixture()['calls'])==2
+                    print('PASS saved Wi-Fi trial confirmation, ambiguity after reload and rollback receipt')
+                    fixture('wifi-readonly')
+                    page.locator('#networkDetailsRefresh').click()
+                    page.locator('#wifiCapability').get_by_text('未启用 Wi-Fi 试连',exact=False).wait_for()
+                    page.locator('#scanWifi').click()
+                    page.locator('#wifiList').get_by_text('Fixture-LAN',exact=True).wait_for()
+                    page.locator('#manualWifi').click()
+                    assert page.locator('#wifiBegin').is_disabled()
+                    assert page.locator('#wifiPassphrase').is_disabled()
+                    assert '未启用 Wi-Fi 试连' in page.locator('#wifiTrialState').inner_text()
+                    assert not page.evaluate("sessionStorage.getItem('rsh-station-wifi')")
+                    page.keyboard.press('Escape')
+                    fixture('ready')
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => !document.querySelector('#wifiBegin').disabled")
+                    print('PASS disabled provisioning permits scans but no new Wi-Fi trial')
                 page.locator('#scanWifi').click()
                 page.wait_for_function("() => document.querySelector('#wifiList').textContent.includes('Fixture-LAN')")
                 page.locator('#manualWifi').click()
@@ -757,6 +1737,7 @@ def verify_workspace(browser):
                     fixture('network-samples')
                     page.locator('#networkDetailsRefresh').click()
                     page.wait_for_function("() => document.querySelector('#networkReceiveRate').textContent==='10.00 Mbps'")
+                    assert '信号 81%' in page.locator('#overviewCellDetail').text_content()
                     assert page.locator('#networkSendRate').text_content()=='5.00 Mbps'
                     bars=page.locator('#networkReceiveBars i')
                     assert bars.last.evaluate("(bar)=>bar.style.getPropertyValue('--sample-height')")=='100%'
@@ -777,8 +1758,69 @@ def verify_workspace(browser):
                     page.wait_for_function("() => document.querySelector('#hwTrendPath').getAttribute('d')?.includes('L')")
                     assert page.locator('#hwCpu').text_content()=='25%'
                     assert page.locator('#hwMemory').text_content()=='25%'
+                    assert page.locator('#hwStorage').text_content()=='63%'
+                    assert page.locator('#hwData').text_content()=='25%'
+                    assert '3.00 GB' in page.locator('#perfData small').text_content()
+                    assert page.locator('#perfCpu strong').text_content()=='25%'
                     assert '117.0' in page.locator('#hwMemoryTrendPath').get_attribute('d')
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                    cursor=page.locator('#trendCursor')
+                    cursor.press('ArrowLeft')
+                    assert page.locator('#trendLive').is_visible()
+                    assert page.locator('#trendMemory').text_content()=='25%'
+                    previous=page.locator('#trendTime').text_content()
+                    assert previous.startswith('历史')
+                    page.locator('[data-refresh-page="hardware"]').click()
+                    page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+                    assert page.locator('#trendTime').text_content()==previous
+                    page.locator('#trendLive').click()
+                    assert page.locator('#trendCpu').text_content()=='25%'
+                    assert page.locator('#trendTemp').text_content()=='39 °C'
+                    assert page.locator('#trendTime').text_content().startswith('最新')
+                    assert '内存 25%' in cursor.get_attribute('aria-valuetext')
+                    chart=page.locator('#page-hardware .resource-chart').locator('..')
+                    page.locator('#toastContainer').get_by_text('设备已应用流量限额。',exact=True).wait_for(state='hidden')
+                    cursor.blur()
+                    chart.evaluate("el=>el.scrollIntoView({block:'center',behavior:'instant'})")
+                    chart.screenshot(path=f'.local/workspace-console/hardware-chart-{width}.png',animations='disabled')
+                    cursor.click(position=dict(x=3,y=30))
+                    assert page.locator('#trendTime').text_content().startswith('历史')
+                    assert int(cursor.input_value())==0
+                    page.locator('#trendLive').click()
+                    assert page.locator('#trendTime').text_content().startswith('最新')
+                    print('PASS hardware chart sample selection, live follow, pointer and keyboard operation')
+                    fixture('hardware-failed')
+                    page.locator('[data-refresh-page="hardware"]').click()
+                    page.wait_for_function("() => document.querySelector('#hwTempState').textContent.startsWith('更新失败')")
+                    assert '历史 39 °C' in page.locator('#hwTempState').text_content()
+                    assert page.locator('#hwTempLine').get_attribute('d')
+                    for element in ('#hwCpu','#hwStorage','#hwData','#hwTemp','#perfMemory strong'):
+                        assert page.locator(element).text_content()=='—'
+                    assert page.locator('#hwStorageBar').evaluate('el=>el.style.width')=='0%'
+                    assert page.locator('#settingsDeviceReading').text_content()=='读数不可用'
+                    assert page.locator('#settingsData').get_attribute('data-reading')=='missing'
+                    assert page.locator('#settingsData strong').text_content()=='—'
+                    assert page.locator('#settingsData .performance-usage').text_content()==''
+                    assert page.locator('#settingsTemperature').text_content()=='—'
+                    assert page.locator('#overviewTemperature .pill.neutral').text_content()=='更新失败'
+                    assert page.locator('#overviewTemperature .metric-bottom > span').get_attribute('hidden') is not None
+                    assert page.locator('#overviewTempLine').get_attribute('d')==''
+                    fixture('hardware-network-wait')
+                    page.locator('[data-refresh-page="hardware"]').click()
+                    page.wait_for_function("async () => Boolean((await (await fetch('/fixture')).json()).held)")
+                    assert page.locator('#settingsTemperature').text_content()=='39 °C'
+                    assert page.locator('#overviewTemperature .pill.success').text_content()=='已采样'
+                    assert page.locator('#overviewTemperature .metric-bottom > span').get_attribute('hidden') is None
+                    assert page.locator('#syncTime').text_content()=='更新中…'
+                    fixture('ready')
+                    page.wait_for_function("() => document.querySelector('#syncTime').textContent.startsWith('刚刚')")
+                    print('PASS hardware readings recover while network diagnostics are still waiting')
+                    fixture('network-disconnected')
+                    page.evaluate("location.hash='network'")
+                    page.locator('#networkDetailsRefresh').click()
+                    page.wait_for_function("() => document.querySelector('.network-primary .pill').textContent==='未连接'")
+                    assert '192.168' not in page.locator('.network-primary p').text_content()
+                    assert '500.00 MB' in page.locator('#page-overview .metric-card:nth-child(3)').text_content()
                     fixture('network-sample-gap')
                     page.evaluate("location.hash='network'")
                     page.locator('#networkDetailsRefresh').click()
@@ -788,6 +1830,8 @@ def verify_workspace(browser):
                     fixture('ready')
                     print('PASS workspace radio frequencies, receive/transmit samples, quota counters and no-signal projection')
             if name == 'forwarding':
+                if width == 390:
+                    verify_forward_access(page)
                 page.wait_for_function("() => !document.querySelector('#forwarding-add-target').disabled")
                 page.locator('#fw-nav-channels').click()
                 page.locator('#forwarding-targets button').filter(has_text='编辑').click()
@@ -825,6 +1869,16 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#clientCount').textContent === '1'")
                 assert '01'*32 in page.locator('#clients-list').inner_text()
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                if width==390:
+                    fixture('clients-denied')
+                    page.locator('#clients-refresh').click()
+                    page.locator('#clientsReauth').wait_for()
+                    assert page.locator('#clientCount').text_content()=='—'
+                    assert not page.locator('#clients-list .row').count()
+                    fixture('ready')
+                    page.locator('#clientsReauth').click()
+                    page.wait_for_function("() => document.querySelector('#clientCount').textContent==='1'")
+                    assert page.locator('#clientsReauth').is_hidden()
                 page.locator('#nas-refresh').click()
                 page.wait_for_function("() => !document.querySelector('#nas-bind').disabled")
                 page.once('dialog', lambda dialog: dialog.accept())
@@ -842,7 +1896,7 @@ def verify_workspace(browser):
                 page.evaluate("location.hash='security'")
                 page.locator('#airsimPair').click()
                 page.wait_for_function("() => document.querySelector('#airsimPairingMeta').textContent.includes('8765')")
-                assert '已失效' not in page.locator('#airsimPairingMeta').text_content()
+                assert '剩余' in page.locator('#airsimPairingMeta').text_content()
                 if width == 390:
                     assert page.locator('#airsimPair').is_disabled()
                     fixture('ready', airsimData={'window_seconds':None,'pairings':[
@@ -853,10 +1907,20 @@ def verify_workspace(browser):
                     assert '192.0.2.73' in airsim_pair.inner_text()
                     assert page.locator('#airsimPairingTicket').is_hidden()
 
+                    fixture('airsim-offline')
+                    page.locator('#airsimRead').click()
+                    page.wait_for_function("() => document.querySelector('#airsimState').textContent === '等待刷新'")
+                    assert airsim_pair.is_visible()
+                    assert airsim_pair.get_by_role('button',name='解除配对').is_disabled()
+                    assert '上次的配对记录' in page.locator('#airsimFeedback').text_content()
+                    assert page.locator('#airsimPair').is_disabled()
+
                     fixture('airsim-denied')
                     page.locator('#airsimRead').click()
                     page.wait_for_function("() => document.querySelector('#airsimState').textContent === '状态待确认'")
-                    assert airsim_pair.is_visible() and airsim_pair.get_by_role('button').is_disabled()
+                    assert airsim_pair.count()==0 and not page.locator('#airsimPairs').text_content()
+                    assert page.locator('#airsimPairingTicket').is_hidden()
+                    assert '操作未获授权' in page.locator('#airsimFeedback').text_content()
                     assert page.locator('#airsimPair').is_hidden()
 
                     fixture('ready')
@@ -869,13 +1933,50 @@ def verify_workspace(browser):
                     page.locator('#airsimClosePairing').click()
                     page.locator('#airsimPairingTicket').wait_for(state='hidden')
                     assert sum(c['op']=='airsim_close_pairing' for c in fixture()['calls']) == 1
-                    print('PASS workspace AirSIM read-only pairing refresh, failed state and single revoke/close')
+                    print('PASS workspace AirSIM clock skew, stale reads, revoked access, and single revoke/close')
             if name == 'processes':
                 page.wait_for_function("() => !document.querySelector('#processRefresh').disabled")
                 assert page.locator('#processRows tr').count() == 2, (page.locator('#processState').text_content(), fixture()['calls'][-12:], fixture()['failures'], errors)
+                assert page.locator('#processRows tr').first.locator('td').first.text_content()=='171'
+                assert '采样于' in page.locator('#processState').text_content()
+                with page.expect_response(lambda res: res.url.endswith('/api/v2') and res.request.post_data_json['command']['op']=='process_list'):
+                    page.locator('#refreshButton').evaluate('b=>b.click()')
+                page.wait_for_function("() => !document.querySelector('#processRefresh').disabled")
+                page.locator('#processSort').select_option('pid')
+                assert page.locator('#processRows tr').first.locator('td').first.text_content()=='170'
+                page.locator('#processFilter').fill('https')
+                assert page.locator('#processRows tr').count()==1
+                assert 'rustsimhub-edge' in page.locator('#processRows').inner_text()
+                assert 'HTTPS' in page.locator('#processRows').inner_text()
+                page.locator('#processFilter').fill('worker')
                 page.locator('#processHideSleeping').check()
+                assert page.locator('#processRows tr').count()==0
+                assert '已隐藏 1 个休眠进程' in page.locator('#processState').text_content()
+                page.locator('#processFilter').fill('')
                 assert page.locator('#processRows tr').count() == 1
             if name == 'tools':
+                if width==390:
+                    page.locator('#diagnosticsReport summary').click()
+                    preview=page.locator('#diagnosticsPreview')
+                    assert preview.is_visible()
+                    report=json.loads(preview.text_content())
+                    assert download_diagnostics(page,'diagnosticsDownload')==report
+                    page.evaluate('''() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+                        async writeText(text) {
+                            if (window.diagnosticClipboardDenied) throw new DOMException('Denied','NotAllowedError');
+                            window.copiedDiagnostic = text;
+                        }
+                    }})''')
+                    page.locator('#diagnosticsCopy').click()
+                    page.locator('#toastContainer').get_by_text('脱敏诊断已复制').wait_for()
+                    assert json.loads(page.evaluate('window.copiedDiagnostic'))==report
+                    page.evaluate('window.diagnosticClipboardDenied = true')
+                    page.locator('#diagnosticsCopy').click()
+                    page.locator('#toastContainer').get_by_text('复制失败，请手动选择文本').wait_for()
+                    assert preview.is_visible() and json.loads(preview.text_content())==report
+                    page.evaluate('delete navigator.clipboard; delete window.diagnosticClipboardDenied; delete window.copiedDiagnostic')
+                    page.locator('#diagnosticsReport summary').click()
+                    print('PASS diagnostic preview, clipboard copy and redacted JSON download')
                 fixture('configuration-evidence')
                 page.locator('#workspaceConfiguration button').click()
                 page.wait_for_function("() => document.querySelector('#workspaceConfiguration').textContent.includes('服务关闭已核对')")
@@ -970,8 +2071,15 @@ def verify_workspace(browser):
                     page.unroute('**/api/v2',intercept_receipt)
                     print('PASS manual receipt rejects invalid and mismatched IDs and renders a checked result')
                 nkn=page.locator('#nknControls')
+                for mode,label in [('nkn-admin-off','固件未启用'),('nkn-admin-legacy','固件未启用'),('nkn-admin-denied','重新验证所有者')]:
+                    fixture(mode)
+                    nkn.get_by_role('button',name='只读核对引擎状态').click()
+                    nkn.get_by_text(label,exact=False).wait_for()
+                    assert nkn.get_by_role('button',name='请求运行引擎').is_disabled()
+                fixture('ready')
                 nkn.get_by_role('button',name='只读核对引擎状态').click()
-                page.wait_for_function("() => document.querySelector('#nknControls').textContent.includes('已只读核对')")
+                nkn.get_by_text('已只读核对',exact=False).wait_for()
+                print('PASS NKN provider unavailable, legacy fallback, owner denial and read recovery')
                 assert nkn.get_by_role('button',name='请求运行引擎').is_enabled()
                 assert nkn.get_by_role('button',name='请求开启远程功能').is_disabled()
                 stats = page.locator('#nknToolsCounts')
@@ -979,20 +2087,77 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#nknToolsCounts [data-status]').textContent.startsWith('国内节点')")
                 assert stats.locator('[data-count]').all_text_contents() == ['1','2','3']
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
+        if width==390:
+            download_diagnostics(page,'diagnosticsButton')
+            assert page.locator('#page-settings').is_visible()
+            print('PASS settings downloads the diagnostic report directly')
+            fixture('usb-change-mismatch')
+            page.locator('#usb-share-toggle').click()
+            page.locator('#usb-share-state').get_by_text('设置结果尚未确认',exact=False).wait_for()
+            assert page.locator('#usb-share-toggle').get_attribute('aria-checked') is None
+            assert page.locator('#usb-share-toggle').is_disabled()
+            fixture('usb-status-failed')
+            click(page,'refreshButton')
+            page.locator('#usb-share-state').get_by_text('所有者',exact=False).wait_for()
+            assert '尚未确认' in page.locator('#usb-share-state').inner_text()
+            fixture('usb-change-mismatch')
+            click(page,'refreshButton')
+            page.locator('#usb-share-state').get_by_text('当前设置与上次请求一致',exact=False).wait_for()
+            assert page.locator('#usb-share-toggle').get_attribute('aria-checked')=='false'
+            fixture('ready')
+            click(page,'refreshButton')
+            page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
+            print('PASS USB share mismatched write, denied read, confirmed recovery and top bar refresh')
+
+            fixture('usb-guarded')
+            writes_before=sum(c['op']=='usb_share_set' for c in fixture()['calls'])
+            page.locator('#usb-share-read').click()
+            page.wait_for_function("() => document.querySelector('#usb-share-toggle').textContent==='重新开启 USB 供网'")
+            assert page.locator('#usb-share-toggle').get_attribute('aria-checked') is None
+            assert page.locator('#usb-share-dns').is_disabled()
+            assert '尚未确认已保存' in page.locator('#usb-share-state').inner_text()
+            assert page.locator('#usb-share-stop').is_visible()
+            assert sum(c['op']=='usb_share_set' for c in fixture()['calls'])==writes_before
+            page.locator('#usb-share-toggle').click()
+            page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
+            assert sum(c['op']=='usb_share_set' for c in fixture()['calls'])==writes_before+1
+            assert page.locator('#usb-share-dns').is_enabled()
+            fixture('ready')
+            print('PASS USB incomplete rollback requires an explicit reapply before reporting active')
         page.locator('#usb-share-toggle').click()
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'false'")
+        fixture('update-low-space')
         page.locator('#checkUpdate').click()
         page.wait_for_function("() => document.querySelector('#update-package-current').textContent === '当前 143'")
         assert page.locator('#firmwareModal').is_visible()
         assert page.url == origin + '/#settings'
         page.locator('#update-package').set_input_files(dict(name='fixture.rshapp', mimeType='application/octet-stream', buffer=b'test application'))
+        page.locator('#update-package-state').get_by_text('上传暂存空间还差',exact=False).wait_for()
+        assert '可用' in page.locator('#update-package-space').inner_text()
+        assert page.locator('#update-package-submit').is_disabled()
+        fixture('ready')
+        page.locator('#update-package-query').click()
         page.wait_for_function("() => !document.querySelector('#update-package-submit').disabled")
+        print('PASS signed update preview reports spool space and unlocks only after it is available')
         assert page.locator('#update-package-epoch').inner_text() == '144'
         page.once('dialog', lambda dialog: dialog.dismiss())
         page.locator('#update-package-submit').click()
         assert page.locator('#update-package-submit').is_enabled()
+        if width==390:
+            fixture('update-receipt-gap')
         page.once('dialog', lambda dialog: dialog.accept())
         page.locator('#update-package-submit').click()
+        if width==390:
+            page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
+            page.reload()
+            page.locator('#page-settings.active').wait_for()
+            page.locator('#checkUpdate').click()
+            page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
+            assert page.locator('#update-package-submit').is_disabled()
+            assert page.locator('#update-package').is_disabled()
+            fixture('ready')
+            page.locator('#update-package-query').click()
+            print('PASS missing update receipt after page reload still blocks another installation')
         page.wait_for_function("() => document.querySelector('#update-package-receipt').textContent.includes('通过健康检查')")
         assert page.locator('#update-package-submit').is_disabled()
         assert page.locator('#update-package-current').inner_text() == '当前 144'
@@ -1026,6 +2191,9 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login?next=account')
         page.reload()
         assert page.locator('#loginPage').is_visible() and not page.locator('.app-shell').is_visible()
+        assert page.locator('#topbarLineNumber').text_content()=='号码未提供'
+        assert page.locator('#topbarAddress').text_content()=='—'
+        assert page.locator('#topbarDataRates').is_hidden()
         if width==390:
             verify_password_reconnect(page)
         assert not errors, (width, errors)
@@ -1037,7 +2205,7 @@ with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
         verify_workspace(browser)
-        for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" else [320,390,960,1440]):
+        for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" or os.getenv('RSH_TOPBAR_ONLY') == '1' else [320,390,960,1440]):
             fixture('ready',reset=True,consoleData=dict(head=40,deleted=[],visibility='0',realm='fixture',line=7))
             context=browser.new_context(viewport=dict(width=width,height=900),timezone_id='Asia/Shanghai')
             page=context.new_page();page.set_default_timeout(8000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))

@@ -168,10 +168,7 @@ pub(super) async fn serve(addr: SocketAddr, app: App) {
     // Own rate and concurrency budget: the phone's page polling must never starve Root's
     // readiness probe on the https listener (field test 2026-10-29).
     let app = App {
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(crate::linux::ApiRate::independent())),
         limit: Arc::new(Semaphore::new(4)),
         ..app
     };
@@ -275,10 +272,7 @@ mod tests {
             socket: Arc::new(PathBuf::from("/nonexistent/core.sock")),
             uid: 1,
             limit: Arc::new(Semaphore::new(4)),
-            rate: Arc::new(Mutex::new(Rate {
-                since: Instant::now(),
-                remaining: 120,
-            })),
+            rate: Arc::new(Mutex::new(crate::linux::ApiRate::independent())),
             legacy_compat: false,
             legacy_rate: Arc::new(Mutex::new(Rate {
                 since: Instant::now(),
