@@ -83,7 +83,7 @@ export class RecordActions {
         const amount=calls?scope.ended:scope[otp?'otp_inbox':trash?'trash':'inbox'];
         const version=cursor(calls?scope.through:scope.version);
         if (!count(amount) || !version || (!calls && !sequence(scope.head_seq))) throw Error('设备没有返回有效范围。');
-        if (!amount) return '没有可处理的记录。';
+        if (!amount) return calls ? '当前没有已结束的通话记录可清除（进行中的通话会保留）。' : '没有可处理的记录。';
         const question=calls?`删除全部 ${amount} 条已结束的通话记录？`:trash?
           `永久删除回收站的 ${amount} 条短信？这些短信无法从回收站恢复，SIM 存储保持原样。`:otp?
           `将收件箱识别到的 ${amount} 条验证码短信移到本地回收站？`:
@@ -110,12 +110,14 @@ export class RecordActions {
       message='已'+label+' '+changed+' 条记录。';
     } catch (error) {
       const code=error?.coreCode;
+      const status=error?.status;
       const unknown=wrote && !['denied','owner_reauthentication_required','busy','records_changed'].includes(code);
       if (unknown) this.uncertain.set(this.group(kind),kind);
       message=(changed?'已确认 '+changed+' 条。':'')+
         (code==='records_changed'?'确认后记录发生变化，请核对新列表。':
+          code==='busy'?(calls?'设备或 SIM 正忙，请稍后重试（进行中的通话不会被清除）。':'设备或 SIM 正忙，请稍后重试。'):
           calls&&code==='owner_reauthentication_required'?(wrote?'所有者验证已过期，请重新发起清除。':'请用所有者账号重新登录后再管理通话记录。'):
-          calls&&code==='denied'?'当前账号无法管理通话记录，请用所有者账号登录。':
+          calls&&(code==='denied'||status===403||status===401)?'当前账号无权限管理通话记录，请使用所有者账号登录。':
           unknown?'操作结果待核对，请先刷新记录。':(error?.message || '操作未提交。'));
     } finally {
       if (this.job===marker) {

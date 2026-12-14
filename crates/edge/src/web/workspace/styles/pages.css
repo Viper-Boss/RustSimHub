@@ -829,6 +829,31 @@
   margin: 0;
 }
 
+.phone-call-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2, var(--surface));
+}
+.phone-call-meta > div {
+  min-width: 0;
+}
+.phone-call-meta dt {
+  font-size: var(--font-caption);
+  color: var(--text-3);
+  margin: 0 0 2px;
+}
+.phone-call-meta dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 /* Network */
 .network-summary {
   display: grid;

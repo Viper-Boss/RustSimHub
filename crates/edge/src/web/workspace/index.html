@@ -425,7 +425,15 @@
         </article>
         <div class="phone-side">
           <article class="card live-phone-card">
-            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div></div>
+            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
+            <dl class="phone-call-meta" id="phoneCallMeta" hidden>
+              <div><dt>号码</dt><dd id="phoneMetaNumber">—</dd></div>
+              <div><dt>方向</dt><dd id="phoneMetaDirection">—</dd></div>
+              <div><dt>阶段</dt><dd id="phoneMetaStage">—</dd></div>
+              <div><dt>接通时长</dt><dd id="phoneMetaDuration">—</dd></div>
+              <div><dt>麦克风</dt><dd id="phoneMetaMic">未启用</dd></div>
+              <div><dt>上下行音频</dt><dd id="phoneMetaAudio">未建立</dd></div>
+            </dl>
             <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
             <div class="inline-actions phone-audio-actions">
@@ -435,6 +443,7 @@
             <section class="phone-receipt" id="phoneReceipt" aria-labelledby="phoneReceiptTitle" hidden>
               <h4 id="phoneReceiptTitle">操作回执</h4>
               <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
+              <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
             </section>
             <details class="phone-disclosure phone-tone-options">
               <summary>手动发送按键<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>

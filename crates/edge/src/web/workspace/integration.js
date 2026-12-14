@@ -458,7 +458,7 @@ export class DeviceIntegration {
     window.addEventListener('pagehide', () => { void this.callTest.stop(false); });
     this.phone = new DailyPhone({
       document, audio:this.audio, audioReady:() => this.mediaAvailable,
-      keypadInputId:'phone-number', pollWhen:() => this.activePage === 'phone' || this.phone.managing,
+      keypadInputId:'phone-number', pollWhen:() => (this.activePage === 'phone' && !document.hidden) || this.phone.managing,
       canDial:() => !this.communicationHold(),
       onCallStatus:status => this.renderCallStatus(status),
       reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
@@ -500,7 +500,10 @@ export class DeviceIntegration {
     document.addEventListener('visibilitychange', () => {
       if (this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
       if (document.hidden) this.configurationState.reset();
-      else if (this.real && !this.statusPending) void this.refreshStatus();
+      else {
+        if (this.real && !this.statusPending) void this.refreshStatus();
+        if (this.real && this.activePage === 'phone') void this.phone.refresh();
+      }
     });
     window.addEventListener('pagehide', () => {
       if (this.configurationEnabled) void this.configurationIndicator.set(false);
@@ -939,6 +942,16 @@ export class DeviceIntegration {
     const reference = $('pendingOperationReference'), number = $('pendingOperationId');
     if (!op || op.id !== number.textContent) reference.open = false;
     number.textContent = op?.id || '';
+    const phoneTech = $('phoneReceiptTechnical'), phoneTechBody = $('phoneReceiptTechnicalBody');
+    if (phoneTech?.dataset && phoneTechBody) {
+      if (!op || op.type !== 'call' || op.id !== phoneTech.dataset.opId) phoneTech.open = false;
+      phoneTech.dataset.opId = op?.type === 'call' ? (op.id || '') : '';
+      const lineMismatch = op?.type === 'call' && Number.isSafeInteger(op.line) && Number.isSafeInteger(this.line?.line) && op.line !== this.line.line;
+      phoneTechBody.textContent = op?.type === 'call'
+        ? [`操作编号：${op.id || '—'}`, `动作：${op.action || '—'}`, `状态：${op.state || '—'}`,
+           lineMismatch ? '提示：当前 SIM 代次已变化，请仅核对原回执，切勿自动重发。' : ''].filter(Boolean).join('\n')
+        : '';
+    }
     if (!op) return;
     const call = op.type === 'call';
     const action = !call ? '短信发送' : op.action === 'hangup' && op.rejection ? '拒接' :
@@ -1644,6 +1657,12 @@ export class DeviceIntegration {
         this.renderTraffic();
         $('networkTestCellular').checked = false;
         this.renderNetworkTestLinks();
+        if (line.line !== oldLine.line) {
+          this.callNumbers?.clear();
+          this.closeCallDetail();
+          this.renderPendingOperation();
+          if (this.real) void this.phone.refresh();
+        }
       }
     } else if (line.status === 'ready') {
       this.renderRadioIndicators(currentRadio(line,this.networkForLine(this.network)));
@@ -1959,9 +1978,39 @@ export class DeviceIntegration {
     return {id:m.id,from:text(m.display?.sender,'未知发件人'),preview,body:preview,time:time.short,date:time.full,
       code:otpOf(preview),read:this.smsRead.has(m.id)||m.read===true?true:m.read===false?false:null,color:'green',real:true};
   }
+  callNumberKey(id) {
+    return `${Number.isSafeInteger(this.line?.line) ? this.line.line : 'unknown'}:${id}`;
+  }
   mapCall(c) {
     const view=callView(c);
-    return {id:view.id,number:view.number,label:view.label,ended:view.ended,live:view.live};
+    const cached=view.number==='号码未知'?this.callNumbers?.get(this.callNumberKey(view.id)):null;
+    return {id:view.id,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
+  }
+  hydrateCallNumbers() {
+    if (!this.real || this.activePage!=='phone' || this.callNumberHydrating) return;
+    const rows=this.getCalls().slice(0,12).filter(row=>row.number==='号码未知' && !this.callNumbers?.has(this.callNumberKey(row.id)));
+    if (!rows.length) return;
+    const epoch=this.viewEpoch, lineEpoch=this.line?.line;
+    this.callNumberHydrating=true;
+    (async()=>{
+      try {
+        for (const row of rows) {
+          if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone') break;
+          try {
+            const reply=await this.api.auth({op:'call_detail',call_id:row.id});
+            if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
+            const num=text(reply?.number,'');
+            if (num) {
+              this.callNumbers=this.callNumbers || new Map();
+              if (this.callNumbers.size>=256) this.callNumbers.delete(this.callNumbers.keys().next().value);
+              this.callNumbers.set(this.callNumberKey(row.id),num);
+              row.number=num;
+            }
+          } catch { break; }
+        }
+        if (this.current(epoch) && this.line?.line===lineEpoch) this.renderCalls();
+      } finally { this.callNumberHydrating=false; }
+    })();
   }
   applyInbox(page,force = false) {
     const rows=this.getMessages(),list=Array.isArray(page.messages)?page.messages.map(message=>this.mapMessage(message)):[];
@@ -2007,6 +2056,7 @@ export class DeviceIntegration {
     this.callsTotal = page.total;
     this.renderRecordActions();
     this.syncCallPaging();
+    this.hydrateCallNumbers();
   }
   appendCalls(page) {
     const ids = new Set(this.getCalls().map(c => c.id));
@@ -2282,16 +2332,29 @@ export class DeviceIntegration {
       throw Error('请先结束或核对正在进行的操作');
     const epoch=this.viewEpoch, view=this.recordsViewEpoch;
     $(panel+'RecordsState').textContent='正在核对操作范围…';
-    const message=await this.records.execute(kind,all,ids);
-    if (this.current(epoch) && view===this.recordsViewEpoch) $(panel+'RecordsState').textContent=message;
+    try {
+      const message=await this.records.execute(kind,all,ids);
+      if (this.current(epoch) && view===this.recordsViewEpoch) $(panel+'RecordsState').textContent=message;
+    } catch (error) {
+      if (this.current(epoch) && view===this.recordsViewEpoch) $(panel+'RecordsState').textContent=error?.message || '操作失败，请刷新后重试。';
+      throw error;
+    }
   }
   closeCallDetail() {
     this.callDetailView=(this.callDetailView || 0)+1;
-    $('callDetailCard').hidden=true;
-    $('callDetailOutput').textContent='';
+    const card=$('callDetailCard');
+    if (card) card.hidden=true;
+    const out=$('callDetailOutput');
+    if (out) out.textContent='';
+    if (this.lastCallDetailTrigger?.isConnected) {
+      this.lastCallDetailTrigger.focus();
+      this.lastCallDetailTrigger=null;
+    }
   }
   async openCallDetail(id) {
     this.requireLogin();
+    const active=document.activeElement;
+    this.lastCallDetailTrigger=active?.closest?.('#callHistory')?active:null;
     const epoch=this.viewEpoch, generation=++this.callDetailView;
     const current=()=>this.current(epoch) && generation===this.callDetailView && this.activePage==='phone';
     $('callDetailCard').hidden=false;
@@ -2301,7 +2364,14 @@ export class DeviceIntegration {
       if (!current()) return;
       if (reply?.id!==id) throw Error('通话详情与所选记录不匹配');
       const view=callView(reply);
-      $('callDetailOutput').textContent=[text(reply.number,'号码未知'),view.label].join('\n');
+      const num=text(reply.number,'');
+      if (num) {
+        this.callNumbers=this.callNumbers || new Map();
+        this.callNumbers.set(this.callNumberKey(id),num);
+        const match=this.getCalls().find(row=>row.id===id);
+        if (match && match.number!==num) { match.number=num; this.renderCalls(); }
+      }
+      $('callDetailOutput').textContent=[num || '号码未知',view.label].join('\n');
       try { await this.api.auth({op:'notification_read',entity:'calls',record_id:id}); }
       catch (error) { if (current()) this.toast('通话提示未能标为已读：'+error.message,'info'); }
     } catch (error) { if (current()) $('callDetailOutput').textContent=error.message; }
@@ -2522,6 +2592,50 @@ export class DeviceIntegration {
       idle ? 'SIM 就绪' : available ? '待核对' : '暂不可用';
     $('phoneActivity').hidden = !phase || this.callTest.running;
     $('phoneActivity').textContent = label+' · 打开电话';
+    const phoneLayout = $('#page-phone .phone-layout');
+    if (phoneLayout?.dataset) phoneLayout.dataset.activeCall = phase ? 'true' : 'false';
+    this.renderCallMeta(calls, phase);
+  }
+  renderCallMeta(calls, phase) {
+    const meta = $('phoneCallMeta');
+    if (!meta) return;
+    const active = phase ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
+    meta.hidden = !active;
+    if (!active) {
+      if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
+      this.callConnectedSince = null;
+      this.callConnectedId = null;
+      return;
+    }
+    const dir = active.direction === 1 ? '来电' : active.direction === 2 ? '去电' : '未知';
+    $('phoneMetaNumber').textContent = text(active.number, '号码未知');
+    $('phoneMetaDirection').textContent = dir;
+    $('phoneMetaStage').textContent = phase[2];
+    const muted = $('phone-muted')?.checked === true;
+    const audioText = $('phone-audio-state')?.textContent || '';
+    const audioEl = $('callAudio');
+    const audioUp = !this.mediaAvailable ? '音频未启用' : muted ? '已静音' : /已连接|已建立|通话音频/.test(audioText) ? '已开启' : '待建立';
+    const audioDown = !this.mediaAvailable ? '不可用' : (audioEl && !audioEl.paused && !audioEl.muted) ? '播放中' : /已连接|已建立/.test(audioText) ? '已就绪' : '未建立';
+    $('phoneMetaMic').textContent = !this.mediaAvailable ? '设备未启用' : muted ? '已静音' : '已开启';
+    $('phoneMetaAudio').textContent = `上行：${audioUp} / 下行：${audioDown}`;
+    if (active.modem_state === 4) {
+      if (this.callConnectedId !== active.id) {
+        this.callConnectedId = active.id;
+        this.callConnectedSince = Date.now();
+      }
+      const updateDuration = () => {
+        const secs = Math.max(0, Math.floor((Date.now() - (this.callConnectedSince || Date.now())) / 1000));
+        const el = $('phoneMetaDuration');
+        if (el) el.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+      };
+      updateDuration();
+      if (!this.callDurationTimer && typeof window !== 'undefined' && typeof window.setInterval === 'function') this.callDurationTimer = window.setInterval(updateDuration, 1000);
+    } else {
+      if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
+      this.callConnectedSince = null;
+      this.callConnectedId = null;
+      $('phoneMetaDuration').textContent = '未接通';
+    }
   }
 
   renderNetworkTestLinks(sample) {
