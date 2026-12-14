@@ -16,7 +16,7 @@ const NM: &str = "/usr/bin/nmcli";
 const INPUT_NAME: &str = "mobile-data.json";
 const JOURNAL: &str = "mobile-data-receipts.json";
 const MAX_REQUESTS: usize = 512;
-const MAX_SAVED_GSM: usize = 8;
+pub(crate) const MAX_SAVED_GSM: usize = 8;
 const MAX_TTL_MS: u64 = 15_000;
 const UNICOM_APN: &str = "3gnet";
 pub(crate) const TEMP_PROFILE_NAME: &str = "RustSimHub ordinary mobile data";
@@ -155,7 +155,7 @@ impl Profile {
     }
 }
 
-fn special_apn(apn: &str) -> bool {
+pub(crate) fn special_apn(apn: &str) -> bool {
     apn.split(['.', '-']).any(|part| {
         matches!(
             part.to_ascii_lowercase().as_str(),

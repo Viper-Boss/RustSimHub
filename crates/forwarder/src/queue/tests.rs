@@ -132,7 +132,7 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
 
 #[test]
 fn receipt_failure_is_atomic_optional_and_follows_retention() {
-    let (d, mut q) = enabled();
+    let (d, q) = enabled();
     // An older schema has no diagnostic table. The first open must preserve its state.
     q.conn.execute_batch("DROP TABLE receipt_failure").unwrap();
     drop(q);

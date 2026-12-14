@@ -2,6 +2,8 @@
 //! Actual loopback TCP/TLS only. Every identity, token and SMS is synthetic.
 //! The tiny request reader below is a bounded TEST fixture, not a production
 //! HTTP implementation; production uses Hyper and rustls without bypasses.
+mod call_dingtalk;
+
 use super::*;
 use crate::{
     Acknowledgement, Binding, BodyPattern, Destination, Policy, PreparedRequest, Queue, Rule,
@@ -787,9 +789,15 @@ struct Business {
 fn business(url: String) -> Business {
     business_with_masked_rule(url, false)
 }
-fn business_with_masked_rule(url: String, masked: bool) -> Business {
+struct SignedStore {
+    store: rustsimhub_storage::Store,
+    auth: rustsimhub_auth::Auth,
+    token: rustsimhub_auth::Token,
+    directories: Vec<tempfile::TempDir>,
+}
+fn signed_store() -> SignedStore {
     use ed25519_dalek::{Signer, SigningKey};
-    use rustsimhub_storage::{IncomingSms, LineObservation, LineStatus, Store};
+    use rustsimhub_storage::Store;
     use std::{fs, os::unix::fs::PermissionsExt};
     let directories: Vec<_> = (0..3)
         .map(|_| {
@@ -817,6 +825,22 @@ fn business_with_masked_rule(url: String, masked: bool) -> Business {
     let token = auth
         .login_finish(&c.id, &key.sign(&c.transcript).to_bytes())
         .unwrap();
+    SignedStore {
+        store,
+        auth,
+        token,
+        directories,
+    }
+}
+fn business_with_masked_rule(url: String, masked: bool) -> Business {
+    use rustsimhub_storage::{IncomingSms, LineObservation, LineStatus};
+    let SignedStore {
+        store,
+        mut auth,
+        token,
+        directories,
+    } = signed_store();
+    let h = store.handle();
     let line = h
         .observe_line(LineObservation {
             backend: "synthetic-modem".into(),
