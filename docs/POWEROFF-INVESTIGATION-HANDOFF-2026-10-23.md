@@ -100,13 +100,13 @@ CONFIG_INPUT_PM8941_PWRKEY=m
 本机 WSL 原始源码位置：
 
 ```text
-/home/wzs11/.cache/rustsimhub/full-kernel-rebuild-20261021-second/source/linux
+/home/<用户名>/.cache/rustsimhub/full-kernel-rebuild-20261021-second/source/linux
 ```
 
 匹配反汇编参考：
 
 ```text
-/home/wzs11/.cache/rustsimhub/full-kernel-rebuild-20261021-seventh/build/vmlinux
+/home/<用户名>/.cache/rustsimhub/full-kernel-rebuild-20261021-seventh/build/vmlinux
 ```
 
 这两份是已有来源/复现证据，研究时建议另复制工作树，保留原件。

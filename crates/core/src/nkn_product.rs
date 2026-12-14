@@ -411,6 +411,13 @@ mod tests {
     #[tokio::test]
     async fn original_owner_rpc_reads_off_without_io_and_rejects_delegated_or_missing_tokens() {
         let f = Fixture::new();
+        let health = f
+            .request(AuthCommand::Health {
+                token: f.token.clone(),
+            })
+            .await;
+        assert_eq!(health["nkn_status_api"], true);
+        assert_eq!(health["nkn_control_api"], true);
         let value = f
             .request(AuthCommand::NknStatus {
                 token: f.token.clone(),

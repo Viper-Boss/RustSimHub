@@ -1,0 +1,76 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Only the terminal fact persists. No copy of the number and no backfill.
+CREATE TABLE IF NOT EXISTS call_notifications (
+ seq INTEGER PRIMARY KEY AUTOINCREMENT,
+ call_id TEXT NOT NULL UNIQUE REFERENCES calls(id),
+ kind TEXT NOT NULL CHECK(kind IN ('missed','answered','rejected','outgoing')),
+ ended_at TEXT NOT NULL
+) STRICT;
+
+-- Watch only new objects on this connection. A restart or a gap in
+-- observation disqualifies a live call. Old app slots do not run these triggers.
+CREATE TEMP TABLE call_watch (
+ call_id TEXT PRIMARY KEY,
+ connected INTEGER NOT NULL,
+ dialed INTEGER NOT NULL,
+ control_id TEXT,
+ rejected INTEGER NOT NULL DEFAULT 0,
+ pending_end TEXT
+) STRICT;
+CREATE TEMP TRIGGER notify_start AFTER INSERT ON main.calls
+WHEN NEW.direction IN (1,2) AND NEW.state!=7 AND NEW.availability='observed'
+BEGIN
+ INSERT INTO call_watch(call_id,connected,dialed)
+ VALUES(NEW.id,NEW.state=4,NEW.state IN (1,2,4));
+END;
+CREATE TEMP TRIGGER notify_progress AFTER UPDATE OF state,availability ON main.calls
+WHEN NEW.state!=7 OR NEW.availability!='observed'
+BEGIN
+ DELETE FROM call_watch WHERE call_id=NEW.id
+   AND (NEW.availability!='observed' OR pending_end IS NOT NULL);
+ UPDATE call_watch SET connected=connected OR NEW.state=4,
+   dialed=dialed OR NEW.state IN (1,2,4) WHERE call_id=NEW.id;
+END;
+
+-- A permit is only intent, and a cleanup hangup uses INSERT, not this UPDATE.
+CREATE TEMP TRIGGER notify_control AFTER UPDATE OF phase ON main.call_operations
+WHEN NEW.phase='permitted' AND NEW.action IN ('accept','hangup')
+ AND EXISTS(SELECT 1 FROM calls WHERE id=NEW.call_id AND direction=1
+            AND state=3 AND availability='observed')
+BEGIN
+ UPDATE call_watch SET control_id=NEW.id,rejected=0 WHERE call_id=NEW.call_id;
+END;
+
+-- Only direct confirmation following a successful local hangup is evidence
+-- of rejection. A later Unknown -> Submitted reconciliation proves only that
+-- the call ended. Core may observe the terminal state before confirming.
+CREATE TEMP TRIGGER notify_rejected AFTER UPDATE OF state ON main.call_operations
+WHEN NEW.action='hangup' AND OLD.phase='permitted' AND OLD.state='submitting'
+ AND NEW.phase='resolved' AND NEW.state='submitted'
+BEGIN
+ UPDATE call_watch SET rejected=1 WHERE call_id=NEW.call_id AND control_id=NEW.id;
+ INSERT INTO call_notifications(call_id,kind,ended_at)
+ SELECT call_id,'rejected',pending_end FROM call_watch
+ WHERE call_id=NEW.call_id AND control_id=NEW.id AND pending_end IS NOT NULL;
+ DELETE FROM call_watch
+ WHERE call_id=NEW.call_id AND control_id=NEW.id AND pending_end IS NOT NULL;
+END;
+
+CREATE TEMP TRIGGER notify_finish AFTER UPDATE OF state ON main.calls
+WHEN OLD.state!=7 AND NEW.state=7 AND NEW.availability='observed'
+BEGIN
+ INSERT INTO call_notifications(call_id,kind,ended_at)
+ SELECT NEW.id, CASE WHEN NEW.direction=2 THEN 'outgoing'
+                     WHEN connected THEN 'answered'
+                     WHEN rejected THEN 'rejected' ELSE 'missed' END,
+        strftime('%Y-%m-%dT%H:%M:%SZ','now')
+ FROM call_watch WHERE call_id=NEW.id AND (
+   (NEW.direction=2 AND dialed) OR
+   (NEW.direction=1 AND (connected OR (OLD.state=3 AND (control_id IS NULL OR rejected))))
+ );
+ UPDATE call_watch SET pending_end=strftime('%Y-%m-%dT%H:%M:%SZ','now')
+ WHERE call_id=NEW.id AND OLD.state=3 AND NOT connected AND NOT rejected
+ AND EXISTS(SELECT 1 FROM call_operations WHERE id=control_id
+            AND action='hangup' AND phase='permitted' AND state='submitting');
+ DELETE FROM call_watch WHERE call_id=NEW.id AND pending_end IS NULL;
+END;

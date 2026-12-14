@@ -19,7 +19,7 @@ fn fixture() -> (SigningKey, Vec<u8>, Vec<u8>, Vec<Vec<u8>>) {
             b
         })
         .collect::<Vec<_>>();
-    let manifest = json!({"format":2,"kind":"application","board":"ufi003-v02","arch":"aarch64-linux","epoch":1,"schema_min":6,"schema_max":9,"source_sha256":"a".repeat(64),"development_fixtures":false,
+    let manifest = json!({"format":2,"kind":"application","board":crate::BOARD,"arch":"aarch64-linux","epoch":1,"schema_min":6,"schema_max":9,"source_sha256":"a".repeat(64),"development_fixtures":false,
         "files":names.iter().zip(&payloads).map(|(n,b)|json!({"name":n,"bytes":b.len(),"sha256":manifest_hash(b)})).collect::<Vec<_>>()});
     let raw = serde_json::to_vec(&manifest).unwrap();
     let sig = key

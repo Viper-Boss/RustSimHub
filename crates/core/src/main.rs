@@ -14,6 +14,14 @@ mod calls;
 #[cfg(target_os = "linux")]
 mod compat_api;
 #[cfg(target_os = "linux")]
+mod update_upload;
+#[cfg(target_os = "linux")]
+mod usb_nas;
+#[cfg(target_os = "linux")]
+mod usb_nas_telemetry;
+#[cfg(target_os = "linux")]
+mod usb_share;
+#[cfg(target_os = "linux")]
 use rustsimhub_core::coordination;
 #[cfg(target_os = "linux")]
 mod forwarding;
@@ -62,6 +70,8 @@ mod sender;
 #[cfg(target_os = "linux")]
 mod setup_ap_control;
 #[cfg(target_os = "linux")]
+mod sim_pin;
+#[cfg(target_os = "linux")]
 mod socket_runtime;
 #[cfg(target_os = "linux")]
 mod status_led;
@@ -100,6 +110,14 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    #[cfg(target_os = "linux")]
+    if args == ["--sim-pin-broker"] {
+        return crate::sim_pin::root().map_err(|_| "SIM PIN broker failed".into());
+    }
+    #[cfg(target_os = "linux")]
+    if args == ["--usb-nas-serial"] {
+        return Ok(usb_nas::relay()?);
+    }
     // These finite commands must precede ALL activation prefixes. Never infer
     // a mode/schema/path from caller JSON, and never open the normal Store.
     if args
@@ -147,6 +165,16 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         {
             return Err("product recovery maintenance is not compiled".into());
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    if args
+        .first()
+        .is_some_and(|mode| mode == "--serve-device-forwarding-managed-setup-ap")
+        && std::env::var_os("RUSTSIMHUB_WEB_UPDATE_HEALTH").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+    {
+        authenticated::enable_update_health();
     }
 
     let args = if args

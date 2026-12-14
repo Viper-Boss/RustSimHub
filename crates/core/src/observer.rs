@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Read-only reconciliation. No Send/Create/Delete/Enable/PIN methods exist here.
 use rustsimhub_auth::SimFingerprinter;
+use rustsimhub_domain::LineEpoch;
 use rustsimhub_storage::{Handle, IncomingSms, LineObservation, LineStatus};
 use std::{
     collections::HashMap,
@@ -11,6 +12,7 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[cfg(test)]
 pub(crate) mod checks;
+pub(crate) mod gnss;
 mod sources;
 mod watch;
 use sources::Sources;
@@ -23,6 +25,21 @@ pub(crate) struct Stats {
     pub identity_invalidations: u64,
     pub object_read_errors: u64,
     pub storage_errors: u64,
+    #[serde(skip)]
+    pub own_number: Option<(LineEpoch, String)>,
+    #[serde(skip)]
+    radio: Option<RadioSample>,
+    #[serde(skip)]
+    gnss_source: Option<gnss::Source>,
+}
+impl Stats {
+    pub(crate) fn radio(&self, line: LineEpoch) -> Option<&Radio> {
+        let sample = self.radio.as_ref()?;
+        (sample.line == line
+            && sample.seen.elapsed() < Duration::from_secs(15)
+            && watch::valid(&sample.guard, sample.fence))
+        .then_some(&sample.value)
+    }
 }
 pub(crate) type Metrics = Arc<Mutex<Stats>>;
 fn metric(m: &Metrics, f: impl FnOnce(&mut Stats)) {
@@ -32,6 +49,128 @@ fn metric(m: &Metrics, f: impl FnOnce(&mut Stats)) {
 }
 const SERVICE: &str = "org.freedesktop.ModemManager1";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
+const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
+
+#[derive(Default, serde::Serialize, PartialEq, Eq)]
+pub(crate) struct Radio {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operator: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operator_code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signal_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    registration: Option<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    access_technologies: Vec<&'static str>,
+}
+
+impl Radio {
+    fn from_modem(properties: &HashMap<String, OwnedValue>) -> Self {
+        // MMModemAccessTechnology assigns bits in this order; ANY is a mask,
+        // never a report that the modem is using every technology.
+        const NAMES: [&str; 18] = [
+            "pots",
+            "gsm",
+            "gsm-compact",
+            "gprs",
+            "edge",
+            "umts",
+            "hsdpa",
+            "hsupa",
+            "hspa",
+            "hspa+",
+            "1xrtt",
+            "evdo0",
+            "evdoa",
+            "evdob",
+            "lte",
+            "5gnr",
+            "lte-cat-m",
+            "lte-nb-iot",
+        ];
+        let access_technologies = properties
+            .get("AccessTechnologies")
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|mask| *mask != u32::MAX)
+            .map(|mask| {
+                NAMES
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(bit, name)| (mask & (1 << bit) != 0).then_some(name))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let signal_percent = properties
+            .get("SignalQuality")
+            .and_then(|value| value.try_clone().ok())
+            .and_then(|value| <(u32, bool)>::try_from(value).ok())
+            .and_then(|(percent, recent)| (recent && percent <= 100).then_some(percent));
+        Self {
+            access_technologies,
+            signal_percent,
+            ..Self::default()
+        }
+    }
+
+    fn set_3gpp(&mut self, properties: &HashMap<String, OwnedValue>) {
+        let text = |key| {
+            properties
+                .get(key)
+                .and_then(|value| <&str>::try_from(value).ok())
+                .map(str::trim)
+        };
+        self.operator = text("OperatorName")
+            .filter(|name| {
+                !name.is_empty() && name.len() <= 128 && !name.chars().any(char::is_control)
+            })
+            .map(str::to_owned);
+        self.operator_code = text("OperatorCode")
+            .filter(|code| {
+                (5..=6).contains(&code.len()) && code.bytes().all(|byte| byte.is_ascii_digit())
+            })
+            .map(str::to_owned);
+        self.registration = match properties
+            .get("RegistrationState")
+            .and_then(|value| u32::try_from(value).ok())
+        {
+            Some(0) => Some("idle"),
+            Some(1) => Some("home"),
+            Some(2) => Some("searching"),
+            Some(3) => Some("denied"),
+            Some(5) => Some("roaming"),
+            Some(6) => Some("home-sms-only"),
+            Some(7) => Some("roaming-sms-only"),
+            Some(8) => Some("emergency-only"),
+            Some(9) => Some("home-csfb-not-preferred"),
+            Some(10) => Some("roaming-csfb-not-preferred"),
+            Some(11) => Some("attached-rlos"),
+            _ => None,
+        };
+    }
+}
+
+#[derive(Clone)]
+struct RadioSample {
+    line: LineEpoch,
+    seen: Instant,
+    guard: tokio::sync::watch::Receiver<watch::Notice>,
+    fence: u64,
+    value: Arc<Radio>,
+}
+
+async fn operator_properties(
+    connection: &zbus::Connection,
+    owner: String,
+    path: OwnedObjectPath,
+) -> Result<HashMap<String, OwnedValue>> {
+    let proxy = zbus::fdo::PropertiesProxy::builder(connection)
+        .destination(owner)?
+        .path(path)?
+        .build()
+        .await?;
+    Ok(proxy.get_all(MODEM_3GPP.try_into()?).await?)
+}
 fn identity_readable(lock: u32, state: i32) -> bool {
     // MM treats PIN2/PUK2 as operational; never submit an unlock code for ordinary reads.
     matches!(lock, 1 | 3 | 5) && (3..=11).contains(&state)
@@ -50,6 +189,8 @@ struct Snapshot {
     modem: OwnedObjectPath,
     sim: OwnedObjectPath,
     iccid: Option<String>,
+    own_number: Option<String>,
+    radio: Radio,
     status: LineStatus,
     state: i32,
 }
@@ -90,14 +231,21 @@ impl Binding {
         let Ok(path) = OwnedObjectPath::try_from(self.context.modem.as_str()) else {
             return false;
         };
-        matches!(tokio::time::timeout(Duration::from_secs(5), snapshot(&self.connection, Some(&path))).await,
+        matches!(tokio::time::timeout(Duration::from_secs(5), snapshot(&self.connection, Some(&path), false)).await,
             Ok(Ok(s)) if self.valid() && s.owner == self.context.owner && s.modem == path && s.sim == self.sim && s.iccid.as_deref() == Some(&self.iccid) && s.status == LineStatus::Observing && (8..=11).contains(&s.state))
     }
 }
 pub(crate) type Bindings = tokio::sync::watch::Sender<Option<Binding>>;
+fn canonical_own_number(value: &str) -> Option<String> {
+    let number = value.trim();
+    let digits = number.strip_prefix('+').unwrap_or(number);
+    ((3..=15).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| number.to_owned())
+}
 async fn snapshot(
     c: &zbus::Connection,
     cached_modem: Option<&OwnedObjectPath>,
+    read_radio: bool,
 ) -> Result<Snapshot> {
     let bus = zbus::fdo::DBusProxy::new(c).await?;
     let owner = bus.get_name_owner(SERVICE.try_into()?).await?.to_string();
@@ -160,11 +308,26 @@ async fn snapshot(
     if bus.get_name_owner(SERVICE.try_into()?).await?.as_str() != owner {
         return Err("backend changed".into());
     }
+    let own_number = p
+        .get("OwnNumbers")
+        .and_then(|value| value.try_clone().ok())
+        .and_then(|value| Vec::<String>::try_from(value).ok())
+        .and_then(|numbers| {
+            numbers
+                .iter()
+                .find_map(|number| canonical_own_number(number))
+        });
     Ok(Snapshot {
         owner,
         modem: path.clone(),
         sim,
         iccid,
+        own_number,
+        radio: if read_radio {
+            Radio::from_modem(&p)
+        } else {
+            Radio::default()
+        },
         status,
         state,
     })
@@ -237,6 +400,11 @@ impl Stable {
     }
 }
 async fn invalidate(store: &Handle, backend: String, metrics: &Metrics) {
+    metric(metrics, |stats| {
+        stats.own_number = None;
+        stats.radio = None;
+        stats.gnss_source = None;
+    });
     let h = store.clone();
     if !matches!(
         tokio::task::spawn_blocking(move || h.observe_line(LineObservation {
@@ -274,11 +442,16 @@ async fn reconcile(
     let fingerprinter = context.fingerprinter;
     let store = context.store;
     let metrics = context.metrics;
-    let before = snapshot(c, cached_modem.as_ref()).await?;
+    let before = snapshot(c, cached_modem.as_ref(), false).await?;
     if before.owner != owner {
         return Err("backend changed".into());
     }
     *cached_modem = Some(before.modem.clone());
+    // Modem capabilities are independent of SIM readiness. Cache only the
+    // observer's fenced endpoint, never location data or SIM information.
+    metric(metrics, |stats| {
+        stats.gnss_source = Some(gnss::Source::new(c, &before, guard.clone(), fence));
+    });
     let backend = format!("{backend_prefix}:{}:{}", before.modem, before.sim);
     let key = before
         .iccid
@@ -310,6 +483,10 @@ async fn reconcile(
     })
     .await??;
     if !ready {
+        metric(metrics, |stats| {
+            stats.own_number = None;
+            stats.radio = None;
+        });
         if let Some(b) = context.bindings {
             b.send_replace(None);
         }
@@ -355,7 +532,7 @@ async fn reconcile(
             }),
         }
     }
-    let after = snapshot(c, Some(&before.modem)).await?;
+    let after = snapshot(c, Some(&before.modem), true).await?;
     if before.owner != after.owner
         || before.modem != after.modem
         || before.sim != after.sim
@@ -365,6 +542,14 @@ async fn reconcile(
         return Err("SIM changed during read".into());
     }
     let h = store.clone();
+    let radio_guard = guard.clone();
+    let radio_owner = after.owner.clone();
+    let radio_modem = after.modem.clone();
+    let mut radio = after.radio;
+    let seen = Instant::now();
+    metric(metrics, |stats| {
+        stats.own_number = after.own_number.map(|number| (view.line, number));
+    });
     if let (Some(publisher), Some(fingerprint), Some(iccid)) = (context.bindings, key, after.iccid)
     {
         publisher.send_replace(Some(Binding {
@@ -404,6 +589,36 @@ async fn reconcile(
     metric(metrics, |s| {
         s.storage_errors = s.storage_errors.saturating_add(failures);
         s.reconciliations = s.reconciliations.saturating_add(1);
+    });
+    // Refresh optional radio fields after completing SMS reconciliation.
+    // The short task is independent of the call and SMS observer deadlines.
+    let radio_connection = c.clone();
+    let radio_metrics = metrics.clone();
+    tokio::spawn(async move {
+        if let Ok(Ok(properties)) = tokio::time::timeout(
+            Duration::from_millis(150),
+            operator_properties(&radio_connection, radio_owner, radio_modem),
+        )
+        .await
+        {
+            radio.set_3gpp(&properties);
+        }
+        metric(&radio_metrics, |stats| {
+            if watch::valid(&radio_guard, fence)
+                && stats
+                    .radio
+                    .as_ref()
+                    .is_none_or(|sample| sample.seen <= seen)
+            {
+                stats.radio = (radio != Radio::default()).then(|| RadioSample {
+                    line: view.line,
+                    seen,
+                    guard: radio_guard,
+                    fence,
+                    value: Arc::new(radio),
+                });
+            }
+        });
     });
     Ok(more)
 }
@@ -580,7 +795,7 @@ pub(crate) async fn test_binding(
     context: rustsimhub_storage::SendContext,
 ) -> (Binding, impl Drop) {
     let watcher = watch::Watcher::connect(&connection).await.unwrap();
-    let s = snapshot(&connection, None).await.unwrap();
+    let s = snapshot(&connection, None, false).await.unwrap();
     (
         Binding {
             connection,
@@ -596,8 +811,103 @@ pub(crate) async fn test_binding(
 }
 
 #[cfg(test)]
+pub(crate) fn test_radio_stats(line: LineEpoch) -> (Stats, impl Drop) {
+    let (writer, guard) = tokio::sync::watch::channel(watch::Notice::default());
+    let stats = Stats {
+        radio: Some(RadioSample {
+            line,
+            seen: Instant::now(),
+            guard,
+            fence: 0,
+            value: Arc::new(Radio {
+                operator: Some("Test LTE".into()),
+                operator_code: Some("46001".into()),
+                signal_percent: Some(81),
+                registration: Some("roaming"),
+                access_technologies: vec!["lte"],
+            }),
+        }),
+        ..Stats::default()
+    };
+    (stats, writer)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn modem_radio_omits_stale_invalid_and_unrecognized_values() {
+        use zbus::zvariant::Value;
+        let signal =
+            |percent: u32, recent| OwnedValue::try_from(Value::from((percent, recent))).unwrap();
+        let properties = |value, mask| {
+            HashMap::from([
+                ("SignalQuality".into(), value),
+                ("AccessTechnologies".into(), OwnedValue::from(mask)),
+            ])
+        };
+        let mut radio = Radio::from_modem(&properties(signal(83, true), (1u32 << 14) | (1 << 15)));
+        radio.set_3gpp(&HashMap::from([
+            (
+                "OperatorName".into(),
+                OwnedValue::try_from(Value::from(" 中国联通 ")).unwrap(),
+            ),
+            (
+                "OperatorCode".into(),
+                OwnedValue::try_from(Value::from("46001")).unwrap(),
+            ),
+            ("RegistrationState".into(), OwnedValue::from(5u32)),
+        ]));
+        assert_eq!(
+            serde_json::to_value(radio).unwrap(),
+            serde_json::json!({
+                "operator":"中国联通", "operator_code":"46001",
+                "signal_percent":83, "access_technologies":["lte","5gnr"], "registration":"roaming"
+            })
+        );
+
+        assert_eq!(
+            Radio::from_modem(&properties(signal(0, true), 0)).signal_percent,
+            Some(0)
+        );
+        for value in [
+            signal(83, false),
+            signal(101, true),
+            OwnedValue::from(80u32),
+        ] {
+            let mut radio = Radio::from_modem(&properties(value, u32::MAX));
+            radio.set_3gpp(&HashMap::from([
+                (
+                    "OperatorName".into(),
+                    OwnedValue::try_from(Value::from("invalid\nname")).unwrap(),
+                ),
+                (
+                    "OperatorCode".into(),
+                    OwnedValue::try_from(Value::from("46x")).unwrap(),
+                ),
+                ("RegistrationState".into(), OwnedValue::from(4u32)),
+            ]));
+            assert_eq!(serde_json::to_value(radio).unwrap(), serde_json::json!({}));
+        }
+    }
+
+    #[test]
+    fn modem_radio_is_fenced_to_the_line_and_never_part_of_observer_diagnostics() {
+        let line = LineEpoch(7);
+        let (mut stats, writer) = test_radio_stats(line);
+        assert!(stats.radio(line).is_some());
+        assert!(stats.radio(LineEpoch(8)).is_none());
+        let serialized = serde_json::to_value(&stats).unwrap();
+        assert!(serialized.get("radio").is_none());
+        assert!(!serialized.to_string().contains("Test LTE"));
+        stats.radio.as_mut().unwrap().seen = Instant::now() - Duration::from_secs(16);
+        assert!(stats.radio(line).is_none());
+        stats.radio.as_mut().unwrap().seen = Instant::now();
+        drop(writer);
+        assert!(stats.radio(line).is_none());
+    }
+
     #[test]
     fn pin2_and_puk2_allow_reads_only_in_operational_modem_state() {
         for lock in [1, 3, 5] {

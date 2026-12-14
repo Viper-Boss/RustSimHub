@@ -236,17 +236,30 @@ impl Client {
 }
 impl Fence for Client {
     async fn check(&mut self, stage: Stage, claim: &Claim) -> Result<()> {
-        let value = request(
-            &self.socket,
-            self.core_uid,
-            Command::Check {
-                lease: self.token(),
-                attempt_id: claim.attempt_id.clone(),
-                claim_sha256: claim_sha256(claim)?,
-                stage,
-            },
-        )
-        .await?;
+        let digest = claim_sha256(claim)?;
+        let check = || {
+            request(
+                &self.socket,
+                self.core_uid,
+                Command::Check {
+                    lease: self.token(),
+                    attempt_id: claim.attempt_id.clone(),
+                    claim_sha256: digest,
+                    stage,
+                },
+            )
+        };
+        let mut result = check().await;
+        // Core only returns Busy before running the fence. A lost reply,
+        // refusal or other failure may follow a state change and cannot retry.
+        for delay in [20, 40, 80] {
+            if !matches!(result, Err(Error::Busy)) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(delay)).await;
+            result = check().await;
+        }
+        let value = result?;
         if value["allowed"] != true {
             return Err(Error::Forbidden);
         }

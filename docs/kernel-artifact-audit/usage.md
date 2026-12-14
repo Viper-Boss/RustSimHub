@@ -33,7 +33,16 @@ python3 -B tools/kernel-artifact-audit/audit.py --run \
 [pinned-input.json](pinned-input.json)只有 schema、mode、source_commit 和 mappings。
 source_commit 是C17固定的 **RustSimHub** 截面 `6b5de5f3ca5ff706adacd8f25ed7f638546739a9`，
 不是上游内核的93a71ee提交，也不是每次新增文档后随意更新的当前HEAD。
-工具用C17来源索引验证消费的7个原锁/解析器字节，再从原board/profile/audio/modules锁推导期望值。
+检查器先验证 C17 来源索引的 SHA-256，再按索引中的原路径、长度和 SHA-256 核对 7 个文件。
+生产端的 `tools/audio_modules.py` 自 `21da89df` 起增加了旧音频目录处理。
+审计使用 [C17 解析器快照](../../tools/kernel-artifact-audit/audio_modules.c17.source)，
+只调用其 `modinfo`。快照缺失、被替换或指向符号链接时检查失败，不回退到生产安装器。
+有完整历史时可用下列命令复核快照，实际检查无需 Git 或网络。
+
+```sh
+git show 6b5de5f3ca5ff706adacd8f25ed7f638546739a9:tools/audio_modules.py | cmp - tools/kernel-artifact-audit/audio_modules.c17.source
+```
+
 调用方只提供24个对象的相对路径，不能覆盖期望hash、长度、板型或模块元数据。
 
 - kernel-image：原未压缩Image的固定长度和摘要，ARM64小端头；不把image_size内存范围等同文件长度。

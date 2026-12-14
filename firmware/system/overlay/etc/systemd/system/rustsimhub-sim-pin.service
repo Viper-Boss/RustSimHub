@@ -1,0 +1,29 @@
+[Unit]
+Description=RustSimHub SIM PIN broker
+ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/installation.complete
+Requires=rustsimhub-app-select.service
+After=rustsimhub-app-select.service ModemManager.service
+PartOf=rustsimhub-app.target
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=root
+ExecStart=/opt/rustsimhub/selected/rustsimhub-core --sim-pin-broker
+BindReadOnlyPaths=/run/rustsimhub-app/selected:/opt/rustsimhub/selected
+ReadWritePaths=/var/lib/rustsimhub/rustsimhub-v1/system
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX
+UMask=0077
+TasksMax=12
+MemoryMax=48M
+LimitCORE=0
+Restart=on-failure
+RestartSec=10

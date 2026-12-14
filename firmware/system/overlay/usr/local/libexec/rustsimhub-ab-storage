@@ -1,0 +1,160 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-only
+set -eu
+umask 077
+test "$#" = 0
+test "$(id -u)" = 0
+test -f /usr/share/rustsimhub/ab-system.json
+. /usr/local/libexec/rustsimhub-ab-partitions
+base=/var/lib/rustsimhub
+root=$base/rustsimhub-v1
+
+safe_directory() (
+    path=$1 owner=$2
+    if [ ! -e "$path" ] && [ ! -L "$path" ]; then
+        install -d -m 0700 -o "$owner" -g "$owner" -- "$path"
+    fi
+    [ -d "$path" ] && [ ! -L "$path" ] && [ "$(stat -c '%u:%g:%a' "$path")" = "$owner:$owner:700" ]
+)
+
+empty_directory() {
+    [ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit)" ]
+}
+
+partition_mount() (
+    label=$1 target=$2 owner=$3
+    if ! mountpoint -q "$target"; then
+        safe_directory "$target" "$owner"
+        empty_directory "$target"
+        node=$(ab_partition "$label")
+        mount -t ext4 -o rw,nodev,nosuid,noexec "/dev/${node##*/}" "$target"
+    fi
+    ab_verify_mount "$target" "$label"
+    case ",$(findmnt -rn -M "$target" -o OPTIONS)," in *,rw,*) ;; *) exit 1 ;; esac
+    # Adjust ownership only on a newly formatted filesystem with no application data.
+    if [ "$(stat -c '%u:%g:%a' "$target")" != "$owner:$owner:700" ]; then
+        [ -z "$(find "$target" -mindepth 1 -maxdepth 1 ! -name lost+found -print -quit)" ]
+        chown "$owner:$owner" "$target"
+        chmod 0700 "$target"
+    fi
+    safe_directory "$target" "$owner"
+)
+
+partition_bind() (
+    from=$1 target=$2 owner=$3
+    safe_directory "$from" "$owner"
+    if ! mountpoint -q "$target"; then
+        safe_directory "$target" "$owner"
+        empty_directory "$target"
+        mount --bind "$from" "$target"
+    fi
+    if [ -L "$target" ] || [ "$(stat -c '%d:%i' "$from")" != "$(stat -c '%d:%i' "$target")" ]; then
+        exit 1
+    fi
+    if [ "${4:-}" = exec ]; then
+        # Allow execution only through this bind mount, leaving the source noexec.
+        mount -o remount,bind,exec,nodev,nosuid "$target"
+        options=$(findmnt -rn -M "$target" -o VFS-OPTIONS)
+        case ",$options," in *,noexec,*) exit 1 ;; esac
+    fi
+)
+
+apps=256
+grow_apps=0
+recordings=1
+aligned_mib() {
+    case "$1" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$(($1 % 2048))" = 0 ] || return 1
+    printf '%s\n' "$(($1 / 2048))"
+}
+case "$(ab_profile)" in
+    4)
+        if ab_verify_size RSH_A 1024; then
+            ab_verify_size RSH_B 1024
+            records=256 config=128 abuse=64 keys=64
+            if audio_node=$(ab_partition RSH_AUDIO); then
+                apps=320
+                [ "$(cat "$audio_node/size")" = 1048576 ]
+            else
+                [ "$?" = 1 ]
+                apps=832
+                if tr '\000' '\n' </proc/device-tree/compatible | grep -Fxq -e thwc,ufi001c -e thwc,ufi003; then
+                    app_node=$(ab_partition RSH_APPS)
+                    apps=$(aligned_mib "$(cat "$app_node/size")")
+                    [ "$apps" -ge 512 ]
+                    [ "$apps" -le 832 ]
+                fi
+                recordings=0
+            fi
+            ab_verify_size RSH_APPS "$apps"
+        else
+            ab_verify_size RSH_A 608
+            ab_verify_size RSH_B 608
+            records=64 config=64 abuse=32 keys=32
+        fi
+        ;;
+    8)
+        records=256 config=128 abuse=128 keys=64
+        if ab_verify_size RSH_CONFIG 256; then config=256; fi
+        if ab_verify_size RSH_A 1024; then
+            ab_verify_size RSH_B 1024
+            audio_node=$(ab_partition RSH_AUDIO)
+            [ "$(cat "$audio_node/size")" = 4194304 ]
+            app_node=$(ab_partition RSH_APPS)
+            apps=$(aligned_mib "$(cat "$app_node/size")")
+            [ "$apps" -ge 832 ]
+            [ "$apps" -le 6144 ]
+            grow_apps=1
+        fi
+        ;;
+    *) exit 1 ;;
+esac
+ab_verify_mount "$base" RSH_CONFIG
+ab_verify_size RSH_CONFIG "$config"
+ab_verify_size RSH_RECORDS "$records"
+ab_verify_size RSH_ABUSE "$abuse"
+ab_verify_size RSH_KEYS "$keys"
+if [ "$recordings" = 1 ]; then
+    ab_verify_size RSH_AUDIO 64
+fi
+
+# Firstboot and applications are ordered after this service. These mountpoints
+# preserve the established on-device paths and cannot hide legacy directory data.
+safe_directory "$root" 0
+safe_directory "$root/system" 0
+if ab_partition RSH_APPS >/dev/null; then
+    ab_verify_size RSH_APPS "$apps"
+    partition_mount RSH_APPS "$root/system/app" 0
+    if [ "$grow_apps" = 1 ]; then
+        resize2fs "/dev/${app_node##*/}"
+    fi
+    safe_directory "$root/system/app/versions" 0
+else
+    [ "$?" = 1 ]
+fi
+safe_directory "$root/system/app" 0
+partition_bind "$root/system/app/versions" /opt/rustsimhub/versions 0 exec
+safe_directory "$root/core" 986
+partition_mount RSH_RECORDS "$root/core/state" 986
+partition_mount RSH_KEYS "$root/keys" 0
+if [ "$recordings" = 1 ]; then
+    partition_mount RSH_AUDIO "$root/recordings" 984
+    audio_node=$(ab_partition RSH_AUDIO)
+    resize2fs "/dev/${audio_node##*/}"
+else
+    # Reject stray data and prevent a local recording from filling the settings volume.
+    ! mountpoint -q "$root/recordings"
+    if [ -d "$root/recordings" ] && [ ! -L "$root/recordings" ]; then
+        empty_directory "$root/recordings"
+        if [ "$(stat -c '%u:%g:%a' "$root/recordings")" = 984:984:700 ]; then
+            chown 0:0 -- "$root/recordings"
+        fi
+    fi
+    safe_directory "$root/recordings" 0
+    empty_directory "$root/recordings"
+fi
+partition_mount RSH_ABUSE "$root/abuse" 0
+partition_bind "$root/keys/core" "$root/core/identity" 986
+partition_bind "$root/keys/edge" "$root/edge" 985
+partition_bind "$root/keys/ssh-access" "$root/system/ssh-access" 0
+partition_bind "$root/keys/nkn" "$base/nkn" 0

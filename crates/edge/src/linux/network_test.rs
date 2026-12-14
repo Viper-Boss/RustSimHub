@@ -91,13 +91,15 @@ fn answer(b: &[u8], q: &[u8]) -> Result<Ipv4Addr> {
     }
     Err("no public DNS address")
 }
-fn interface(v: &serde_json::Value, name: &str) -> Result<(Ipv4Addr, Ipv4Addr, bool)> {
-    if name.is_empty()
-        || name.len() > 15
-        || !name
+fn valid_interface(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 15
+        && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
-    {
+}
+fn interface(v: &serde_json::Value, name: &str) -> Result<(Ipv4Addr, Ipv4Addr, bool)> {
+    if !valid_interface(name) {
         return Err("invalid interface");
     }
     let dev = v["devices"]
@@ -125,26 +127,12 @@ fn interface(v: &serde_json::Value, name: &str) -> Result<(Ipv4Addr, Ipv4Addr, b
         .ok_or("DNS unavailable")?;
     Ok((source, dns, dev["kind"] == "cellular"))
 }
-async fn probe(
-    snapshot: &serde_json::Value,
+pub(super) async fn resolve_ipv4(
+    source: Ipv4Addr,
+    dns: Ipv4Addr,
     iface: &str,
-    profile: &str,
-    allow_cellular: bool,
-) -> Result<serde_json::Value> {
-    let (source, dns, cellular) = interface(snapshot, iface)?;
-    if cellular && !allow_cellular {
-        return Err("cellular consent required");
-    }
-    if cellular && snapshot.pointer("/usage/limit_reached") == Some(&serde_json::Value::Bool(true))
-    {
-        return Err("cellular budget exhausted");
-    }
-    let (host, path, max) = match profile {
-        "connectivity" => ("www.baidu.com", "/robots.txt", 65536usize),
-        "download" => ("speed.cloudflare.com", "/__down?bytes=1048576", 1_100_000),
-        _ => return Err("unknown test profile"),
-    };
-    let start = Instant::now();
+    host: &str,
+) -> Result<Ipv4Addr> {
     let std_udp =
         std::net::UdpSocket::bind(SocketAddrV4::new(source, 0)).map_err(|_| "DNS bind failed")?;
     socket2::SockRef::from(&std_udp)
@@ -166,8 +154,14 @@ async fn probe(
         .await
         .map_err(|_| "DNS timeout")?
         .map_err(|_| "DNS receive failed")?;
-    let ip = answer(&packet[..n], &q)?;
-    let dns_ms = start.elapsed().as_millis();
+    answer(&packet[..n], &q)
+}
+
+pub(super) async fn connect_ipv4(
+    source: Ipv4Addr,
+    iface: &str,
+    destination: SocketAddrV4,
+) -> Result<tokio::net::TcpStream> {
     let socket = TcpSocket::new_v4().map_err(|_| "TCP unavailable")?;
     socket2::SockRef::from(&socket)
         .bind_device(Some(iface.as_bytes()))
@@ -175,12 +169,16 @@ async fn probe(
     socket
         .bind(SocketAddrV4::new(source, 0).into())
         .map_err(|_| "TCP source bind failed")?;
-    let tcp_start = Instant::now();
-    let tcp = socket
-        .connect(SocketAddrV4::new(ip, 443).into())
+    socket
+        .connect(destination.into())
         .await
-        .map_err(|_| "TCP connect failed")?;
-    let tcp_ms = tcp_start.elapsed().as_millis();
+        .map_err(|_| "TCP connect failed")
+}
+
+pub(super) async fn connect_tls(
+    tcp: tokio::net::TcpStream,
+    host: &str,
+) -> Result<tokio_rustls::client::TlsStream<tokio::net::TcpStream>> {
     let ca = std::fs::File::open("/etc/ssl/certs/ca-certificates.crt")
         .map_err(|_| "TLS trust store unavailable")?;
     let mut roots = RootCertStore::empty();
@@ -192,14 +190,41 @@ async fn probe(
     let cfg = ClientConfig::builder()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    let tls_start = Instant::now();
-    let mut tls = TlsConnector::from(Arc::new(cfg))
+    TlsConnector::from(Arc::new(cfg))
         .connect(
             ServerName::try_from(host.to_owned()).map_err(|_| "invalid TLS name")?,
             tcp,
         )
         .await
-        .map_err(|_| "TLS verification failed")?;
+        .map_err(|_| "TLS verification failed")
+}
+
+async fn probe(
+    snapshot: &serde_json::Value,
+    iface: &str,
+    profile: Profile,
+    allow_cellular: bool,
+) -> Result<serde_json::Value> {
+    let (source, dns, cellular) = interface(snapshot, iface)?;
+    if cellular && !allow_cellular {
+        return Err("cellular consent required");
+    }
+    if cellular && snapshot.pointer("/usage/limit_reached") == Some(&serde_json::Value::Bool(true))
+    {
+        return Err("cellular budget exhausted");
+    }
+    let (host, path, max) = match profile {
+        Profile::Connectivity => ("www.baidu.com", "/robots.txt", 65536usize),
+        Profile::Download => ("speed.cloudflare.com", "/__down?bytes=1048576", 1_100_000),
+    };
+    let start = Instant::now();
+    let ip = resolve_ipv4(source, dns, iface, host).await?;
+    let dns_ms = start.elapsed().as_millis();
+    let tcp_start = Instant::now();
+    let tcp = connect_ipv4(source, iface, SocketAddrV4::new(ip, 443)).await?;
+    let tcp_ms = tcp_start.elapsed().as_millis();
+    let tls_start = Instant::now();
+    let mut tls = connect_tls(tcp, host).await?;
     let tls_ms = tls_start.elapsed().as_millis();
     let request=format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUser-Agent: RustSimHub-network-test/1\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n");
     tls.write_all(request.as_bytes())
@@ -240,14 +265,28 @@ async fn probe(
         serde_json::json!({"ok":true,"profile":profile,"target":host,"interface":iface,"dns_ms":dns_ms,"tcp_ms":tcp_ms,"tls_ms":tls_ms,"first_byte_ms":first,"total_ms":start.elapsed().as_millis(),"received_bytes":bytes.len(),"payload_bytes":payload,"sample_download_mbps":payload as f64*8./seconds/1_000_000.,"maximum_capacity_test":false,"tls_verified":true,"interface_bound":true,"ordinary_data_activated":false}),
     )
 }
+#[derive(Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Profile {
+    Connectivity,
+    Download,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct TestRequest {
     token: String,
     interface: String,
-    profile: String,
+    profile: Profile,
     #[serde(default)]
     allow_cellular: bool,
+}
+// Validate this small command before asking Core for a snapshot or consuming a probe slot.
+fn parse_test_request(body: &[u8]) -> Option<TestRequest> {
+    if body.is_empty() || body.len() > 1024 {
+        return None;
+    }
+    let request: TestRequest = serde_json::from_slice(body).ok()?;
+    (hex64(&request.token) && valid_interface(&request.interface)).then_some(request)
 }
 async fn auth_snapshot(app: &App, token: String) -> Result<serde_json::Value> {
     let mut random = [0u8; 16];
@@ -274,9 +313,8 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
     if !app.rate.lock().is_ok_and(|mut r| r.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    let request: TestRequest = match serde_json::from_slice(&body) {
-        Ok(v) => v,
-        Err(_) => return denied(StatusCode::BAD_REQUEST),
+    let Some(request) = parse_test_request(&body) else {
+        return denied(StatusCode::BAD_REQUEST);
     };
     let snapshot = match auth_snapshot(&app, request.token.clone()).await {
         Ok(v) => v,
@@ -299,7 +337,7 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
         probe(
             &snapshot,
             &request.interface,
-            &request.profile,
+            request.profile,
             request.allow_cellular,
         ),
     )
@@ -322,6 +360,29 @@ pub(super) async fn api(State(app): State<App>, body: Bytes) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn probe_commands_are_checked_before_requesting_a_snapshot() {
+        let mut value = serde_json::json!({
+            "token":"a".repeat(64), "interface":"wlan0", "profile":"connectivity"
+        });
+        let parse = |v: &serde_json::Value| parse_test_request(&serde_json::to_vec(v).unwrap());
+        assert!(!parse(&value).unwrap().allow_cellular);
+        value["profile"] = "download".into();
+        assert!(parse(&value).is_some());
+        for (field, input) in [
+            ("profile", "unknown"),
+            ("interface", ""),
+            ("token", "missing"),
+            ("extra", "ignored"),
+        ] {
+            let mut invalid = value.clone();
+            invalid[field] = input.into();
+            assert!(parse(&invalid).is_none());
+        }
+        let mut padded = serde_json::to_vec(&value).unwrap();
+        padded.resize(1025, b' ');
+        assert!(parse_test_request(&padded).is_none());
+    }
     #[test]
     fn malformed_dns_and_private_destinations_are_rejected() {
         let q = query("www.baidu.com", [1, 2]);

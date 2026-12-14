@@ -288,7 +288,7 @@ fn only_the_fixed_captive_listener_is_accepted() {
         "192.168.100.1:80",
         "0.0.0.0:8080",
         "127.0.0.1:8080",
-        "192.168.120.167:8080",
+        "192.168.77.167:8080",
     ] {
         let f = Fixture::new();
         with_field(&f, "captive_listen", serde_json::json!(bad));

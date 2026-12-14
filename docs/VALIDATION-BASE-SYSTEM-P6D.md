@@ -33,7 +33,7 @@
 
 ## 证据与边界
 
-私有文件：`base-system-p6d-resolve-c.log/.exit`、`base-system-p6d-build-first.log/.exit`、`base-system-p6d-build-second.log/.exit`、`base-system-p6d-build-second-manifest.json`、`base-system-p6d-tree-comparison.json`、`base-system-p6d-runtime-first.json`。成功基础树在本机WSL `/home/wzs11/.cache/rustsimhub/base-system-p6d-build-second/output/`，不要清理或当作已安装系统。
+私有文件：`base-system-p6d-resolve-c.log/.exit`、`base-system-p6d-build-first.log/.exit`、`base-system-p6d-build-second.log/.exit`、`base-system-p6d-build-second-manifest.json`、`base-system-p6d-tree-comparison.json`、`base-system-p6d-runtime-first.json`。成功基础树在本机WSL `/home/<用户名>/.cache/rustsimhub/base-system-p6d-build-second/output/`，不要清理或当作已安装系统。
 
 这是带匹配模块的干净基础输入。尚未加入Edge/Media/IPC账户及Rust服务组、板级固件加载/USB/持久分区、首启与证书交付，不是完整固件，不可直接刷机。没有验证物理上电、NAS关闭、首启、通话/短信写入、热点、蜂窝或完整系统回刷。本轮硬件新增通话/短信/蜂窝测试为0；恢复入口演练另见P0C。
 

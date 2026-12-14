@@ -147,25 +147,67 @@ fn convert(conn: &mut Connection, before_commit: impl FnOnce() -> Result<()>) ->
     if app != APP_ID || version != 3 {
         return Err(Error::Forbidden);
     }
-    // Refuse triggers/views/extra tables rather than executing unknown code.
+    // Newer format-3 applications also have the receipt display schema.
+    // Validate its exact definitions before allowing it to survive migration.
     let mut schema = conn.prepare(
-        "SELECT type,name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
+        "SELECT type,name,sql FROM sqlite_master WHERE name NOT GLOB 'sqlite_*' ORDER BY name",
     )?;
-    let objects = schema
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-    if objects
-        != [
-            ("table", "history_batches"),
-            ("table", "jobs"),
-            ("table", "meta"),
-            ("index", "pending"),
-            ("table", "requests"),
-        ]
-        .map(|(t, n)| (t.to_owned(), n.to_owned()))
+    let mut rows = schema.query([])?;
+    let mut objects = Vec::new();
+    let mut display_table = false;
+    let mut display_trigger = false;
+    while let Some(row) = rows.next()? {
+        let kind: String = row.get(0)?;
+        let name: String = row.get(1)?;
+        match (kind.as_str(), name.as_str()) {
+            ("table", "receipt_display") => {
+                let sql: String = row.get(2)?;
+                if sql.strip_prefix("CREATE TABLE ") != Some(super::log::DISPLAY_TABLE) {
+                    return Err(Error::Forbidden);
+                }
+                display_table = true;
+            }
+            ("trigger", "record_display_time") => {
+                let sql: String = row.get(2)?;
+                if sql.strip_prefix("CREATE TRIGGER ") != Some(super::log::DISPLAY_TRIGGER) {
+                    return Err(Error::Forbidden);
+                }
+                display_trigger = true;
+            }
+            ("table", "receipt_call" | "call_cursor") => {
+                let sql: String = row.get(2)?;
+                let expected = if name == "receipt_call" {
+                    super::call_notifications::RECEIPT_TABLE
+                } else {
+                    super::call_notifications::CURSOR_TABLE
+                };
+                if sql.strip_prefix("CREATE TABLE ") != Some(expected) {
+                    return Err(Error::Forbidden);
+                }
+            }
+            ("table", "receipt_failure") => {
+                let sql: String = row.get(2)?;
+                if sql.strip_prefix("CREATE TABLE ") != Some(super::log::FAILURE_TABLE) {
+                    return Err(Error::Forbidden);
+                }
+            }
+            _ => objects.push((kind, name)),
+        }
+    }
+    if display_table != display_trigger
+        || objects
+            != [
+                ("table", "history_batches"),
+                ("table", "jobs"),
+                ("table", "meta"),
+                ("index", "pending"),
+                ("table", "requests"),
+            ]
+            .map(|(t, n)| (t.to_owned(), n.to_owned()))
     {
         return Err(Error::Forbidden);
     }
+    drop(rows);
     drop(schema);
     let integrity: String = conn.query_row("PRAGMA quick_check", [], |r| r.get(0))?;
     if integrity != "ok" {

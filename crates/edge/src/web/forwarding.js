@@ -5,12 +5,43 @@ class FormError extends Error {}
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s);
 const generation=n=>Number.isSafeInteger(n)&&n>=0;
 const testKind=kind=>kind==='test'||kind==='quick_test';
+const retryableRead=error=>error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus);
+const accessDenied=error=>error?.coreCode==='denied'||[401,403].includes(error?.httpStatus);
+const accessHint='设备拒绝了请求。请确认已使用所有者账号登录，且设备支持短信转发。';
+const quickRouteHint='暂未读到可用的投递网络。请检查设备的网络和 DNS，再刷新。';
+const serviceCheckHint='转发策略已开启，后台投递服务尚未确认运行。可在「设置与补发」刷新配置。';
+async function readDuringPoll(read){
+ try{return await read();}catch(error){if(!retryableRead(error))throw error;}
+}
 const kinds={webhook:'Webhook',bark:'Bark',telegram:'Telegram',dingtalk:'钉钉群机器人',wecom:'企业微信群机器人',feishu:'飞书群机器人',serverchan:'Server酱',pushplus:'PushPlus',gotify:'Gotify',email:'邮件（SMTP TLS）'};
 // 聊天类通道：key 是主凭据，chat 复用为可选的加签密钥。可以直接粘贴完整的机器人地址，页面只取其中的凭据。
 const chatKinds={dingtalk:{key:'access_token（或粘贴完整 Webhook 地址）',secret:'加签密钥 SEC…（可选）',from:/[?&]access_token=([A-Za-z0-9._-]+)/},wecom:{key:'key（或粘贴完整 Webhook 地址）',from:/[?&]key=([A-Za-z0-9._-]+)/},feishu:{key:'Webhook 末尾的 hook 标识（或粘贴完整地址）',secret:'签名校验密钥（可选）',from:/\/hook\/([A-Za-z0-9._-]+)/},serverchan:{key:'SendKey',from:/\/([A-Za-z0-9._-]+)\.send/},pushplus:{key:'token'},gotify:{key:'应用 token',endpoint:'Gotify 服务地址（HTTPS 根地址）'}};
 const tokenText=s=>typeof s==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(s);
 export function chatToken(kind,value){const s=String(value??'').trim(),m=/^https:\/\//.test(s)?chatKinds[kind]?.from?.exec(s):null;return m?m[1]:s;}
 const states={queued:'排队中',in_flight:'递送中',confirmed:'已确认',failed:'失败',unknown:'结果不确定，不会自动重发',cancelled:'已取消'};
+const failureHints={
+ connect:'未能连接投递目标，请在设备上核对网络、DNS 和目标地址。',
+ tls:'未能建立安全连接，请核对目标地址、服务证书和设备时间。',
+ invalid_request:'投递请求无效，请核对通道配置和消息格式。',
+ denied:'设备或目标拒绝本次投递，请核对投递网络、目标权限和通道凭据。',
+ protocol:'投递协议交互未完成，请核对目标接口和服务状态。',
+ too_large:'目标响应超过处理限制，请检查通知接口返回的数据大小。',
+ unconfirmed:'目标是否收到尚需核对，请检查接收端与转发记录。',
+ cancelled:'本次投递流程已取消，请核对服务开关与接收端。',
+ deadline:'投递在期限内未获确认，请先核对接收端，再检查设备网络。',
+ dingtalk_token:'请核对钉钉通道的机器人令牌是否仍有效。',
+ dingtalk_robot:'请确认钉钉机器人仍在群内且已启用。',
+ dingtalk_keywords:'请核对钉钉群机器人的关键词设置，以及通知是否包含所需关键词。',
+ dingtalk_timestamp:'请核对设备时间是否准确，以及钉钉通道的加签配置。',
+ dingtalk_signature:'钉钉签名校验未通过，请核对通道加签密钥和设备时间。',
+ dingtalk_ip:'请核对钉钉群机器人的 IP 白名单是否包含设备所用的公网出口。',
+ dingtalk_security:'钉钉安全策略拦截，请核对群机器人的关键词、加签或 IP 白名单。',
+ dingtalk_rate:'钉钉对机器人限流，请检查通知频率，等待限制解除。',
+};
+function failureHint({state,failure_reason:reason}){
+ return ['failed','unknown','cancelled'].includes(state)&&typeof reason==='string'&&Object.hasOwn(failureHints,reason)?failureHints[reason]:'';
+}
+const stopped=s=>s?.quick_test_active===false&&s.enabled===false&&s.state==='disabled'&&s.process_state_verified===true;
 function requireValue(ok,message='响应无效，请重新读取状态'){if(!ok)throw new FormError(message);}
 function text(s,max,empty=true){return typeof s==='string'&&(!empty?s.length>0:true)&&!s.includes('\0')&&new TextEncoder().encode(s).length<=max;}
 function https(s,base=false){
@@ -25,19 +56,19 @@ function minute(value){
  const [h,m]=value.split(':').map(Number);requireValue(h<24&&m<60,'时间超出范围');return h*60+m;
 }
 const clock=n=>String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0');
+const callKinds={missed_call:'未接来电',answered_call:'已接来电',rejected_call:'主动拒接',outgoing_call:'主动呼叫'};
+const callRule=r=>Object.hasOwn(callKinds,r?.share);
+const callNumber=kind=>kind==='outgoing_call'?'所拨号码':'来电号码';
+const callsSupported=s=>s?.missed_call_supported===true&&s.rules_revision===2;
+const smsTargets=v=>new Set(v.rules.filter(r=>!callRule(r)).flatMap(r=>r.targets));
 function ruleRow(r){
  const w=r?.conditions?.time_window;
- return {id:r?.id,targets:r?.targets,sender:r?.sender_equals||'',contains:r?.body_contains||'',line:r?.line??'',full:r?.share==='full_text',masked:r?.share==='masked_text',regex:r?.conditions?.body_regex??'',window:!!w,start:w?clock(w.start_minute):'09:00',end:w?clock(w.end_minute):'18:00',offset:String(w?.utc_offset_minutes??480)};
-}
-function privacyText(rules){
- if(rules.some(r=>r.share==='full_text'))return '现有规则包含完整正文转发';
- if(rules.some(r=>r.share==='masked_text'))return '部分规则转发正文并隐藏英文字母和数字；不转发原始发送方';
- return '现有规则仅发送新短信通知';
+ return {id:r?.id,targets:r?.targets,callKind:callRule(r)?r.share:null,sender:r?.sender_equals||'',contains:r?.body_contains||'',line:r?.line??'',full:r?.share==='full_text',masked:r?.share==='masked_text',regex:r?.conditions?.body_regex??'',window:!!w,start:w?clock(w.start_minute):'09:00',end:w?clock(w.end_minute):'18:00',offset:String(w?.utc_offset_minutes??480)};
 }
 const emailFields=['smtp_host','username','password','mail_from','rcpt_to'];
 function dns(s){return text(s,253,false)&&s.split('.').every(p=>p.length<=63&&/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/.test(p))&&!/^[0-9.]+$/.test(s);}
 function mailbox(s){if(!text(s,254,false))return false;const parts=s.split('@');return parts.length===2&&parts[0].length<=64&&parts[0].split('.').every(p=>p.length>0&&/^[A-Za-z0-9!#$%&'*+\/=?^_`{|}~-]+$/.test(p))&&dns(parts[1]);}
-export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevision=null){
+export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevision=null,allowCalls=false){
  requireValue(emailRevision===null||emailRevision===1,'邮件接口版本不支持，请更新页面');
  requireValue(rulesRevision===null||rulesRevision===2,'规则版本不支持，请更新页面');
  requireValue(typeof enabled==='boolean','开关状态无效');
@@ -47,7 +78,8 @@ export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevisi
   requireValue(uuid(t.id)&&!ids.has(t.id)&&Object.hasOwn(kinds,t.kind),'目标无效');ids.add(t.id);
   requireValue(t.kind!=='email'||emailRevision===1,'设备尚未启用邮件发送，请保留原配置');
   let destination;
-  if(t.keep){requireValue(t.existing===true,'新目标需要填写凭据');destination={kind:'keep'};}
+  if(t.copyFrom){requireValue(!t.existing&&uuid(t.copyFrom)&&t.copyFrom!==t.id,'复制来源无效');destination={kind:'copy',source_id:t.copyFrom};}
+  else if(t.keep){requireValue(t.existing===true,'新目标需要填写凭据');destination={kind:'keep'};}
   else if(t.kind==='webhook'){
    requireValue(!t.bearer||text(t.bearer,2048,false)&&/^[\x21-\x7e]+$/.test(t.bearer),'Webhook Bearer 格式无效');
    destination={kind:'webhook',url:https(t.endpoint),bearer:t.bearer||null};
@@ -73,6 +105,7 @@ export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevisi
   return {id:t.id,destination};
  });
  const ruleIds=new Set();
+ const seenCalls=new Set();
  const matched=rules.map(r=>{
   requireValue(uuid(r.id)&&!ruleIds.has(r.id),'规则无效');ruleIds.add(r.id);
   requireValue(Array.isArray(r.targets)&&r.targets.length>0&&r.targets.length<=8&&new Set(r.targets).size===r.targets.length&&r.targets.every(id=>ids.has(id)),'每条规则至少选择一个现有目标');
@@ -80,6 +113,12 @@ export function policyInput(targets,rules,enabled,rulesRevision=null,emailRevisi
   const line=r.line===''||r.line===null?null:Number(r.line);
   requireValue(line===null||generation(line)&&line>0,'SIM 代次须为正整数，留空表示不限');
   const regex=r.regex??'';requireValue(text(regex,256),'正则条件最多256个UTF-8字节');
+  if(r.callKind){
+   requireValue(allowCalls===true&&rulesRevision===2&&Object.hasOwn(callKinds,r.callKind)&&!seenCalls.has(r.callKind),'设备不支持通话通知或规则重复，请刷新配置');
+   requireValue(!r.sender&&!r.contains&&line===null&&!regex&&!r.window&&!r.full&&!r.masked,'通话通知不能使用短信条件');
+   seenCalls.add(r.callKind);
+   return {id:r.id,targets:r.targets.slice(),sender_equals:null,body_contains:null,line:null,share:r.callKind};
+  }
   requireValue(!(r.full&&r.masked),'请只选择一种正文模式');
   let time_window=null;
   if(r.window){
@@ -113,6 +152,7 @@ function viewInput(v,s){
  for(const t of v.targets){requireValue(uuid(t.id)&&!ids.has(t.id)&&Object.hasOwn(kinds,t.kind)&&t.credentials_redacted===true&&Object.keys(t).every(k=>['id','kind','credentials_redacted'].includes(k)));ids.add(t.id);}
  const ruleIds=new Set();
  for(const r of v.rules){requireValue(uuid(r.id)&&!ruleIds.has(r.id)&&Array.isArray(r.targets)&&r.targets.length>0&&r.targets.length<=8&&r.targets.every(id=>ids.has(id))&&new Set(r.targets).size===r.targets.length&&text(r.sender_equals??'',256)&&text(r.body_contains??'',256)&&Object.keys(r).every(k=>['id','targets','sender_equals','body_contains','line','share','conditions'].includes(k)));ruleIds.add(r.id);
+  if(callRule(r))requireValue(r.sender_equals==null&&r.body_contains==null&&r.line==null&&r.conditions==null);
   if(r.conditions!==null&&r.conditions!==undefined){
    const c=r.conditions;requireValue(c&&typeof c==='object'&&!Array.isArray(c)&&Object.keys(c).every(k=>['body_regex','time_window'].includes(k))&&(c.body_regex!==null&&c.body_regex!==undefined||c.time_window!==null&&c.time_window!==undefined));
    if(c.body_regex!==null&&c.body_regex!==undefined)requireValue(text(c.body_regex,256,false));
@@ -120,191 +160,524 @@ function viewInput(v,s){
   }
  }
  // Reuse production input limits without requesting any retained secret.
- policyInput(v.targets.map(t=>({id:t.id,kind:t.kind,existing:true,keep:true})),v.rules.map(ruleRow),v.enabled,s.rules_revision??null,s.email_revision??null);
- for(const r of v.rules)requireValue(['notice','masked_text','full_text'].includes(r.share));
+ policyInput(v.targets.map(t=>({id:t.id,kind:t.kind,existing:true,keep:true})),v.rules.map(ruleRow),v.enabled,s.rules_revision??null,s.email_revision??null,callsSupported(s));
+ for(const r of v.rules)requireValue(callRule(r)||['notice','masked_text','full_text'].includes(r.share));
  return v;
 }
 export class ForwardingPanel {
  constructor({document,request,getToken,confirm,loadPending,savePending,archivePending,crypto=globalThis.crypto,delay=()=>new Promise(resolve=>setTimeout(resolve,1000))}){
-  Object.assign(this,{doc:document,request,getToken,confirm,loadPending,savePending,archivePending,crypto,delay});this.epoch=0;this.secretInputs=new Set();
-  for(const [id,fn] of [['forwarding-refresh',g=>this.read(g)],['forwarding-toggle',g=>this.toggle(g)],['forwarding-save',g=>this.save(g)],['forwarding-query',g=>this.query(g)],['forwarding-archive',g=>this.archiveUnknown(g)],['forwarding-receipts-refresh',g=>this.receipts(g,true)],['forwarding-receipts-more',g=>this.receipts(g,false)]])this.$(id).onclick=()=>this.action(fn);
-  this.$('forwarding-add-target').onclick=()=>{if(this.busy||!this.ready||this.pending||this.targets.length>=8)return;this.targets.push(this.target());this.dirty=true;this.render();};
-  this.$('forwarding-add-rule').onclick=()=>{if(this.busy||!this.ready||this.pending||this.rules.length>=32)return;this.rules.push(this.rule());this.dirty=true;this.render();};
-  this.$('forwarding-test').onclick=()=>this.action(g=>this.test(g));
+  Object.assign(this,{doc:document,request,getToken,confirm,loadPending,savePending,archivePending,crypto,delay});
+  this.epoch=0;
+  this.secretInputs=new Set();
+  for(const [id,fn] of [
+   ['forwarding-refresh',g=>this.read(g)],['forwarding-toggle',g=>this.toggle(g)],
+   ['forwarding-query',g=>this.query(g)],['forwarding-archive',g=>this.archiveUnknown(g)],
+   ['forwarding-receipts-refresh',g=>this.refreshRecords(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
+  ])this.$(id).onclick=()=>this.action(fn);
+  this.pages=['records','channels','rules','settings'];
+  for(const page of this.pages)this.$('fw-nav-'+page).onclick=()=>this.select(page);
+  for(const id of ['fw-record-filter','fw-log-kind','fw-log-target'])this.$(id).onchange=()=>this.action(g=>this.receipts(g,true));
+  this.$('fw-log-reset').onclick=()=>{this.resetLogFilter();return this.action(g=>this.receipts(g,true));};
+  this.$('fw-log-clear').onclick=()=>this.action(g=>this.clearLog(g));
+
+  this.$('forwarding-add-target').onclick=()=>this.edit('channel');
+  this.$('forwarding-add-rule').onclick=()=>this.edit('rule');
+  this.callRows=Object.entries(callKinds).map(([kind,label])=>this.callRow(kind,label));
+  this.$('fw-rule-channel').onclick=()=>this.select('channels');
+  this.$('fw-next').onclick=()=>this.select(this.nextPage);
+  this.$('fw-dialog-form').onsubmit=event=>{event.preventDefault();return this.action(g=>this.save(g));};
+  this.$('fw-dialog-remove').onclick=()=>this.action(g=>this.openReceipt?this.clearLog(g,this.openReceipt):this.remove(g));
+  this.$('fw-dialog-close').onclick=this.$('fw-dialog-cancel').onclick=()=>this.closeEditor();
+  this.$('fw-dialog').oncancel=event=>{event.preventDefault();if(!this.busy)this.closeEditor();};
   this.reset();
  }
  $(id){return this.doc.getElementById(id);}
  current(g){if(g!==this.epoch||!this.getToken())throw new FormError('会话已变化，请重新读取');}
  clearSecrets(){for(const input of this.secretInputs)input.value='';}
- suspend(){this.epoch++;this.clearSecrets();this.busy=false;this.ready=false;this.sample=null;this.update();}
+ suspend(){this.reset();}
  reset(){
-  this.epoch++;this.clearSecrets();this.secretInputs.clear();this.busy=false;this.ready=false;this.sample=null;this.view=null;this.pending=null;this.targets=[];this.rules=[];this.cards=[];this.dirty=false;this.cursor='0';this.more=false;
-  this.$('forwarding-test-target').replaceChildren();this.$('forwarding-targets').replaceChildren();this.$('forwarding-rules').replaceChildren();this.$('forwarding-receipts').replaceChildren();this.$('forwarding-pending').textContent='';this.message('所有者登录后，点击“读取状态”。此区域不会自动轮询。');this.update();
+  this.epoch++;this.busy=false;this.pending=null;
+  this.resetLogFilter();
+  this.closeEditor(false);this.message('');this.select('records',false);
+  this.clearView();
  }
- message(text){this.$('forwarding-state').textContent=text;}
+ resetReceipts(){
+  this.cursor=null;this.more=false;this.receiptsLoaded=false;this.receiptRows=[];this.logSnapshot=null;
+ }
+ clearView(){
+  this.ready=false;this.sample=null;this.view=null;
+  this.resetReceipts();this.render();
+ }
+ message(text,logNotice=false){this.$('forwarding-state').textContent=text;this.logNotice=logNotice;}
+ get blocked(){return this.busy||!this.ready||!!this.pending||this.sample?.quick_test_active===true;}
+ get quickTestReady(){
+  return this.sample?.service_management_api===true&&this.sample.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled'&&this.sample.quick_test_route_ready!==false;
+ }
+ get testReady(){
+  return this.quickTestReady||this.sample?.service_management_api===true&&this.sample.synthetic_test_api===true&&this.sample.enabled===true&&
+   this.sample.process_state_verified===true&&this.sample.state==='running'&&this.sample.delivery_api===true;
+ }
+ select(page,load=true){
+  this.page=page;
+  for(const key of this.pages){
+   this.$('fw-page-'+key).hidden=page!==key;
+   const nav=this.$('fw-nav-'+key);
+   if(page===key)nav.setAttribute('aria-current','page');
+   else nav.removeAttribute('aria-current');
+  }
+  if(load&&page==='records'&&this.ready&&!this.receiptsLoaded)void this.action(g=>this.receipts(g,true));
+ }
+ enter(){
+  if(this.getToken()&&!this.view)return this.action(g=>this.read(g));
+ }
  update(){
-  const blocked=this.busy||!this.ready||!!this.pending||this.sample?.quick_test_active===true;
-  for(const card of this.cards)card.disabled=blocked;
-  for(const id of ['forwarding-save','forwarding-toggle','forwarding-add-target','forwarding-add-rule'])this.$(id).disabled=blocked;
-  this.$('forwarding-add-target').disabled=blocked||this.targets.length>=8;this.$('forwarding-add-rule').disabled=blocked||this.rules.length>=32;
-  for(const id of ['forwarding-refresh','forwarding-receipts-refresh'])this.$(id).disabled=this.busy;
+  const blocked=this.blocked,targets=this.view?.targets?.length??0,rules=this.view?.rules?.length??0;
+  this.$('forwarding-toggle').disabled=blocked||this.sample?.service_management_api!==true||(!this.sample?.enabled&&(!targets||!rules));
   this.$('forwarding-toggle').textContent=this.sample?.enabled?'关闭转发':'开启转发';
-  this.$('forwarding-query').hidden=!this.pending;this.$('forwarding-query').disabled=this.busy||!this.pending;
-  this.$('forwarding-archive').hidden=!this.pending;this.$('forwarding-archive').disabled=this.busy||!this.pending;
+  const calls=this.view?.rules.filter(callRule).length??0,supported=callsSupported(this.sample);
+  const scope=calls?(rules>calls?'新短信和通话通知':'通话通知'):'新短信';
+  this.$('fw-toggle-hint').textContent=!this.view?'请先读取转发配置。':this.sample.service_management_api!==true?'设备未提供投递服务，无法操作总开关。':
+   !targets?'先添加发送通道。':!rules?(supported?'请添加短信规则或设置通话通知。':'请添加短信规则。'):'开启后按规则处理'+scope+'。';
+  const badge=this.$('forwarding-status-badge');
+  const running=this.sample?.state==='running'&&this.sample.enabled===true&&this.sample.process_state_verified===true;
+  badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'等待投递服务';
+  badge.className='fw-status'+(running?' is-on':'');
+  this.$('fw-calls').hidden=!supported;
+  for(const {kind,filter,toggle,hint,edit} of this.callRows){
+   const rule=this.view?.rules.find(r=>r.share===kind),full=!rule&&rules>=32;
+   filter.hidden=filter.disabled=!supported;
+   toggle.setAttribute('aria-checked',String(!!rule));
+   toggle.textContent=rule?'已选':'关闭';
+   toggle.disabled=blocked||!supported||full||!targets;
+   hint.textContent=full?'规则已满，请先删除一条规则。':!rule?'未选择通道':
+    (!this.sample.enabled?'总开关已关闭 · ':!running?'等待投递服务 · ':'')+rule.targets.map(id=>this.channelName(id)).join('、');
+   edit.disabled=blocked||!supported||full;
+   edit.textContent=!targets?'去添加通道':rule?'修改通道':'选择通道';
+  }
+  this.$('forwarding-add-target').disabled=blocked||targets>=8;
+  this.$('forwarding-add-rule').disabled=blocked||!targets||rules>=32;
+  this.$('fw-rule-channel').hidden=targets>0||!this.ready;
+  this.$('fw-rule-hint').textContent=!targets?'先添加发送通道，再为它设置转发规则。':'选择哪些短信需要转发，以及发送到哪些通道。';
+  this.$('fw-recovery').hidden=!this.pending;
+  this.$('forwarding-query').disabled=this.busy||!this.pending;
+  this.$('forwarding-archive').disabled=this.busy||!this.pending;
+  this.$('forwarding-pending').textContent=this.pending?'上次请求结果待核对。查询回执不会重复提交。':'';
+  for(const id of ['forwarding-refresh','forwarding-receipts-refresh'])this.$(id).disabled=this.busy||!this.getToken();
   this.$('forwarding-receipts-more').disabled=this.busy||!this.more;
-  this.$('forwarding-test').disabled=blocked||!this.sample?.synthetic_test_api||this.sample?.enabled!==true||this.sample?.process_state_verified!==true||this.sample?.state!=='running'||this.sample?.delivery_api!==true||!this.view?.targets.length;
-  this.$('forwarding-test-target').disabled=blocked;
-  this.$('forwarding-pending').textContent=this.pending?'上次'+(this.pending.kind==='test'?'合成测试':'保存')+'待核对：'+this.pending.id+'。不会自动重新提交。':'';
+  this.$('forwarding-receipts-more').hidden=!this.more;
+  this.$('forwarding-save').disabled=blocked||!this.draft;
+  this.$('fw-dialog-remove').disabled=blocked||!!this.openReceipt&&!this.canClearLog(this.openReceipt);
+  const filtered=Object.keys(this.logFilter()).length>0;
+  this.$('fw-log-clear').textContent=filtered?'清空筛选结果':'清空记录';
+  this.$('fw-log-clear').disabled=blocked||!this.canClearLog();
+  this.$('fw-log-reset').hidden=!filtered;
+  for(const id of ['fw-record-filter','fw-log-kind','fw-log-target','fw-log-reset'])this.$(id).disabled=this.busy||!this.getToken()||!this.view;
+  for(const id of ['fw-dialog-close','fw-dialog-cancel'])this.$(id).disabled=this.busy;
+  for(const {button,test} of this.rowActions??[])button.disabled=blocked||(test&&!this.testReady);
+  this.renderReceiptEmpty();
  }
  async action(fn){
-  if(this.busy)return;const g=this.epoch;this.busy=true;this.update();
-  try{await fn(g);}catch(error){if(g===this.epoch)this.message(error instanceof FormError?error.message:'操作未获确认。请核对保存回执、登录与设备状态；不会自动重新提交。');}
-  finally{if(g===this.epoch){this.busy=false;this.update();}}
+  if(this.busy)return;
+  const g=this.epoch,records=this.page==='records';this.busy=true;this.update();
+  try{await fn(g);}
+  catch(error){
+   if(g===this.epoch){
+    if(this.pending)this.closeEditor();
+    const denied=accessDenied(error);
+    if(denied&&!this.draft){if(this.openReceipt)this.closeEditor();this.resetLogFilter();this.clearView();}
+    const message=error instanceof FormError?error.message:
+     denied?accessHint+(this.pending?'回执已保留，请稍后核对。':''):
+     this.pending?'上次请求还需核对，记录已保留。请点「核对上次请求」。':'转发操作暂未确认，请先刷新状态。';
+    if(this.draft||this.openReceipt){const issue=this.$('fw-dialog-error');issue.textContent=message;issue.hidden=false;}
+    else this.message(message,records&&!!this.view&&!this.pending);
+   }
+  }finally{if(g===this.epoch){this.busy=false;this.update();}}
  }
- status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean');return s;}
- manageable(s){return s.service_management_api===true&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
- async load(g){
+ status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));return s;}
+ manageable(s){return (s.service_management_api===true||s.enabled===false)&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
+ async observe(g,command){
+  this.current(g);
+  try{return await this.request(command);}catch(error){
+   if(!retryableRead(error))throw error;
+   this.current(g);await this.delay();this.current(g);
+   return this.request(command);
+  }
+ }
+ async load(g,readPending=false){
   requireValue(!!this.getToken(),'请先使用所有者浏览器登录');
-  this.ready=false;this.sample=null;this.view=null;
-  const s=this.status(await this.request({op:'forwarding_status'}));this.current(g);
-  const v=viewInput(await this.request({op:'forwarding_rules'}),s);this.current(g);
-  this.sample=s;this.view=v;this.ready=this.manageable(s);
-  this.loadView(v);return s;
+  const target=this.$('fw-log-target').value;
+  this.clearView();
+  if(readPending){
+   const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
+  }
+  const s=this.status(await this.observe(g,{op:'forwarding_status'}));this.current(g);
+  const v=viewInput(await this.observe(g,{op:'forwarding_rules'}),s);this.current(g);
+  if(!callsSupported(s)&&Object.hasOwn(callKinds,this.$('fw-log-kind').value))this.$('fw-log-kind').value='all';
+  this.sample=s;this.view=v;this.ready=this.manageable(s);this.render();
+  if(v.targets.some(t=>t.id===target))this.$('fw-log-target').value=target;
+  return s;
  }
  async read(g){
   this.current(g);
-  if(this.dirty&&!this.confirm('重新读取会清空未保存的目标和规则输入，继续？'))return;
-  this.clearSecrets();this.ready=false;this.sample=null;
-  const pending=pendingInput(await this.loadPending());this.current(g);this.pending=pending;
-  const s=await this.load(g);this.message(processText(s)+(this.ready?'。'+privacyText(this.view.rules)+'；凭据不回显。':'。当前安装尚未启用完整转发服务管理。'));
+  await this.load(g,true);
+  this.message(!this.ready?'当前设备尚未启用完整的转发管理。':
+   this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':
+   this.sample.quick_test_route_ready===false?quickRouteHint:
+   this.sample.enabled===true&&!(this.sample.state==='running'&&this.sample.process_state_verified===true)?serviceCheckHint:'');
+  if(this.pending&&this.ready)await this.query(g);
+  if(this.page==='records')await this.receipts(g,true);
  }
- target(t=null){
-  const row={id:t?.id||this.crypto.randomUUID(),existing:!!t,kind:t?.kind||'webhook',keep:!!t,endpoint:'',bearer:'',key:'',chat:''};return row;
- }
- rule(r=null){return {...ruleRow(r),id:r?.id||this.crypto.randomUUID(),targets:r?.targets.slice()||this.targets.slice(0,1).map(t=>t.id)};}
- loadView(v){
-  this.clearSecrets();this.secretInputs.clear();this.targets=v.targets.map(t=>this.target(t));this.rules=v.rules.map(r=>this.rule(r));
-  if(!this.targets.length&&!this.rules.length){this.targets=[this.target()];this.rules=[this.rule()];}
-  this.dirty=false;this.render();
-  const select=this.$('forwarding-test-target');select.replaceChildren();
-  for(const [i,t] of v.targets.entries()){const option=this.element('option',`目标 ${i+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`);option.value=t.id;select.append(option);}
-  select.value=v.targets[0]?.id||'';
+ async refreshRecords(g){
+  if(!this.view||this.pending){await this.read(g);return;}
+  await this.receipts(g,true);
  }
  element(tag,text){const e=this.doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
- label(text,input){const label=this.element('label',text);label.append(input);return label;}
- field(row,name,label,{secret=false,max=256}={}){
-  const input=secret&&row[name+'Input']||this.element('input');input.type=secret?'password':'text';input.autocomplete='off';input.maxLength=max;
-  if(secret){this.secretInputs.add(input);input.oninput=()=>{this.dirty=true;};}else {input.value=row[name]??'';input.oninput=()=>{row[name]=input.value;this.dirty=true;};}
-  if(secret)row[name+'Input']=input;
+ label(text,input,cls=''){const label=this.element('label',text);if(cls)label.className=cls;label.append(input);return label;}
+ button(text,fn,cls=''){
+  const button=this.element('button',text);button.type='button';button.className=cls;button.onclick=fn;return button;
+ }
+ options(entries,value){
+  const select=this.element('select');
+  for(const [key,label] of entries){const option=this.element('option',label);option.value=key;select.append(option);}
+  select.value=value;
+  return select;
+ }
+ callRow(kind,label){
+  const filter=this.element('option',label);filter.value=kind;this.$('fw-log-kind').append(filter);
+  const row=this.element('div'),hint=this.element('small');row.className='fw-call-option';
+  const current=()=>this.view?.rules.find(r=>r.share===kind);
+  const edit=this.button('选择通道',()=>{
+   if(this.blocked||!callsSupported(this.sample))return;
+   if(!this.view.targets.length){this.select('channels');return;}
+   this.edit(kind,current(),edit);
+  });
+  edit.setAttribute('aria-label',label+'通知通道');
+  const toggle=this.button('关闭',()=>{
+   if(toggle.disabled)return;
+   const rule=current();
+   if(!rule){this.edit(kind,null,toggle);return;}
+   return this.action(g=>this.remove(g,{kind,row:rule,existing:true}));
+  });
+  toggle.setAttribute('role','switch');toggle.setAttribute('aria-label',label+'通知');
+  row.append(this.element('strong',label),toggle,hint,edit);
+  this.$('fw-call-choices').append(row);
+  return {kind,filter,toggle,hint,edit};
+ }
+ channelName(id){
+  const channel=this.view?.targets.find(t=>t.id===id);
+  if(!channel)return '通道 '+id.slice(-8);
+  const count=this.view.targets.filter(t=>t.kind===channel.kind).length;
+  return kinds[channel.kind]+(count>1?' · '+id.slice(-8):'');
+ }
+ target(t=null){
+  return {id:t?.id||this.crypto.randomUUID(),existing:!!t,kind:t?.kind||'webhook',keep:!!t};
+ }
+ rule(r=null){return {...ruleRow(r),id:r?.id||this.crypto.randomUUID(),targets:r?.targets.slice()||(this.view.targets.length===1?[this.view.targets[0].id]:[])};}
+ shareLabel(r){return {notice:'仅发送通知',masked_text:'发送脱敏正文',full_text:'发送完整正文'}[r.share];}
+ ruleTitle(r){
+  const conditions=[];
+  if(r.sender_equals)conditions.push('发送方等于 '+r.sender_equals);
+  if(r.body_contains)conditions.push('正文包含 '+r.body_contains);
+  if(r.conditions?.body_regex)conditions.push('正文匹配正则');
+  if(r.line)conditions.push('SIM 代次 '+r.line);
+  if(r.conditions?.time_window)conditions.push('指定时间段');
+  return conditions.join(' · ')||'所有新短信';
+ }
+ listRow(mark,title,subtitle){
+  const row=this.element('li');row.className='fw-row';
+  const icon=this.element('span',mark);icon.className='fw-row-icon';icon.setAttribute('aria-hidden','true');
+  const body=this.element('div');body.className='fw-row-body';body.append(this.element('strong',title),this.element('small',subtitle));
+  const actions=this.element('div');actions.className='fw-actions';
+  row.append(icon,body,actions);return {row,actions};
+ }
+ render(){
+  const channels=this.view?.targets??[],rules=this.view?.rules??[];
+  if(this.view){
+   const select=this.$('fw-log-target'),previous=select.value;
+   const options=[['all','全部通道'],...channels.map(target=>[target.id,this.channelName(target.id)])];
+   select.replaceChildren(...options.map(([value,label])=>{const option=this.element('option',label);option.value=value;return option;}));
+   select.value=options.some(([value])=>value===previous)?previous:'all';
+  }else if(!this.sample){
+   const all=this.element('option','全部通道');all.value='all';
+   this.$('fw-log-target').replaceChildren(all);
+  }
+  this.rowActions=[];
+  const pressed=(text,fn,test=false)=>{
+   const button=this.button(text,fn);this.rowActions.push({button,test});return button;
+  };
+  this.$('forwarding-targets').replaceChildren(...channels.map(t=>{
+   const count=rules.filter(r=>r.targets.includes(t.id)).length;
+   const {row,actions}=this.listRow(kinds[t.kind].slice(0,1),this.channelName(t.id),count?`关联 ${count} 条规则`:'尚未关联规则');
+   const test=pressed('测试',()=>this.action(g=>this.test(g,t.id)),true);
+   test.title=this.testReady?'发送一条合成测试通知':
+    this.sample?.quick_test_route_ready===false?quickRouteHint:
+    this.sample?.enabled&&this.sample.state!=='running'?serviceCheckHint:'请先刷新转发配置。';
+   actions.append(test,pressed('编辑',event=>this.edit('channel',t,event.currentTarget)),
+    pressed('复制',event=>this.edit('channel',t,event.currentTarget,true)));return row;
+  }));
+  this.$('forwarding-rules').replaceChildren(...rules.map(r=>{
+   if(callRule(r)){
+    const {row,actions}=this.listRow('电',callKinds[r.share]+'通知',r.targets.map(id=>this.channelName(id)).join('、')+' · '+callNumber(r.share)+'和时间');
+    actions.append(pressed('管理通知',event=>this.edit(r.share,r,event.currentTarget)));return row;
+   }
+   const {row,actions}=this.listRow('规',this.ruleTitle(r),r.targets.map(id=>this.channelName(id)).join('、')+' · '+this.shareLabel(r));
+   actions.append(pressed('编辑',event=>this.edit('rule',r,event.currentTarget)),
+    pressed('复制',event=>this.edit('rule',r,event.currentTarget,true)));return row;
+  }));
+  for(const [key,rows] of [['target',channels],['rule',rules]]){
+   this.$('forwarding-'+key+'-count').textContent=this.view?String(rows.length):'';
+   this.$('forwarding-'+key+'-empty').hidden=!this.view||rows.length>0;
+  }
+  this.renderReceipts();this.update();
+ }
+ edit(kind,item=null,trigger=null,copy=false){
+  if(this.blocked||((!item||copy)&&this.$(kind==='channel'?'forwarding-add-target':'forwarding-add-rule').disabled))return;
+  if(kind==='rule'&&callRule(item))return;
+  const isCall=Object.hasOwn(callKinds,kind);
+  if(isCall&&(copy||!callsSupported(this.sample)||!this.view.targets.length||(item??null)!==(this.view.rules.find(r=>r.share===kind)??null)))return;
+  const row=kind==='channel'?this.target(copy?null:item):this.rule(item);
+  if(isCall)row.callKind=kind;
+  if(copy){
+   row.id=this.crypto.randomUUID();
+   if(kind==='channel'){row.kind=item.kind;row.copyFrom=item.id;}
+  }
+  this.draft={kind,row,existing:!!item&&!copy};
+  this.lastTrigger=trigger??this.$(kind==='channel'?'forwarding-add-target':'forwarding-add-rule');
+  this.$('fw-dialog-title').textContent=isCall?callKinds[kind]+'通知':(copy?'复制':item?'编辑':'添加')+(kind==='channel'?'发送通道':'转发规则');
+  this.$('fw-dialog-error').hidden=true;
+  this.$('fw-dialog-remove').hidden=!item||copy;
+  this.$('fw-dialog-remove').textContent=isCall?'关闭通知':'删除';
+  this.$('forwarding-save').hidden=false;this.$('fw-dialog-cancel').textContent='取消';
+  if(kind==='channel')this.channelFields();else this.ruleFields();
+  this.update();this.$('fw-dialog').showModal();
+ }
+ closeEditor(restore=true){
+  const trigger=this.lastTrigger;this.lastTrigger=null;
+  this.clearSecrets();this.secretInputs.clear();this.draft=null;this.openReceipt=null;
+  this.$('fw-dialog-body').replaceChildren();
+  const issue=this.$('fw-dialog-error');issue.textContent='';issue.hidden=true;
+  if(this.$('fw-dialog').open)this.$('fw-dialog').close();
+  if(restore)trigger?.focus?.();
+ }
+ field(row,name,label,{secret=false,max=256,placeholder='',mode=''}={}){
+  const input=this.element('input');input.type=secret?'password':'text';input.autocomplete=secret?'new-password':'off';
+  input.maxLength=max;input.placeholder=placeholder;if(mode)input.inputMode=mode;
+  if(secret){this.secretInputs.add(input);row[name+'Input']=input;}
+  else{input.value=row[name]??'';input.oninput=()=>{row[name]=input.value;};}
   return this.label(label,input);
  }
- capture(){
-  for(const r of this.rules)if(r.select)r.targets=Array.from(r.select.options).filter(o=>o.selected).map(o=>o.value);
+ channelFields(){
+  const t=this.draft.row;
+  this.clearSecrets();this.secretInputs.clear();
+  for(const name of ['endpoint','bearer','key','chat',...emailFields])delete t[name+'Input'];
+  const body=this.$('fw-dialog-body');body.replaceChildren();
+  const kind=this.options(Object.entries(kinds).filter(([key])=>key!=='email'||this.sample.email_revision===1),t.kind);
+  kind.disabled=t.keep||!!t.copyFrom;
+  kind.onchange=()=>{t.kind=kind.value;this.channelFields();body.firstElementChild?.querySelector('select')?.focus();};
+  body.append(this.label('通道类型',kind));
+  if(t.existing){
+   const replace=this.element('input');replace.type='checkbox';replace.checked=!t.keep;
+   replace.onchange=()=>{t.keep=!replace.checked;this.channelFields();body.querySelector('input[type=checkbox]')?.focus();};
+   const label=this.label('更换地址或凭据',replace,'fw-check');label.prepend(replace);body.append(label);
+  }
+  if(t.copyFrom){
+   body.append(this.element('p','将沿用 '+this.channelName(t.copyFrom)+' 的地址和凭据。'));
+   body.append(this.button('填写新的地址和凭据',()=>{t.copyFrom=null;this.channelFields();}));
+   return;
+  }
+  if(t.keep){body.append(this.element('p','设备已保存此通道的凭据。'));return;}
+  const secret=(name,label,max=256,placeholder='')=>this.field(t,name,label,{secret:true,max,placeholder});
+  if(t.kind==='email'){
+   for(const [name,label,max] of [['smtp_host','SMTP 服务器',253],['username','用户名',64],['password','密码或应用专用密码',256],['mail_from','发件地址',254],['rcpt_to','收件地址',254]])body.append(secret(name,label,max));
+   body.append(this.element('p','使用 TLS，端口 465。记录中的“已确认”表示邮件服务器已接受。'));
+  }else if(Object.hasOwn(chatKinds,t.kind)){
+   const c=chatKinds[t.kind];if(c.endpoint)body.append(secret('endpoint',c.endpoint,2048));
+   body.append(secret('key',c.key,2048));if(c.secret)body.append(secret('chat',c.secret,128));
+   if(['dingtalk','wecom','feishu'].includes(t.kind))body.append(this.element('p','如果机器人设有关键词，请添加 RustSimHub。'));
+  }else if(t.kind==='webhook'){
+   body.append(secret('endpoint','Webhook HTTPS 地址',2048,'https://'),secret('bearer','Bearer 令牌（选填）',2048));
+  }else if(t.kind==='bark'){
+   body.append(secret('endpoint','Bark 服务地址',2048,'https://api.day.app/'),secret('key','设备 Key'));
+  }else{
+   body.append(secret('key','机器人 Token'),secret('chat','接收方 Chat ID',128));
+  }
  }
- clearTarget(t){for(const name of ['endpoint','bearer','key','chat',...emailFields]){if(t[name+'Input'])t[name+'Input'].value='';delete t[name+'Input'];}}
- render(){
-  this.capture();const oldSecrets=this.secretInputs;this.secretInputs=new Set();const targets=[],rules=[];
-  for(const [i,t] of this.targets.entries()){
-   const card=this.element('fieldset');card.className='forwarding-card';card.append(this.element('legend',`目标 ${i+1} · ${t.id.slice(0,8)}`));
-   const kind=this.element('select');for(const [value,label] of Object.entries(kinds).filter(([value])=>value!=='email'||this.sample?.email_revision===1)){const option=this.element('option',label);option.value=value;option.selected=t.kind===value;kind.append(option);}kind.value=t.kind;kind.disabled=t.existing&&t.keep;
-   kind.onchange=()=>{this.clearTarget(t);t.kind=kind.value;this.dirty=true;this.render();};card.append(this.label('发送器',kind));
-   if(t.existing){const replace=this.element('input');replace.type='checkbox';replace.checked=!t.keep;replace.onchange=()=>{this.clearTarget(t);t.keep=!replace.checked;this.dirty=true;this.render();};card.append(this.label('替换此目标的地址和凭据（不勾选则保留原值）',replace));}
-   if(!t.keep){
-    if(t.kind==='email'){
-     for(const [name,label,max] of [['smtp_host','SMTP 主机名',253],['username','邮件用户名',64],['password','邮件密码或应用专用密码',256],['mail_from','发件邮箱',254],['rcpt_to','唯一收件邮箱',254]])card.append(this.field(t,name,label+'（不回显）',{secret:true,max}));
-     card.append(this.element('p','使用端口465和 TLS。邮件服务器接受后显示已确认；这不表示最终邮箱已收到。'));
-    }else if(Object.hasOwn(chatKinds,t.kind)){
-     const c=chatKinds[t.kind];if(c.endpoint)card.append(this.field(t,'endpoint',c.endpoint,{secret:true,max:2048}));
-     card.append(this.field(t,'key',`${kinds[t.kind]} ${c.key}（不回显）`,{secret:true,max:2048}));
-     if(c.secret)card.append(this.field(t,'chat',c.secret,{secret:true,max:128}));
-     card.append(this.element('p','对方返回成功才显示已确认。机器人如设置了关键词，请把“RustSimHub”加入关键词。'));
-    }else{
-    if(t.kind!=='telegram')card.append(this.field(t,'endpoint',t.kind==='bark'?'Bark 服务地址（HTTPS 根地址）':'Webhook HTTPS 地址（不回显）',{secret:true,max:2048}));
-    if(t.kind==='webhook')card.append(this.field(t,'bearer','Bearer（可选）',{secret:true,max:2048}));
-    else card.append(this.field(t,'key',t.kind==='bark'?'Bark key':'Telegram bot token',{secret:true,max:256}));
-    if(t.kind==='telegram')card.append(this.field(t,'chat','Telegram chat ID',{secret:true,max:128}));
-    }
-   }
-   const remove=this.element('button','移除此目标');remove.onclick=()=>{if(this.busy)return;this.capture();this.targets=this.targets.filter(x=>x!==t);this.rules.forEach(r=>{r.targets=r.targets.filter(id=>id!==t.id);r.select=null;});this.dirty=true;this.render();};card.append(remove);targets.push(card);
+ ruleFields(){
+  const r=this.draft.row,body=this.$('fw-dialog-body');
+  const group=this.element('fieldset');group.className='fw-channel-choices';group.append(this.element('legend','发送通道'));
+  for(const t of this.view.targets){
+   const box=this.element('input');box.type='checkbox';box.checked=r.targets.includes(t.id);
+   box.onchange=()=>{r.targets=box.checked?[...r.targets,t.id]:r.targets.filter(id=>id!==t.id);};
+   const label=this.label(this.channelName(t.id),box,'fw-check');label.prepend(box);group.append(label);
   }
-  for(const [i,r] of this.rules.entries()){
-   const card=this.element('fieldset');card.className='forwarding-card';card.append(this.element('legend',`规则 ${i+1}`));
-   const select=this.element('select');select.multiple=true;select.size=Math.max(1,Math.min(4,this.targets.length));
-   for(const [j,t] of this.targets.entries()){const option=this.element('option',`目标 ${j+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`);option.value=t.id;option.selected=r.targets.includes(t.id);select.append(option);}r.select=select;select.onchange=()=>{r.targets=Array.from(select.options).filter(o=>o.selected).map(o=>o.value);this.dirty=true;};card.append(this.label('发送到（可多选）',select));
-   card.append(this.field(r,'sender','发送方完全等于（留空不限）'),this.field(r,'contains','正文包含（留空不限）'),this.field(r,'line','SIM 代次（留空不限）',{max:16}));
-   const share=this.element('select');share.ariaLabel='内容隐私';for(const [value,label] of [['notice','仅通知（默认，不发送正文）'],['masked_text','正文隐藏英数字（不发送原始发送方）'],['full_text','明确允许发送完整正文和发送方']]){const o=this.element('option',label);o.value=value;share.append(o);}share.value=r.full?'full_text':r.masked?'masked_text':'notice';share.onchange=()=>{r.full=share.value==='full_text';r.masked=share.value==='masked_text';this.dirty=true;};card.append(this.label('内容隐私',share));
-   const advanced=this.element('details');advanced.append(this.element('summary','高级筛选 · 正则与时间段'));advanced.append(this.field(r,'regex','正文正则（留空不限，最多256字节）'));
-   const window=this.element('input');window.type='checkbox';window.checked=r.window;window.onchange=()=>{r.window=window.checked;this.dirty=true;};advanced.append(this.label('按短信标注时间筛选；无有效时间的短信不匹配',window));
-   advanced.append(this.field(r,'start','开始 HH:MM（含）',{max:5}),this.field(r,'end','结束 HH:MM（不含，可跨午夜）',{max:5}),this.field(r,'offset','固定 UTC 偏移分钟（中国480，无自动夏令时）',{max:4}));
-   advanced.append(this.element('p','小型Rust正则不支持环视、反向引用或Unicode属性。隐藏英数字不识别所有敏感内容；敏感短信请用“仅通知”。'));card.append(advanced);
-   const remove=this.element('button','移除此规则');remove.onclick=()=>{if(this.busy)return;this.capture();this.rules=this.rules.filter(x=>x!==r);this.dirty=true;this.render();};card.append(remove);rules.push(card);
+  if(r.callKind){
+   body.replaceChildren(this.element('p','仅通知新发生的'+callKinds[r.callKind]+'。所选通道将收到'+callNumber(r.callKind)+'和时间。'),group);
+   if(!this.sample.enabled)body.append(this.element('p','总开关已关闭。保存后需开启转发才会发送。'));
+   return;
   }
-  for(const input of oldSecrets)if(!this.secretInputs.has(input))input.value='';
-  this.cards=[...targets,...rules];this.$('forwarding-targets').replaceChildren(...targets);this.$('forwarding-rules').replaceChildren(...rules);this.update();
+  const extended=this.sample.rules_revision===2;
+  const share=this.options([['notice','仅发送通知'],...(extended?[['masked_text','发送脱敏正文']]:[]),['full_text','发送完整正文和发送方']],r.full?'full_text':r.masked?'masked_text':'notice');
+  share.onchange=()=>{r.full=share.value==='full_text';r.masked=share.value==='masked_text';};
+  const match=this.element('div');match.className='fw-match';
+  match.append(this.field(r,'sender','发送方等于',{placeholder:'不限发送方'}),this.field(r,'contains','短信正文包含',{placeholder:'不限关键词'}));
+  const advanced=this.element('details');advanced.open=!!(r.regex||r.window||r.line);
+  advanced.append(this.element('summary','高级筛选'),this.field(r,'line','SIM 代次',{max:16,placeholder:'不限 SIM 代次',mode:'numeric'}));
+  if(extended){
+   const timed=this.element('input');timed.type='checkbox';timed.checked=r.window;
+   const times=this.element('div');times.className='fw-times';times.hidden=!r.window;
+   timed.onchange=()=>{r.window=timed.checked;times.hidden=!r.window;};
+   const label=this.label('限定短信时间段',timed,'fw-check');label.prepend(timed);
+   times.append(this.field(r,'start','开始 HH:MM',{max:5}),this.field(r,'end','结束 HH:MM',{max:5}),this.field(r,'offset','UTC 偏移分钟',{max:4}));
+   advanced.append(this.field(r,'regex','正文正则',{placeholder:'可留空'}),label,times);
+  }
+  body.replaceChildren(group,this.label('转发内容',share),match,this.element('p','填写的条件需同时满足。条件全部留空时匹配所有新短信。'),advanced);
+ }
+ payload(t){
+  return {...t,...Object.fromEntries(['endpoint','bearer','key','chat',...emailFields].map(name=>[name,t[name+'Input']?.value??'']))};
+ }
+ async save(g){
+  this.current(g);
+  requireValue(this.ready&&!this.pending&&this.draft,'请先读取配置并核对上次请求');
+  const {row,kind,existing}=this.draft;
+  if(kind==='channel'&&row.keep){this.closeEditor();return;}
+  const targets=this.view.targets.map(t=>t.id===row.id&&kind==='channel'?this.payload(row):this.target(t));
+  const rules=this.view.rules.map(r=>r.id===row.id&&kind!=='channel'?row:this.rule(r));
+  if(!existing){if(kind==='channel')targets.push(this.payload(row));else rules.push(row);}
+  const policy=this.policy(targets,rules);
+  if(kind==='rule'&&row.full&&!this.confirm('允许这条规则向所选通道发送完整短信正文和发送方？'))return;
+  if(row.callKind&&!this.confirm('允许将「'+callKinds[kind]+'」的'+callNumber(kind)+'和时间发送到 '+row.targets.map(id=>this.channelName(id)).join('、')+' 吗？'))return;
+  const linked=this.view.rules.some(r=>callRule(r)&&r.targets.includes(row.id));
+  if(kind==='channel'&&existing&&!row.keep&&(policy.enabled||linked)&&!this.confirm('替换发送通道？'+(linked?'关联的通话号码和时间，以及匹配的短信，将发送到新地址。':'符合规则的短信将发送到新地址。')))return;
+  await this.mutate(g,'configure',{op:'forwarding_configure',policy},kind==='channel'?'通道已保存。':row.callKind?callKinds[kind]+(policy.enabled?'通知已保存。':'通知已保存，请开启转发总开关。'):'规则已保存。');
+ }
+ async remove(g,draft=this.draft){
+  this.current(g);requireValue(this.ready&&!this.pending&&draft?.existing,'请先读取配置并核对上次请求');
+  const {kind,row}=draft;const channel=kind==='channel',isCall=Object.hasOwn(callKinds,kind);
+  const uses=this.view.rules.filter(r=>r.targets.includes(row.id)).length;
+  requireValue(!channel||uses===0,`此通道关联 ${uses} 条规则。请先编辑这些规则，取消关联。`);
+  const targets=this.view.targets.filter(t=>!channel||t.id!==row.id).map(t=>this.target(t));
+  const rules=this.view.rules.filter(r=>channel||r.id!==row.id).map(r=>this.rule(r));
+  const last=this.sample.enabled&&!rules.length;
+  requireValue(!last||isCall,'请先关闭转发，再删除最后一条规则。');
+  const question=isCall?'关闭'+callKinds[kind]+'通知？'+(last?'这是最后一条规则，转发总开关也会关闭。':'其他规则将保留。'):channel?'删除这个发送通道？':'删除这条转发规则？';
+  if(!this.confirm(question))return;
+  const policy=this.policy(targets,rules,this.sample.enabled&&!last);
+  await this.mutate(g,'configure',{op:'forwarding_configure',policy},channel?'通道已删除。':isCall?callKinds[kind]+'通知已关闭。':'规则已删除。');
+ }
+ policy(targets,rules,enabled=this.sample.enabled){
+  return policyInput(targets,rules,enabled,this.sample.rules_revision??null,this.sample.email_revision??null,callsSupported(this.sample));
  }
  async archive(record,applied,g){
   await this.archivePending({...record,applied_generation:applied,uncertain:applied===null});this.current(g);
   requireValue(this.pending?.id===record.id,'保存记录已变化，请重新读取');
   await this.savePending(null,record.id);this.current(g);this.pending=null;
  }
- async mutate(g,kind,fields){
+ async verifyWriteAuthority(g){
+  const sample=this.status(await this.observe(g,{op:'forwarding_status'}));this.current(g);
+  requireValue(sample.owner_session_management===true || sample.recent_owner_verified!==false,
+   '当前设备需要新版才能使用统一登录。本次未提交。');
+  requireValue(this.ready&&this.manageable(sample)&&callsSupported(sample)===callsSupported(this.sample)&&(sample.service_management_api===true)===(this.sample?.service_management_api===true)&&sample.enabled===this.sample.enabled&&sample.generation===this.sample.generation&&sample.quick_test_active!==true,'转发配置或状态已变化，请刷新后重试。本次未提交。');
+  return sample;
+ }
+ async mutate(g,kind,fields,description){
   this.current(g);requireValue(this.ready&&this.sample&&!this.pending,'请先读取状态并核对上次保存');
+  await this.verifyWriteAuthority(g);
   requireValue(this.sample.generation<Number.MAX_SAFE_INTEGER,'配置代次超出网页可编辑范围，请使用维护入口');
   const record={format:1,id:this.crypto.randomUUID(),kind,expected_generation:this.sample.generation};
-  this.clearSecrets();for(const t of this.targets)for(const name of ['endpoint','bearer','key','chat',...emailFields])t[name]='';
-  try{await this.savePending(record,null);}catch{throw new FormError('本机回执未能保存或另一页面已有保存，请读取状态；本次未提交到设备');}this.current(g);this.pending=record;this.update();
+  this.clearSecrets();
+  try{await this.savePending(record,null);}catch{throw new FormError('无法保存本机回执，本次未提交。请刷新配置并重新填写凭据。');}this.current(g);this.pending=record;this.update();
   const result=await this.request({...fields,expected_generation:record.expected_generation,request_id:record.id});this.current(g);
-  requireValue(result.configuration_applied===true&&result.request_id===record.id&&result.generation===record.expected_generation+1,'保存回执不匹配，请核对上次保存');
-  this.status(result);await this.archive(record,result.generation,g);
-  this.ready=false;this.sample=result;this.view=null;const view=viewInput(await this.request({op:'forwarding_rules'}),result);this.current(g);this.view=view;this.ready=this.manageable(result);this.loadView(view);
-  this.message('开关和规则意图已保存；'+processText(result)+'。');
- }
- async save(g){
-  this.current(g);requireValue(this.ready&&!this.pending,'请先读取状态并核对上次保存');
-  this.capture();const targets=this.targets.map(t=>({id:t.id,kind:t.kind,existing:t.existing,keep:t.keep,endpoint:t.endpointInput?.value||'',bearer:t.bearerInput?.value||'',key:t.keyInput?.value||'',chat:t.chatInput?.value||'',...Object.fromEntries(emailFields.map(name=>[name,t[name+'Input']?.value||'']))}));const policy=policyInput(targets,this.rules,this.sample?.enabled===true,this.sample?.rules_revision??null,this.sample?.email_revision??null);
-  if(!this.confirm('保存这些目标和规则？'+(policy.enabled?'转发已开启，新规则将立即生效。':'保存后仍保持关闭。')+(policy.rules.some(r=>r.share==='full_text')?'已选择转发完整短信正文。':privacyText(policy.rules)+'。')))return;
-  await this.mutate(g,'configure',{op:'forwarding_configure',policy});
+  const mismatch='保存回执不匹配，请核对上次保存';
+  this.status(result);
+  requireValue(result.generation===record.expected_generation+1,mismatch);
+  if(kind==='configure'&&this.sample.service_management_api!==true){
+   requireValue(!result.enabled&&this.manageable(result),mismatch);
+   const receipt=await this.observe(g,{op:'forwarding_request',request_id:record.id});this.current(g);
+   requireValue(receipt.known===true&&receipt.request_id===record.id&&receipt.applied_generation===result.generation&&
+    receipt.current_generation===result.generation&&receipt.not_found_is_not_proof===true,mismatch);
+  }else requireValue(result.configuration_applied===true&&result.request_id===record.id,mismatch);
+  await this.archive(record,result.generation,g);
+  this.closeEditor();
+  // Rebuilding the selector can remove the active target. Never reuse a
+  // previous generation's receipt rows or its deletion scope.
+  this.resetReceipts();
+  this.ready=false;this.sample=result;this.view=null;this.render();
+  const view=viewInput(await this.observe(g,{op:'forwarding_rules'}),result);this.current(g);
+  this.view=view;this.ready=this.manageable(result);this.render();
+  this.message(description??processText(result)+'。');
  }
  async toggle(g){
   this.current(g);requireValue(this.ready&&!this.pending,'请先读取状态并核对上次保存');
-  requireValue(this.sample&&this.view,'请先读取状态');const enabled=!this.sample.enabled;
+  requireValue(this.sample?.service_management_api===true&&this.view,'设备未提供转发服务开关。');const enabled=!this.sample.enabled;
   requireValue(!enabled||this.view.targets.length>0&&this.view.rules.length>0,'请先保存至少一个目标和一条规则');
-  if(!this.confirm((enabled?'开启短信转发？默认只处理之后的新短信。':'关闭短信转发并停止转发进程？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')+(this.dirty?'未保存的表单输入将清空，不会提交。':'')))return;
+  const hint=this.view.rules.filter(callRule).map(r=>callKinds[r.share]+'的'+callNumber(r.share)+'和时间会发送到 '+r.targets.map(id=>this.channelName(id)).join('、')+'。').join('');
+  if(!this.confirm((enabled?'开启转发？'+(this.view.rules.some(r=>!callRule(r))?'按规则处理新短信。':'')+hint:'关闭总开关并停止所有转发？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')))return;
   await this.mutate(g,enabled?'enable':'disable',{op:'set_forwarding_enabled',enabled});
  }
  async query(g){
   this.current(g);
   requireValue(!!this.pending,'没有待核对的保存');const record=this.pending;
-  if(testKind(record.kind)){await this.inspectTest(g,record,await this.request({op:'forwarding_test_request',request_id:record.id}));return;}
-  const result=await this.request({op:'forwarding_request',request_id:record.id});this.current(g);
+  if(testKind(record.kind)){await this.inspectTest(g,record,await this.observe(g,{op:'forwarding_test_request',request_id:record.id}));return;}
+  const result=await this.observe(g,{op:'forwarding_request',request_id:record.id});this.current(g);
   requireValue(result.request_id===record.id&&typeof result.known==='boolean'&&result.not_found_is_not_proof===true&&generation(result.current_generation));
-  if(!result.known){this.message('没有找到这笔保存回执；记录可能未受理、已清理或来自恢复前。不会重提，记录继续保留。');return;}
+  if(!result.known){
+   requireValue(result.applied_generation===null);
+   // The missing receipt proves neither admission nor rejection. Only unblock
+   // editing once a fresh status/rules pair agrees, keeping the uncertain record.
+   const sample=await this.load(g);
+   if(!this.ready||!sample.process_state_verified||sample.quick_test_active===true||
+      sample.generation!==result.current_generation||sample.generation<record.expected_generation){
+    this.message('没有找到旧保存回执，当前配置尚未核对一致。记录已保留，请刷新后再核对。');return;
+   }
+   await this.archive(record,null,g);
+   this.message('旧保存结果未确认，已保留回执并读取当前配置。'+processText(sample)+'。');return;
+  }
   requireValue(generation(result.applied_generation)&&result.applied_generation===record.expected_generation+1&&result.applied_generation<=result.current_generation);
-  await this.archive(record,result.applied_generation,g);const sample=await this.load(g);this.message('已核对保存并归档回执；'+processText(sample)+'。');
+  await this.archive(record,result.applied_generation,g);const sample=await this.load(g);this.message('已核对并保存回执。'+processText(sample)+'。');
  }
  async inspectTest(g,record,result){
   this.current(g);requireValue(result.request_id===record.id&&(result.accepted===true||typeof result.known==='boolean'));
   if(result.known===false){requireValue(result.not_found_is_not_proof===true);this.message('没有找到这笔合成测试回执；不代表从未外发，不会重新提交。');return true;}
   const r=result.receipt;requireValue(r&&r.id===record.id&&r.target_id===record.target_id&&r.generation===record.expected_generation&&r.synthetic===true&&Object.hasOwn(states,r.state));
-  if(['confirmed','failed','cancelled'].includes(r.state)){
-   await this.archive(record,r.generation,g);await this.load(g);this.message(r.state==='confirmed'?'合成测试已获目标确认；没有读取或发送真实短信。':'合成测试'+states[r.state]+'；不会自动重发。');return true;
+  if(record.kind==='quick_test'&&result.automatic_stop_verified!==true){
+   if(result.quick_active===true||result.accepted===true){this.message('正在核对测试回执和服务停止状态…');return false;}
+   this.message('测试已停止，转发进程关闭尚待核对。回执已保留，请勿重复测试。');return true;
   }
-  if(r.state==='unknown'){this.message('合成测试结果不确定，回执已保留；不会自动重发。');return true;}
+  const closed=record.kind==='quick_test'?'已确认转发服务回到关闭状态。':'';
+  const hint=failureHint(r);
+  if(['confirmed','failed','cancelled'].includes(r.state)){
+   await this.archive(record,r.generation,g);this.receiptsLoaded=false;await this.load(g);
+   const outcome=r.state==='confirmed'?'合成测试已获目标确认。':'合成测试'+states[r.state]+'。';
+   this.message(outcome+closed+hint);return true;
+  }
+  if(r.state==='unknown'){this.message('合成测试结果不确定，回执已保留；不会自动重发。'+closed+hint);return true;}
   this.message('合成测试'+states[r.state]+'，正在核对回执；只提交一次。');return false;
  }
- async test(g){
-  this.current(g);requireValue(this.ready&&!this.pending&&this.sample?.synthetic_test_api&&this.sample.enabled&&this.sample.process_state_verified&&this.sample.state==='running'&&this.sample.delivery_api,'请先保存目标、开启转发并读取确认运行状态');
-  const target=this.$('forwarding-test-target').value;requireValue(this.view.targets.some(t=>t.id===target),'请选择已保存的测试目标');
-  if(!this.confirm('向所选已保存目标发送一条固定合成通知？不读取真实短信。'+(this.dirty?'未保存的输入会清空，不会提交。':'')))return;
-  const record={format:1,id:this.crypto.randomUUID(),kind:'test',expected_generation:this.sample.generation,target_id:target};
+ async test(g,target){
+  this.current(g);requireValue(this.ready&&!this.pending&&this.testReady,
+   this.sample?.quick_test_route_ready===false?quickRouteHint:'请先刷新服务状态');
+  requireValue(this.view.targets.some(t=>t.id===target),'请选择已保存的测试通道');
+  const quick=this.quickTestReady;
+  if(!this.confirm('向 '+this.channelName(target)+' 发送一条合成测试通知？'+(quick?'短信转发总开关保持关闭。':'')))return;
+  const sample=await this.verifyWriteAuthority(g);
+  // The service can stop between rendering and confirmation without a new
+  // configuration generation. Recheck before creating a durable request.
+  this.sample=sample;
+  if(!this.testReady){
+   this.render();
+   throw new FormError(quick&&sample.quick_test_route_ready===false?quickRouteHint:
+    '当前投递服务暂不可用，本次未提交测试。请在「设置与补发」刷新配置。');
+  }
+  const record={format:1,id:this.crypto.randomUUID(),kind:quick?'quick_test':'test',expected_generation:this.sample.generation,target_id:target};
   this.clearSecrets();
   try{await this.savePending(record,null);}catch{throw new FormError('本机回执未能保存或另一页面已有请求；本次未提交测试');}this.current(g);this.pending=record;this.update();
-  const deadline=Date.now()+15000;
-  const result=await this.request({op:'forwarding_test',expected_generation:record.expected_generation,request_id:record.id,target_id:target});
+  const deadline=Date.now()+(quick?36000:15000);
+  const result=await this.request({op:quick?'forwarding_quick_test':'forwarding_test',expected_generation:record.expected_generation,request_id:record.id,target_id:target});
   if(await this.inspectTest(g,record,result))return;
-  for(let i=0;i<10&&Date.now()<deadline;i++){
+  for(let i=0;i<(quick?35:10)&&Date.now()<deadline;i++){
    await this.delay();this.current(g);if(Date.now()>=deadline)break;
-   if(await this.inspectTest(g,record,await this.request({op:'forwarding_test_request',request_id:record.id})))return;
+   const receipt=await readDuringPoll(()=>this.request({op:'forwarding_test_request',request_id:record.id}));
+   if(receipt!==undefined&&await this.inspectTest(g,record,receipt))return;
   }
   this.message('合成测试仍在处理，回执已保留；可点击核对上次请求，不会重新提交。');
  }
@@ -312,15 +685,146 @@ export class ForwardingPanel {
   this.current(g);
   requireValue(!!this.pending,'没有待核对的保存');
   if(!this.confirm('将这笔未确认保存保留在本机回执中，再读取当前配置？这不会撤回、重发或证明旧请求未执行。'))return;
-  await this.archive(this.pending,null,g);const s=await this.load(g);this.message('未确认记录已保留；'+processText(s)+'。后续改动使用当前配置代次。');
+  const s=await this.load(g);
+  requireValue(s.quick_test_active!==true,'合成测试仍在运行，结束后再归档。');
+  requireValue(this.pending.kind!=='quick_test'||stopped(s),'转发进程关闭尚待核对。回执已保留，请勿重复测试。');
+  await this.archive(this.pending,null,g);this.message('未确认记录已保留；'+processText(s)+'。后续改动使用当前配置代次。');
+ }
+ resetLogFilter(){
+  for(const id of ['fw-record-filter','fw-log-kind','fw-log-target'])this.$(id).value='all';
+ }
+ logFilter(){
+  const filter={};
+  for(const [id,key] of [['fw-record-filter','state'],['fw-log-kind','kind'],['fw-log-target','target']]){
+   const value=this.$(id).value;
+   if(value&&value!=='all')filter[key]=value;
+  }
+  return filter;
+ }
+ terminalReceipt(r){return ['confirmed','failed','cancelled'].includes(r.state);}
+ sameLogFilter(filter){
+  const current=this.logFilter();
+  return !!filter&&filter.target===current.target&&filter.kind===current.kind&&filter.state===current.state;
+ }
+ canClearLog(receipt=null){
+  const snapshot=this.logSnapshot;
+  return this.receiptsLoaded&&snapshot?.removable>0&&this.sameLogFilter(snapshot.filter)&&
+   (!receipt||this.receiptRows.includes(receipt)&&this.terminalReceipt(receipt));
+ }
+ async clearLog(g,receipt=null){
+  this.current(g);
+  requireValue(this.ready&&!this.pending&&this.canClearLog(receipt),'没有可删除的记录，请先刷新');
+  const snapshot=this.logSnapshot,{through,filter}=snapshot;
+  const scope=receipt?'这条转发记录':Object.keys(filter).length?'符合筛选的已结束记录':'全部已结束的转发记录';
+  if(!this.confirm('删除'+scope+'？正在发送和待核对的记录会保留。'))return;
+  await this.verifyWriteAuthority(g);
+  requireValue(this.logSnapshot===snapshot&&this.canClearLog(receipt),'筛选范围已变化，请刷新后再删除。');
+  // A lost response must not leave the same deletion armed.
+  this.closeEditor();this.resetReceipts();this.renderReceipts();
+  let result;
+  try{result=await this.request({op:'forwarding_log_clear',through,only:receipt?.seq??null,filter});}
+  catch(error){
+   if(accessDenied(error))throw error;
+   throw new FormError('删除结果待核对，请刷新记录。');
+  }
+  this.current(g);
+  requireValue(Number.isSafeInteger(result?.changed)&&result.changed>=0,'删除结果待核对，请刷新记录');
+  try{await this.receipts(g,true);}
+  catch(error){
+   if(accessDenied(error))throw error;
+   throw new FormError('已删除 '+result.changed+' 条转发记录。列表读取失败，请刷新记录。');
+  }
+  this.message('已删除 '+result.changed+' 条转发记录。',true);
+ }
+ renderReceiptEmpty(){
+  const empty=this.$('fw-record-empty'),next=this.$('fw-next'),hint=this.$('fw-record-hint');
+  empty.hidden=this.receiptRows.length>0;
+  next.hidden=true;hint.textContent='';this.nextPage='channels';
+  const title=this.$('forwarding-receipts-empty');
+  if(!this.receiptsLoaded){
+   title.textContent=this.busy?'正在读取…':'还未读取转发记录';
+   hint.textContent=this.getToken()?'点“刷新记录”重试。':'用所有者浏览器登录后查看。';
+  }else if(Object.keys(this.logFilter()).length>0){
+   title.textContent='没有匹配的转发记录';
+   hint.textContent=this.more?'可以继续加载更早的记录。':'';
+  }else{
+   title.textContent='还没有转发记录';
+   if(!this.ready)return;
+   if(!this.view.targets.length){
+    hint.textContent='先添加一个接收通知的发送通道。';next.textContent='去添加通道';
+   }else if(!this.view.rules.length){
+    hint.textContent=callsSupported(this.sample)?'为已保存的通道添加短信规则，或在设置中配置通话通知。':'为已保存的通道添加短信规则。';next.textContent='去添加规则';this.nextPage='rules';
+   }else if(this.sample.service_management_api!==true){
+    hint.textContent='通道和规则已保存，设备未提供投递服务。';return;
+   }else if(!this.sample.enabled){
+    hint.textContent='通道和规则已就绪，可以在设置中开启转发。';next.textContent='去转发设置';this.nextPage='settings';
+   }else{
+    hint.textContent='符合规则的新通知或已提交的测试会出现在这里。';return;
+   }
+   next.hidden=false;
+  }
+ }
+ renderReceipts(){
+  this.$('forwarding-receipts').replaceChildren(...this.receiptRows.map(r=>{
+   const {row,actions}=this.listRow(r.synthetic?'测':r.call_kind?'电':'信',r.synthetic?'合成测试':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
+   const badge=this.element('span',r.state==='unknown'?'待核对':states[r.state]);badge.className='fw-receipt-status fw-'+r.state;
+   actions.append(badge,this.button('详情',event=>this.receiptDetails(r,event.currentTarget)));
+   return row;
+  }));
+  this.renderReceiptEmpty();
+ }
+ receiptDetails(r,trigger){
+  this.lastTrigger=trigger;this.openReceipt=r;
+  this.$('fw-dialog-remove').disabled=this.blocked||!this.canClearLog(r);
+  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
+  this.$('fw-dialog-remove').hidden=!this.terminalReceipt(r);this.$('fw-dialog-remove').textContent='删除记录';this.$('forwarding-save').hidden=true;this.$('fw-dialog-cancel').textContent='完成';
+  const fields=this.element('dl');fields.className='fw-details';
+  for(const [label,value] of [
+   ['状态',states[r.state]],['发送通道',this.channelName(r.target_id)],
+   ['记录时间',r.recorded_at===null?'未记录':new Date(r.recorded_at*1000).toLocaleString()],
+   ['SIM 代次',String(r.line)],['记录编号',r.seq],['回执 ID',r.id],
+  ])fields.append(this.element('dt',label),this.element('dd',value));
+  const body=this.$('fw-dialog-body');
+  body.replaceChildren(fields);
+  if(r.failureHint){
+   const advice=this.element('div');advice.className='fw-receipt-advice';
+   advice.append(this.element('strong','处理建议'),this.element('p',r.failureHint));
+   body.prepend(advice);
+  }
+  this.$('fw-dialog').showModal();
  }
  async receipts(g,reset){
-  requireValue(!!this.getToken(),'请先使用所有者浏览器登录');
-  const result=await this.request({op:'forwarding_receipts',after:reset?'0':this.cursor,limit:16});this.current(g);
-  requireValue(Array.isArray(result.receipts)&&result.receipts.length<=16);const rows=[];let cursor=reset?'0':this.cursor;
-  for(const r of result.receipts){requireValue(typeof r.seq==='string'&&/^(0|[1-9][0-9]{0,18})$/.test(r.seq)&&BigInt(r.seq)<=9223372036854775807n&&BigInt(r.seq)>BigInt(cursor)&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));cursor=r.seq;rows.push(this.element('p',`${r.synthetic===true?'合成测试':'短信'} ${r.message_id.slice(0,8)} → 目标 ${r.target_id.slice(0,8)} · ${states[r.state]}`));}
-  if(reset)this.$('forwarding-receipts').replaceChildren();this.$('forwarding-receipts').append(...rows);this.cursor=cursor;this.more=result.receipts.length===16;this.message(rows.length?'已读取递送回执；不包含短信正文或目标凭据。':'暂时没有新的递送回执。');
+  this.current(g);
+  const before=reset?null:this.cursor,filter=this.logFilter();
+  if(reset){this.resetReceipts();this.renderReceipts();}
+  else requireValue(this.more&&this.sameLogFilter(this.logSnapshot?.filter),'筛选范围已变化，请刷新记录。');
+  const result=await this.observe(g,{op:'forwarding_log_page',before,limit:16,filter});this.current(g);
+  requireValue(this.sameLogFilter(filter),'筛选范围已变化，请刷新记录。');
+  requireValue(Array.isArray(result?.records)&&result.records.length<=16&&sequence(result.through)&&Number.isSafeInteger(result.removable)&&result.removable>=0);
+  let cursor=before;
+  const rows=result.records.map(r=>{
+   requireValue(typeof r.seq==='string'&&/^[1-9][0-9]{0,18}$/.test(r.seq)&&BigInt(r.seq)<=9223372036854775807n&&
+    (cursor===null||BigInt(r.seq)<BigInt(cursor))&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));
+   requireValue(BigInt(r.seq)<=BigInt(result.through));
+   requireValue(r.call_kind==null||(!r.synthetic&&Object.hasOwn(callKinds,r.call_kind)));
+   const kind=r.synthetic?'test':r.call_kind??'sms';
+   requireValue((!filter.target||r.target_id===filter.target)&&(!filter.kind||kind===filter.kind)&&
+    (!filter.state||(filter.state==='pending'?!this.terminalReceipt(r):r.state===filter.state)));
+   cursor=r.seq;
+   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
+  });
+  // Publish the deletion boundary only once the entire first page validates.
+  if(reset){
+   requireValue(!result.removable||rows.length>0);
+   this.logSnapshot={through:result.through,removable:result.removable,filter};
+  }
+  this.receiptRows=reset?rows:this.receiptRows.concat(rows);
+  this.cursor=cursor;this.more=rows.length===16&&cursor!=='1';this.receiptsLoaded=true;
+  this.renderReceipts();
+  if(this.logNotice)this.message('');
+  if(!reset&&!rows.length&&!this.pending)this.message('没有更早的转发记录。',true);
  }
+
 }
 
 // A single explicit button owns only the browser receipt. Core owns the finite
@@ -355,6 +859,7 @@ export class ForwardingQuickTest {
     const s=await this.request({op:'forwarding_status'});
     requireValue(s.quick_test_api===true&&s.service_management_api===true,'当前设备尚未支持一键转发测试，请等待新版部署。');
     requireValue(s.enabled===false&&s.process_state_verified===true&&s.state==='disabled'&&s.quick_test_active===false,'转发尚未确认关闭，或另一测试正在运行；本次未发送。');
+    requireValue(s.quick_test_route_ready!==false,quickRouteHint);
     const v=await this.request({op:'forwarding_rules'});
     requireValue(v.generation===s.generation&&v.enabled===false&&Array.isArray(v.targets),'配置已变化；本次未发送。');
     const targets=v.targets.filter(t=>t.kind==='bark'&&t.credentials_redacted===true&&uuid(t.id));
@@ -367,21 +872,27 @@ export class ForwardingQuickTest {
    }
    const deadline=Date.now()+65000;
    for(let attempt=0;attempt<65&&Date.now()<deadline;attempt++){
-    const r=await this.request({op:'forwarding_test_request',request_id:record.id});
+    const r=await readDuringPoll(()=>this.request({op:'forwarding_test_request',request_id:record.id}));
+    if(r===undefined){await this.delay();continue;}
     requireValue(r.request_id===record.id&&typeof r.known==='boolean','测试回执无效；不会重新发送。');
     requireValue(r.known===true,'没有找到这笔测试回执；不代表未外发，记录已保留，不会重新发送。');
     const receipt=r.receipt;
     requireValue(receipt&&receipt.id===record.id&&receipt.target_id===record.target_id&&receipt.generation===record.expected_generation&&receipt.synthetic===true&&Object.hasOwn(states,receipt.state)&&typeof r.quick_active==='boolean','测试回执不匹配；不会重新发送。');
     if(r.quick_active===false){
      let closed=r.automatic_stop_verified===true;
-     if(!closed){const s=await this.request({op:'forwarding_status'});closed=s.quick_test_active===false&&s.enabled===false&&s.state==='disabled'&&s.process_state_verified===true;}
+     if(!closed){
+      const s=await readDuringPoll(()=>this.request({op:'forwarding_status'}));
+      if(s===undefined){await this.delay();continue;}
+      closed=stopped(s);
+     }
      requireValue(closed,'测试已停止，但转发进程关闭尚未确认；回执已保留，请勿重复测试。');
+     const hint=failureHint(receipt);
      if(['confirmed','failed','cancelled'].includes(receipt.state)){
       await this.archivePending({...record,applied_generation:record.expected_generation,uncertain:false});
       await this.savePending(null,record.id);
-      this.notify(receipt.state==='confirmed'?(record.kind==='quick_test'?'测试完成：Bark 已确认，转发已自动关闭。请看手机是否收到“RustSimHub 合成测试”。':'上次合成测试已确认，转发已关闭；本次没有再次发送。'):`测试${states[receipt.state]}；${record.kind==='quick_test'?'转发已自动关闭':'转发已确认关闭'}，不会自动重发。`);return;
+      this.notify(receipt.state==='confirmed'?(record.kind==='quick_test'?'测试完成：Bark 已确认，转发已自动关闭。请看手机是否收到“RustSimHub 合成测试”。':'上次合成测试已确认，转发已关闭；本次没有再次发送。'):`测试${states[receipt.state]}；${record.kind==='quick_test'?'转发已自动关闭':'转发已确认关闭'}，不会自动重发。${hint}`);return;
      }
-     this.notify('测试结果未确认；转发已关闭，回执已保留，不会自动重发。');return;
+     this.notify('测试结果未确认；转发已关闭，回执已保留，不会自动重发。'+hint);return;
     }
     this.notify(receipt.state==='confirmed'?'Bark 已确认，正在自动关闭测试进程…':'正在发送并核对一次合成通知；结束后自动关闭…');
     await this.delay();
@@ -420,20 +931,41 @@ export class ForwardingHistory {
  }
  $(id){return this.doc.getElementById(id);}
  current(g){requireValue(g===this.epoch&&!!this.getToken(),'会话已变化，请重新读取历史补发状态');}
- reset(){this.epoch++;this.busy=false;this.sample=null;this.pending=null;this.result=null;this.view=null;this.nextCursor=null;this.$('forwarding-history-targets').replaceChildren();this.$('forwarding-history-preview').replaceChildren();this.$('forwarding-history-full').checked=false;this.message('点击管理登录并读取，选择范围和目标，再预览。没有自动补发。');this.update();}
+ reset(){
+  this.epoch++;this.busy=false;this.pending=null;this.nextCursor=null;
+  this.clearView();this.message('读取补发配置后，选择范围和目标再预览。');this.update();
+ }
+ clearView(){
+  this.sample=null;this.result=null;this.view=null;
+  for(const suffix of ['after','targets','preview','saved'])this.$('forwarding-history-'+suffix).replaceChildren();
+  this.$('forwarding-history-full').checked=false;
+ }
  message(s){this.$('forwarding-history-state').textContent=s;}
  update(){
   const ready=!!this.sample&&!this.busy,prepared=this.result?.state==='prepared'&&!!this.pending?.confirmation_id&&!this.pending.submit_started&&!this.pending.archive_started;
-  this.$('forwarding-history-login').disabled=this.busy;
+  this.$('forwarding-history-refresh').disabled=this.busy||!this.getToken();
   for(const suffix of ['after','limit','targets'])this.$('forwarding-history-'+suffix).disabled=!ready||!!this.pending;
-  this.$('forwarding-history-prepare').disabled=!ready||!!this.pending||this.sample?.quick_test_active===true;
+  this.$('forwarding-history-prepare').disabled=!ready||!!this.pending||(!this.view||!smsTargets(this.view).size)||this.sample?.quick_test_active===true;
   this.$('forwarding-history-commit').disabled=!ready||!prepared||!this.result?.preview.deliveries.length||!this.sample.enabled||this.pending.expected_generation!==this.sample.generation||this.result.expires_in_seconds===0;
   this.$('forwarding-history-cancel').disabled=!ready||this.result?.state!=='prepared'||!this.pending?.confirmation_id||this.pending.archive_started;
-  this.$('forwarding-history-query').disabled=this.busy||!this.pending;
+  this.$('forwarding-history-query').disabled=!ready||!this.pending;
   this.$('forwarding-history-archive').disabled=!ready||!this.pending||this.result?.state==='prepared';
   this.$('forwarding-history-full').disabled=!ready||!prepared||!this.result?.preview.deliveries.some(d=>d.share==='full_text');
  }
- async action(fn){if(this.busy)return;const g=this.epoch;this.busy=true;this.update();try{await fn(g);}catch(e){if(g===this.epoch)this.message(e instanceof FormError?e.message:'操作结果未确认；请核对本批回执。记录已保留，不会重新提交。');}finally{if(g===this.epoch){this.busy=false;this.update();}}}
+ async action(fn){
+  if(this.busy)return;
+  const g=this.epoch;this.busy=true;this.update();
+  try{await fn(g);}
+  catch(e){
+   if(g!==this.epoch)return;
+   const denied=accessDenied(e);
+   if(denied)this.clearView();
+   this.message(e instanceof FormError?e.message:
+    denied?accessHint+(this.pending?'本批记录已保留，请重新读取后核对。':''):
+    this.pending?'操作结果未确认；请核对本批回执。记录已保留，不会重新提交。':
+    this.sample?'操作未完成，请重新读取补发配置。':'未能读取补发配置，请重试。');
+  }finally{if(g===this.epoch){this.busy=false;this.update();}}
+ }
  async replace(next,expected,g){this.current(g);await this.savePending(next,expected);this.current(g);this.pending=next;}
  rangeOptions(next=null){
   if(next&&next.db_epoch===this.sample?.history_realm&&sequence(next.seq))this.nextCursor=next;
@@ -441,13 +973,22 @@ export class ForwardingHistory {
   if(this.nextCursor?.db_epoch===this.sample?.history_realm&&this.nextCursor.seq!=='0'){const option=this.doc.createElement('option');option.value=this.nextCursor.seq;option.textContent='继续上一批之后的短信';select.append(option);select.value=option.value;}else select.value='0';
  }
  async read(g){
-  this.current(g);this.pending=historyPendingInput(await this.loadPending());this.current(g);this.result=null;
+  this.current(g);this.clearView();
+  const pending=historyPendingInput(await this.loadPending());this.current(g);this.pending=pending;
   const s=await this.request({op:'forwarding_status'});this.current(g);
   requireValue(s?.history_api===true&&s.history_revision===2&&uuid(s.history_realm)&&generation(s.generation)&&typeof s.enabled==='boolean','此设备尚不支持这版历史补发，请保持原记录并升级');
   const v=viewInput(await this.request({op:'forwarding_rules'}),s);this.current(g);this.sample=s;this.view=v;this.rangeOptions();
   const select=this.$('forwarding-history-targets');select.replaceChildren();
-  for(const [i,t] of v.targets.entries()){const o=this.doc.createElement('option');o.value=t.id;o.textContent=`目标 ${i+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`;o.selected=v.targets.length===1;select.append(o);}
-  if(this.pending)await this.query(g);else{this.render();this.message(s.enabled?'选择本批范围和目标，先预览；不会自动发送。':'转发关闭。可预览；如需补发，请先在上方开启，再读取并重新预览。');}await this.showArchives(g);
+  const sms=smsTargets(v);
+  for(const [i,t] of v.targets.entries()){if(!sms.has(t.id))continue;const o=this.doc.createElement('option');o.value=t.id;o.textContent=`目标 ${i+1} · ${kinds[t.kind]} · ${t.id.slice(0,8)}`;o.selected=sms.size===1;select.append(o);}
+  if(this.pending)await this.query(g);
+  else{
+   this.render();
+   this.message(!v.targets.length?'请先添加发送通道。':!sms.size?'请先添加短信转发规则。通话通知不参与补发。':
+    !s.enabled&&s.service_management_api!==true?'设备未提供投递服务，仅可预览，无法补发。':
+    s.enabled?'选择本批范围和目标，先预览；不会自动发送。':'转发关闭。可预览；如需补发，请先在上方开启，再读取并重新预览。');
+  }
+  await this.showArchives(g);
  }
  async accept(value,g){
   this.current(g);const r=historyReceiptInput(value,this.pending);
@@ -458,7 +999,8 @@ export class ForwardingHistory {
  async prepare(g){
   this.current(g);requireValue(this.sample&&!this.pending&&this.view,'请先读取并核对上次补发');
   const seq=this.$('forwarding-history-after').value,limit=Number(this.$('forwarding-history-limit').value),targets=Array.from(this.$('forwarding-history-targets').options).filter(o=>o.selected).map(o=>o.value);
-  requireValue(sequence(seq)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32&&targets.length>=1&&targets.length<=8&&targets.every(id=>this.view.targets.some(t=>t.id===id)),'请填写有效列表位置、1～32条范围，并选择目标');
+  const sms=smsTargets(this.view);
+  requireValue(sequence(seq)&&Number.isSafeInteger(limit)&&limit>=1&&limit<=32&&targets.length>=1&&targets.length<=8&&targets.every(id=>sms.has(id)),'请填写有效列表位置、1～32条范围，并选择目标');
   const record={format:1,id:this.crypto.randomUUID(),expected_generation:this.sample.generation,confirmation_id:null,submit_started:false,archive_started:false};historyPendingInput(record);
   await this.replace(record,null,g);
   await this.accept(await this.request({op:'forwarding_history_prepare',expected_generation:record.expected_generation,request_id:record.id,range:{after:seq==='0'?null:{db_epoch:this.sample.history_realm,seq},limit,targets}}),g);
@@ -506,4 +1048,33 @@ export class ForwardingHistory {
   const area=this.$('forwarding-history-saved');area.replaceChildren();
   for(const entry of rows){const record=historyPendingInput(entry.record);const row=this.doc.createElement('div');row.className='row mono';row.textContent=`${record.id} · ${entry.uncertain?'未决摘要保留':batchStates[entry.state]??'已保存'} `;const button=this.doc.createElement('button');button.textContent='核对';button.disabled=!!this.pending;button.onclick=()=>this.action(async g=>{requireValue(!this.pending,'请先处理当前批次');await this.replace(record,null,g);await this.query(g);});row.append(button);area.append(row);}
  }
+}
+
+// Both console entry points share the same IndexedDB markers and conflict checks.
+export function forwardingJournals({stored, atomicStored, getEpoch, current}) {
+ const config = {
+  loadPending:()=>stored('forwarding-pending'),savePending:(value,expected)=>atomicStored('forwarding-pending',saved=>{
+  const current=pendingInput(saved);if((current?.id??null)!==expected)throw Error('转发保存记录已由另一页面更新');return value;
+ }),archivePending:async value=>{
+  const epoch=getEpoch(),record=pendingInput({format:value.format,id:value.id,kind:value.kind,expected_generation:value.expected_generation,...(['test','quick_test'].includes(value.kind)?{target_id:value.target_id}:{})});
+  if(value.applied_generation!==null&&(!Number.isSafeInteger(value.applied_generation)||(['test','quick_test'].includes(record.kind)?value.applied_generation!==record.expected_generation:value.applied_generation<=record.expected_generation)))throw Error('转发回执无效');
+  await atomicStored('forwarding-config-receipts',saved=>{current(epoch);let receipts=saved||[];
+  if(!Array.isArray(receipts)||receipts.length>64)throw Error('转发回执不可用');
+  const previous=receipts.find(r=>r.id===record.id);if(previous?.applied_generation!==null&&previous?.applied_generation!==undefined&&value.applied_generation===null)return receipts;
+  receipts=receipts.filter(r=>r.id!==record.id);
+  if(receipts.length>=64){const known=receipts.findIndex(r=>Number.isSafeInteger(r.applied_generation));if(known<0)throw Error('未确认回执已满，请使用维护入口导出处理');receipts.splice(known,1);}
+  return [...receipts,{...record,applied_generation:value.applied_generation,uncertain:value.applied_generation===null}];});current(epoch);
+ }};
+ const history = {
+  loadPending:()=>stored('forwarding-history-pending'),savePending:(value,expected)=>atomicStored('forwarding-history-pending',saved=>{
+  const actual=historyPendingInput(saved);if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error('补发记录已由另一页面更新；请重新读取');return historyPendingInput(value);
+ }),loadArchives:async()=>await stored('forwarding-history-receipts')||[],archivePending:async entry=>{
+  const epoch=getEpoch(),record=historyPendingInput(entry.record);if(!record||!['submitted','cancelled','expired','not_found'].includes(entry.state)||typeof entry.uncertain!=='boolean')throw Error('补发摘要无效');
+  await atomicStored('forwarding-history-receipts',saved=>{current(epoch);let rows=saved||[];
+   if(!Array.isArray(rows)||rows.length>64||rows.some(r=>!historyPendingInput(r.record)||typeof r.uncertain!=='boolean'||!['submitted','cancelled','expired','not_found'].includes(r.state)))throw Error('补发摘要不可用');
+   rows=rows.filter(r=>r.record.id!==record.id||r.record.confirmation_id!==record.confirmation_id);
+   if(rows.length>=64){const index=rows.findIndex(r=>r.uncertain===false);if(index<0)throw Error('未决摘要已满，请保留并通过维护入口导出');rows.splice(index,1);}
+   return [...rows,{record,state:entry.state,uncertain:entry.uncertain}];});current(epoch);
+ }};
+ return {config, history};
 }

@@ -45,14 +45,16 @@ mod auth;
 pub mod update_health;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
+mod call_notifications;
+pub use call_notifications::{CallNotification, CallNotificationKind};
 mod calls;
 pub use calls::{
-    CallEvent, CallEvents, CallIntent, CallObservation, CallOperation, CallPage, CallRequest,
-    CallSummary, RecentCallPage,
+    CallEvent, CallEvents, CallHistoryStatus, CallIntent, CallObservation, CallOperation, CallPage,
+    CallRequest, CallSummary, RecentCallPage,
 };
 mod inbox;
 mod inbox_management;
-pub use inbox_management::SmsVisibility;
+pub use inbox_management::{SmsFolderStatus, SmsOtpFolderStatus, SmsOtpPage, SmsVisibility};
 mod indicator;
 pub use indicator::IndicatorSnapshot;
 mod outgoing;
@@ -571,6 +573,14 @@ impl Database {
             tx.execute_batch(include_str!("inbox-management.sql"))?;
             tx.commit()?;
         }
+
+        // Additive to schema 6. Existing slots still see cleared records as deleted
+        // and the trigger prevents a legacy restore from restoring erased data.
+        db.connection
+            .execute_batch(inbox_management::PURGED_INBOX)?;
+        db.connection.execute_batch(calls::HISTORY_SCHEMA)?;
+        db.connection
+            .execute_batch(include_str!("call_notifications.sql"))?;
 
         #[cfg(feature = "recovery-grants")]
         if mode == OpenMode::Recovery {

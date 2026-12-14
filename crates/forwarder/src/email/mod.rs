@@ -176,6 +176,13 @@ impl EmailRequest {
         }
         let date = date.format(&Rfc2822).map_err(|_| Error::Invalid)?;
         let body = Zeroizing::new(match share {
+            Share::MissedCall | Share::AnsweredCall | Share::RejectedCall | Share::OutgoingCall => {
+                format!(
+                    "{}\n{}",
+                    share.call_title().ok_or(Error::Invalid)?,
+                    crate::model::call_body(message, share)?
+                )
+            }
             Share::Notice => "收到一条新短信，请在 RustSimHub 查看。".into(),
             Share::MaskedText => crate::masked_text(&message.body),
             Share::FullText => format!(

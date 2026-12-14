@@ -11,6 +11,7 @@ owned=/run/rustsimhub-carrier-voice/ps-applied
 /usr/local/libexec/rustsimhub-rmtfs-profile --check
 marker=/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled
 test -f "$marker" && test ! -L "$marker"
+profile=$(cat "$marker")
 sample() {
  state=
  if [ -e "$owned" ] || [ -L "$owned" ]; then
@@ -19,14 +20,20 @@ sample() {
   state=$(cat "$owned")
   case "$state" in RustSimHub.CarrierVoice.Intent.v1.ps|RustSimHub.CarrierVoice.Intent.v1.cs) ;; *) return 0;; esac
  fi
- report=$(mmcli --timeout=3 -m any -K 2>/dev/null) || return 0
- sim=$(printf '%s\n' "$report" | awk '$1 == "modem.generic.sim" && $2 == ":" { print $3; exit }')
+ modem=$(mmcli --timeout=3 -m any -K 2>/dev/null) || return 0
+ sim=$(printf '%s\n' "$modem" | awk '$1 == "modem.generic.sim" && $2 == ":" { print $3; exit }')
  printf '%s\n' "$sim" | grep -Eq '^/org/freedesktop/ModemManager1/SIM/[0-9]+$' || return 0
  report=$(mmcli --timeout=3 -i "$sim" -K 2>/dev/null) || return 0
  operator=$(printf '%s\n' "$report" | awk '$1 == "sim.properties.operator-code" && $2 == ":" { print $3; exit }')
  printf '%s\n' "$operator" | grep -Eq '^[0-9]{5,6}$' || return 0
  case "$operator" in 46001|46009) action=--voice-domain-ps-preferred;; *) action=--voice-domain-cs-preferred;; esac
  if [ "$action" = --voice-domain-cs-preferred ] && [ -z "$state" ]; then return 0; fi
+ if [ "$profile" = RustSimHub.Ufi001c.Unicom.VoLTE.v1 ] && [ "$action" = --voice-domain-ps-preferred ]; then
+  # On this board, let the modem rejoin its LTE home network before changing voice preference.
+  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.registration-state +: home$' || return 0
+  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.operator-code +: (46001|46009)$' || return 0
+  printf '%s\n' "$modem" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || return 0
+ fi
  # Retained terminal objects are history; any other object/state blocks changes.
  calls=$(mmcli --timeout=3 -m any --voice-list-calls 2>/dev/null) || return 0
  if [ "$calls" != 'No calls were found' ] && [ "$calls" != 'No calls were found.' ]; then

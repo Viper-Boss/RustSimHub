@@ -53,9 +53,9 @@ EDL私有索引recovery-edl-20261016-first.json现passed=true，scope仅physical
 
 实机.private/installation-boot-first.json passed/cleanup_verified=true：未初始化不启动且不耗恢复预算、错误签名无新身份、Root私有handoff、重复初始化拒绝、首次owner/严格TLS/完整Core及原SIGKILL整组回退回归通过。新fixture /var/tmp/rustsimhub-boot-group-gp3sz82L；无安装生产服务、无新OS启动、actual_nshstate_guard_run=false，实际NSHSTATE初始化尚未做。无活跃实机程序；旧四服务active/PCMclosed，新增电话/SMS/蜂窝0，10010累计15。
 
-新完整组合WSL /home/wzs11/.cache/rustsimhub/system-tree-p6j-installation-first，组合源码fbc，12338条目、树3e3f51ced9e4b377576ccfb7bfb697e1bd6cabad542f7961cff78048a553bf4c；systemd依赖只读验证退出0、树保持。所有刷写/发布/恢复/新OS启动门禁仍false。下面P6I的ed786/f83组合是上一轮已验证历史，不是当前工具或组合输入。
+新完整组合WSL /home/<用户名>/.cache/rustsimhub/system-tree-p6j-installation-first，组合源码fbc，12338条目、树3e3f51ced9e4b377576ccfb7bfb697e1bd6cabad542f7961cff78048a553bf4c；systemd依赖只读验证退出0、树保持。所有刷写/发布/恢复/新OS启动门禁仍false。下面P6I的ed786/f83组合是上一轮已验证历史，不是当前工具或组合输入。
 
-离线镜像WSL /home/wzs11/.cache/rustsimhub/system-image-p6j-first/rootfs.img，3436183552字节、SHA26cca986649b9b0aa8cea386f55b2d5620bc11831c12807316815aa835dd41e7；同目录SYSTEM-IMAGE.json passed/source_tree_unchanged=true。Root .local/build-installation-image.py（SHA933dd5c9…）以固定UUID/hash_seed/epoch生成，再e2fsck -fn、私有loop/ro/noload挂载和全部条目/owner/mode/cap核验通过，额外仅空Root0700 lost+found。日志.private/system-image-p6j-build.log及WSL输出目录。类型internal-unflashable-system-image、所有刷写/恢复/发布门禁false，private_firmware_included/device_state_initialized=false。没有上传或写入棒子，不加分；不能拿此镜像跳过恢复与状态准备。
+离线镜像WSL /home/<用户名>/.cache/rustsimhub/system-image-p6j-first/rootfs.img，3436183552字节、SHA26cca986649b9b0aa8cea386f55b2d5620bc11831c12807316815aa835dd41e7；同目录SYSTEM-IMAGE.json passed/source_tree_unchanged=true。Root .local/build-installation-image.py（SHA933dd5c9…）以固定UUID/hash_seed/epoch生成，再e2fsck -fn、私有loop/ro/noload挂载和全部条目/owner/mode/cap核验通过，额外仅空Root0700 lost+found。日志.private/system-image-p6j-build.log及WSL输出目录。类型internal-unflashable-system-image、所有刷写/恢复/发布门禁false，private_firmware_included/device_state_initialized=false。没有上传或写入棒子，不加分；不能拿此镜像跳过恢复与状态准备。
 
 GitHub已发布2927569b94fc的只读恢复工具，前一d15cdc9保存安装实证。原未发布fd76ea1含新增CI步骤，GitHub tree接口404；读取token scopes证实无workflow。该草稿仅保存在本地codex/recovery-ci-pending分支；从未发布，不要直接推送它。main已恢复CI文件到既有版本后重制当前提交，恢复7项测试仅本机通过，不宣称CI包含新测试。无需为无关代码索取新授权，也不要换认证绕过工作流权限。
 
@@ -80,8 +80,8 @@ GitHub已发布2927569b94fc的只读恢复工具，前一d15cdc9保存安装实�
 - 不可变更新器：ed78621da68573a82d19b6b6cb130f3dad4d3208，源44efe51748ad35fea09f28787ace9df2c1660c9766420fdae028ea710611cb29；.local/wsl-artifacts-ed78621da68573a82d19b6b6cb130f3dad4d3208。187项/六程序ARM生产/组件Clippy/CI38757958385通过。主应用仍9b，同源Native不需因更新器工具变化重编。
 - 默认.local/source.tar.gz现在属于ed78621/44efe5；独立source-boot-select-ed78621...tar.gz保留。不要当成当前Git HEAD。新构建必须用tools/package-source.py冻结已提交源码。
 - 开发签名应用.private/boot-application-9b5f1d9/package1..3、release.public和provenance.json；release.seed只在本机private，绝不上传设备或Git。使用实际五文件应用格式。production_release=false。
-- 基础系统源452d75e9f647b01ca2badb80b8e980ee99cec96b：WSL /home/wzs11/.cache/rustsimhub/base-system-p6d-build-second/output，锁定220包，树c6992751d2d246fd423c3b0680fa47d622c711ec2cab494b5ded7c8da279b7c6，不修改该输入。
-- 新签名组合源f83f71901ded7c96c61cd8799b0bc3c4b1a3fe61：WSL /home/wzs11/.cache/rustsimhub/system-tree-p6i-startup-second，12335条目，树48012d10bea64d8102b3a360e409d2b5f26abcabbb9d5033086902a764607443。本轮35项板级/34项rootfs通过。初次组合因旧polkit审计拒绝，失败树system-tree-p6i-startup保留。
+- 基础系统源452d75e9f647b01ca2badb80b8e980ee99cec96b：WSL /home/<用户名>/.cache/rustsimhub/base-system-p6d-build-second/output，锁定220包，树c6992751d2d246fd423c3b0680fa47d622c711ec2cab494b5ded7c8da279b7c6，不修改该输入。
+- 新签名组合源f83f71901ded7c96c61cd8799b0bc3c4b1a3fe61：WSL /home/<用户名>/.cache/rustsimhub/system-tree-p6i-startup-second，12335条目，树48012d10bea64d8102b3a360e409d2b5f26abcabbb9d5033086902a764607443。本轮35项板级/34项rootfs通过。初次组合因旧polkit审计拒绝，失败树system-tree-p6i-startup保留。
 
 新组合的app_service_group_installed=true只表示单元/签名包安装。automatic_update_health_confirmation=false；flash_allowed/release_ready/recovery_verified/board_boot_verified仍false。Native ELF包含在应用payload中，但没有产品常驻媒体worker，不宣称媒体可用。
 
@@ -108,6 +108,6 @@ GitHub已发布2927569b94fc的只读恢复工具，前一d15cdc9保存安装实�
 - 持续允许10010短时自动挂断，独立once标记；Unknown先核验不自动重拨。其他号码、新短信发送不由此推定授权。
 - 浏览器之前同源8448报ERR_BLOCKED_BY_CLIENT，不能换端口/接口/浏览器绕过。SSH/严格TLS程序化检查可用，GUI仍未验收。
 - Python312绝对路径见环境，依赖.local/python-deps；tools/remote.py使用.private/nas.json/device.json及固定known_hosts，RejectPolicy。不要导入会在顶层执行的验收脚本来复用函数。
-- Cargo都用WSL wzs11。此前Root测试污染项目target缓存，核对绝对路径后已只修复该缓存owner；Root只跑数字UID/挂载Python夹具，不再Root Cargo。通用ARM在本机交叉编译，Native目前用NAS离线缓存，绝不棒子编译。
+- Cargo都用WSL <用户名>。此前Root测试污染项目target缓存，核对绝对路径后已只修复该缓存owner；Root只跑数字UID/挂载Python夹具，不再Root Cargo。通用ARM在本机交叉编译，Native目前用NAS离线缓存，绝不棒子编译。
 - GitHub私有Viper-Boss/RustSimHub/main。先audit-source.py和cached diff check再提交；标准HTTPS偶有连接超时，可用tools/publish-exact-git-objects.py精确同SHA非强制发布，查远端与CI，不重写历史。
 - docs/PROGRESS.md与验证文档保存历史；当前事实以本入口、固定进度表、git status及实际报告为准，不把文档提交当已重编二进制。

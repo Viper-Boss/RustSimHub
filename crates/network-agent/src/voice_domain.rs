@@ -168,9 +168,9 @@ pub(crate) fn run(operation: &str) -> Result<()> {
         || std::env::consts::ARCH != "aarch64"
         || !std::fs::read("/proc/device-tree/compatible")?
             .split(|b| *b == 0)
-            .any(|name| name == b"thwc,ufi003")
+            .any(|name| matches!(name, b"thwc,ufi003" | b"thwc,ufi001c"))
     {
-        return Err("verified Root UFI003 required".into());
+        return Err("verified Root UFI00x required".into());
     }
     let address = SocketAddr::from_abstract_name(b"qmi-proxy")?;
     // This mode is a one-shot utility. A timed-out connect returns to main,

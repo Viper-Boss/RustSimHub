@@ -1,5 +1,5 @@
 [Unit]
-Description=UFI003 bounded runtime Unicom voice preference
+Description=Bounded runtime Unicom voice preference
 Wants=ModemManager.service
 After=ModemManager.service
 ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled
@@ -10,6 +10,8 @@ ExecStart=/usr/local/libexec/rustsimhub-carrier-voice
 Restart=on-failure
 RestartSec=30
 RuntimeDirectory=rustsimhub-carrier-voice
+# Keep the action record through stop/start, until the next boot clears /run.
+RuntimeDirectoryPreserve=yes
 RuntimeDirectoryMode=0700
 ReadWritePaths=/run/rustsimhub-carrier-voice
 ProtectSystem=strict

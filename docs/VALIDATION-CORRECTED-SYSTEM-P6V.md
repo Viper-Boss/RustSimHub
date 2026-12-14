@@ -42,7 +42,7 @@
 
 - 总索引：`.private/r01b-system-composition-20261022-first.json`，passed=true。
 - Windows制品目录：`.local/r01b-system-image-0c817c1-first/`，含rootfs.img、SYSTEM-IMAGE.json、SYSTEM-CANDIDATE.json、mounted-verification.json、SHA256SUMS及说明。
-- 原WSL树/镜像：`/home/wzs11/.cache/rustsimhub/system-tree-r01b-0c817c1-first`、`system-image-r01b-0c817c1-first`。
+- 原WSL树/镜像：`/home/<用户名>/.cache/rustsimhub/system-tree-r01b-0c817c1-first`、`system-image-r01b-0c817c1-first`。
 - 组成/完整流程：`.private/r01b-compose-20261022-third.log`、exit=0、phase=completed。
 - 运行/增强核对：`.private/r01b-system-tree-runtime-20261022-third.json`、`r01b-system-extra-20261022-first.json`。
 - 镜像与导出：`.private/r01b-system-image-20261022-first-manifest.json`、`r01b-system-image-20261022-first-mounted.json`、`r01b-system-export-20261022-first.json`。

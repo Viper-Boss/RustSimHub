@@ -69,14 +69,14 @@ mod tests {
     use super::*;
     const ROUTES: &str =
         "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
-wlan0\t00000000\t0178A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
-wlan0\t0078A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n\
+wlan0\t00000000\t014DA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+wlan0\t004DA8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n\
 usb0\t0000370A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\t0\t0\t0\n";
-    const TRIE: &str = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n     +-- 10.55.0.0/29 2 0 2\n        |-- 10.55.0.0\n           /29 link UNICAST\n        |-- 10.55.0.2\n           /32 host LOCAL\n     +-- 192.168.120.0/24 2 0 2\n        |-- 192.168.120.0\n           /24 link UNICAST\n        |-- 192.168.120.167\n           /32 host LOCAL\n        |-- 192.168.120.255\n           /32 link BROADCAST\nLocal:\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 192.168.120.167\n        /32 host LOCAL\n";
+    const TRIE: &str = "Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 0.0.0.0\n        /0 universe UNICAST\n     +-- 10.55.0.0/29 2 0 2\n        |-- 10.55.0.0\n           /29 link UNICAST\n        |-- 10.55.0.2\n           /32 host LOCAL\n     +-- 192.168.77.0/24 2 0 2\n        |-- 192.168.77.0\n           /24 link UNICAST\n        |-- 192.168.77.167\n           /32 host LOCAL\n        |-- 192.168.77.255\n           /32 link BROADCAST\nLocal:\n  +-- 127.0.0.0/8 2 0 2\n     |-- 127.0.0.1\n        /32 host LOCAL\n     |-- 192.168.77.167\n        /32 host LOCAL\n";
 
     #[test]
     fn only_local_private_addresses_on_wlan0_subnets_are_listed_once() {
-        assert_eq!(current(TRIE, ROUTES), [Ipv4Addr::new(192, 168, 120, 167)]);
+        assert_eq!(current(TRIE, ROUTES), [Ipv4Addr::new(192, 168, 77, 167)]);
         // usb0, loopback and broadcast entries never appear; no wlan0 route means nothing.
         let usb_only = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
 usb0\t0000370A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\n";

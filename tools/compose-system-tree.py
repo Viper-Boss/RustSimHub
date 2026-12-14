@@ -17,8 +17,11 @@ sys.path.insert(0, str(ROOT / 'tools/rootfs/scripts'))
 import rootfs_tools as base_tools
 from application_package import verify_package, application_files, checked as application_checked
 import audio_modules
+from arm_build_manifest import elf, regular, sha, unique
 sys.path.insert(0,str(ROOT/'tools/firstboot-ap'))
 import firstboot_ap
+sys.path.insert(0,str(ROOT/'tools/system'))
+from build_ab_boot_candidate import BOOT_BYTES, check_arm64_selector
 
 NAMES = ('rustsimhub-core', 'simhubctl', 'rustsimhub-edge', 'rustsimhub-update',
          'rustsimhub-recovery', 'rustsimhub-migrate')
@@ -88,6 +91,43 @@ def publish_application(root, signed, release, source, schema):
     return app
 
 
+USAGE_CHECKIN = 'rustsimhub-usage-checkin'
+USAGE_CHECKIN_NOTICES = 'THIRD-PARTY-NOTICES.txt'
+USAGE_CHECKIN_MODULE = 'tools/nkn-usage-checkin/'
+
+
+def install_usage_checkin(tree, artifacts, revision, application):
+    manifest = json.loads(regular(artifacts/'build.json', 8192), object_pairs_hook=unique)
+    assert type(manifest['format']) is int and manifest['format'] == 1
+    assert manifest['revision'] == application['revision'] == revision
+    assert manifest['source_archive_sha256'] == application['source_archive_sha256']
+    assert manifest['target'] == 'linux/arm64' and manifest['go_version'] == 'go1.25.7'
+    assert set(manifest['artifact_sha256']) == {USAGE_CHECKIN, USAGE_CHECKIN_NOTICES}
+    executable = regular(artifacts/USAGE_CHECKIN)
+    notices = regular(artifacts/USAGE_CHECKIN_NOTICES, 1024*1024)
+    assert sha(executable) == manifest['artifact_sha256'][USAGE_CHECKIN]
+    assert sha(notices) == manifest['artifact_sha256'][USAGE_CHECKIN_NOTICES]
+    elf(executable)
+    for location in ('var/lib/'+USAGE_CHECKIN, 'var/lib/private/'+USAGE_CHECKIN,
+                     'etc/systemd/system/timers.target.wants/'+USAGE_CHECKIN+'.timer'):
+        assert not os.path.lexists(tree/location), 'generic images must start with the reporter off and no statistics identity'
+    outputs = [
+        ('usr/local/libexec/'+USAGE_CHECKIN, executable, 0o555),
+        ('usr/share/doc/'+USAGE_CHECKIN+'/'+USAGE_CHECKIN_NOTICES, notices, 0o444),
+    ]
+    for suffix in ('.service', '.timer'):
+        name = USAGE_CHECKIN+suffix
+        data = git('show', revision+':'+USAGE_CHECKIN_MODULE+name)
+        outputs.append(('etc/systemd/system/'+name, data, 0o644))
+    for path, data, mode in outputs:
+        target = destination(tree, path)
+        with target.open('xb') as stream:
+            stream.write(data)
+        os.chown(target, 0, 0)
+        target.chmod(mode)
+    return {'build': manifest, 'enabled': False}
+
+
 def group_member(root, group, member):
     for file, index in [('group', 3), ('gshadow', 3)]:
         path = root / 'etc' / file
@@ -101,6 +141,53 @@ def group_member(root, group, member):
         path.write_text('\n'.join(rows)+'\n')
 
 
+def install_ab(tree, boot_build, selector, overlay_hashes):
+    """Install an offline-verified boot companion without enabling legacy mode."""
+    report = json.loads((boot_build / 'AB-BOOT-CANDIDATE.json').read_text())
+    assert report.get('kind') == 'internal-ab-boot-candidate'
+    assert all(report.get(key) is False for key in ('board_boot_verified', 'flash_allowed', 'release_ready'))
+    assert report.get('initramfs_readback') is True and report.get('boot_bytes') == BOOT_BYTES
+    boot = boot_build / 'boot.ab-candidate.img'
+    assert boot.is_file() and not boot.is_symlink() and boot.stat().st_size == BOOT_BYTES
+    assert base_tools.sha256_file(boot) == report['boot_sha256']
+    assert selector.is_file() and not selector.is_symlink() and selector.stat().st_size <= 2**20
+    data = selector.read_bytes()
+    check_arm64_selector(data)
+    assert hashlib.sha256(data).hexdigest() == report['selector_sha256']
+    target = destination(tree, 'usr/libexec/rustsimhub/rustsimhub-ab-select')
+    target.write_bytes(data)
+    os.chown(target, 0, 0)
+    target.chmod(0o555)
+
+    def replace(relative, old, new):
+        path = destination(tree, relative)
+        prior = path.read_text()
+        assert prior.count(old) == 1
+        value = prior.replace(old, new).encode()
+        path.write_bytes(value)
+        overlay_hashes[relative] = hashlib.sha256(value).hexdigest()
+
+    replace('etc/systemd/system/var-lib-rustsimhub.mount', '/by-partlabel/NSHSTATE', '/by-partlabel/RSH_CONFIG')
+    replace('etc/ssh/sshd_config.d/20-rustsimhub.conf', '/system/ssh-host/key', '/keys/ssh-host/key')
+    drops = {
+        'rustsimhub-firstboot.service.d/60-ab-storage.conf':
+            '[Unit]\nRequires=rustsimhub-ab-storage.service\nAfter=rustsimhub-ab-storage.service\n',
+        'rustsimhub-ssh-prepare.service.d/60-ab-keys.conf':
+            '[Service]\nReadWritePaths=/var/lib/rustsimhub/rustsimhub-v1/keys\n',
+    }
+    for name, content in drops.items():
+        relative = 'etc/systemd/system/' + name
+        file = destination(tree, relative)
+        file.write_text(content)
+        os.chown(file, 0, 0)
+        file.chmod(0o644)
+        overlay_hashes[relative] = hashlib.sha256(content.encode()).hexdigest()
+    timer = destination(tree, 'etc/systemd/system/timers.target.wants/rustsimhub-ab-health.timer')
+    timer.symlink_to('../rustsimhub-ab-health.timer')
+    write_metadata(tree, 'usr/share/rustsimhub/ab-system.json', report)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('base', 'artifacts', 'out'):
@@ -111,9 +198,16 @@ def main():
     parser.add_argument('--audio-modules', type=pathlib.Path, help='Exactly 22 source-locked UFI003 modules; required with Native')
     parser.add_argument('--status-led-artifacts', type=pathlib.Path, help='Separately source-locked ARM status indicator build')
     parser.add_argument('--network-agent-artifacts', type=pathlib.Path, help='Explicit source-locked network monitor and monthly guard build')
+    parser.add_argument('--usage-checkin-artifacts', type=pathlib.Path,
+                        help='Same-source optional NKN installation statistics binary; shipped disabled')
     parser.add_argument('--firstboot-ap-artifacts',type=pathlib.Path,help='Explicit generic firstboot AP v1 layer; creates no identity/credentials in the image')
+    parser.add_argument('--ab-boot-candidate', type=pathlib.Path, help='Verified internal A/B boot candidate directory')
+    parser.add_argument('--ab-selector', type=pathlib.Path, help='ARM64 selector whose SHA-256 matches the boot candidate')
     args = parser.parse_args()
+    assert bool(args.ab_boot_candidate) == bool(args.ab_selector), 'A/B requires boot and selector together'
+    assert not args.ab_boot_candidate or args.native_artifacts, 'A/B requires the complete signed application and native layers'
     startup = bool(args.signed_application)
+    assert not args.usage_checkin_artifacts or startup, 'Usage statistics require a verified factory application'
     assert not args.firstboot_ap_artifacts or startup,'Firstboot AP requires a verified factory application'
     assert not args.native_artifacts or startup
     assert bool(args.native_artifacts) == bool(args.audio_modules), 'Native and its pinned kernel audio layer must be supplied together'
@@ -124,7 +218,9 @@ def main():
         parser.error('Output must be a new directory; failed output is retained')
     assert not git('status', '--porcelain', '--', 'firmware/system', 'firmware/base-system.lock.json',
                    'tools/compose-system-tree.py', 'tools/application_package.py', 'tools/audio_modules.py',
-                   'firmware/kernel/audio', 'tools/rootfs', 'tools/firstboot-ap').strip(), 'Commit composition inputs first'
+                   'firmware/kernel/audio', 'tools/rootfs', 'tools/firstboot-ap',
+                   'tools/nkn-usage-checkin', 'tools/system/build_ab_boot_candidate.py',
+                   'native/ab-boot-control').strip(), 'Commit composition inputs first'
     revision = git('rev-parse', 'HEAD').decode().strip()
     base = args.base.resolve(strict=True)
     manifest = json.loads((base / 'ROOTFS-MANIFEST.json').read_text())
@@ -231,6 +327,21 @@ def main():
         else:
             # Do not introduce a boot dependency on an executable that was not supplied.
             (tree/'etc/systemd/system/NetworkManager.service.d/50-rustsimhub-network-guard.conf').unlink()
+        usb_share_sha256 = build['artifact_sha256'].get('rustsimhub-usb-share')
+        if usb_share_sha256:
+            helper = destination(tree, 'usr/libexec/rustsimhub/rustsimhub-usb-share')
+            shutil.copyfile(artifacts/'rustsimhub-usb-share', helper)
+            assert base_tools.sha256_file(helper) == usb_share_sha256
+            assert 'AArch64' in subprocess.check_output(['readelf', '-h', str(helper)], text=True)
+            os.chown(helper, 0, 0)
+            helper.chmod(0o555)
+            relative = 'etc/systemd/system/rustsimhub-usb-dhcp.service.d/50-rustsimhub-usb-share.conf'
+            dropin = destination(tree, relative)
+            data = git('show', revision+':firmware/system/usb-share/50-rustsimhub-usb-share.conf')
+            dropin.write_bytes(data)
+            os.chown(dropin, 0, 0)
+            dropin.chmod(0o644)
+            overlay_hashes[relative] = hashlib.sha256(data).hexdigest()
         slot = 'opt/rustsimhub/factory/'+build['source_archive_sha256']
         for name in NAMES:
             target = destination(tree, slot+'/'+name)
@@ -260,6 +371,10 @@ def main():
             directory(destination(tree,'var/lib/rustsimhub-core'), 0o755)
             directory(destination(tree,'var/lib/rustsimhub-edge'), 0o755)
             directory(destination(tree,'var/lib/rustsimhub-media'), 0o755)
+        usage_layer = None
+        if args.usage_checkin_artifacts:
+            usage_layer = install_usage_checkin(
+                tree, args.usage_checkin_artifacts.resolve(strict=True), revision, build)
         firstboot_layer = firstboot_ap.install(tree,args.firstboot_ap_artifacts.resolve(strict=True),build['source_archive_sha256'],base_tools.sha256_file(signed/'manifest.json')) if args.firstboot_ap_artifacts else None
         state_mount = destination(tree, 'var/lib/rustsimhub')
         directory(state_mount, 0o700, exist_ok=True)
@@ -277,7 +392,10 @@ def main():
             assert base_tools.sha256_file(target) == mdns_sha256
             units += ['rustsimhub-mdns.service']
         if led_build: units+=['rustsimhub-status-led.service']
-        if network_build: units+=['rustsimhub-network-agent.service','rustsimhub-carrier-voice.service']
+        if network_build:
+            units += ['rustsimhub-network-agent.service',
+                      'rustsimhub-carrier-voice.service',
+                      'rustsimhub-sim-sms-storage.timer']
         if startup:units+=['rustsimhub-generic-install.service','rustsimhub-app.target']
         if firstboot_layer:units+=['rustsimhub-firstboot-ap.service','rustsimhub-firstboot-ap-activation.service']
         for unit in units:
@@ -296,6 +414,10 @@ def main():
                      'media_configuration_required': bool(args.native_artifacts),
                      'kernel_audio_modules_installed': bool(audio_layer),
                      'board_boot_verified': False, 'private_data_included': False}
+        if args.ab_boot_candidate:
+            candidate['ab_system'] = install_ab(tree, args.ab_boot_candidate, args.ab_selector, overlay_hashes)
+        if usage_layer:
+            candidate['usage_checkin_layer'] = usage_layer
         candidate['firstboot_ap_layer'] = firstboot_layer
         candidate['firstboot_ap_installed'] = bool(firstboot_layer)
         candidate['status_led_installed'] = bool(led_build)

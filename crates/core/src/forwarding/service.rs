@@ -79,11 +79,13 @@ struct Report {
     state: String,
     process_state_verified: bool,
     worker_pid: Option<u32>,
+    quick_test_route_ready: Option<bool>,
 }
 impl Snapshot {
     fn new(auth: &mut Auth, state: &mut Management, token: &str) -> Result<(Self, Value)> {
         let binding = denied(Binding::from_owner(auth, token))?;
-        let value = state.status(binding.clone())?;
+        let mut value = state.status(binding.clone())?;
+        value["owner_session_management"] = true.into();
         let snap = Self {
             binding,
             core: auth.observer_instance().to_owned(),
@@ -265,6 +267,11 @@ impl Coordinator {
                     value["process_state_verified"] = true.into();
                     value["worker_pid"] = report.worker_pid.into();
                     value["delivery_api"] = after.enabled.into();
+                    if !after.enabled {
+                        if let Some(ready) = report.quick_test_route_ready {
+                            value["quick_test_route_ready"] = ready.into();
+                        }
+                    }
                 }
             }
             Ok(value)

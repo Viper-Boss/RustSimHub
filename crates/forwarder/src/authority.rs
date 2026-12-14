@@ -6,12 +6,6 @@ use rustsimhub_auth::Auth;
 use rustsimhub_policy::{allows, Kind, Principal, Scope};
 use rustsimhub_storage::{Handle, LineStatus};
 
-fn recent(auth: &mut Auth, token: &str) -> Result<Binding> {
-    let owner = auth.recent_owner(token).map_err(|_| Error::Forbidden)?;
-    auth.authorize(token, Scope::SystemManage)
-        .map_err(|_| Error::Forbidden)?;
-    binding(auth, &owner)
-}
 fn binding(auth: &Auth, owner: &Principal) -> Result<Binding> {
     if owner.kind != Kind::Owner
         || !owner.active
@@ -30,16 +24,13 @@ fn binding(auth: &Auth, owner: &Principal) -> Result<Binding> {
     Ok(b)
 }
 impl Binding {
-    /// Authenticated Owner-only read access; does not refresh sensitive login
-    /// age or grant configuration/enable authority.
+    /// The current console Owner session authorizes forwarding. This does not
+    /// refresh the session or grant authority for other management operations.
     pub fn from_owner(auth: &mut Auth, token: &str) -> Result<Self> {
         let owner = auth
             .authorize(token, Scope::SystemManage)
             .map_err(|_| Error::Forbidden)?;
         binding(auth, &owner)
-    }
-    pub fn from_recent_owner(auth: &mut Auth, token: &str) -> Result<Self> {
-        recent(auth, token)
     }
     /// No dependence on the short-lived browser bearer after explicit consent,
     /// but every capture/attempt still checks the current durable Owner.
@@ -63,7 +54,7 @@ impl Queue {
         request_id: &str,
         target_id: &str,
     ) -> Result<Receipt> {
-        let binding = recent(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         self.require_binding(&binding)?;
         self.begin_probe(&binding, generation, request_id, target_id)?;
         match self.test_owner(auth, reader, token, generation, request_id, target_id) {
@@ -83,7 +74,7 @@ impl Queue {
         request_id: &str,
         target_id: &str,
     ) -> Result<Receipt> {
-        let binding = recent(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         self.require_binding(&binding)?;
         if reader
             .inbox_event_head()
@@ -97,7 +88,7 @@ impl Queue {
         if live.status != LineStatus::Ready {
             return Err(Error::Stale);
         }
-        if recent(auth, token)? != binding {
+        if Binding::from_owner(auth, token)? != binding {
             return Err(Error::Forbidden);
         }
         self.enqueue_test(&binding, generation, request_id, target_id, live.line)
@@ -113,7 +104,7 @@ impl Queue {
         request_id: &str,
         enabled: bool,
     ) -> Result<u64> {
-        let b = recent(auth, token)?;
+        let b = Binding::from_owner(auth, token)?;
         self.require_binding(&b)?;
         let policy = self.policy_with_enabled(enabled)?;
         self.configure_owner(auth, reader, token, expected, request_id, policy)
@@ -127,15 +118,26 @@ impl Queue {
         request_id: &str,
         policy: Policy,
     ) -> Result<u64> {
-        let b = recent(auth, token)?;
+        let b = Binding::from_owner(auth, token)?;
         if &b != self.binding() {
             return Err(Error::Forbidden);
         }
         let head = reader.inbox_event_head().map_err(|_| Error::Storage)?;
-        if recent(auth, token)? != b {
+        if Binding::from_owner(auth, token)? != b {
             return Err(Error::Forbidden);
         }
-        self.configure(&b, expected, request_id, policy, head)
+        let call_head = if policy.enabled && policy.rules.iter().any(|r| r.share.is_call()) {
+            auth.authorize(token, Scope::CallsRead)
+                .map_err(|_| Error::Forbidden)?;
+            Some(
+                reader
+                    .call_notification_head()
+                    .map_err(|_| Error::Storage)?,
+            )
+        } else {
+            None
+        };
+        self.configure_heads(&b, expected, request_id, policy, (head, call_head))
     }
     pub fn capture_current(
         &mut self,
@@ -258,7 +260,7 @@ mod tests {
         let identity = directory();
         let mut auth = Auth::new(Identity::open(identity.path()).unwrap(), s.handle()).unwrap();
         let owner_token = owner(&mut auth, &SigningKey::from_bytes(&[81; 32]));
-        let b = Binding::from_recent_owner(&mut auth, owner_token.expose()).unwrap();
+        let b = Binding::from_owner(&mut auth, owner_token.expose()).unwrap();
         let outbox = directory();
         let mut q = Queue::open(outbox.path(), b).unwrap();
         assert!(q
@@ -336,7 +338,7 @@ mod tests {
             })
             .unwrap()
             .line;
-        let b = Binding::from_recent_owner(&mut auth, token.expose()).unwrap();
+        let b = Binding::from_owner(&mut auth, token.expose()).unwrap();
         let outbox = directory();
         let mut q = Queue::open(outbox.path(), b).unwrap();
         q.configure_owner(
@@ -399,7 +401,7 @@ mod tests {
             })
             .unwrap()
             .line;
-        let b = Binding::from_recent_owner(&mut auth, token.expose()).unwrap();
+        let b = Binding::from_owner(&mut auth, token.expose()).unwrap();
         let outbox = directory();
         let mut q = Queue::open(outbox.path(), b).unwrap();
         q.configure_owner(
@@ -455,5 +457,198 @@ mod tests {
             q.check_current_claim(&auth, &h, &claim),
             Err(Error::Stale)
         ));
+    }
+
+    #[test]
+    fn four_call_results_do_not_cross_sms_or_replay_on_restart_or_reenable() {
+        use rustsimhub_domain::CallAction;
+        use rustsimhub_storage::{CallObservation, CallRequest, SendContext};
+        let business = directory();
+        let store = Store::open(business.path()).unwrap();
+        let h = store.handle();
+        let identity = directory();
+        let mut auth = Auth::new(Identity::open(identity.path()).unwrap(), h.clone()).unwrap();
+        let token = owner(&mut auth, &SigningKey::from_bytes(&[85; 32]));
+        let b = Binding::from_owner(&mut auth, token.expose()).unwrap();
+        let principal = auth.current_principal(b.owner_key).unwrap();
+        let outbox = directory();
+        let mut q = Queue::open(outbox.path(), b.clone()).unwrap();
+        let line = h
+            .observe_line(LineObservation {
+                backend: "calls".into(),
+                fingerprint: Some([9; 32]),
+                status: LineStatus::Ready,
+            })
+            .unwrap()
+            .line;
+        let ctx = SendContext {
+            line,
+            backend: "calls".into(),
+            owner: ":1.20".into(),
+            modem: "/org/freedesktop/ModemManager1/Modem/0".into(),
+            fingerprint: [9; 32],
+        };
+        let observe = |source: &str, direction, state| {
+            h.observe_call(
+                ctx.clone(),
+                CallObservation {
+                    source: source.into(),
+                    number: "+12025550129".into(),
+                    direction,
+                    state,
+                    reason: 0,
+                },
+                || true,
+            )
+            .unwrap()
+        };
+        observe("before", 1, 3);
+        observe("before", 1, 7);
+        let mut combined = policy();
+        let kinds = [
+            Share::MissedCall,
+            Share::AnsweredCall,
+            Share::RejectedCall,
+            Share::OutgoingCall,
+        ];
+        for share in kinds {
+            let mut r = combined.rules[0].clone();
+            r.id = Uuid::new_v4().to_string();
+            r.share = share;
+            combined.rules.push(r);
+        }
+        let request_id = Uuid::new_v4().to_string();
+        q.configure_owner(&mut auth, &h, token.expose(), 0, &request_id, combined)
+            .unwrap();
+        observe("missed", 1, 3);
+        observe("answered", 1, 3);
+        observe("answered", 1, 4);
+        let reject = observe("rejected", 1, 3);
+        let op = h
+            .prepare_call(
+                CallRequest {
+                    idempotency_key: "reject".into(),
+                    line,
+                    action: CallAction::Hangup,
+                    call_id: Some(reject.id.clone()),
+                    payload: String::new(),
+                },
+                principal.clone(),
+                ctx.clone(),
+                || true,
+            )
+            .unwrap();
+        h.begin_call(op.id.clone(), principal.clone(), ctx.clone(), || true)
+            .unwrap();
+        h.permit_call(
+            op.id.clone(),
+            principal.clone(),
+            ctx.clone(),
+            reject.id,
+            ("/org/freedesktop/ModemManager1/Call/1".into(), 1),
+            || true,
+        )
+        .unwrap();
+        h.confirm_call(op.id, principal, ctx.clone(), || true)
+            .unwrap();
+        observe("outgoing", 2, 1);
+        assert_eq!(q.capture_current(&auth, &h, 1).unwrap(), 0);
+        for (name, direction) in [
+            ("missed", 1),
+            ("answered", 1),
+            ("rejected", 1),
+            ("outgoing", 2),
+        ] {
+            observe(name, direction, 7);
+            observe(name, direction, 7);
+        }
+        h.receive_sms(IncomingSms {
+            line,
+            source: "one-sms".into(),
+            sender: "synthetic".into(),
+            timestamp: "synthetic".into(),
+            text: "未接来电".into(),
+            data: vec![],
+        })
+        .unwrap();
+        assert_eq!(q.capture_current(&auth, &h, 1).unwrap(), 5);
+        drop(q);
+        let mut q = Queue::open(outbox.path(), b.clone()).unwrap();
+        assert_eq!(q.capture_current(&auth, &h, 1).unwrap(), 0);
+        let receipts = q.recent_receipts(None, 10).unwrap();
+        assert_eq!(receipts.len(), 5);
+        assert!(!serde_json::to_string(&receipts)
+            .unwrap()
+            .contains("12025550129"));
+        for event in [
+            "missed_call",
+            "answered_call",
+            "rejected_call",
+            "outgoing_call",
+            "sms_received",
+        ] {
+            let claim = q.claim_current(&auth, &h, 1).unwrap().unwrap();
+            let body: serde_json::Value =
+                serde_json::from_str(claim.https_request().unwrap().body.expose()).unwrap();
+            assert_eq!(body["event"], event);
+            let sms = event == "sms_received";
+            assert_eq!(body["number"].as_str(), (!sms).then_some("+12025550129"));
+            q.finish(&b, &claim, State::Confirmed).unwrap();
+            let filter = LogFilter {
+                kind: Some(if sms { "sms" } else { event }.into()),
+                ..Default::default()
+            };
+            let page = q.log_page(filter, None, 10).unwrap();
+            assert_eq!(page.records.len(), 1);
+            assert_eq!(
+                page.records[0].receipt.call_kind.as_deref(),
+                (!sms).then_some(event)
+            );
+        }
+        assert!(q.claim_current(&auth, &h, 1).unwrap().is_none());
+        q.set_enabled_owner(
+            &mut auth,
+            &h,
+            token.expose(),
+            1,
+            &Uuid::new_v4().to_string(),
+            false,
+        )
+        .unwrap();
+        observe("disabled", 1, 3);
+        observe("disabled", 1, 7);
+        q.set_enabled_owner(
+            &mut auth,
+            &h,
+            token.expose(),
+            2,
+            &Uuid::new_v4().to_string(),
+            true,
+        )
+        .unwrap();
+        assert_eq!(q.capture_current(&auth, &h, 3).unwrap(), 0);
+        let mut outgoing = policy();
+        outgoing.rules[0].share = Share::OutgoingCall;
+        q.configure_owner(
+            &mut auth,
+            &h,
+            token.expose(),
+            3,
+            &Uuid::new_v4().to_string(),
+            outgoing,
+        )
+        .unwrap();
+        observe("not-selected", 1, 3);
+        observe("not-selected", 1, 7);
+        observe("selected", 2, 1);
+        observe("selected", 2, 7);
+        assert_eq!(q.capture_current(&auth, &h, 4).unwrap(), 1);
+        let claim = q.claim_current(&auth, &h, 4).unwrap().unwrap();
+        assert!(claim
+            .https_request()
+            .unwrap()
+            .body
+            .expose()
+            .contains("outgoing_call"));
     }
 }

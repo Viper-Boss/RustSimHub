@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use std::{fs::File, io::Read, path::Path};
 
 const MAX_READ: u64 = 64 * 1024;
+const MAX_APP_MANIFEST: u64 = 8192;
 const MAX_THERMAL_ZONES: usize = 32;
 
 fn read_bounded(path: &Path) -> Option<String> {
@@ -119,21 +120,80 @@ fn temperature() -> Option<f64> {
             }),
     )
 }
+const MAX_PROCESSES: usize = 240;
+
+fn process_row(pid: u32, status: &str) -> Option<Value> {
+    let field = |prefix: &str| status.lines().find_map(|line| line.strip_prefix(prefix));
+    let name: String = clean(field("Name:")?)?.chars().take(32).collect();
+    let state = field("State:")?.trim().chars().next()?;
+    let resident_bytes = meminfo_bytes(status, "VmRSS");
+    Some(json!({"pid":pid,"name":name,"state":state,"resident_bytes":resident_bytes}))
+}
+
+pub(crate) fn processes() -> Option<Value> {
+    let proc = Path::new("/proc");
+    let mut pids: Vec<u32> = std::fs::read_dir(proc)
+        .ok()?
+        .flatten()
+        .filter_map(|entry| entry.file_name().to_str()?.parse().ok())
+        .collect();
+    pids.sort_unstable();
+    let mut rows = pids.into_iter().filter_map(|pid| {
+        let status = read_bounded(&proc.join(pid.to_string()).join("status"))?;
+        process_row(pid, &status)
+    });
+    let shown: Vec<_> = rows.by_ref().take(MAX_PROCESSES).collect();
+    Some(json!({"processes":shown,"truncated":rows.next().is_some()}))
+}
+
+fn storage_bytes(path: &Path) -> Option<(u64, u64)> {
+    let fs = rustix::fs::statvfs(path).ok()?;
+    let total = fs.f_blocks.checked_mul(fs.f_frsize)?;
+    let available = fs.f_bavail.checked_mul(fs.f_frsize)?;
+    (total > 0 && available <= total).then_some((total, available))
+}
+
+fn wifi_status() -> Value {
+    // The installed WLAN is fixed. Its link and private address are available
+    // without modem telemetry, network probes, or a privileged service.
+    let carrier = read_bounded(Path::new("/sys/class/net/wlan0/carrier"));
+    let address = || rustsimhub_media::addresses::wlan0().into_iter().next();
+    match carrier.as_deref().map(str::trim) {
+        Some("0") => json!({"interface": "wlan0", "connected": false}),
+        Some("1") => json!({"interface": "wlan0", "connected": true, "ipv4": address()}),
+        _ => Value::Null,
+    }
+}
+
+// The updater verifies this selection before systemd binds it read-only
+// into the service. Missing metadata is expected in standalone Core runs.
+fn selected_epoch(path: &Path) -> Option<u64> {
+    let mut manifest = String::new();
+    File::open(path)
+        .ok()?
+        .take(MAX_APP_MANIFEST + 1)
+        .read_to_string(&mut manifest)
+        .ok()?;
+    if manifest.len() as u64 > MAX_APP_MANIFEST {
+        return None;
+    }
+    let value: Value = serde_json::from_str(&manifest).ok()?;
+    value.get("epoch")?.as_u64().filter(|epoch| *epoch > 0)
+}
+
 pub(crate) fn snapshot() -> Value {
     let stat = read_bounded(Path::new("/proc/stat")).unwrap_or_default();
     let mem = read_bounded(Path::new("/proc/meminfo")).unwrap_or_default();
     let ticks = cpu_ticks(&stat);
-    let storage = rustix::fs::statvfs("/").ok().map(|s| {
-        let unit = s.f_frsize;
-        (
-            s.f_blocks.saturating_mul(unit),
-            s.f_bavail.saturating_mul(unit),
-        )
-    });
+    let storage = storage_bytes(Path::new("/"));
+    // Core sees the persistent data partition through this systemd bind mount.
+    // The host path /var/lib/rustsimhub is intentionally hidden in this service.
+    let data_storage = storage_bytes(Path::new("/var/lib/rustsimhub-core/state"));
     let string = |path: &str| read_bounded(Path::new(path)).and_then(|t| clean(&t));
     json!({
         "schema": 1,
         "firmware_version": env!("CARGO_PKG_VERSION"),
+        "firmware_epoch": selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json")),
         "model": string("/proc/device-tree/model"),
         "kernel": string("/proc/sys/kernel/osrelease"),
         "os": read_bounded(Path::new("/etc/os-release")).and_then(|t| pretty_name(&t)),
@@ -145,8 +205,11 @@ pub(crate) fn snapshot() -> Value {
         "memory_available_bytes": meminfo_bytes(&mem, "MemAvailable"),
         "storage_total_bytes": storage.map(|s| s.0),
         "storage_free_bytes": storage.map(|s| s.1),
+        "data_storage_total_bytes": data_storage.map(|s| s.0),
+        "data_storage_free_bytes": data_storage.map(|s| s.1),
         "temperature_c": temperature(),
         "uptime_seconds": read_bounded(Path::new("/proc/uptime")).and_then(|t| first_f64(&t)).map(|v| v as u64),
+        "wifi": wifi_status(),
     })
 }
 
@@ -227,6 +290,41 @@ mod tests {
         }
     }
     #[test]
+    fn absent_storage_is_unknown_and_root_capacity_is_valid() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(storage_bytes(&directory.path().join("missing")), None);
+        let (total, available) = storage_bytes(Path::new("/")).unwrap();
+        assert!(total > 0 && available <= total);
+    }
+
+    #[test]
+    fn selected_epoch_requires_a_bounded_positive_integer_manifest() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("manifest.json");
+        assert_eq!(selected_epoch(&path), None);
+        for bad in [
+            "",
+            "{}",
+            r#"{"epoch":"176"}"#,
+            r#"{"epoch":0}"#,
+            r#"{"epoch":-1}"#,
+            r#"{"epoch":1.5}"#,
+        ] {
+            std::fs::write(&path, bad).unwrap();
+            assert_eq!(selected_epoch(&path), None, "{bad}");
+        }
+        let valid = r#"{"epoch":176}"#;
+        std::fs::write(&path, valid).unwrap();
+        assert_eq!(selected_epoch(&path), Some(176));
+        std::fs::write(
+            &path,
+            format!("{valid:width$}", width = MAX_APP_MANIFEST as usize + 1),
+        )
+        .unwrap();
+        assert_eq!(selected_epoch(&path), None);
+    }
+
+    #[test]
     fn snapshot_has_a_fixed_shape_without_identifiers() {
         let value = snapshot();
         let keys: std::collections::BTreeSet<_> =
@@ -234,6 +332,7 @@ mod tests {
         let expected: std::collections::BTreeSet<_> = [
             "schema",
             "firmware_version",
+            "firmware_epoch",
             "model",
             "kernel",
             "os",
@@ -245,8 +344,11 @@ mod tests {
             "memory_available_bytes",
             "storage_total_bytes",
             "storage_free_bytes",
+            "data_storage_total_bytes",
+            "data_storage_free_bytes",
             "temperature_c",
             "uptime_seconds",
+            "wifi",
         ]
         .map(str::to_owned)
         .into_iter()

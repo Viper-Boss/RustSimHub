@@ -590,6 +590,7 @@ async fn actual_usb_api_and_nm_adapter_preserve_original_principal_and_owned_rol
                     idempotency_key: key,
                     ssid,
                     passphrase: "synthetic-only-passphrase".into(),
+                    save_when_ready: false,
                 }
             }
         };
@@ -626,6 +627,7 @@ async fn actual_usb_api_and_nm_adapter_preserve_original_principal_and_owned_rol
                 idempotency_key: name.into(),
                 ssid: "合成USB网络".into(),
                 passphrase: "synthetic-only-passphrase".into(),
+                save_when_ready: false,
             }
         } else {
             AuthCommand::WifiBeginHidden {

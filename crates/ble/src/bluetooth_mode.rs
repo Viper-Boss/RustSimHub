@@ -138,6 +138,22 @@ fn execute(action: &str, mode: Mode) -> bool {
     run(SYSTEMCTL, "18s", &[action, mode.unit()]).is_ok_and(|v| v.status.success())
 }
 
+fn airsim_unpaired() -> bool {
+    let state = "/var/lib/rustsimhub/rustsimhub-v1/system/voble";
+    if matches!(
+        std::path::Path::new(state).join("state.json").try_exists(),
+        Ok(false)
+    ) {
+        return true;
+    }
+    run(
+        "/usr/local/libexec/rustsimhub-airsim-pairing",
+        "2s",
+        &["status", state],
+    )
+    .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"unpaired")
+}
+
 fn quiescent() -> bool {
     let check = || -> Option<bool> {
         let listed = run(MMCLI, "2s", &["-L"]).ok()?;
@@ -224,7 +240,11 @@ fn switch(previous: Mode, target: Mode) -> Result<(), &'static str> {
     }
     let ready = quiescent()
         && execute("start", target)
-        && matches!(active(target), Ok(true))
+        && match active(target) {
+            Ok(true) => true,
+            Ok(false) => target == Mode::Airsim && airsim_unpaired(),
+            Err(_) => false,
+        }
         && matches!(active(target.other()), Ok(false));
     if ready && save(target).is_ok() {
         return Ok(());

@@ -24,6 +24,154 @@ pub struct AuthRequest {
     pub id: String,
     pub command: AuthCommand,
 }
+pub const UPDATE_BUNDLE_LIMIT: usize = 24 * 1024 * 1024 + 8192 + 76;
+pub const UPDATE_INBOX_NAME: &str = "update-upload";
+pub const UPDATE_INBOX_ACCEPTED: &str = "accepted";
+pub const UPDATE_INBOX_HEADER_LIMIT: usize = 2048;
+pub const UPDATE_RUN_PATH: &str = "/run/rustsimhub/web-update/current.json";
+pub const UPDATE_RUN_LIMIT: usize = 2048;
+pub const UPDATE_BACKUPS_PATH: &str = "/run/rustsimhub/web-update/backups.json";
+pub const UPDATE_DELETE_BACKUP: &str = "delete-backup";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateBackup {
+    pub epoch: u64,
+    pub manifest_sha256: String,
+}
+
+impl UpdateBackup {
+    pub fn valid(&self) -> bool {
+        self.epoch > 0 && source_valid(&self.manifest_sha256)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateBackups {
+    pub format: u8,
+    pub current: UpdateBackup,
+    pub backups: Vec<UpdateBackup>,
+}
+
+impl UpdateBackups {
+    pub fn valid(&self) -> bool {
+        let mut newer = &self.current;
+        self.format == 1
+            && self.current.valid()
+            && self.backups.len() <= 2
+            && self.backups.iter().all(|backup| {
+                let valid = backup.valid()
+                    && backup.epoch < newer.epoch
+                    && backup.manifest_sha256 != self.current.manifest_sha256
+                    && backup.manifest_sha256 != newer.manifest_sha256;
+                newer = backup;
+                valid
+            })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateBackupDeletion {
+    pub current: UpdateBackup,
+    pub backup: UpdateBackup,
+    pub expires_unix_secs: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateRunPhase {
+    Running,
+    Confirmed,
+    Restored,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateRunRecord {
+    pub format: u8,
+    pub request_id: String,
+    pub manifest_sha256: String,
+    pub epoch: u64,
+    pub baseline_sha256: String,
+    pub active_timers: [bool; 2],
+    pub phase: UpdateRunPhase,
+}
+
+impl UpdateRunRecord {
+    pub fn valid(&self) -> bool {
+        self.format == 1
+            && self.epoch > 0
+            && UpdateUpload::valid_reference(&self.request_id, &self.manifest_sha256)
+            && source_valid(&self.baseline_sha256)
+            && self.baseline_sha256 != self.manifest_sha256
+    }
+
+    pub fn matches(&self, upload: &UpdateUpload) -> bool {
+        self.request_id == upload.request_id
+            && self.manifest_sha256 == upload.manifest_sha256
+            && self.epoch == upload.epoch
+    }
+}
+
+pub const UPDATE_MANAGE_SCOPE: u16 = 1 << Scope::UpdateManage as u8;
+
+#[derive(Debug, PartialEq, Eq, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUploadBinding {
+    pub realm: String,
+    pub owner_key: [u8; 32],
+    pub generation: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUploadRecord {
+    pub format: u8,
+    pub binding: UpdateUploadBinding,
+    pub upload: UpdateUpload,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateUpload {
+    pub request_id: String,
+    pub manifest_sha256: String,
+    pub bundle_sha256: String,
+    pub epoch: u64,
+    pub length: u32,
+}
+
+impl UpdateUpload {
+    pub fn valid_reference(request_id: &str, manifest: &str) -> bool {
+        canonical_uuid(request_id) && source_valid(manifest)
+    }
+
+    pub fn valid(&self) -> bool {
+        Self::valid_reference(&self.request_id, &self.manifest_sha256)
+            && source_valid(&self.bundle_sha256)
+            && self.epoch > 0
+            && (1..=UPDATE_BUNDLE_LIMIT).contains(&(self.length as usize))
+    }
+}
+
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsbShareDns {
+    Cloudflare,
+    Quad9,
+}
+
+impl UsbShareDns {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cloudflare => "cloudflare",
+            Self::Quad9 => "quad9",
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthCommand {
@@ -45,6 +193,24 @@ pub enum AuthCommand {
     UsageStatsQuery {
         token: String,
         window: String,
+    },
+    SubmitUpdateUpload {
+        token: String,
+        upload: UpdateUpload,
+    },
+    UpdateUploadStatus {
+        token: String,
+    },
+    DiscardUpdateUpload {
+        token: String,
+        request_id: String,
+    },
+    DeleteUpdateBackup {
+        token: String,
+        backup: UpdateBackup,
+    },
+    AuthorizeUpdatePreview {
+        token: String,
     },
     NknStatus {
         token: String,
@@ -128,6 +294,23 @@ pub enum AuthCommand {
         token: String,
         after: String,
         limit: usize,
+    },
+    ForwardingRecentReceipts {
+        token: String,
+        before: Option<String>,
+        limit: usize,
+    },
+    ForwardingLogPage {
+        token: String,
+        before: Option<String>,
+        limit: usize,
+        filter: serde_json::Value,
+    },
+    ForwardingLogClear {
+        token: String,
+        through: String,
+        only: Option<String>,
+        filter: serde_json::Value,
     },
     ForwardingPrune {
         token: String,
@@ -258,16 +441,36 @@ pub enum AuthCommand {
     Capabilities {
         token: String,
     },
+    SimPinStatus {
+        token: String,
+    },
+    UnlockSimPin {
+        token: String,
+        pin: String,
+    },
+    SetSimPinAuto {
+        token: String,
+        pin: Option<String>,
+    },
     LineStatus {
         token: String,
     },
     SystemStatus {
         token: String,
     },
+    GnssStatus {
+        token: String,
+    },
+    ProcessList {
+        token: String,
+    },
     NetworkStatus {
         token: String,
     },
     WifiNetworks {
+        token: String,
+    },
+    WifiScan {
         token: String,
     },
     SetupApStatus {
@@ -333,6 +536,27 @@ pub enum AuthCommand {
     NetworkDiagnostics {
         token: String,
     },
+    DataRoamingStatus {
+        token: String,
+    },
+    PrepareDataRoaming {
+        token: String,
+    },
+    SetDataRoaming {
+        token: String,
+        enabled: bool,
+        confirmation: Option<String>,
+    },
+    PrepareMobileData {
+        token: String,
+        version: String,
+    },
+    SetMobileData {
+        token: String,
+        enabled: bool,
+        version: String,
+        confirmation: Option<String>,
+    },
     SetNetworkPolicy {
         token: String,
         request_id: String,
@@ -351,6 +575,12 @@ pub enum AuthCommand {
         idempotency_key: String,
         ssid: String,
         passphrase: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        save_when_ready: bool,
+    },
+    WifiConnectStatus {
+        token: String,
+        idempotency_key: String,
     },
     // Explicit opt-in: hidden infrastructure networks can require directed probes.
     WifiBeginHidden {
@@ -415,6 +645,34 @@ pub enum AuthCommand {
         token: String,
         sms_id: String,
     },
+    SetSmsDeletedBatch {
+        token: String,
+        sms_ids: Vec<String>,
+        deleted: bool,
+    },
+    SmsFolderStatus {
+        token: String,
+    },
+    ApplySmsFolder {
+        token: String,
+        version: rustsimhub_domain::InboxCursor,
+        head_seq: String,
+        purge: bool,
+    },
+    SmsOtpStatus {
+        token: String,
+    },
+    SmsOtpRecent {
+        token: String,
+        before: Option<rustsimhub_domain::InboxCursor>,
+        limit: usize,
+    },
+    ApplySmsOtpFolder {
+        token: String,
+        version: rustsimhub_domain::InboxCursor,
+        head_seq: String,
+        expected: u64,
+    },
     DeletedInbox {
         token: String,
         after: Option<rustsimhub_domain::InboxCursor>,
@@ -467,6 +725,18 @@ pub enum AuthCommand {
         token: String,
         before: Option<rustsimhub_domain::InboxCursor>,
         limit: usize,
+    },
+    CallHistoryStatus {
+        token: String,
+    },
+    DeleteCallHistory {
+        token: String,
+        call_ids: Vec<String>,
+    },
+    ClearCallHistory {
+        token: String,
+        through: rustsimhub_domain::InboxCursor,
+        expected: usize,
     },
     CallDetail {
         token: String,
@@ -524,6 +794,14 @@ pub enum AuthCommand {
     /// AirSIM gateway management (owner).
     BluetoothModeStatus {
         token: String,
+    },
+    UsbShareStatus {
+        token: String,
+    },
+    UsbShareSet {
+        token: String,
+        enabled: bool,
+        dns: UsbShareDns,
     },
     BluetoothModeSet {
         token: String,
@@ -634,7 +912,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         return Err(invalid());
     }
     let req: AuthRequest = serde_json::from_slice(body).map_err(|_| invalid())?;
-    if req.protocol != AUTH_PROTOCOL || req.id.is_empty() || req.id.len() > 128 {
+    if req.protocol != AUTH_PROTOCOL || !crate::valid_request_id(&req.id) {
         return Err(invalid());
     }
     let command = match &req.command {
@@ -690,7 +968,29 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
-        AuthCommand::NknStatus { token } if !source_valid(token) => return Err(invalid()),
+        AuthCommand::SubmitUpdateUpload { token, upload }
+            if !source_valid(token) || !upload.valid() =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::DiscardUpdateUpload { token, request_id }
+            if !source_valid(token) || !canonical_uuid(request_id) =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::UpdateUploadStatus { token } if !source_valid(token) => {
+            return Err(invalid());
+        }
+        AuthCommand::DeleteUpdateBackup { token, backup }
+            if !source_valid(token) || !backup.valid() =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::NknStatus { token } | AuthCommand::AuthorizeUpdatePreview { token }
+            if !source_valid(token) =>
+        {
+            return Err(invalid());
+        }
         AuthCommand::NknRequest {
             token,
             request_id,
@@ -869,6 +1169,55 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             limit,
         } => {
             if token.len() != 64 || !decimal_sequence(after) || !(1..=32).contains(limit) {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ForwardingRecentReceipts {
+            token,
+            before,
+            limit,
+        } => {
+            if token.len() != 64
+                || before
+                    .as_ref()
+                    .is_some_and(|seq| seq == "0" || !decimal_sequence(seq))
+                || !(1..=32).contains(limit)
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ForwardingLogPage {
+            token,
+            before,
+            limit,
+            filter,
+        } => {
+            if token.len() != 64
+                || before
+                    .as_ref()
+                    .is_some_and(|seq| seq == "0" || !decimal_sequence(seq))
+                || !(1..=32).contains(limit)
+                || !filter.is_object()
+                || filter.to_string().len() > 256
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ForwardingLogClear {
+            token,
+            through,
+            only,
+            filter,
+        } => {
+            if token.len() != 64
+                || !decimal_sequence(through)
+                || through == "0"
+                || only
+                    .as_ref()
+                    .is_some_and(|seq| seq == "0" || !decimal_sequence(seq))
+                || !filter.is_object()
+                || filter.to_string().len() > 256
+            {
                 return Err(invalid());
             }
         }
@@ -1235,6 +1584,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             idempotency_key,
             ssid,
             passphrase,
+            ..
         }
         | AuthCommand::WifiBeginHidden {
             token,
@@ -1265,6 +1615,10 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::WifiRequest {
             token,
             idempotency_key,
+        }
+        | AuthCommand::WifiConnectStatus {
+            token,
+            idempotency_key,
         } => {
             if token.len() != 64
                 || idempotency_key.is_empty()
@@ -1278,6 +1632,32 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::CallsRecent { token, limit, .. }
         | AuthCommand::CallEvents { token, limit, .. } => {
             if token.len() != 64 || !(1..=32).contains(limit) {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::CallHistoryStatus { token } => {
+            if token.len() != 64 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::DeleteCallHistory { token, call_ids } => {
+            if token.len() != 64
+                || !(1..=32).contains(&call_ids.len())
+                || !call_ids.iter().all(|id| canonical_uuid(id))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ClearCallHistory {
+            token,
+            through,
+            expected,
+        } => {
+            if token.len() != 64
+                || *expected == 0
+                || !canonical_uuid(&through.db_epoch)
+                || !decimal_sequence(&through.seq)
+            {
                 return Err(invalid());
             }
         }
@@ -1412,14 +1792,25 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         AuthCommand::Health { token }
         | AuthCommand::Capabilities { token }
         | AuthCommand::LineStatus { token }
+        | AuthCommand::SimPinStatus { token }
+        | AuthCommand::UnlockSimPin { token, .. }
+        | AuthCommand::SetSimPinAuto { token, .. }
         | AuthCommand::SystemStatus { token }
+        | AuthCommand::GnssStatus { token }
+        | AuthCommand::ProcessList { token }
+        | AuthCommand::DataRoamingStatus { token }
+        | AuthCommand::PrepareDataRoaming { token }
         | AuthCommand::NetworkStatus { token }
         | AuthCommand::WifiNetworks { token }
+        | AuthCommand::WifiScan { token }
         | AuthCommand::SetupApStatus { token }
         | AuthCommand::NetworkDiagnostics { token }
         | AuthCommand::SmsManagementStatus { token }
+        | AuthCommand::SmsFolderStatus { token }
         | AuthCommand::OpenPairing { token }
         | AuthCommand::BluetoothModeStatus { token }
+        | AuthCommand::UsbShareStatus { token }
+        | AuthCommand::UsbShareSet { token, .. }
         | AuthCommand::AirsimStatus { token }
         | AuthCommand::AirsimOpenPairing { token }
         | AuthCommand::AirsimClosePairing { token }
@@ -1523,13 +1914,101 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SetDataRoaming {
+            token,
+            enabled,
+            confirmation,
+        } => {
+            if token.len() != 64
+                || *enabled != confirmation.is_some()
+                || confirmation
+                    .as_ref()
+                    .is_some_and(|v| v.len() != 32 || !v.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::PrepareMobileData { token, version }
+            if !lowercase_hex(token, 64) || !lowercase_hex(version, 64) =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::SetMobileData {
+            token,
+            enabled,
+            version,
+            confirmation,
+        } => {
+            if !lowercase_hex(token, 64)
+                || !lowercase_hex(version, 64)
+                || *enabled != confirmation.is_some()
+                || confirmation
+                    .as_ref()
+                    .is_some_and(|code| !lowercase_hex(code, 32))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SmsOtpStatus { token } if token.len() != 64 => return Err(invalid()),
+        AuthCommand::SmsOtpRecent {
+            token,
+            before,
+            limit,
+        } => {
+            if token.len() != 64
+                || !(1..=32).contains(limit)
+                || before.as_ref().is_some_and(|cursor| {
+                    !canonical_uuid(&cursor.db_epoch) || !canonical_generation(&cursor.seq)
+                })
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ApplySmsOtpFolder {
+            token,
+            version,
+            head_seq,
+            expected,
+        } => {
+            if token.len() != 64
+                || !canonical_uuid(&version.db_epoch)
+                || !canonical_generation(&version.seq)
+                || !canonical_generation(head_seq)
+                || *expected == 0
+                || *expected >= i64::MAX as u64
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SetSmsDeletedBatch { token, sms_ids, .. } => {
+            if token.len() != 64
+                || !(1..=32).contains(&sms_ids.len())
+                || !sms_ids.iter().all(|id| canonical_uuid(id))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ApplySmsFolder {
+            token,
+            version,
+            head_seq,
+            ..
+        } => {
+            if token.len() != 64
+                || !canonical_uuid(&version.db_epoch)
+                || !canonical_generation(&version.seq)
+                || !canonical_generation(head_seq)
+            {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SmsDetail { token, sms_id }
         | AuthCommand::DeleteSms { token, sms_id }
         | AuthCommand::RestoreSms { token, sms_id }
         | AuthCommand::DeletedSmsDetail { token, sms_id }
             if token.len() != 64 || sms_id.len() != 36 =>
         {
-            return Err(invalid())
+            return Err(invalid());
         }
         _ => {}
     }
@@ -1565,8 +2044,11 @@ fn legacy_id(value: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
 }
 fn source_valid(source: &str) -> bool {
-    source.len() == 64
-        && source
+    lowercase_hex(source, 64)
+}
+fn lowercase_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
@@ -1580,6 +2062,71 @@ pub fn wifi_credentials_valid(ssid: &str, passphrase: &str) -> bool {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn authenticated_request_ids_are_bounded_printable_and_nonblank() {
+        let parse = |id: &str| {
+            let body = serde_json::json!({"protocol":2,"id":id,"command":{"op":"identity"}});
+            super::parse_auth_request(&serde_json::to_vec(&body).unwrap()).is_ok()
+        };
+        assert!(parse(&"a".repeat(128)));
+        for bad in ["", "   ", "request\nid", "\0", &"b".repeat(129)] {
+            assert!(!parse(bad));
+        }
+    }
+
+    #[test]
+    fn mobile_data_requires_exact_version_and_opening_confirmation() {
+        let version = "b".repeat(64);
+        let token = "a".repeat(64);
+        let parse = |command: serde_json::Value| {
+            let frame = serde_json::json!({"protocol":2,"id":"network","command":command});
+            super::parse_auth_request(&serde_json::to_vec(&frame).unwrap()).is_ok()
+        };
+        let prepare =
+            serde_json::json!({"op":"prepare_mobile_data","token":token,"version":version});
+        assert!(parse(prepare.clone()));
+        for invalid in [
+            serde_json::json!("B".repeat(64)),
+            serde_json::json!("f".repeat(63)),
+            serde_json::Value::Null,
+        ] {
+            let mut request = prepare.clone();
+            request["version"] = invalid;
+            assert!(!parse(request));
+        }
+        let close = serde_json::json!({"op":"set_mobile_data","token":token,
+            "version":version,"enabled":false,"confirmation":null});
+        assert!(parse(close.clone()));
+        let mut open = close;
+        open["enabled"] = serde_json::json!(true);
+        assert!(!parse(open.clone()));
+        open["confirmation"] = serde_json::json!("c".repeat(32));
+        assert!(parse(open.clone()));
+        open["enabled"] = serde_json::json!(false);
+        assert!(!parse(open));
+    }
+
+    #[test]
+    fn update_backup_deletion_accepts_only_an_epoch_and_signed_manifest_digest() {
+        let valid = serde_json::json!({"protocol":2,"id":"backup","command":{
+            "op":"delete_update_backup","token":"a".repeat(64),
+            "backup":{"epoch":117,"manifest_sha256":"b".repeat(64)}
+        }});
+        let parse = |value: &serde_json::Value| {
+            super::parse_auth_request(&serde_json::to_vec(value).unwrap()).is_ok()
+        };
+        assert!(parse(&valid));
+        for (field, value) in [
+            ("epoch", serde_json::json!(0)),
+            ("manifest_sha256", serde_json::json!("../versions")),
+            ("path", serde_json::json!("/opt")),
+        ] {
+            let mut invalid = valid.clone();
+            invalid["command"]["backup"][field] = value;
+            assert!(!parse(&invalid));
+        }
+    }
+
     #[test]
     fn setup_ap_commands_are_finite_and_cannot_supply_root_authority_or_settings() {
         for op in ["setup_ap_status", "setup_ap_start", "setup_ap_cancel"] {
@@ -1953,6 +2500,28 @@ mod tests {
             assert!(parse_auth_request(&serde_json::to_vec(&v).unwrap()).is_err());
         }
     }
+    #[test]
+    fn gnss_status_only_accepts_a_token() {
+        let request = serde_json::json!({
+            "protocol":2,"id":"gd","command":{"op":"gnss_status","token":"a".repeat(64)}
+        });
+        let parse =
+            |value: &serde_json::Value| parse_auth_request(&serde_json::to_vec(value).unwrap());
+        assert!(matches!(
+            parse(&request).unwrap().command,
+            AuthCommand::GnssStatus { .. }
+        ));
+        for (key, value) in [
+            ("token", serde_json::json!("")),
+            ("enabled", serde_json::json!(true)),
+            ("path", serde_json::json!("modem")),
+        ] {
+            let mut invalid = request.clone();
+            invalid["command"][key] = value;
+            assert!(parse(&invalid).is_err());
+        }
+    }
+
     #[test]
     fn network_settings_reject_paths_invalid_limits_and_missing_authority() {
         let valid = serde_json::json!({"protocol":2,"id":"network","command":{"op":"set_network_policy","token":"a".repeat(64),"request_id":"11111111-1111-4111-8111-111111111111","enabled":true,"limit_bytes":1000000,"reset_day":31}});

@@ -490,14 +490,19 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         edge: 65529,
         worker: rustix::process::geteuid().as_raw(),
     };
+    let (observed, busy_reply) = tokio::sync::oneshot::channel();
     let server = tokio::spawn(async move {
-        for _ in 0..6 {
+        let mut observed = Some(observed);
+        for connection in 0..7 {
             let (mut stream, _) = listener.accept().await.unwrap();
             let role = access.route(&stream).unwrap();
             assert!(role == Route::Worker);
             handle(&mut stream, auth.clone(), c.clone(), role)
                 .await
                 .unwrap();
+            if connection == 2 {
+                observed.take().unwrap().send(()).unwrap();
+            }
         }
     });
     assert!(wire::request(
@@ -513,7 +518,25 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         token(&lease),
     );
     let claim = client.acquire().await.unwrap().unwrap();
-    for stage in [Stage::BeforeConnect, Stage::BeforeTls, Stage::BeforeSubmit] {
+    let (held, holding) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    let auth = f.auth.clone();
+    let holder = std::thread::spawn(move || {
+        let _guard = auth.lock().unwrap();
+        held.send(()).unwrap();
+        released.recv_timeout(Duration::from_secs(5)).unwrap();
+    });
+    holding.recv_timeout(Duration::from_secs(2)).unwrap();
+    let (checked, ()) = tokio::join!(client.check(Stage::BeforeConnect, &claim), async {
+        tokio::time::timeout(Duration::from_secs(2), busy_reply)
+            .await
+            .unwrap()
+            .unwrap();
+        release.send(()).unwrap();
+        holder.join().unwrap();
+    });
+    checked.unwrap();
+    for stage in [Stage::BeforeTls, Stage::BeforeSubmit] {
         client.check(stage, &claim).await.unwrap();
     }
     client
@@ -527,19 +550,12 @@ async fn actual_socket_worker_client_uses_peer_uid_and_each_live_fence() {
         .await
         .unwrap();
     server.await.unwrap();
-    assert_eq!(
-        f.control
-            .0
-            .lock()
-            .unwrap()
-            .queue
-            .as_ref()
-            .unwrap()
-            .status()
-            .unwrap()
-            .unknown,
-        1
-    );
+    let state = f.control.0.lock().unwrap();
+    let queue = state.queue.as_ref().unwrap();
+    assert_eq!(queue.status().unwrap().unknown, 1);
+    let receipts = queue.receipts(0, 1).unwrap();
+    assert_eq!(receipts[0].state, State::Unknown);
+    assert_eq!(receipts[0].failure_reason, Some(Failure::Cancelled));
 }
 
 #[tokio::test]
@@ -748,5 +764,93 @@ async fn smtp_original_core_enforces_seven_stages_tagged_confirmation_and_ambigu
             .await
             .unwrap()["claim"]
             .is_null());
+    }
+}
+
+fn set_line(f: &Fixture, status: rustsimhub_storage::LineStatus, fingerprint: Option<[u8; 32]>) {
+    f.store
+        .handle()
+        .observe_line(rustsimhub_storage::LineObservation {
+            backend: "synthetic modem".into(),
+            fingerprint,
+            status,
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn transient_line_waits_without_renewal_or_reserving_a_message() {
+    use rustsimhub_storage::LineStatus::*;
+    let f = Fixture::new();
+    f.request(f.configure(0, REQUEST, true)).await;
+    let lease = root(&f, wire::Command::Grant {}).await;
+    let poll = || wire::Command::Acquire {
+        lease: token(&lease),
+    };
+    let deadline = || {
+        f.control
+            .0
+            .lock()
+            .unwrap()
+            .worker
+            .as_ref()
+            .unwrap()
+            .deadline
+    };
+    let original = deadline();
+    f.incoming("pending");
+    set_line(&f, Observing, Some([19; 32]));
+    for _ in 0..2 {
+        assert_eq!(
+            worker(&f, poll()).await.unwrap(),
+            json!({"claim":null,"claim_sha256":null})
+        );
+        assert_eq!(deadline(), original);
+    }
+    set_line(&f, Ready, Some([19; 32]));
+    assert!(worker(&f, poll()).await.unwrap()["claim"].is_object());
+    set_line(&f, Unavailable, None);
+    assert!(matches!(worker(&f, poll()).await, Err(Error::Forbidden)));
+}
+
+#[tokio::test]
+async fn transient_line_cannot_bypass_revocation_expiry_or_sim_change() {
+    use rustsimhub_storage::LineStatus::*;
+    for mode in ["revoke", "expire", "disable", "change", "absent", "locked"] {
+        let f = Fixture::new();
+        f.request(f.configure(0, REQUEST, true)).await;
+        let lease = root(&f, wire::Command::Grant {}).await;
+        let poll = || wire::Command::Acquire {
+            lease: token(&lease),
+        };
+        f.incoming("previous line");
+        set_line(&f, Unavailable, None);
+        assert!(worker(&f, poll()).await.unwrap()["claim"].is_null());
+        match mode {
+            "revoke" => {
+                root(&f, wire::Command::Revoke {}).await;
+            }
+            "expire" => {
+                f.control
+                    .0
+                    .lock()
+                    .unwrap()
+                    .worker
+                    .as_mut()
+                    .unwrap()
+                    .deadline = Instant::now() - Duration::from_secs(1)
+            }
+            "disable" => {
+                f.request(f.configure(1, CHANGE, false)).await;
+            }
+            "change" => {
+                set_line(&f, Ready, Some([20; 32]));
+                assert!(worker(&f, poll()).await.unwrap()["claim"].is_null());
+                continue;
+            }
+            "absent" => set_line(&f, Absent, None),
+            _ => set_line(&f, Locked, None),
+        }
+        assert!(matches!(worker(&f, poll()).await, Err(Error::Forbidden)));
     }
 }

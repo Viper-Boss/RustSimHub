@@ -31,7 +31,9 @@ test "$(grep -Ec '^[0-9a-f]{64}  (payload-[0-8]|ledger.sha256|passwd.sha256|grou
 sha256sum -c SHA256SUMS >/dev/null
 test "$(cat boot-id)" = "$(cat /proc/sys/kernel/random/boot_id)"
 digest() { sha256sum "$1" | cut -d ' ' -f 1; }
-test "$(digest /run/rustsimhub-app/selected/manifest.json)" = "$(cat confirmed.sha256)"
+selected=/run/rustsimhub-app/selected
+manifest_sha=$(cat confirmed.sha256)
+test "$(digest "$selected/manifest.json")" = "$manifest_sha"
 test "$(digest /var/lib/rustsimhub/rustsimhub-v1/system/app/state.json)" = "$(cat ledger.sha256)"
 test "$(digest /etc/systemd/system/rustsimhub-core.service)" = "$(cat core-unit.sha256)"
 test ! -e /run/rustsimhub-app/recovery.used
@@ -87,6 +89,16 @@ if test "$action" = --rollback;then
  exit 0
 fi
 
+# Verify the selected payload again with the installed board-specific trust.
+# RuntimeDirectoryPreserve=yes keeps this selection available after app-select stops.
+selected_directory=$(readlink -e -- "$selected")
+test "$selected_directory" = "/opt/rustsimhub/versions/$manifest_sha"
+test -x "$selected_directory/rustsimhub-forwarder"
+/usr/libexec/rustsimhub/rustsimhub-update verify-package /usr/share/rustsimhub/release.public "$selected_directory" >/dev/null
+test "$(systemctl show --value -p LoadState rustsimhub-core.service)" = loaded
+core_drop_ins=$(systemctl show --value -p DropInPaths rustsimhub-core.service)
+test -z "$core_drop_ins"
+test "$(systemctl show --value -p NeedDaemonReload rustsimhub-core.service)" = no
 test "$(digest /etc/passwd)" = "$(cat passwd.sha256)"
 test "$(digest /etc/group)" = "$(cat group.sha256)"
 for name in 983 rustsimhub-forwarder;do

@@ -72,7 +72,7 @@ impl Framer {
                 .iter_mut()
                 .zip(self.pending[at..at + FRAME_BYTES].as_chunks::<2>().0)
             {
-                *sample = i16::from_le_bytes([chunk[0], chunk[1]]);
+                *sample = i16::from_le_bytes(*chunk);
             }
             frames.push(Frame {
                 samples,

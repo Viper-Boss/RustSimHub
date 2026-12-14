@@ -29,6 +29,8 @@ function setup(options={}){
   assert.equal(path,'/api/media/v1');assert.equal(request.credentials,'omit');assert.equal(request.cache,'no-store');const body=JSON.parse(request.body);calls.push(body.command.op);requests.push(body);assert(!('peer_key' in body.command)&&!('ticket' in body.command));
   if(!activated&&body.command.op!=='stop')assert.equal(input.enabled,false);
   if(body.command.op==='connect'&&options.connectWait)await options.connectWait.promise;
+  const rejected=options.reject?.(body);
+  if(rejected)return{ok:false,status:rejected.status,json:async()=>rejected.body};
   if(options.activateError&&body.command.op==='activate')throw Error('synthetic lost reply');
   if(body.command.op==='poll'&&pollBusy-->0)return{ok:false,status:options.pollStatus||429};
   if(body.command.op==='activate'&&options.activateStatus)return{ok:false,status:options.activateStatus};
@@ -114,5 +116,25 @@ function setup(options={}){
 {
  const f=setup();await f.link.connect({token:context.token,lease:null},{stream:f.stream});f.link.updateAuthentication(context.token,'e'.repeat(64));
  await f.link.start({...context,token:'e'.repeat(64)},{stream:f.stream});assert.equal(f.peers.length,1);assert.equal(f.calls.filter(c=>c==='connect').length,1);assert.equal(f.calls.filter(c=>c==='prepare').length,0);assert.equal(f.calls.filter(c=>c==='activate').length,1);await f.link.stop();
+}
+{
+ const f=setup({reject:({command})=>command.op==='connect'?{status:400,body:{error:'media_no_peer_candidate',offer:'private_sdp'}}:null});
+ await assert.rejects(f.link.connect({token:context.token,lease:null},{stream:f.stream}),error=>
+  error.status===400&&/声音预连接未获确认.*HTTPS 地址/.test(error.message)&&!/private_sdp/.test(error.message));
+ assert.deepEqual(f.calls,['connect','stop']);assert(f.input.stopped&&f.peers[0].closed);
+}
+{
+ const f=setup({reject:({command})=>command.op==='prepare'?{status:400,body:{error:'confidential_backend_text'}}:null});
+ await assert.rejects(f.link.start(context),error=>
+  error.status===400&&/通话声音协商未获确认/.test(error.message)&&!/confidential_backend_text|避开代理/.test(error.message));
+ assert.deepEqual(f.calls,['prepare','stop']);
+}
+for(const [status,code,hint] of [[410,'media_preflight_expired',/已过期/],[400,'request_denied',/可能已经结束/]]){
+ let expire=false;
+ const f=setup({reject:({command})=>expire&&command.op==='poll'?{status,body:{error:code}}:null});
+ await f.link.connect({token:context.token,lease:null},{stream:f.stream});
+ expire=true;
+ await assert.rejects(f.link.hold(),error=>error.status===status&&/核对声音连接/.test(error.message)&&hint.test(error.message));
+ assert(f.input.stopped&&f.peers[0].closed);assert.equal(f.calls.filter(op=>op==='activate').length,0);
 }
 console.log('Web media lifecycle passed: single activation, authentication rotation without reconnect, late permission cancellation, mute, close, lost replies, identity and secure-context gates');

@@ -167,7 +167,11 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
         dc, dchild = mp.Pipe()
         tc, tchild = mp.Pipe()
         servers = [mp.Process(target=fixture.dns_server, args=(dns, dchild, 'dns' if close_at == 'dns' else None)),
-                   mp.Process(target=fixture.tls_server, args=(tcp, tchild, str(base/'server.pem'), str(base/'server.key'), False, 0 if close_at else 1 if managed else 0, False, close_at if close_at != 'dns' else None))]
+                   mp.Process(target=fixture.tls_server,
+                              args=(tcp, tchild, str(base/'server.pem'), str(base/'server.key'), False,
+                                    0 if close_at else 1 if managed else 0, False,
+                                    close_at if close_at != 'dns' else None),
+                              kwargs={'reject_request': 5} if managed and not close_at else {})]
         sock = str(base/'ipc/core.sock')
         context = {'core_socket': sock, 'core_uid': CORE, 'worker_uid': WORKER,
             'worker_gid': IPC, 'worker_group': IPC, 'program': str(base/'forwarder'),
@@ -191,14 +195,17 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
             return subprocess.run(['systemctl', '--no-ask-password', *args], check=check,
                                   capture_output=True, text=True, timeout=22)
 
-        def rpc(uid, command, protocol=4, allow_denied=False):
+        def rpc(uid, command, protocol=4, polling_receipt=False):
             request = {'protocol': protocol, 'id': str(uuid.uuid4()), 'command': command}
             result = subprocess.run([sys.executable, str(base/'client.py'), '--client', sock], input=json.dumps(request),
                 text=True, capture_output=True, timeout=13 if managed else 6,
                 user=uid, group=IPC, extra_groups=[IPC], cwd=base)
             assert result.returncode == 0, 'Core transport failed'
             response = json.loads(result.stdout)
-            assert 'error' not in response or (allow_denied and response.get('error') == 'denied'), 'Core refused request'
+            if 'error' in response:
+                assert (polling_receipt
+                        and command['op'] in ('forwarding_test_request', 'forwarding_receipts')
+                        and response['error'] in ('busy', 'denied')), 'Core refused request'
             return response
 
         def root(action, check=True):
@@ -280,11 +287,18 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
                 rule.chmod(0o644)
                 ctl('start', 'polkit.service')  # Shared system infrastructure; never stop it in cleanup.
                 time.sleep(1)  # Permit its rule monitor to load only this temporary rule.
-            network()
             disabled = rpc(EDGE, {'op': 'set_forwarding_enabled', 'token': owner, 'expected_generation': 1,
                        'request_id': str(uuid.uuid4()), 'enabled': False}, 2)
             if managed:
                 assert disabled['process_state_verified'] and disabled['state'] == 'disabled', disabled
+                status_request = {'op': 'forwarding_status', 'token': owner}
+                unready = rpc(EDGE, status_request, 2)
+                assert unready['state'] == 'disabled' and unready['quick_test_route_ready'] is False, unready
+            network()
+            if managed:
+                ready = rpc(EDGE, status_request, 2)
+                assert ready['state'] == 'disabled' and ready['quick_test_route_ready'] is True, ready
+                assert ctl('show', name, '--property=MainPID', '--value').stdout.strip() == '0'
             root('reconcile')
             assert report()['state'] == 'disabled' and report()['process_state_verified']
             ctl('start', name)
@@ -388,9 +402,9 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
                 admitted = rpc(EDGE, probe, 2)
                 assert admitted['accepted'] and admitted['quick_test']
                 probe_observation = {}
-                def probe_closed():
-                    receipt = rpc(EDGE, {'op': 'forwarding_test_request', 'token': owner, 'request_id': probe_id}, 2,
-                                  allow_denied=True)
+                def probe_closed(request_id, state, reason=None):
+                    receipt = rpc(EDGE, {'op': 'forwarding_test_request', 'token': owner, 'request_id': request_id}, 2,
+                                  polling_receipt=True)
                     # This read shares Core's nonblocking Auth/queue mutexes
                     # with the worker. A refused read is not a final receipt.
                     # Retry only observation within the existing 20s bound;
@@ -400,12 +414,22 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
                         return False
                     probe_observation.update(known=receipt['known'], state=(receipt.get('receipt') or {}).get('state'),
                         quick_active=receipt.get('quick_active'), automatic_stop_verified=receipt.get('automatic_stop_verified'))
-                    return receipt['known'] and receipt['receipt']['state'] == 'confirmed' and receipt['quick_active'] is False and receipt['automatic_stop_verified'] is True
-                fixture.wait_for(probe_closed, 20)
+                    if not (receipt['known'] and receipt['receipt']['state'] == state
+                            and receipt['quick_active'] is False and receipt['automatic_stop_verified'] is True):
+                        return False
+                    assert receipt['receipt'].get('failure_reason') == reason
+                    assert 'SYNTHETIC_REPLY_MUST_NOT_LEAK' not in json.dumps(receipt)
+                    return True
+                fixture.wait_for(lambda: probe_closed(probe_id, 'confirmed'), 20)
                 assert event_count() == 4
                 assert rpc(EDGE, probe, 2)['receipt']['state'] == 'confirmed'
+                declined_id = str(uuid.uuid4())
+                declined_probe = {**probe, 'request_id': declined_id}
+                assert rpc(EDGE, declined_probe, 2)['accepted']
+                fixture.wait_for(lambda: probe_closed(declined_id, 'unknown', 'unconfirmed'), 20)
+                assert rpc(EDGE, declined_probe, 2)['receipt']['failure_reason'] == 'unconfirmed'
                 time.sleep(.2)
-                assert event_count() == 4
+                assert event_count() == 5
                 assert report()['state'] == 'disabled' and report()['process_state_verified']
                 assert ctl('show', name, '--property=MainPID', '--value').stdout.strip() == '0'
                 assert not (base/'persistent/enabled.json').exists()
@@ -422,9 +446,10 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
             assert report()['state'] == 'disabled'
             dc.send('stop')
             tc.send('stop')
-            assert dc.poll(2) and dc.recv()['dns_queries'] == (4 if managed else 2)
+            assert dc.poll(2) and dc.recv()['dns_queries'] == (5 if managed else 2)
             fixture.wait_for(lambda: fixture.drain_result(tc, events), 3)
-            assert next(v for v in events if 'http_requests' in v)['http_requests'] == (4 if managed else 2)
+            http_requests = next(v for v in events if 'http_requests' in v)['http_requests']
+            assert http_requests == (5 if managed else 2)
             for server in started:
                 server.join(timeout=3)
                 assert server.exitcode == 0
@@ -477,8 +502,9 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
         'retained_credentials_and_exact_configuration_receipt': managed,
         'temporary_polkit_rule_removed': managed,
         'synthetic_test_once_and_exact_receipt': managed,
-        'http_requests': 4 if managed else 2, 'extra_child_forcibly_reaped': True, 'off_startup_job_created_no_worker': True,
+        'http_requests': http_requests, 'extra_child_forcibly_reaped': True, 'off_startup_job_created_no_worker': True,
         'off_state_quick_probe_and_automatic_stop': managed,
+        'off_state_refusal_reason_and_automatic_stop': managed,
         'credential_metadata_negative_cases': 3, 'credential_ipc_positive_control': True,
         'root_and_service_credentials_removed_on_off': True,
         'boot_oneshot_skipped_when_off': True, 'boot_reconcile_idempotent_when_on': True,

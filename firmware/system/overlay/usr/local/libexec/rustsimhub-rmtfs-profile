@@ -18,9 +18,13 @@ if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
 fi
 test -f "$marker" && test ! -L "$marker"
 test "$(stat -c '%u:%g:%a:%h' "$marker")" = "$owner:$owner:600:1"
-test "$(cat "$marker")" = RustSimHub.Ufi003.Unicom.VoLTE.v1
+case "$(cat "$marker")" in
+ RustSimHub.Ufi003.Unicom.VoLTE.v1) board=thwc,ufi003 ;;
+ RustSimHub.Ufi001c.Unicom.VoLTE.v1) board=thwc,ufi001c ;;
+ *) exit 1 ;;
+esac
 /usr/local/libexec/rustsimhub-state-check --read-only
-tr '\000' '\n' < "$compatible" | grep -qx 'thwc,ufi003'
+tr '\000' '\n' < "$compatible" | grep -Fqx "$board"
 for folder in /var/lib/rustsimhub/.private-modem "$profile"; do
  test -d "$folder" && test ! -L "$folder"
  test "$(stat -c '%u:%g:%a' "$folder")" = "$owner:$owner:700"
@@ -37,6 +41,32 @@ awk '
  END { if (length(seen) != 4) exit 1 }
 ' "$profile/SHA256SUMS"
 (cd "$profile" && sha256sum --status -c SHA256SUMS)
+if [ "$board" = thwc,ufi001c ]; then
+ # The files contain local modem state. Verify the physical device as well as the board.
+ identity="$profile/device-cid.sha256"
+ cid=/sys/class/block/mmcblk0/device/cid
+ test -f "$identity" && test ! -L "$identity"
+ test "$(stat -c '%u:%g:%a:%h:%s' "$identity")" = "$owner:$owner:600:1:65"
+ LC_ALL=C grep -Eq '^[a-f0-9]{64}$' "$identity"
+ LC_ALL=C grep -Eq '^[a-fA-F0-9]{32}$' "$cid"
+ observed=$(sha256sum "$cid")
+ test "${observed%% *}" = "$(cat "$identity")"
+fi
 if [ "$check" = yes ]; then echo 'rmtfs profile: private owner shadow verified; no change'; exit 0; fi
+if [ "$board" = thwc,ufi001c ]; then
+ # This board's verified voice profile ran on writable isolated copies.
+ # Start from the checked owner snapshot on each service restart.
+ run=/run/rustsimhub-rmtfs
+ test -d "$run" && test ! -L "$run"
+ test "$(stat -c '%u:%g:%a' "$run")" = "$owner:$owner:700"
+ test "$(findmnt -rn -T "$run" -o FSTYPE)" = tmpfs
+ work=$(mktemp -d "$run/working.XXXXXXXX")
+ for name in SHA256SUMS modem_fs1 modem_fs2 modem_fsc modem_fsg; do
+  install -m 0600 "$profile/$name" "$work/$name"
+ done
+ (cd "$work"; sha256sum --status -c SHA256SUMS)
+ echo 'rmtfs: verified private owner profile, temporary working files'
+ exec /usr/bin/rmtfs -o "$work" -s
+fi
 echo 'rmtfs: verified private owner profile, read-only shadow mode'
 exec /usr/bin/rmtfs -r -o "$profile" -s

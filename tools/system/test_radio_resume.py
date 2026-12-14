@@ -29,7 +29,7 @@ class ResumeTests(unittest.TestCase):
         return p/'state'
 
     def run_script(self):
-        text=SCRIPT.read_text().replace('/var/lib/rustsimhub/.private-firmware',str(self.bundle)).replace('/sys/class/remoteproc',str(self.sys)).replace('/usr/lib/firmware',str(self.dest)).replace('/usr/local/libexec/rustsimhub-device-firmware --check',self.check)
+        text=SCRIPT.read_text().replace('$(/usr/local/libexec/rustsimhub-firmware-cache-path)',str(self.bundle)).replace('/sys/class/remoteproc',str(self.sys)).replace('/usr/lib/firmware',str(self.dest)).replace('/usr/local/libexec/rustsimhub-device-firmware --check',self.check)
         p=self.root/'resume';p.write_text(text)
         return subprocess.run(['sh',str(p)],env=self.env,capture_output=True,text=True)
 
@@ -59,5 +59,37 @@ class ResumeTests(unittest.TestCase):
         a=self.proc(0,'4080000.remoteproc','offline')
         self.assertEqual(self.run_script().returncode,0)
         self.assertEqual(a.read_text(),'offline')
+
+class StartupPolicyTests(unittest.TestCase):
+    def test_management_survives_a_modem_failure(self):
+        from configparser import ConfigParser
+        units = SCRIPT.parents[3] / 'etc/systemd/system'
+        manager = ConfigParser()
+        manager.read(units / 'NetworkManager.service.d/rustsimhub.conf')
+        modem = ConfigParser()
+        modem.read(units / 'ModemManager.service.d/rustsimhub.conf')
+        radio = 'rustsimhub-radio-resume.service'
+        self.assertNotIn(radio, manager['Unit']['Requires'].split())
+        self.assertIn('rustsimhub-device-firmware.service', manager['Unit']['Requires'].split())
+        self.assertIn(radio, manager['Unit']['Wants'].split())
+        self.assertIn(radio, manager['Unit']['After'].split())
+        self.assertIn(radio, modem['Unit']['Requires'].split())
+
+    def test_boot_retry_is_bounded_and_requires_an_enabled_policy(self):
+        from configparser import ConfigParser
+        unit = ConfigParser(strict=False)
+        unit.read(SCRIPT.parents[4] / 'forwarding/rustsimhub-forwarder-boot.service')
+        gate, service = unit['Unit'], unit['Service']
+        self.assertEqual(gate['ConditionPathExists'],
+                         '/var/lib/rustsimhub/rustsimhub-v1/system/forwarding/enabled.json')
+        self.assertEqual(service['ExecCondition'], '/usr/bin/test -f ' + gate['ConditionPathExists'])
+        self.assertIn('rustsimhub-app.target', gate['PartOf'].split())
+        self.assertEqual(service['Restart'], 'on-failure')
+        self.assertEqual(gate.getint('StartLimitBurst'), 2)
+        self.assertEqual(service.getint('RestartSec'), 150)
+        attempt = sum(service.getint(k) for k in ('TimeoutStartSec', 'TimeoutStopSec', 'RestartSec'))
+        self.assertGreater(gate.getint('StartLimitIntervalSec'), 2 * attempt)
+        self.assertTrue(service['ExecStart'].endswith(' --root-reconcile'))
+
 
 if __name__=='__main__': unittest.main()

@@ -6,6 +6,152 @@ mod legacy_binding;
 mod recovery_grants;
 
 #[tokio::test]
+async fn update_preview_requires_current_owner_even_with_delegated_update_scope() {
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let mut auth = Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap();
+    let owner = SigningKey::from_bytes(&[111; 32]);
+    let owner_key = owner.verifying_key().to_bytes();
+    let claim = auth.bootstrap_challenge(owner_key).unwrap();
+    auth.bootstrap_finish(&claim.id, &owner.sign(&claim.transcript).to_bytes())
+        .unwrap();
+    let login = auth.login_challenge(owner_key).unwrap();
+    let owner_token = auth
+        .login_finish(&login.id, &owner.sign(&login.transcript).to_bytes())
+        .unwrap();
+
+    let client = SigningKey::from_bytes(&[112; 32]);
+    let client_key = client.verifying_key().to_bytes();
+    let kind = rustsimhub_policy::Kind::Client;
+    let scopes = [Scope::UpdateManage];
+    auth.open_pairing(owner_token.expose()).unwrap();
+    let pair = auth.pairing_challenge(client_key, kind, &scopes).unwrap();
+    let id = auth
+        .pairing_finish(&pair.id, &client.sign(&pair.transcript).to_bytes())
+        .unwrap();
+    auth.approve(owner_token.expose(), &id, client_key, kind, &scopes)
+        .unwrap();
+    let login = auth.login_challenge(client_key).unwrap();
+    let client_token = auth
+        .login_finish(&login.id, &client.sign(&login.transcript).to_bytes())
+        .unwrap();
+    let auth = Arc::new(Mutex::new(auth));
+    for (token, allowed) in [
+        (owner_token.expose(), true),
+        (client_token.expose(), false),
+        (&"0".repeat(64), false),
+    ] {
+        let result = round_trip(
+            AuthCommand::AuthorizeUpdatePreview {
+                token: token.into(),
+            },
+            auth.clone(),
+        )
+        .await;
+        if allowed {
+            assert_eq!(result, json!({"update_preview_authorized":true}));
+        } else {
+            assert_eq!(result["error"], "denied");
+        }
+        let deletion = round_trip_with_providers(
+            AuthCommand::DeleteUpdateBackup {
+                token: token.into(),
+                backup: rustsimhub_wire::UpdateBackup {
+                    epoch: 1,
+                    manifest_sha256: "a".repeat(64),
+                },
+            },
+            auth.clone(),
+            Providers {
+                update_upload: Some(Arc::new(crate::update_upload::Inbox::new(d.path()))),
+                ..Providers::default()
+            },
+        )
+        .await;
+        assert_eq!(
+            deletion["error"],
+            if allowed {
+                "inbox_unavailable"
+            } else {
+                "denied"
+            }
+        );
+    }
+    assert!(!d.path().join(rustsimhub_wire::UPDATE_INBOX_NAME).exists());
+}
+
+#[tokio::test]
+async fn console_distinguishes_auth_contention_from_a_rejected_session() {
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let auth = Arc::new(Mutex::new(
+        Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap(),
+    ));
+    let (held, ready) = std::sync::mpsc::sync_channel(0);
+    let (release, released) = std::sync::mpsc::channel();
+    let thread = {
+        let auth = Arc::clone(&auth);
+        std::thread::spawn(move || {
+            let _guard = auth.lock().unwrap();
+            held.send(()).unwrap();
+            released.recv().unwrap();
+        })
+    };
+    ready.recv().unwrap();
+    let commands = || {
+        let token = "0".repeat(64);
+        [
+            AuthCommand::Health {
+                token: token.clone(),
+            },
+            AuthCommand::AuthorizeUpdatePreview {
+                token: token.clone(),
+            },
+            AuthCommand::CallHistoryStatus {
+                token: token.clone(),
+            },
+            AuthCommand::DeleteCallHistory {
+                token: token.clone(),
+                call_ids: vec!["11111111-1111-4111-8111-111111111111".into()],
+            },
+            AuthCommand::ForwardingRequest {
+                token,
+                request_id: "11111111-1111-4111-8111-111111111111".into(),
+            },
+        ]
+    };
+    let forwarding = crate::forwarding::Controller::new(d.path(), store.handle());
+    for command in commands() {
+        let result = round_trip_with_providers(
+            command,
+            Arc::clone(&auth),
+            Providers {
+                forwarding: Some(forwarding.clone()),
+                ..Providers::default()
+            },
+        )
+        .await;
+        assert_eq!(result["error"], "busy");
+    }
+    release.send(()).unwrap();
+    thread.join().unwrap();
+    for command in commands() {
+        let result = round_trip_with_providers(
+            command,
+            Arc::clone(&auth),
+            Providers {
+                forwarding: Some(forwarding.clone()),
+                ..Providers::default()
+            },
+        )
+        .await;
+        assert_eq!(result["error"], "denied");
+    }
+}
+
+#[tokio::test]
 async fn setup_ap_real_ipc_is_disabled_without_explicit_local_mode_even_for_owner() {
     let d = directory();
     let i = directory();
@@ -16,12 +162,17 @@ async fn setup_ap_real_ipc_is_disabled_without_explicit_local_mode_even_for_owne
     a.bootstrap_finish(&c.id, &k.sign(&c.transcript).to_bytes())
         .unwrap();
     let c = a.login_challenge(k.verifying_key().to_bytes()).unwrap();
-    let token = a
-        .login_finish(&c.id, &k.sign(&c.transcript).to_bytes())
-        .unwrap()
-        .expose()
-        .to_owned();
     let auth = Arc::new(Mutex::new(a));
+    let login = round_trip(
+        AuthCommand::Authenticate {
+            challenge_id: c.id,
+            signature: k.sign(&c.transcript).to_bytes().to_vec(),
+        },
+        auth.clone(),
+    )
+    .await;
+    assert_eq!(login["expires_in_seconds"], 86_400);
+    let token = login["token"].as_str().unwrap().to_owned();
     let disabled = round_trip(
         AuthCommand::SetupApStatus {
             token: token.clone(),
@@ -126,14 +277,23 @@ async fn wifi_catalogue_rejects_unsigned_session_through_real_ipc_before_bus_acc
     let auth = Arc::new(Mutex::new(
         Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap(),
     ));
-    let result = round_trip(
+    for command in [
         AuthCommand::WifiNetworks {
             token: "0".repeat(64),
         },
-        auth,
-    )
-    .await;
-    assert!(result.get("error").is_some());
+        AuthCommand::WifiScan {
+            token: "0".repeat(64),
+        },
+        AuthCommand::WifiConnectStatus {
+            token: "0".repeat(64),
+            idempotency_key: "synthetic-request".into(),
+        },
+    ] {
+        assert!(round_trip(command, auth.clone())
+            .await
+            .get("error")
+            .is_some());
+    }
 }
 
 #[tokio::test]
@@ -170,7 +330,7 @@ async fn signed_session_continuation_round_trip_rotates_with_existing_overlap() 
     };
     let reply = round_trip(request(), auth.clone()).await;
     assert_eq!(reply["renewed"], true);
-    assert_eq!(reply["expires_in_seconds"], 900);
+    assert_eq!(reply["expires_in_seconds"], 86_400);
     assert_eq!(reply["recent_owner_login_refreshed"], false);
     let continued = reply["token"].as_str().unwrap().to_owned();
     assert_ne!(continued, token);
@@ -394,21 +554,26 @@ async fn round_trip_setup(
     auth: Arc<Mutex<Auth>>,
     setup: Option<Arc<Mutex<rustsimhub_auth::LocalSetup>>>,
 ) -> Value {
+    round_trip_with_providers(
+        command,
+        auth,
+        Providers {
+            setup,
+            ..Providers::default()
+        },
+    )
+    .await
+}
+async fn round_trip_with_providers(
+    command: AuthCommand,
+    auth: Arc<Mutex<Auth>>,
+    providers: Providers,
+) -> Value {
     let (mut sender, mut receiver) = UnixStream::pair().unwrap();
     let task = tokio::spawn(async move {
-        handle(
-            &mut receiver,
-            auth,
-            None,
-            None,
-            None,
-            Providers {
-                setup,
-                ..Providers::default()
-            },
-        )
-        .await
-        .unwrap();
+        handle(&mut receiver, auth, None, None, None, providers)
+            .await
+            .unwrap();
     });
     let req = rustsimhub_wire::AuthRequest {
         protocol: 2,
@@ -572,6 +737,12 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
         "denied"
     );
     for command in [
+        AuthCommand::GnssStatus {
+            token: "0".repeat(64),
+        },
+        AuthCommand::ProcessList {
+            token: "0".repeat(64),
+        },
         AuthCommand::InboxRecent {
             token: "0".repeat(64),
             before: None,
@@ -598,16 +769,39 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
     )
     .await;
     let token = result["token"].as_str().unwrap().to_owned();
+    let health = round_trip(
+        AuthCommand::Health {
+            token: token.clone(),
+        },
+        auth.clone(),
+    )
+    .await;
+    assert_eq!(health["ok"], true);
+    assert_eq!(health["nkn_status_api"], false);
+    assert_eq!(health["nkn_control_api"], false);
     assert_eq!(
         round_trip(
-            AuthCommand::Health {
-                token: token.clone()
+            AuthCommand::GnssStatus {
+                token: token.clone(),
             },
-            auth.clone()
+            auth.clone(),
         )
-        .await["ok"],
-        true
+        .await,
+        json!({"schema":1,"available":false})
     );
+    let snapshot = round_trip(
+        AuthCommand::ProcessList {
+            token: token.clone(),
+        },
+        auth.clone(),
+    )
+    .await;
+    let rows = snapshot["processes"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    if snapshot["truncated"] == false {
+        assert!(rows.iter().any(|row| row["pid"] == std::process::id()));
+    }
+    assert!(rows.iter().all(|row| row.as_object().unwrap().len() == 4));
     // Full pairing and revoke flow over framed IPC; UID alone is never business authority.
     use rustsimhub_policy::Kind;
     round_trip(
@@ -669,6 +863,12 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
     .await;
     let client_token = client_session["token"].as_str().unwrap().to_owned();
     for command in [
+        AuthCommand::GnssStatus {
+            token: client_token.clone(),
+        },
+        AuthCommand::ProcessList {
+            token: client_token.clone(),
+        },
         AuthCommand::NetworkDiagnostics {
             token: client_token.clone(),
         },
@@ -774,4 +974,163 @@ async fn authenticated_endpoint_rejects_legacy_protocol_without_upgrade() {
     assert!(handle(&mut rx, a, None, None, None, Providers::default())
         .await
         .is_err());
+}
+
+#[tokio::test]
+async fn owner_update_receipt_survives_reopening_the_inbox_and_rejects_conflicts() {
+    use rustsimhub_wire::{UpdateUpload, UPDATE_INBOX_ACCEPTED, UPDATE_INBOX_NAME};
+    use sha2::{Digest, Sha256};
+    use tokio::io::AsyncWriteExt;
+
+    async fn send(
+        auth: Arc<Mutex<Auth>>,
+        inbox: Arc<crate::update_upload::Inbox>,
+        command: AuthCommand,
+        payload: &[u8],
+    ) -> Value {
+        let (mut client, mut server) = UnixStream::pair().unwrap();
+        let task = tokio::spawn(async move {
+            handle(
+                &mut server,
+                auth,
+                None,
+                None,
+                None,
+                Providers {
+                    update_upload: Some(inbox),
+                    ..Providers::default()
+                },
+            )
+            .await
+            .unwrap();
+        });
+        let request = rustsimhub_wire::AuthRequest {
+            protocol: AUTH_PROTOCOL,
+            id: "update-test".into(),
+            command,
+        };
+        write_frame(&mut client, &serde_json::to_vec(&request).unwrap())
+            .await
+            .unwrap();
+        client.write_all(payload).await.unwrap();
+        client.shutdown().await.unwrap();
+        let bytes = read_frame(&mut client).await.unwrap();
+        let answer: Response = serde_json::from_slice(&bytes).unwrap();
+        task.await.unwrap();
+        answer.result
+    }
+
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let mut auth = Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap();
+    let signing = SigningKey::from_bytes(&[113; 32]);
+    let key = signing.verifying_key().to_bytes();
+    let claim = auth.bootstrap_challenge(key).unwrap();
+    auth.bootstrap_finish(&claim.id, &signing.sign(&claim.transcript).to_bytes())
+        .unwrap();
+    let login = auth.login_challenge(key).unwrap();
+    let token = auth
+        .login_finish(&login.id, &signing.sign(&login.transcript).to_bytes())
+        .unwrap();
+    let token = token.expose().to_owned();
+    let auth = Arc::new(Mutex::new(auth));
+    let inbox = Arc::new(crate::update_upload::Inbox::new(d.path()));
+    let body = b"opaque package bytes already checked by Edge";
+    let upload = UpdateUpload {
+        request_id: "12345678-1234-4234-8234-123456789abc".into(),
+        manifest_sha256: "c".repeat(64),
+        bundle_sha256: format!("{:x}", Sha256::digest(body)),
+        epoch: 114,
+        length: body.len() as u32,
+    };
+    let submit =
+        |token: String, upload: UpdateUpload| AuthCommand::SubmitUpdateUpload { token, upload };
+    let rejected = send(
+        auth.clone(),
+        inbox.clone(),
+        submit("f".repeat(64), upload.clone()),
+        &[],
+    )
+    .await;
+    assert_eq!(rejected["error"], "denied");
+    let damaged = vec![0; body.len()];
+    assert_eq!(
+        send(
+            auth.clone(),
+            inbox.clone(),
+            submit(token.clone(), upload.clone()),
+            &damaged
+        )
+        .await["error"],
+        "invalid_update"
+    );
+    let file = d.path().join(UPDATE_INBOX_NAME).join(UPDATE_INBOX_ACCEPTED);
+    assert!(!file.exists());
+
+    let receipt = send(
+        auth.clone(),
+        inbox.clone(),
+        submit(token.clone(), upload.clone()),
+        body,
+    )
+    .await;
+    assert_eq!(receipt["state"], "received");
+    assert_eq!(receipt["request_id"], upload.request_id);
+    let persisted = std::fs::read(&file).unwrap();
+    assert!(!persisted
+        .windows(token.len())
+        .any(|x| x == token.as_bytes()));
+    let reopened = Arc::new(crate::update_upload::Inbox::new(d.path()));
+    let status = send(
+        auth.clone(),
+        reopened.clone(),
+        AuthCommand::UpdateUploadStatus {
+            token: token.clone(),
+        },
+        &[],
+    )
+    .await;
+    assert_eq!(status["receipt"], receipt);
+    assert_eq!(status["upload_space"]["reserve_bytes"], 16 * 1024 * 1024);
+    assert!(status["upload_space"]["available_bytes"].as_u64().unwrap() > 0);
+    assert_eq!(
+        send(
+            auth.clone(),
+            reopened.clone(),
+            submit(token.clone(), upload.clone()),
+            body
+        )
+        .await,
+        receipt
+    );
+    let other = UpdateUpload {
+        request_id: "12345678-1234-4234-8234-123456789abd".into(),
+        ..upload.clone()
+    };
+    assert_eq!(
+        send(
+            auth.clone(),
+            reopened.clone(),
+            submit(token.clone(), other.clone()),
+            body
+        )
+        .await["error"],
+        "update_pending"
+    );
+    assert_eq!(std::fs::read(&file).unwrap(), persisted);
+    let wrong = AuthCommand::DiscardUpdateUpload {
+        token: token.clone(),
+        request_id: other.request_id,
+    };
+    assert_eq!(
+        send(auth.clone(), reopened.clone(), wrong, &[]).await["error"],
+        "update_pending"
+    );
+    let discard = AuthCommand::DiscardUpdateUpload {
+        token,
+        request_id: upload.request_id,
+    };
+    assert_eq!(send(auth, reopened, discard, &[]).await["discarded"], true);
+    assert!(!file.exists());
 }

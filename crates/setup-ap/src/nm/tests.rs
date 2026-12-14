@@ -596,7 +596,7 @@ impl Ip {
                 string(if m.station_active && !m.invalid_station_ip {
                     "192.168.88.20"
                 } else if m.home_active && !m.active {
-                    "192.168.120.167"
+                    "192.168.77.167"
                 } else {
                     ADDRESS
                 }),
@@ -842,7 +842,7 @@ fn ap_settings_are_fixed_and_subnet_collision_is_not_guessed_away() {
     assert!(subnet_conflict("192.168.1.1", 16).unwrap());
     assert!(!subnet_conflict("172.31.1.1", 16).unwrap());
     assert!(subnet_conflict("192.168.100.240", 32).unwrap());
-    assert!(!subnet_conflict("192.168.120.2", 24).unwrap());
+    assert!(!subnet_conflict("192.168.77.2", 24).unwrap());
     assert!(subnet_conflict("invalid", 24).is_err());
     assert!(subnet_conflict("10.0.0.1", 33).is_err());
 }

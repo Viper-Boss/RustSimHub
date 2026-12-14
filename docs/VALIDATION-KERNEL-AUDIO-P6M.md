@@ -11,7 +11,7 @@
 - 同一候选的六个生产ARM程序以UID986、Native以UID984实际运行，来源/权限一致，self-check不写硬件。systemd静态验证覆盖Core/Media/Edge、驱动服务、首启/安装/维护及NM/MM/rmtfs，退出0。仅保留原装networkd/timesyncd的两条`!!`兼容提示。
 - 运行及静态检查后整树内容/mode/numeric owner/capability摘要保持；state为空，flash/release/recovery/board_boot及自动健康确认仍false。
 
-私有证据：system-tree-p6m-audio-4e6fea6-second-{manifest,runtime,runtime-recheck,verification}.json、对应build/verify日志和exit0，以及system-tree-p6m-target-kmod-first.json passed=true。WSL树位于`/home/wzs11/.cache/rustsimhub/system-tree-p6m-audio-4e6fea6-second`。第一包装脚本意外多出`+`参数，在创建树前被argparse拒绝，first-build.log/exit2保留；修正后用独立second路径完成，不能重标首次尝试。
+私有证据：system-tree-p6m-audio-4e6fea6-second-{manifest,runtime,runtime-recheck,verification}.json、对应build/verify日志和exit0，以及system-tree-p6m-target-kmod-first.json passed=true。WSL树位于`/home/<用户名>/.cache/rustsimhub/system-tree-p6m-audio-4e6fea6-second`。第一包装脚本意外多出`+`参数，在创建树前被argparse拒绝，first-build.log/exit2保留；修正后用独立second路径完成，不能重标首次尝试。
 
 ## initramfs与启动分区配方
 

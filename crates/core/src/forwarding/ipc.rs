@@ -259,6 +259,15 @@ impl Management {
                     return Err(Error::Forbidden); // A possibly lost claim is NOT retry-later.
                 }
                 let q = self.queue.as_mut().ok_or(Error::Forbidden)?;
+                // A brief modem reprobe is not a revocation. Only wait before
+                // capture, with no outstanding claim and no lease renewal.
+                if !q.probe_active() {
+                    use rustsimhub_storage::LineStatus;
+                    let line = self.reader.line_status().map_err(|_| Error::Forbidden)?;
+                    if matches!(line.status, LineStatus::Observing | LineStatus::Unavailable) {
+                        return Ok(json!({"claim":null,"claim_sha256":null}));
+                    }
+                }
                 denied(q.capture_current(auth, &self.reader, s.generation))?;
                 s.claim = denied(q.claim_current(auth, &self.reader, s.generation))?;
                 s.next_stage = 0;
@@ -316,7 +325,11 @@ impl Management {
                 }
                 denied(outcome.validate_claim(c))?;
                 let submitted = c.stages().len() as u8;
-                if outcome.is_confirmed() && s.next_stage != submitted {
+                let failure_reason = outcome.failure_reason();
+                if (outcome.is_confirmed()
+                    || failure_reason.is_some_and(rustsimhub_forwarder::Failure::is_dingtalk))
+                    && s.next_stage != submitted
+                {
                     return Err(Error::Forbidden);
                 }
                 let state = if s.next_stage == submitted && outcome.is_not_submitted() {
@@ -326,12 +339,12 @@ impl Management {
                 } else {
                     outcome.queue_state()
                 };
-                let result = denied(
-                    self.queue
-                        .as_mut()
-                        .ok_or(Error::Forbidden)?
-                        .finish(&s.binding, c, state),
-                );
+                let result = denied(self.queue.as_mut().ok_or(Error::Forbidden)?.finish_report(
+                    &s.binding,
+                    c,
+                    state,
+                    failure_reason,
+                ));
                 if result.is_err() {
                     self.retire();
                     return Err(Error::Forbidden);

@@ -20,6 +20,10 @@ import types
 
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = '6b5de5f3ca5ff706adacd8f25ed7f638546739a9'
+# The C17 index authenticates Python code as well as the board locks.
+INDEX_SHA256 = '303a80ec6e61a1d9a683ff2cb913af695717a2f37a82525137e73a34094ab06d'
+AUDIO_SOURCE = 'tools/audio_modules.py'
+AUDIO_SNAPSHOT = 'tools/kernel-artifact-audit/audio_modules.c17.source'
 LIMITS = {'kernel_image': 128*1024*1024, 'dtb': 128*1024,
           'module': 2*1024*1024, 'firmware': 2*1024*1024}
 TOTAL = 1024*1024*1024
@@ -246,14 +250,19 @@ def pinned_sources():
     paths = ['firmware/board.toml', 'firmware/base-system.lock.json',
              'firmware/kernel/upstream-source.lock.json', 'firmware/kernel/base-build-profile.json',
              'firmware/kernel/audio/source.json', 'firmware/kernel/audio/modules/source.json',
-             'tools/audio_modules.py']
+             AUDIO_SOURCE]
     with Directory(ROOT) as directory:
-        index = parse_json(directory.read('docs/kernel-artifact-audit/source-index.json', 32768))
+        raw_index = directory.read('docs/kernel-artifact-audit/source-index.json', 32768)
+        need(hashlib.sha256(raw_index).hexdigest() == INDEX_SHA256, 'source_index_bytes')
+        index = parse_json(raw_index)
         need(index['reference'] == REFERENCE, 'source_reference')
         rows = {r['path']: r for r in index['files']}
         result = {}
         for path in paths:
-            raw = directory.read(path, 256*1024)
+            # The production installer can evolve independently. Always verify
+            # the archived parser against its original path in the pinned index.
+            name = AUDIO_SNAPSHOT if path == AUDIO_SOURCE else path
+            raw = directory.read(name, 256*1024)
             row = rows[path]
             need(len(raw) == row['bytes'] and hashlib.sha256(raw).hexdigest() == row['sha256'],
                  'source_bytes')
@@ -265,8 +274,8 @@ def prepare(manifest):
     """Pinned mode derives expectations from original locks, never caller overrides."""
     source = pinned_sources()
     helper = types.ModuleType('pinned_audio_modinfo')
-    helper.__file__ = str(ROOT/'tools/audio_modules.py')
-    exec(compile(source['tools/audio_modules.py'], '<pinned-audio-parser>', 'exec'), helper.__dict__)
+    helper.__file__ = str(ROOT/AUDIO_SOURCE)
+    exec(compile(source[AUDIO_SOURCE], '<pinned-audio-parser>', 'exec'), helper.__dict__)
     need(type(manifest) is dict and type(manifest.get('schema')) is int
          and manifest['schema'] == 1, 'schema')
     if manifest.get('mode') == 'pinned':

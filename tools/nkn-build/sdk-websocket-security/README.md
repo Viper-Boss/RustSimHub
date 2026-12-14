@@ -34,7 +34,10 @@ Binary symbol presence is distinct from a source call chain or runtime exploit.
 source/notice digest and available Git origin. The later fix's pseudo-version
 would add x/net/proxy. To preserve PR161's smaller closure, this candidate:
 
-1. Evaluates the original v1.4.2 and nominal v1.5.3 separately.
+1. Uses the shared SDK evaluation template at v1.5.3 for the nominal run.
+   Only the temporary baseline stage pins v1.4.2 with verified checksums from
+   `versions.json`. The runner checks the module version selected by Go and
+   the presence of a replacement for each stage.
 2. Copies the verified v1.5.3 module to a new work stage, preserving every file
    and original BSD notice, then applies the two-file upstream mask backport
    with fuzz=0 and exact before/after/tree hashes.
@@ -60,7 +63,7 @@ artifacts or independent-cache reproducibility builds.
 ## Reproduce
 
 Use Go1.27.3, Python3, `patch`, a native C compiler and non-home Go caches. First
-prepare the fixed public SDK cache and old dependencies as described in the
+prepare the fixed public SDK cache and locked dependencies as described in the
 previous evaluation. Explicit additional public preparation:
 
 ```sh
@@ -94,9 +97,9 @@ occurs. Scanner requests use public modules/versions. Each child is bounded and
 timeout kills only its own new process group. Exact Git/input hashes are checked
 before and after evaluation; artifacts/logs belong under ignored work/.
 
-x/crypto and x/sys module matches remain recorded. Their currently affected
-packages are absent from these Linux closures; absence here does not certify
-other targets, all SDK APIs or future feature changes. No production acceptance,
+Historical reports describe the dependencies pinned at their recorded commit.
+Rerun this comparison when changing the shared SDK template. Results apply
+only to the tested Linux probes. No production acceptance,
 device run, Root/cgroup completion, deployment or global progress is claimed.
 
 New tooling/tests are AGPL-3.0-only and OpenAI Codex assisted. Original SDK/NCP,
