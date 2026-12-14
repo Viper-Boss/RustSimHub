@@ -95,7 +95,7 @@ class Export(unittest.TestCase):
                 path.unlink()
                 path.write_bytes(outside.read_bytes())
 
-    def test_all_twelve_programs_flat_legacy_fields_and_no_path_leak(self):
+    def test_all_programs_flat_legacy_fields_and_no_path_leak(self):
         self.infos['core']['private_path'] = '/private/must-not-copy'
         value = self.collect()
         self.assertEqual(set(value['artifact_sha256']), set(module.PROGRAMS))
@@ -104,13 +104,18 @@ class Export(unittest.TestCase):
         self.assertFalse(value['hardware_tested'])
         self.assertNotIn('must-not-copy', json.dumps(value))
         self.assertEqual(json.loads((self.output / 'build.json').read_text()), value)
-        self.assertEqual(len((self.output / 'SHA256SUMS').read_text().splitlines()), 12)
+        expected_sums = ''.join(
+            hashlib.sha256((self.programs / name).read_bytes()).hexdigest() + '  ' + name + '\n'
+            for name in sorted(module.PROGRAMS)
+        )
+        self.assertEqual((self.output / 'SHA256SUMS').read_bytes(), expected_sums.encode())
         for name in module.PROGRAMS:
             self.assertEqual(hashlib.sha256((self.output / name).read_bytes()).hexdigest(), value['artifact_sha256'][name])
             self.assertEqual((self.output / name).stat().st_mode & 0o777, 0o555)
 
     def test_missing_new_roles_fail_before_output(self):
-        for name in ('rustsimhub-setup-ap', 'rustsimhub-core-launcher', 'rustsimhub-mdns'):
+        for name in ('rustsimhub-setup-ap', 'rustsimhub-core-launcher',
+                     'rustsimhub-mdns', 'rustsimhub-usb-share'):
             with self.subTest(name=name):
                 path = self.programs / name
                 original = path.read_bytes()

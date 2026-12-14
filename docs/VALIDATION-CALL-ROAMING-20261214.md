@@ -14,3 +14,4 @@
 - 在 WSL 执行 `cargo test --offline --locked -p rustsimhub-network-agent`，47 项通过。Clippy 和 `node tools/test-web-network.mjs` 通过。
 - 转发器的四种通话分别经过事件记录、规则筛选、签名、回环 HTTPS、回执与重启去重。覆盖 HTTP 成功但钉钉业务拒绝的分支。全功能转发器测试 122 项通过，另在隔离的 2 MiB 临时文件系统通过空间耗尽测试。
 - 旧内核审核引用了已演进的安装器，导致 source_bytes 校验失败。单独保留 C17 原解析器，校验原索引摘要、文件长度和摘要后再执行。未修改原锁、当前安装器或运行内核。WSL 执行 `python3 -m unittest tools.offline_delivery.test_delivery` 通过 24 项，`python3 -m unittest discover -s tools/kernel-artifact-audit` 通过 22 项，包括篡改、替换和软链接拒绝。
+- GitHub 的推送与合并请求均通过固定内核校验。随后的 ARM 输出测试仍假定 12 项，实际增加了 USB 共享程序。修正后逐个核对文件名及 SHA-256，覆盖缺失 USB 程序时拒绝导出。WSL 分别执行 `python3 tools/test-arm-build-manifest.py` 和加 `-O` 的版本，各 14 项通过。
