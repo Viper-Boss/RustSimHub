@@ -766,7 +766,8 @@ impl Worker {
         {
             return None;
         }
-        if &o.principal != p || self.book.validate(&o.grant, &p.id, self.now()).is_err() {
+        let now = self.now();
+        if &o.principal != p || self.book.validate(&o.grant, &p.id, now).is_err() {
             return None;
         }
         Some(CallLease {
@@ -774,7 +775,7 @@ impl Worker {
             boot: o.grant.boot.clone(),
             line: o.grant.line,
             generation: o.grant.generation,
-            expires_in_seconds: ((o.grant.expires_ms - self.now()) / 1000) as u32,
+            expires_in_seconds: (o.grant.expires_ms.saturating_sub(now) / 1000) as u32,
         })
     }
     fn validate_lease(&self, p: &Principal, receipt: &CallLease, id: &str) -> Result<()> {
@@ -1082,9 +1083,6 @@ impl Worker {
             }
             return Err(e);
         }
-        if intent.action == CallAction::Hangup {
-            self.media.revoke();
-        }
         let target = if intent.action == CallAction::Dial {
             let created = async {
                 if !self.urgent.is_empty() {
@@ -1118,12 +1116,18 @@ impl Worker {
                     match target {
                         Ok(id) => id,
                         Err(_) => {
+                            if let Some(g) = grant {
+                                let _ = self.book.release(&g, &p.id, self.now());
+                            }
                             self.finish(id, p, SmsState::Unknown).await;
                             return Ok(());
                         }
                     }
                 }
                 _ => {
+                    if let Some(g) = grant {
+                        let _ = self.book.release(&g, &p.id, self.now());
+                    }
                     self.finish(id, p, SmsState::Unknown).await;
                     return Ok(());
                 }
@@ -1190,10 +1194,13 @@ impl Worker {
         .await;
         if permit.is_err() {
             self.finish(id, p, SmsState::Cancelled).await;
-            if rejecting {
+            if acquiring {
                 self.release_rejection(id, p);
             }
             return Ok(());
+        }
+        if intent.action == CallAction::Hangup {
+            self.media.revoke();
         }
         let l = self
             .live
@@ -1451,6 +1458,9 @@ impl Worker {
             .await
             .is_ok()
             {
+                if let Some(o) = self.owned.take() {
+                    let _ = self.book.release(&o.grant, &o.principal.id, self.now());
+                }
                 return;
             }
         }
