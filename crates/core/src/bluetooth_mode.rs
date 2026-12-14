@@ -29,6 +29,19 @@ pub(crate) fn status(auth: &Mutex<Auth>, token: &str) -> rustsimhub_auth::Result
     Ok(state)
 }
 
+pub(crate) fn set(
+    auth: &Mutex<Auth>,
+    token: &str,
+    expected: &str,
+    mode: &str,
+) -> rustsimhub_auth::Result<Value> {
+    auth.try_lock()
+        .map_err(|_| Error::Busy)?
+        .recent_owner(token)?;
+    let body = format!("C {expected} {mode}\n");
+    request(body.as_bytes())
+}
+
 pub(crate) fn request(input: &[u8]) -> rustsimhub_auth::Result<Value> {
     request_on(
         b"rustsimhub-bluetooth-mode-v1",
