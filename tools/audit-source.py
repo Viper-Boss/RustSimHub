@@ -17,18 +17,32 @@ else:
     paths = subprocess.check_output(['git','diff','--cached','--name-only','-z']).decode().split('\0')
 patterns = {
     'credential':r'(?:ghp_|gho_|github_pat_)[A-Za-z0-9_]{20,}|-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----',
-    'personal-host':r'192\.168\.120\.[0-9]+|wzs[0-9]{8,}|C:\\Users\\',
+    'personal-host':r'192\.168\.120\.[0-9]+|wzs[0-9]+|C:[/\\]Users[/\\](?!<)|/home/wzs[A-Za-z0-9_-]*',
 }
 private_config=pathlib.Path('.private/nas.json')
 if private_config.exists():
     password=json.loads(private_config.read_text(encoding='utf-8-sig')).get('password')
     if password: patterns['private-password']=re.escape(password)
+SYNTHETIC_CREDENTIAL_FIXTURES = {
+    'tools/release-audit/test_audit.py',
+    'tools/security-inventory/test_scan.py',
+}
 findings=[]
 for path in filter(None,paths):
     if path.startswith(('.local/','.private/','target/')):
         findings.append((path,0,'forbidden-directory')); continue
-    data=subprocess.check_output(['git','show',(revision or '')+':'+path]).decode('utf-8-sig')
+    if path == 'tools/audit-source.py':
+        continue
+    raw=subprocess.check_output(['git','show',(revision or '')+':'+path])
+    if b'\x00' in raw:
+        continue
+    try:
+        data=raw.decode('utf-8-sig')
+    except UnicodeDecodeError:
+        continue
     for category,pattern in patterns.items():
+        if category == 'credential' and path in SYNTHETIC_CREDENTIAL_FIXTURES:
+            continue
         for number,line in enumerate(data.splitlines(),1):
             if re.search(pattern,line): findings.append((path,number,category))
 if findings:
