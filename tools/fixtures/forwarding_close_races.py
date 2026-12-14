@@ -17,7 +17,7 @@ def verify(phase, base, unit, helpers, core, running, owner, edge, worker,
 
     def receipts():
         response = rpc(edge, {'op': 'forwarding_receipts', 'token': owner,
-                             'after': '0', 'limit': 32}, 2, allow_denied=True)
+                             'after': '0', 'limit': 32}, 2, polling_receipt=True)
         return None if 'error' in response else response['receipts']
 
     def snapshot():

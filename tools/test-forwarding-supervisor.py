@@ -203,7 +203,8 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
             assert result.returncode == 0, 'Core transport failed'
             response = json.loads(result.stdout)
             if 'error' in response:
-                assert (polling_receipt and command['op'] == 'forwarding_test_request'
+                assert (polling_receipt
+                        and command['op'] in ('forwarding_test_request', 'forwarding_receipts')
                         and response['error'] in ('busy', 'denied')), 'Core refused request'
             return response
 
