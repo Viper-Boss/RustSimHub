@@ -365,7 +365,9 @@
 .firmware-panel input[type=file] { width: 100%; min-width: 0; }
 .firmware-panel ul { display: grid; gap: 8px; list-style: none; padding: 0; }
 .firmware-panel li { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-.firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+.firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.firmware-panel .pg-btn.danger { color: var(--danger, #e5534b); border-color: color-mix(in srgb, var(--danger, #e5534b) 45%, var(--border)); }
+.firmware-panel .pg-btn:disabled { opacity: .45; cursor: not-allowed; }
 .firmware-panel [hidden] { display: none; }
 
 .app-shell[hidden], .mobile-nav[hidden], .login-page[hidden] { display: none; }
@@ -390,6 +392,8 @@
 .usb-share-card .field-label { max-width: 26rem; }
 .usb-share-card .inline-actions { margin: 16px 0 0; }
 #usb-share-state { color: var(--text-2); font-size: var(--font-control); line-height: 1.6; margin: 8px 0 0; }
+#usb-share-toggle[aria-checked="true"] { background: var(--lime); color: var(--surface); border-color: var(--lime); }
+#usb-share-toggle:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Forwarding management shares the workspace palette in every theme. */
 .forwarding-workspace { display: grid; gap: 16px; min-width: 0; }

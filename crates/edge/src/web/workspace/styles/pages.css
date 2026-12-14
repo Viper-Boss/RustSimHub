@@ -229,6 +229,7 @@
     border-block-start: 1px solid var(--border);
   }
   .messages-workspace:not(.show-otp) .sms-otp-panel { display: none; }
+  .messages-workspace.show-otp:not(.sms-selecting) #messageList { display: none; }
   .sms-otp-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); gap: .25rem .6rem; }
 }
 

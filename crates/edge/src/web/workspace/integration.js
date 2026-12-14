@@ -106,6 +106,7 @@ class TrafficSamples {
   wifi = [];
   cellular = [];
   previous = null;
+  lastCellularAt = null;
   preferred = 'wifi';
   available = false;
 
@@ -122,7 +123,10 @@ class TrafficSamples {
     }
     this.previous = current;
     this.available = sample?.available === true;
-    const cellular = this.available ?
+    const now = Date.now();
+    const cellGap = this.lastCellularAt !== null && (now - this.lastCellularAt > 15000 || now < this.lastCellularAt);
+    this.lastCellularAt = this.available ? now : null;
+    const cellular = this.available && !cellGap ?
       [networkRate(sample.rx_bytes_per_second),networkRate(sample.tx_bytes_per_second)] : [null,null];
     this.wifi = [...this.wifi,wifi].slice(-60);
     this.cellular = [...this.cellular,cellular].slice(-60);
@@ -197,7 +201,13 @@ function smsOperation(result,id,line) {
 
 function networkTechnology(c) {
   const values = Array.isArray(c.access_technologies) ? c.access_technologies : [];
-  if (radioGeneration(values) !== '4G') return values.filter(item => text(item,'')).join(' / ').toUpperCase();
+  if (radioGeneration(values) !== '4G') {
+    return values
+      .map(item => text(item,''))
+      .filter(item => item && !/^(unknown|none)$/i.test(item))
+      .join(' / ')
+      .toUpperCase();
+  }
   // Only the serving band identifies duplex mode. Configured bands can contain both.
   const cell = c.serving_cell;
   const band = cell?.available === false ? null : cell?.channel_derived?.band;
@@ -473,6 +483,7 @@ export class DeviceIntegration {
     });
     window.addEventListener('pagehide', () => {
       this.phone.reset();
+      this.resetAirsim();
       this.smsReview = null;
     });
     window.addEventListener('pageshow', event => {
@@ -484,7 +495,11 @@ export class DeviceIntegration {
       canChange:() => !this.records?.job && !this.records?.needsReview('sms'),
       verifyOwner:() => this.verifySmsAction(),
       reviewButton:$('smsReviewChange'), onReviewChange:() => this.renderRecordActions(),
-      reloadInbox:async () => (await this.refreshLists(true))?.sms === true,
+      reloadInbox:async () => {
+        const ok = (await this.refreshLists(true))?.sms === true;
+        if (ok && this.activePage === 'messages' && $('trashCard').hidden) void this.readSmsOtp();
+        return ok;
+      },
       confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions(), onRead:id => this.markSmsRead(id)
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
@@ -694,7 +709,11 @@ export class DeviceIntegration {
     window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'history') void this.archive.open(); });
     $$('[data-refresh-page]').forEach(button => button.addEventListener('click', () => this.refreshAll().catch(error => this.toast(error.message, 'info'))));
     this.api.onSessionChange = active => {
-      if (active || !this.real) return;
+      if (active) {
+        if (this.real && this.activePage === 'account') this.renderAccount();
+        return;
+      }
+      if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
       this.clearSimPin();
@@ -758,7 +777,8 @@ export class DeviceIntegration {
   }
 
   openLogin() {
-    const target = this.api.identity?.owner_setup_available ? $('#firstOwnerUsb a') : $('loginUsername');
+    const setup = this.api.identity?.owner_setup_available === true && !this.api.identityChanged;
+    const target = setup ? $('#firstOwnerUsb a') : $('loginUsername');
     target.focus();
   }
   renderEnrollment() {
@@ -1179,6 +1199,11 @@ export class DeviceIntegration {
     if (this.activePage === 'gnss') reads.push(this.readGnss());
     if (this.activePage === 'settings') reads.push(this.usbShare.read());
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
+    if (this.activePage === 'sim') {
+      reads.push(this.readSimPin());
+      reads.push(this.roaming.read());
+    }
+    if (this.activePage === 'account') this.renderAccount();
     if (this.activePage === 'messages' && $('trashCard').hidden) reads.push(this.readSmsOtp());
     await Promise.allSettled(reads);
   }
@@ -1476,7 +1501,9 @@ export class DeviceIntegration {
         tile.style.setProperty('--amount',width);
       }
       $('hw'+name).textContent = value;
+      $('hw'+name).setAttribute('data-reading',state);
       $('hw'+name+'Bar').style.width = width;
+      $('hw'+name+'Bar').setAttribute('data-reading',state);
       $('hw'+name+'State').textContent = usageText ?
         usageText+'\n'+keepUnitsTogether(detail) : detail.replace('\n',' · ');
     }
@@ -1862,7 +1889,7 @@ export class DeviceIntegration {
     })[data?.auto] || '';
     $('sim-pin-unlock').hidden = !pinned;
     $('sim-pin-save').hidden = !save;
-    $('sim-pin-disable').hidden = !data || data.auto === 'off';
+    $('sim-pin-disable').hidden = !data || !['on','paused','other_sim'].includes(data.auto);
     $('sim-pin-label').hidden = !pinned && !save;
     const busy = Boolean(this.simPinBusy);
     for (const id of ['sim-pin-refresh','sim-pin-unlock','sim-pin-save','sim-pin-disable','sim-pin-input']) {
@@ -1887,7 +1914,7 @@ export class DeviceIntegration {
     const data = this.simPinStatus;
     const pin = $('sim-pin-input').value;
     if (action !== 'disable' && !/^[0-9]{4,8}$/.test(pin)) return;
-    if (action === 'unlock' && data.state !== 'pin') return;
+    if (action === 'unlock' && (data.state !== 'pin' || !Number.isInteger(data.retries) || data.retries <= 0)) return;
     if (action === 'save' && (!data.can_save || !window.confirm('仅为当前 SIM 保存 PIN。每次开机最多自动尝试一次。是否开启？'))) return;
     if (action === 'unlock' && data.retries === 1 && !window.confirm('SIM 只剩 1 次 PIN 机会。确认提交？')) return;
     $('sim-pin-input').value = '';
@@ -1906,6 +1933,7 @@ export class DeviceIntegration {
       ({unlock:'PIN 已接受，正在刷新 SIM 状态',save:'自动解锁已开启',disable:'自动解锁已关闭'})[action] :
       (action === 'unlock' ? '解锁未确认，请先查看剩余次数' : '设置未确认，请刷新核对');
     await this.readSimPin();
+    if (action === 'unlock' && result?.ok) void this.refreshStatus();
   }
 
   renderRadioIndicators(radio) {
@@ -2416,7 +2444,17 @@ export class DeviceIntegration {
       this.requireCurrent(epoch);
       this.renderWifiTrial(result,receipt);
     } catch (error) {
-      if (this.current(epoch) && this.wifiReceipt()?.key === receipt.key) this.requireWifiTrialStatus();
+      if (this.current(epoch) && this.wifiReceipt()?.key === receipt.key) {
+        if (['denied','owner_reauthentication_required','invalid','unsupported','busy'].includes(error?.coreCode)) {
+          sessionStorage.removeItem('rsh-station-wifi');
+          this.wifiTrial = null;
+          this.drawWifiEntry(null);
+          $('wifiTrialQuery').disabled = true;
+          $('wifiTrialState').textContent = error?.message || '试连未启动，请稍后重试。';
+        } else {
+          this.requireWifiTrialStatus();
+        }
+      }
       throw error;
     } finally { this.wifiBusy = false; }
   }
