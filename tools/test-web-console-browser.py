@@ -1312,8 +1312,10 @@ def verify_workspace(browser):
                         pending.discard(op)
                 if not pending:
                     break
-                assert time.monotonic()<deadline, sorted(pending)
-                time.sleep(0.05)
+                if time.monotonic() >= deadline:
+                    raise AssertionError(sorted(pending))
+                # Pump Playwright's synchronous route handlers during polling.
+                page.wait_for_timeout(50)
             fixture('ready')
             print('PASS busy status and history reads recover during refresh')
             fixture('sim-absent')
