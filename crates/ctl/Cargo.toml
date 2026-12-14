@@ -16,11 +16,14 @@ rustsimhub-policy = { path = "../policy" }
 rustsimhub-wire = { path = "../wire" }
 serde.workspace = true
 serde_json.workspace = true
-zeroize = "1"
+zeroize.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustsimhub-media = { path = "../media" }
-tokio = { version = "1", features = ["rt","time","net","io-util"] }
+tokio = { workspace = true, features = ["rt","time","net","io-util"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

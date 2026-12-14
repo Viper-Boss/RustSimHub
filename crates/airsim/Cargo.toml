@@ -8,11 +8,14 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 hmac = "0.12"
 hkdf = "0.12"
 aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
-base64 = "=0.23.1"
-zeroize = "1"
-getrandom = "0.4"
+base64.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
+
+[lints]
+workspace = true
