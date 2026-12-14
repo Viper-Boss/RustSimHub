@@ -17,13 +17,10 @@ function rows(entries) {
 }
 
 export function renderNetworkLinks(sample,basic) {
-  const container = $('networkLinks'), modem = $('cellularStatus');
+  const container = $('networkLinks');
   const records = Array.isArray(sample?.devices) ? sample.devices.filter(item => item && typeof item === 'object').slice(0,16) : [];
   const known = sample?.available === true;
   const basicRecords = basic?.schema === 1 && Array.isArray(basic.devices) ? basic.devices.filter(item => item && typeof item === 'object').slice(0,16) : null;
-  const connected = (known ? records : basicRecords || []).some(item => item.kind === 'cellular' && (item.state === 100 || String(item.state).startsWith('100 ')));
-  modem.textContent = !known && !basicRecords ? '状态未确认' : connected ? '已连接' : '未连接';
-  modem.classList.toggle('success',connected);
   container.replaceChildren();
   if (!known && basicRecords?.length) {
     const notice = document.createElement('p');
@@ -32,7 +29,7 @@ export function renderNetworkLinks(sample,basic) {
     container.append(notice);
     for (const device of basicRecords) {
       const card = document.createElement('article'), title = document.createElement('h4');
-      title.textContent = ({wifi:'Wi-Fi',cellular:'蜂窝数据',ethernet:'有线或 USB',loopback:'本机'})[device.kind] || '网络接口';
+      title.textContent = ({wifi:'Wi-Fi',cellular:'蜂窝接口',ethernet:'有线或 USB',loopback:'本机'})[device.kind] || '网络接口';
       card.append(title,rows([['状态',device.state === 100 ? '已连接' : '未连接'],['IPv4',addresses(device.local_ipv4)]]));
       container.append(card);
     }
@@ -44,7 +41,7 @@ export function renderNetworkLinks(sample,basic) {
   }
   for (const device of records) {
     const card = document.createElement('article'), title = document.createElement('h4');
-    title.textContent = ({wifi:'Wi-Fi',cellular:'蜂窝数据',ethernet:'有线或 USB',loopback:'本机'})[device.kind] ||
+    title.textContent = ({wifi:'Wi-Fi',cellular:'蜂窝接口',ethernet:'有线或 USB',loopback:'本机'})[device.kind] ||
       timeLabel(device.interface || device.device);
     card.append(title,rows([
       ['接口',timeLabel(device.interface || device.device)],['状态',timeLabel(device.state)],

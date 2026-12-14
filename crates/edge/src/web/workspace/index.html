@@ -253,25 +253,33 @@
             <div class="performance-grid">
               <a class="performance-tile cpu" href="#hardware" id="perfCpu">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-cpu"/></svg>CPU 占用<svg class="i performance-link" aria-hidden="true"><use href="#i-chevron"/></svg></span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="perfCpuMiniArea"/><path id="perfCpuMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </a>
               <a class="performance-tile memory" href="#hardware" id="perfMemory">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-memory"/></svg>运行内存<svg class="i performance-link" aria-hidden="true"><use href="#i-chevron"/></svg></span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="perfMemoryMiniArea"/><path id="perfMemoryMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </a>
               <a class="performance-tile system" href="#hardware" id="perfStorage">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-disk"/></svg>系统盘<svg class="i performance-link" aria-hidden="true"><use href="#i-chevron"/></svg></span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="perfStorageMiniArea"/><path id="perfStorageMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </a>
               <a class="performance-tile data" href="#hardware" id="perfData">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-data"/></svg>数据分区<svg class="i performance-link" aria-hidden="true"><use href="#i-chevron"/></svg></span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="perfDataMiniArea"/><path id="perfDataMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </a>
@@ -701,6 +709,11 @@
       </div>
       <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>运行应用</span><strong id="hwVersion">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
         <div class="resource-chart">
+          <div class="resource-window" role="group" aria-label="资源趋势采样范围">
+            <button type="button" data-trend-window="12" aria-pressed="false">近 12 次</button>
+            <button type="button" data-trend-window="30" aria-pressed="false">近 30 次</button>
+            <button type="button" data-trend-window="60" aria-pressed="true">近 60 次</button>
+          </div>
           <div class="resource-readings">
             <span><i class="legend-dot lime-bg"></i>CPU <strong id="trendCpu">—</strong></span>
             <span><i class="legend-dot teal-bg"></i>内存 <strong id="trendMemory">—</strong></span>
@@ -712,6 +725,11 @@
             <input type="range" id="trendCursor" aria-label="查看各次采样的资源占用" min="0" max="1" value="1" disabled>
           </div></div>
           <div class="chart-x"><span id="trendStart">最早采样</span><span id="trendEnd">最新采样</span></div>
+          <dl class="trend-summary">
+            <div><dt>CPU 峰值</dt><dd id="trendCpuPeak">—</dd></div>
+            <div><dt>内存峰值</dt><dd id="trendMemoryPeak">—</dd></div>
+            <div><dt>温度范围</dt><dd id="trendTempRange">—</dd></div>
+          </dl>
           <div class="trend-foot"><span id="trendTime">等待采样</span>
             <span id="trendHint">拖动图表查看历史</span>
             <button type="button" id="trendLive" class="text-link" hidden>回到最新 <svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></button>
@@ -938,25 +956,33 @@
             <div class="performance-grid">
               <div class="performance-tile cpu" id="settingsCpu">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-cpu"/></svg>CPU 占用</span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="settingsCpuMiniArea"/><path id="settingsCpuMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </div>
               <div class="performance-tile memory" id="settingsMemory">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-memory"/></svg>运行内存</span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="settingsMemoryMiniArea"/><path id="settingsMemoryMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </div>
               <div class="performance-tile system" id="settingsStorage">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-disk"/></svg>系统盘</span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="settingsStorageMiniArea"/><path id="settingsStorageMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </div>
               <div class="performance-tile data" id="settingsData">
                 <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-data"/></svg>数据分区</span>
-                <strong class="performance-value">—</strong>
+                <div class="performance-reading"><strong class="performance-value">—</strong>
+                  <svg viewBox="0 0 100 32" preserveAspectRatio="none" aria-hidden="true" class="performance-spark"><path id="settingsDataMiniArea"/><path id="settingsDataMiniLine"/></svg>
+                </div>
                 <span class="performance-track" aria-hidden="true"></span>
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </div>

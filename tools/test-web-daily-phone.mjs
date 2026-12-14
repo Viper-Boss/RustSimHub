@@ -435,6 +435,38 @@ function workspacePhone(f){
  f.phone.onCallStatus=status=>ui.renderCallStatus(status);
  return {ui,buttons};
 }
+{
+ const f=fixture(),{ui}=workspacePhone(f);
+ const call=(modem_state,state,direction=2)=>({id:callId,line,direction,state,modem_state,availability:'observed'});
+ const sample=(live_calls,expected,extra={})=>{
+  ui.renderCallStatus({available:true,control_api:true,live_calls,...extra});
+  assert.equal(f.$('.metric-bottom strong').textContent,expected);
+  assert.equal(f.$('phoneActivity').textContent,expected+' · 打开电话');
+ };
+ for(const [code,state,label,direction] of [
+  [0,'outgoing_pending','准备拨出'],[1,'dialing','拨号中'],[2,'ringing_out','对方振铃'],
+  [3,'ringing_in','有来电',1],[4,'active','通话中'],[5,'held','通话保持'],[6,'waiting','呼叫等待',1]
+ ]){
+  sample([call(code,state,direction)],label,{active_calls:1});
+  assert.equal(f.$('phoneActivity').hidden,false);
+ }
+ sample([call(4,'active'),{...call(3,'ringing_in',1),id:uuid(2)}],'有来电',{active_calls:2});
+ assert.equal(f.$('.pill').textContent,'2 路呼叫');
+ sample([call(1,'dialing')],'拨号中',{control_api:false});
+ assert.equal(f.$('.pill').textContent,'控制未启用');
+ sample([call(7,'ended')],'当前空闲',{active_calls:0});
+ assert.equal(f.$('phoneActivity').hidden,true);
+ for(const entry of [null,call(1,'active'),call(4,'dialing'),call(3,'ringing_in',2),
+  {...call(4,'active'),availability:'reconciling'}, {...call(4,'active'),line:line+1}]){
+  sample([entry],'状态未知');
+  assert.equal(f.$('phoneActivity').hidden,true);
+ }
+ sample(null,'状态未知');
+ sample([],'状态未知',{active_calls:1});
+ sample([call(4,'active')],'状态未知',{available:false});
+ ui.line={status:'absent'};
+ sample([],'未检测到 SIM');
+}
 for(const fault of ['read-only','unavailable','failed']){
  let denied=true;
  const f=fixture({manual:true,respond:async(c,{backend})=>{
@@ -455,7 +487,7 @@ for(const fault of ['read-only','unavailable','failed']){
  denied=false;
  await f.phone.refresh(); // Older firmware does not advertise control_api.
  assert.equal(f.$('phone-dial').disabled,false);
- assert.equal(f.$('.metric-bottom strong').textContent,'可接听');
+ assert.equal(f.$('.metric-bottom strong').textContent,'当前空闲');
  assert.deepEqual(buttons.map(button=>button.disabled),[false,false,false]);
  ui.renderCallStatus({available:true,control_api:true,live_calls:[]});
  let started=false;

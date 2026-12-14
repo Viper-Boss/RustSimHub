@@ -307,6 +307,37 @@ console.log('PASS workspace login ignores stale receipts, policy and refresh com
 console.log('PASS header IP, own-number and modem observations; ordinary data excludes IMS and distinguishes unavailable');
 
 
+{
+  for (const slow of ['line_status','network_diagnostics']) {
+    const {ui,gate}=fixture(null);
+    const published=[];
+    ui.statusGeneration=0;
+    ui.renderLine=ui.renderSystem=ui.renderNetwork=ui.renderDeviceNetwork=()=>{};
+    ui.renderCallStatus=value=>{ui.callRevision=(ui.callRevision||0)+1;published.push(value);};
+    ui.api.auth=async ({op}) => op===slow ? gate.promise : {op,schema:1,available:true};
+    const reading=ui.refreshStatus();
+    await turn();
+    assert.equal(published.length,slow==='line_status'?0:1);
+    ui.renderCallStatus({op:'newer'});
+    gate.resolve({available:true});
+    await reading;
+    assert.equal(published.at(-1).op,'newer','slow '+slow+' must not revert phone state');
+  }
+  const {ui}=fixture(null);
+  delete ui.refreshAll;
+  ui.refreshStatus=ui.refreshLists=()=>{};
+  ui.activePage='forwarding';
+  let reads=0;
+  ui.forwardPanel={enter:()=>{reads++;}};
+  await ui.refreshAll();
+  for(const key of ['view','draft','openReceipt','pending']){
+    ui.forwardPanel[key]={};
+    await ui.refreshAll();
+    delete ui.forwardPanel[key];
+  }
+  assert.equal(reads,1);
+}
+console.log('PASS slow refresh cannot override phone state or discard a forwarding draft');
 // Simulate an otherwise successful refresh whose network diagnostics lag behind.
 const start = Date.UTC(2026,1,1,6,0,10);
 let now = start;
@@ -625,6 +656,22 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
   for (let sec=12;sec<=69;sec++) read(sec);
   assert.equal(ui.resources.length,60);
   assert.equal(get('trendTemp').textContent,'69 °C');
+  ui.selectTrend(ui.resources[0]);
+  ui.setTrendWindow(12);
+  assert.equal(ui.trendPoints().length,12);
+  assert.equal(get('trendCursor').max,'11');
+  assert.equal(get('trendLive').hidden,true);
+  assert.equal(get('trendCpuPeak').textContent,'25%');
+  assert.equal(get('trendMemoryPeak').textContent,'40%');
+  assert.equal(get('trendTempRange').textContent,'58–69 °C');
+  ui.selectTrend(ui.trendPoints()[1]);
+  ui.setTrendWindow(30);
+  assert.equal(get('trendTemp').textContent,'59 °C');
+  assert.equal(get('trendTempRange').textContent,'40–69 °C');
+  ui.setTrendWindow(999);
+  assert.equal(ui.trendPoints().length,30);
+  ui.setTrendWindow(60);
+  ui.selectTrend(null);
   assert.equal(get('trendLive').hidden,true);
   read(85);
   assert.equal(ui.resources.length,1);

@@ -40,11 +40,17 @@ function rate(value) {
   return (bits/1e6).toFixed(2)+' Mbps';
 }
 const networkRate = value => Number.isFinite(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER ? value : null;
-const imsApns = new Set(['ims','sos','emergency']);
+// Match the network agent's special_apn classification, including qualified names.
+const serviceApns = new Set(['ims','sos','emergency','xcap','volte','vowifi','voice','mms','supl','ia','mcx','cbs','fota']);
+const serviceApn = apn => text(apn,'').toLowerCase().split(/[.-]/).some(part => serviceApns.has(part));
 const disconnectedModemStates = new Set([20,30,120]);
 const nmState = value => Number.isInteger(value) ? value : Number(/^[0-9]{2,3}(?= |$)/.exec(String(value))?.[0]);
 
-function ordinaryDataStatus(sample,basic) {
+function ordinaryDataStatus(line,sample,basic) {
+  if (line?.status === 'absent' || line?.status === 'locked') return 'off';
+  if (line?.status !== 'ready') return 'unknown';
+  const data = sample?.available === true && sample.mobile_data?.available === true ? sample.mobile_data : null;
+  if (typeof data?.enabled === 'boolean') return data.enabled ? 'on' : 'off';
   if (sample?.available !== true && basic?.schema === 1 &&
       (basic.networking === false || basic.cellular_enabled === false)) return 'off';
   const devices = sample?.available === true ? sample.devices : basic?.schema === 1 ? basic.devices : null;
@@ -53,11 +59,20 @@ function ordinaryDataStatus(sample,basic) {
   let allDisconnected = modems.length > 0;
   for (const modem of modems) {
     const state = nmState(modem.state), apn = text(modem.apn,'').toLowerCase();
-    if (sample?.available === true && imsApns.has(apn)) continue;
-    if (sample?.available === true && state === 100 && /^[a-z0-9.-]{1,100}$/.test(apn)) return 'on';
+    if (sample?.available === true && serviceApn(apn)) continue;
+    if (sample?.available === true && state === 100 && /^[a-z0-9][a-z0-9.-]{0,99}$/.test(apn)) return 'on';
     if (!disconnectedModemStates.has(state) || (sample?.available !== true && modem.managed !== true)) allDisconnected = false;
   }
   return allDisconnected ? 'off' : 'unknown';
+}
+
+function currentRadio(line,sample) {
+  if (line?.status !== 'ready') return {};
+  const passive = line.radio;
+  const monitor = sample?.available === true && sample.cellular?.available !== false ? sample.cellular : null;
+  const operators = [passive?.operator,monitor?.operator,passive?.operator_code,monitor?.operator_code];
+  const operator = operators.find(value => typeof value === 'string' && !/^(?:unknown|未注册|未知|[-—]+)?$/i.test(value.trim()));
+  return {...monitor,...passive,operator:networkView({cellular:{operator}}).operator};
 }
 
 function radioGeneration(value) {
@@ -643,7 +658,10 @@ export class DeviceIntegration {
     click('processPrevious', () => this.renderProcesses(this.processPage - 1));
     click('processNext', () => this.renderProcesses(this.processPage + 1));
     click('gnssRefresh', () => this.readGnss());
-    $('trendCursor').oninput = event => this.selectTrend(this.resources[event.target.valueAsNumber]);
+    $$('[data-trend-window]').forEach(button => {
+      button.onclick = () => this.setTrendWindow(Number(button.dataset.trendWindow));
+    });
+    $('trendCursor').oninput = event => this.selectTrend(this.trendPoints()[event.target.valueAsNumber]);
     click('trendLive', () => {
       this.selectTrend(null);
       $('trendCursor').focus();
@@ -676,6 +694,9 @@ export class DeviceIntegration {
       this.smsRead.clear();
       document.documentElement.dataset.session = 'signed-out';
       this.line = null;
+      this.network = null;
+      this.priorLineSample = null;
+      this.traffic = new TrafficSamples();
       this.renderDeviceAddress('');
       this.renderDeviceLine();
       this.renderDeviceNetwork();
@@ -1138,6 +1159,8 @@ export class DeviceIntegration {
     if (!this.real) { this.openLogin(); return; }
     const reads = [this.refreshStatus(), this.refreshLists()];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
+    if (this.activePage === 'forwarding' && !this.forwardPanel.view && !this.forwardPanel.draft &&
+        !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
     if (this.activePage === 'settings') reads.push(this.usbShare.read());
@@ -1147,12 +1170,15 @@ export class DeviceIntegration {
   }
   async readSnapshot(command, current) {
     // Core uses a shared state lock. Give short overlapping reads time to finish.
-    for (const delay of [0,300,750]) {
+    // Stagger conflicting readers on retries only. Never replay a mutation here.
+    const offset = {line_status:50,call_status:100,inbox_recent:150,calls_recent:200}[command.op] || 0;
+    const lastDelay=750+offset;
+    for (const delay of [0,300+offset,lastDelay]) {
       if (delay) await new Promise(resolve=>setTimeout(resolve,delay));
       if (!current()) throw Error('当前读取已结束');
       try { return await this.api.auth(command); }
       catch (error) {
-        if (error.coreCode!=='busy' || delay===750) throw error;
+        if (error.coreCode!=='busy' || delay===lastDelay) throw error;
       }
     }
   }
@@ -1184,12 +1210,16 @@ export class DeviceIntegration {
       if (current()) this.renderLine(value ?? {status:'unavailable'});
       return value;
     };
+    const callRevision=this.callRevision;
     const [system, line, call] = await Promise.allSettled([
       read('system_status').then(publishSystem, error => { publishSystem(null); throw error; }),
       read('line_status').then(publishLine, error => { publishLine(null); throw error; }),
       read('call_status')
     ]);
     if (!current()) return;
+    // A phone operation may have supplied a newer call snapshot while the other reads waited.
+    const publishCall=callRevision===this.callRevision && !this.phoneBusy() && !this.callTest?.running;
+    if (publishCall) this.renderCallStatus(call.status==='fulfilled' ? call.value : {available:false});
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
     let basic;
@@ -1207,16 +1237,14 @@ export class DeviceIntegration {
     if (!system.value) failures.push('硬件');
     if (line.status !== 'fulfilled') failures.push('SIM');
     this.renderDeviceNetwork(network.value,basic);
-    const pageBasic = this.activePage === 'network' ? basic : null;
     try {
       if (network.status !== 'fulfilled' || typeof network.value?.available !== 'boolean') throw Error('缺少网络状态');
-      this.renderNetwork(network.value,pageBasic);
+      this.renderNetwork(network.value,basic);
     } catch {
-      this.renderNetwork({available:false,reason:network.reason?.message},pageBasic);
+      this.renderNetwork({available:false,reason:network.reason?.message},basic);
       failures.push('网络');
     }
-    if (call.status === 'fulfilled') this.renderCallStatus(call.value);
-    else { this.renderCallStatus({available:false}); failures.push('通话'); }
+    if (publishCall && call.status!=='fulfilled') failures.push('通话');
     const issue = failures.join('、');
     $('syncTime').textContent = issue ? issue+'更新失败' : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
     if (issue !== (this.statusIssue || '')) {
@@ -1476,10 +1504,21 @@ export class DeviceIntegration {
     temperatureState.textContent = !sample ? '更新失败' : temp===null ? '未提供' : '已采样';
     temperatureState.classList.toggle('success',temp!==null);
     temperatureState.classList.toggle('neutral',temp===null);
-    this.drawHardwareTrend(cpu,memory.percent,temp,at,!!sample);
+    this.drawHardwareTrend(cpu,memory.percent,temp,at,!!sample,storage.percent,data.percent);
   }
-  drawHardwareTrend(cpu,memory,temp,at,sampleAvailable) {
-    this.resources=[...this.resources,{cpu,memory,temp,at}].slice(-60);
+  drawHardwareTrend(cpu,memory,temp,at,sampleAvailable,storage=null,data=null) {
+    this.resources=[...this.resources,{cpu,memory,temp,at,storage,data}].slice(-60);
+    // Use the same percentage scale across tiles. A missing current reading clears the preview.
+    const recent=this.resources.slice(-30);
+    for (const name of ['Cpu','Memory','Storage','Data']) {
+      const values=recent.map(point=>point[name.toLowerCase()]);
+      const run=values.slice(values.lastIndexOf(null)+1);
+      const path=plot(run,{width:100,top:2,bottom:30,min:0,max:100});
+      for (const prefix of ['perf','settings']) {
+        $(prefix+name+'MiniLine').setAttribute('d',path.line);
+        $(prefix+name+'MiniArea').setAttribute('d',path.area);
+      }
+    }
     const temps=this.resources.slice(-30).map(point=>point.temp);
     const validTemps=temps.filter(value=>value!==null);
     let spark='',range='';
@@ -1500,14 +1539,39 @@ export class DeviceIntegration {
     }
     tempState.classList.toggle('success',temp!==null);
 
+    this.renderTrendWindow();
+  }
+
+  trendPoints() {
+    return this.resources.slice(-(this.trendWindow || 60));
+  }
+
+  setTrendWindow(size) {
+    if (![12,30,60].includes(size)) return;
+    this.trendWindow=size;
+    $$('[data-trend-window]').forEach(button =>
+      button.setAttribute('aria-pressed',String(Number(button.dataset.trendWindow)===size)));
+    this.renderTrendWindow();
+  }
+
+  renderTrendWindow() {
+    const points=this.trendPoints();
     const bounds={width:600,top:6,bottom:154,min:0,max:100};
-    drawSeries('hwTrendPath','hwAreaPath',this.resources.map(point=>point.cpu),bounds);
-    drawSeries('hwMemoryTrendPath',null,this.resources.map(point=>point.memory),bounds);
+    for (const name of ['Cpu','Memory']) {
+      const values=points.map(point=>point[name.toLowerCase()]);
+      const valid=values.filter(Number.isFinite);
+      $('trend'+name+'Peak').textContent=valid.length ? Math.max(...valid)+'%' : '—';
+      if (name==='Cpu') drawSeries('hwTrendPath','hwAreaPath',values,bounds);
+      else drawSeries('hwMemoryTrendPath',null,values,bounds);
+    }
+    const temps=points.map(point=>point.temp).filter(Number.isFinite).map(Math.round);
+    const low=Math.min(...temps), high=Math.max(...temps);
+    $('trendTempRange').textContent=temps.length ? (low===high ? low : low+'–'+high)+' °C' : '—';
     this.selectTrend(this.trendSelection);
   }
 
   selectTrend(selection) {
-    const points=this.resources, last=points.length-1;
+    const points=this.trendPoints(), last=points.length-1;
     if (last<0) return;
     // Retain the selected object when the sliding window drops an older sample.
     const selected=points.indexOf(selection);
@@ -1552,7 +1616,21 @@ export class DeviceIntegration {
     const previous=this.communicationHold(), oldLine=this.line;
     this.line = line;
     this.renderDeviceLine(line);
-    if (line.status !== oldLine?.status || line.line !== oldLine?.line) this.renderDeviceNetwork();
+    if (line.status !== oldLine?.status || line.line !== oldLine?.line) {
+      this.renderDeviceNetwork();
+      // Clear the previous SIM before the asynchronous network read returns.
+      this.renderCellular();
+      if (oldLine) {
+        if (Number.isSafeInteger(this.network?.sample_unix_seconds)) {
+          this.priorLineSample = this.network.sample_unix_seconds;
+        }
+        this.traffic.cellular = [[null,null]];
+        this.traffic.available = false;
+        this.renderTraffic();
+        $('networkTestCellular').checked = false;
+        this.renderNetworkTestLinks();
+      }
+    }
     if (previous!==this.communicationHold()) {
       this.onSmsChange?.();
       this.phone.render();
@@ -1584,19 +1662,27 @@ export class DeviceIntegration {
     $('topbarLineNumber').textContent = number?.replace(/^(?:\+?86)?(1[3-9]\d)(\d{4})(\d{4})$/, '+86 $1 $2 $3') || '号码未提供';
   }
 
+  networkForLine(sample) {
+    // Unlike Core radio readings, network-agent observations have no line
+    // epoch. Never reuse the same snapshot after a swap, even on one carrier.
+    if (sample?.available !== true) return sample;
+    const operator = this.line?.radio?.operator_code;
+    const stale = this.priorLineSample != null && this.priorLineSample === sample.sample_unix_seconds;
+    const mismatch = operator && sample.cellular?.operator_code && operator !== sample.cellular.operator_code;
+    if (this.line?.status === 'ready' && !stale && !mismatch) return sample;
+    return {...sample,cellular:null,mobile_data:null,usage:null,policy:null,
+      rx_bytes_per_second:null,tx_bytes_per_second:null,
+      devices:Array.isArray(sample.devices) ? sample.devices.filter(d=>d?.kind !== 'cellular') : []};
+  }
+
   renderDeviceNetwork(sample,basic) {
-    // Core radio data belongs to the ready line. Reuse monitor data only while
-    // the current line is ready so a cached operator cannot survive SIM removal.
-    const ready = this.line?.status === 'ready';
-    const passive = ready ? this.line.radio : null;
-    const monitored = ready && sample?.available === true && sample.cellular?.available !== false ? sample.cellular : null;
-    const operators = [passive?.operator,monitored?.operator,passive?.operator_code,monitored?.operator_code];
-    const operator = operators.find(value => typeof value === 'string' && !/^(?:unknown|未注册|未知|[-—]+)?$/i.test(value.trim()));
-    $('topbarOperator').textContent = networkView({cellular:{operator}}).operator || '未知';
-    const data = ready && sample?.available === true ? sample.mobile_data : null;
-    const state = typeof data?.enabled === 'boolean' ? (data.enabled ? 'on' : 'off') : ordinaryDataStatus(sample,basic);
+    sample = this.networkForLine(sample);
+    const radio = currentRadio(this.line,sample);
+    $('topbarOperator').textContent = radio.operator || '未知';
+    const data = this.line?.status === 'ready' && sample?.available === true ? sample.mobile_data : null;
+    const state = ordinaryDataStatus(this.line,sample,basic);
     this.updateMobileData?.(data,state);
-    const generation = radioGeneration(passive?.access_technologies) || radioGeneration(monitored?.access_technologies);
+    const generation = radioGeneration(radio.access_technologies);
     $('deviceTopbar').dataset.dataState = state;
     $('topbarDataLabel').textContent = generation ? `${generation} 数据` : '蜂窝数据';
     const [rx,tx] = state === 'on' ? [networkRate(sample.rx_bytes_per_second),networkRate(sample.tx_bytes_per_second)] : [null,null];
@@ -1685,32 +1771,27 @@ export class DeviceIntegration {
     if (!trend && !waiting) $('.chart-total strong').textContent = '正在采样，稍后显示趋势';
   }
 
-  renderNetwork(sample,basic) {
+  renderNetwork(sample,radioBasic) {
+    sample = this.networkForLine(sample);
     this.network = sample;
+    const basic = this.activePage === 'network' ? radioBasic : null;
     renderNetworkLinks(sample,basic);
     this.renderNetworkTestLinks(sample);
     void this.networkPolicy.observe(sample);
-    this.traffic.append(sample);
+    const state = this.renderCellular(sample,radioBasic);
+    const showTraffic = this.line?.status === 'ready' && state !== 'off';
+    this.traffic.append(showTraffic ? sample : {available:false,wifi_counters:sample.wifi_counters});
     this.renderTraffic();
-    const raw = sample.available === true && sample.cellular?.available !== false ? sample.cellular || {} : {};
-    const c = {...raw,operator:networkView({cellular:raw}).operator};
-    const cell = c.serving_cell || {};
     const detailed = sample.available===true;
     const devices = detailed ? sample.devices : basic?.schema === 1 ? basic.devices : null;
     const linksKnown = Array.isArray(devices);
     const links = linksKnown ? devices.filter(Boolean) : [];
     const online = d => d.state===100 || String(d.state).startsWith('100 ');
     const wifi = links.find(d => d.kind==='wifi' && online(d)) || links.find(d => d.kind==='wifi');
-    const modem = links.find(d => d.kind==='cellular' && online(d));
     const addresses = wifi?.ipv4 || wifi?.local_ipv4;
     this.renderWifiLink(wifi ? {connected:online(wifi),interface:wifi.interface,
       ipv4:Array.isArray(addresses) ? String(addresses[0] || '').split('/')[0] : ''} :
       linksKnown ? {connected:false} : this.systemPrev?.wifi);
-    const tech = networkTechnology(c);
-    const signal = Number.isFinite(c.signal_percent) && c.signal_percent >= 0 && c.signal_percent <= 100 ? c.signal_percent : null;
-    this.renderOverviewCell(modem,linksKnown,c,tech,signal);
-    $('flowRadio').textContent = tech.split(' / ')[0] || '—';
-    $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
     const usage = sample.usage || {}, policy = sample.policy || {};
     const total = detailed && finite(usage.total_bytes)!==null && usage.total_bytes>=0 ? usage.total_bytes : null;
     const limit = detailed && policy.enabled===true && finite(policy.limit_bytes)>0 ? policy.limit_bytes : null;
@@ -1720,19 +1801,36 @@ export class DeviceIntegration {
     metric.querySelector('.metric-change').textContent = !detailed ? '暂无监测' : usage.uncertain ? '计量不完整' : '本周期';
     metric.querySelector('.mini-progress').hidden = !limit || total===null;
     metric.querySelector('.mini-progress i').style.width = (limit && total!==null ? Math.min(100,total/limit*100) : 0)+'%';
-    const quality = this.applySignal(signal);
-    $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
-    $('.signal-meta>div:first-child strong').textContent = tech || '—';
-    const frequencies=servingFrequencies(cell);
-    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:tech || '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:sample.available===true ? (modem?'已连接':'未连接') : '状态未确认' };
-    Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
     const summary = $('.usage-summary');
     summary.querySelector('strong').textContent = total === null ? '—' : bytes(total);
     summary.querySelector(':scope > span').textContent = limit === null ? '—' : `/ ${bytes(limit)}`;
     $('.network-side .progress-track i').style.width = `${limit && total !== null ? Math.min(100, total / limit * 100) : 0}%`;
   }
 
-  renderOverviewCell(link,linksKnown,cell,technology,signal) {
+  renderCellular(sample,basic) {
+    const c = currentRadio(this.line,sample);
+    const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
+    const tech = networkTechnology(c);
+    const signal = Number.isFinite(c.signal_percent) && c.signal_percent >= 0 && c.signal_percent <= 100 ? c.signal_percent : null;
+    const state = ordinaryDataStatus(this.line,sample,basic);
+    this.renderOverviewCell(state,c,tech,signal);
+    $('flowRadio').textContent = tech.split(' / ')[0] || '—';
+    $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
+    const quality = this.applySignal(signal);
+    $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
+    $('.signal-meta>div:first-child strong').textContent = tech || '—';
+    const frequencies=servingFrequencies(cell);
+    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:tech || '—', simRegistration:({home:'已注册',roaming:'漫游',searching:'搜索中',denied:'注册被拒绝'})[c.registration] || text(c.registration), simQuality:quality, simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simReg:text(c.registration), simModem:text(c.state), simPlmn:text(c.operator_code), simPercent:signal === null ? '—' : `${signal}%`, simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:state === 'on' ? '已连接' : state === 'off' ? '未连接' : '状态未确认' };
+    Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
+    const modem = $('cellularStatus');
+    modem.textContent = values.simData;
+    modem.classList.toggle('success',state === 'on');
+    modem.classList.toggle('neutral',state !== 'on');
+    return state;
+  }
+
+  renderOverviewCell(state,cell,technology,signal) {
+    const link = state === 'on', linksKnown = state !== 'unknown';
     const simState = this.line?.status;
     const noSim = simState === 'absent', locked = simState === 'locked';
     $('overviewCell').dataset.state = noSim || locked ? 'offline' : link ? 'online' : linksKnown ? 'offline' : 'unknown';
@@ -2283,26 +2381,41 @@ export class DeviceIntegration {
   }
 
   renderCallStatus(status) {
+    this.callRevision = (this.callRevision || 0) + 1;
     const metric = $('#page-overview .metric-card:nth-child(2)');
     this.phone.observeCallStatus(status);
     this.updateTestButtons();
     const available = status?.available === true;
     const readOnly = available && status.control_api === false;
-    const calls = available && Array.isArray(status.live_calls) ? status.live_calls.filter(call => call.modem_state !== 7) : [];
-    const incoming = calls.some(call => call.modem_state === 3 && call.state === 'ringing_in');
-    const active = calls.length > 0;
-    const label = incoming ? '有来电' : active ? '通话中' : this.line?.status === 'ready' ?
-      readOnly ? '电话只读' : available ? '可接听' : '状态未知' : LINE[this.line?.status] || '状态未知';
+    // Core counts every non-ended call in active_calls, including calls still dialing.
+    // Only a matching, observed modem state can establish the displayed phase.
+    const catalogue = available && Array.isArray(status.live_calls) ? status.live_calls : null;
+    const calls = catalogue?.filter(call => call?.modem_state !== 7) ?? [];
+    const consistent = catalogue && (status.active_calls === undefined || status.active_calls === calls.length);
+    const phases = [
+      [3,'ringing_in','有来电',1], [6,'waiting','呼叫等待'], [4,'active','通话中'],
+      [2,'ringing_out','对方振铃',2], [1,'dialing','拨号中',2],
+      [0,'outgoing_pending','准备拨出',2], [5,'held','通话保持']
+    ];
+    const phase = consistent && phases.find(([code,state,,direction]) => calls.some(call =>
+      call?.availability === 'observed' && call.modem_state === code && call.state === state &&
+      (!direction || call.direction === direction) && call.line === this.line?.line));
+    const idle = consistent && calls.length === 0 && this.line?.status === 'ready';
+    const label = phase ? phase[2] : idle ? (readOnly ? '电话只读' : '当前空闲') :
+      this.line?.status !== 'ready' ? LINE[this.line?.status] || '状态未知' : '状态未知';
     metric.querySelector('.metric-bottom strong').textContent = label;
-    metric.querySelector('.pill').textContent = readOnly ? '控制未启用' : active ? '活动通话' :
-      available && this.line?.status === 'ready' ? '当前空闲' : '暂不可用';
-    $('phoneActivity').hidden = !active || this.callTest.running;
+    metric.querySelector('.pill').textContent = readOnly ? '控制未启用' :
+      phase ? (calls.length > 1 ? calls.length + ' 路呼叫' : '实时状态') :
+      idle ? 'SIM 就绪' : available ? '待核对' : '暂不可用';
+    $('phoneActivity').hidden = !phase || this.callTest.running;
     $('phoneActivity').textContent = label+' · 打开电话';
   }
 
   renderNetworkTestLinks(sample) {
+    const allowData = this.line?.status === 'ready' && ordinaryDataStatus(this.line,sample) !== 'off';
     const links = sample?.available === true && Array.isArray(sample.devices) ?
-      sample.devices.slice(0,16).filter(isNetworkTestLink) : [];
+      sample.devices.slice(0,16).filter(device => isNetworkTestLink(device) &&
+        (device.kind !== 'cellular' || (allowData && !serviceApn(device.apn)))) : [];
     const select = $('networkTestInterface'), previous = select.value;
     const optionsChanged = JSON.stringify(links.map(d => [d.interface,d.kind])) !==
       JSON.stringify(this.networkTestLinks?.map(d => [d.interface,d.kind]));

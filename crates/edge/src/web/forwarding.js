@@ -201,12 +201,14 @@ export class ForwardingPanel {
   this.closeEditor(false);this.message('');this.select('records',false);
   this.clearView();
  }
+ resetReceipts(){
+  this.cursor=null;this.more=false;this.receiptsLoaded=false;this.receiptRows=[];this.logSnapshot=null;
+ }
  clearView(){
   this.ready=false;this.sample=null;this.view=null;
-  this.cursor=null;this.more=false;this.receiptsLoaded=false;this.receiptRows=[];this.logSnapshot=null;
-  this.render();
+  this.resetReceipts();this.render();
  }
- message(text){this.$('forwarding-state').textContent=text;}
+ message(text,logNotice=false){this.$('forwarding-state').textContent=text;this.logNotice=logNotice;}
  get blocked(){return this.busy||!this.ready||!!this.pending||this.sample?.quick_test_active===true;}
  get quickTestReady(){
   return this.sample?.service_management_api===true&&this.sample.quick_test_api===true&&this.sample.enabled===false&&this.sample.process_state_verified===true&&this.sample.state==='disabled'&&this.sample.quick_test_route_ready!==false;
@@ -264,10 +266,10 @@ export class ForwardingPanel {
   this.$('forwarding-receipts-more').disabled=this.busy||!this.more;
   this.$('forwarding-receipts-more').hidden=!this.more;
   this.$('forwarding-save').disabled=blocked||!this.draft;
-  this.$('fw-dialog-remove').disabled=blocked;
+  this.$('fw-dialog-remove').disabled=blocked||!!this.openReceipt&&!this.canClearLog(this.openReceipt);
   const filtered=Object.keys(this.logFilter()).length>0;
   this.$('fw-log-clear').textContent=filtered?'清空筛选结果':'清空记录';
-  this.$('fw-log-clear').disabled=blocked||!this.logSnapshot?.removable;
+  this.$('fw-log-clear').disabled=blocked||!this.canClearLog();
   this.$('fw-log-reset').hidden=!filtered;
   for(const id of ['fw-record-filter','fw-log-kind','fw-log-target','fw-log-reset'])this.$(id).disabled=this.busy||!this.getToken()||!this.view;
   for(const id of ['fw-dialog-close','fw-dialog-cancel'])this.$(id).disabled=this.busy;
@@ -276,18 +278,18 @@ export class ForwardingPanel {
  }
  async action(fn){
   if(this.busy)return;
-  const g=this.epoch;this.busy=true;this.update();
+  const g=this.epoch,records=this.page==='records';this.busy=true;this.update();
   try{await fn(g);}
   catch(error){
    if(g===this.epoch){
     if(this.pending)this.closeEditor();
     const denied=accessDenied(error);
-    if(denied&&!this.draft){this.resetLogFilter();this.clearView();}
+    if(denied&&!this.draft){if(this.openReceipt)this.closeEditor();this.resetLogFilter();this.clearView();}
     const message=error instanceof FormError?error.message:
      denied?accessHint+(this.pending?'回执已保留，请稍后核对。':''):
      this.pending?'上次请求还需核对，记录已保留。请点「核对上次请求」。':'转发操作暂未确认，请先刷新状态。';
-    if(this.draft){const issue=this.$('fw-dialog-error');issue.textContent=message;issue.hidden=false;}
-    else this.message(message);
+    if(this.draft||this.openReceipt){const issue=this.$('fw-dialog-error');issue.textContent=message;issue.hidden=false;}
+    else this.message(message,records&&!!this.view&&!this.pending);
    }
   }finally{if(g===this.epoch){this.busy=false;this.update();}}
  }
@@ -596,6 +598,9 @@ export class ForwardingPanel {
   }else requireValue(result.configuration_applied===true&&result.request_id===record.id,mismatch);
   await this.archive(record,result.generation,g);
   this.closeEditor();
+  // Rebuilding the selector can remove the active target. Never reuse a
+  // previous generation's receipt rows or its deletion scope.
+  this.resetReceipts();
   this.ready=false;this.sample=result;this.view=null;this.render();
   const view=viewInput(await this.observe(g,{op:'forwarding_rules'}),result);this.current(g);
   this.view=view;this.ready=this.manageable(result);this.render();
@@ -655,7 +660,14 @@ export class ForwardingPanel {
   const quick=this.quickTestReady;
   if(!this.confirm('向 '+this.channelName(target)+' 发送一条合成测试通知？'+(quick?'短信转发总开关保持关闭。':'')))return;
   const sample=await this.verifyWriteAuthority(g);
-  requireValue(!quick||sample.quick_test_route_ready!==false,quickRouteHint);
+  // The service can stop between rendering and confirmation without a new
+  // configuration generation. Recheck before creating a durable request.
+  this.sample=sample;
+  if(!this.testReady){
+   this.render();
+   throw new FormError(quick&&sample.quick_test_route_ready===false?quickRouteHint:
+    '当前投递服务暂不可用，本次未提交测试。请在「设置与补发」刷新配置。');
+  }
   const record={format:1,id:this.crypto.randomUUID(),kind:quick?'quick_test':'test',expected_generation:this.sample.generation,target_id:target};
   this.clearSecrets();
   try{await this.savePending(record,null);}catch{throw new FormError('本机回执未能保存或另一页面已有请求；本次未提交测试');}this.current(g);this.pending=record;this.update();
@@ -690,19 +702,39 @@ export class ForwardingPanel {
   return filter;
  }
  terminalReceipt(r){return ['confirmed','failed','cancelled'].includes(r.state);}
+ sameLogFilter(filter){
+  const current=this.logFilter();
+  return !!filter&&filter.target===current.target&&filter.kind===current.kind&&filter.state===current.state;
+ }
+ canClearLog(receipt=null){
+  const snapshot=this.logSnapshot;
+  return this.receiptsLoaded&&snapshot?.removable>0&&this.sameLogFilter(snapshot.filter)&&
+   (!receipt||this.receiptRows.includes(receipt)&&this.terminalReceipt(receipt));
+ }
  async clearLog(g,receipt=null){
   this.current(g);
-  const {through,removable}=this.logSnapshot??{};
-  requireValue(this.ready&&!this.pending&&removable>0&&(!receipt||this.terminalReceipt(receipt)),'没有可删除的记录，请先刷新');
-  const scope=receipt?'这条转发记录':Object.keys(this.logFilter()).length?'符合筛选的已结束记录':'全部已结束的转发记录';
+  requireValue(this.ready&&!this.pending&&this.canClearLog(receipt),'没有可删除的记录，请先刷新');
+  const snapshot=this.logSnapshot,{through,filter}=snapshot;
+  const scope=receipt?'这条转发记录':Object.keys(filter).length?'符合筛选的已结束记录':'全部已结束的转发记录';
   if(!this.confirm('删除'+scope+'？正在发送和待核对的记录会保留。'))return;
   await this.verifyWriteAuthority(g);
-  const result=await this.request({op:'forwarding_log_clear',through,only:receipt?.seq??null,filter:this.logFilter()});
+  requireValue(this.logSnapshot===snapshot&&this.canClearLog(receipt),'筛选范围已变化，请刷新后再删除。');
+  // A lost response must not leave the same deletion armed.
+  this.closeEditor();this.resetReceipts();this.renderReceipts();
+  let result;
+  try{result=await this.request({op:'forwarding_log_clear',through,only:receipt?.seq??null,filter});}
+  catch(error){
+   if(accessDenied(error))throw error;
+   throw new FormError('删除结果待核对，请刷新记录。');
+  }
   this.current(g);
-  requireValue(Number.isSafeInteger(result.changed)&&result.changed>=0,'删除结果待核对，请刷新记录');
-  this.closeEditor();
-  await this.receipts(g,true);
-  this.message('已删除 '+result.changed+' 条转发记录。');
+  requireValue(Number.isSafeInteger(result?.changed)&&result.changed>=0,'删除结果待核对，请刷新记录');
+  try{await this.receipts(g,true);}
+  catch(error){
+   if(accessDenied(error))throw error;
+   throw new FormError('已删除 '+result.changed+' 条转发记录。列表读取失败，请刷新记录。');
+  }
+  this.message('已删除 '+result.changed+' 条转发记录。',true);
  }
  renderReceiptEmpty(){
   const empty=this.$('fw-record-empty'),next=this.$('fw-next'),hint=this.$('fw-record-hint');
@@ -743,6 +775,7 @@ export class ForwardingPanel {
  }
  receiptDetails(r,trigger){
   this.lastTrigger=trigger;this.openReceipt=r;
+  this.$('fw-dialog-remove').disabled=this.blocked||!this.canClearLog(r);
   this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
   this.$('fw-dialog-remove').hidden=!this.terminalReceipt(r);this.$('fw-dialog-remove').textContent='删除记录';this.$('forwarding-save').hidden=true;this.$('fw-dialog-cancel').textContent='完成';
   const fields=this.element('dl');fields.className='fw-details';
@@ -762,23 +795,34 @@ export class ForwardingPanel {
  }
  async receipts(g,reset){
   this.current(g);
-  const before=reset?null:this.cursor;
-  if(reset){this.logSnapshot=null;this.receiptsLoaded=false;this.receiptRows=[];this.cursor=null;this.more=false;this.renderReceipts();}
-  const result=await this.observe(g,{op:'forwarding_log_page',before,limit:16,filter:this.logFilter()});this.current(g);
-  requireValue(Array.isArray(result.records)&&result.records.length<=16&&sequence(result.through)&&Number.isSafeInteger(result.removable)&&result.removable>=0);
-  if(reset)this.logSnapshot={through:result.through,removable:result.removable};
+  const before=reset?null:this.cursor,filter=this.logFilter();
+  if(reset){this.resetReceipts();this.renderReceipts();}
+  else requireValue(this.more&&this.sameLogFilter(this.logSnapshot?.filter),'筛选范围已变化，请刷新记录。');
+  const result=await this.observe(g,{op:'forwarding_log_page',before,limit:16,filter});this.current(g);
+  requireValue(this.sameLogFilter(filter),'筛选范围已变化，请刷新记录。');
+  requireValue(Array.isArray(result?.records)&&result.records.length<=16&&sequence(result.through)&&Number.isSafeInteger(result.removable)&&result.removable>=0);
   let cursor=before;
   const rows=result.records.map(r=>{
    requireValue(typeof r.seq==='string'&&/^[1-9][0-9]{0,18}$/.test(r.seq)&&BigInt(r.seq)<=9223372036854775807n&&
     (cursor===null||BigInt(r.seq)<BigInt(cursor))&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));
+   requireValue(BigInt(r.seq)<=BigInt(result.through));
    requireValue(r.call_kind==null||(!r.synthetic&&Object.hasOwn(callKinds,r.call_kind)));
+   const kind=r.synthetic?'test':r.call_kind??'sms';
+   requireValue((!filter.target||r.target_id===filter.target)&&(!filter.kind||kind===filter.kind)&&
+    (!filter.state||(filter.state==='pending'?!this.terminalReceipt(r):r.state===filter.state)));
    cursor=r.seq;
    return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
   });
+  // Publish the deletion boundary only once the entire first page validates.
+  if(reset){
+   requireValue(!result.removable||rows.length>0);
+   this.logSnapshot={through:result.through,removable:result.removable,filter};
+  }
   this.receiptRows=reset?rows:this.receiptRows.concat(rows);
   this.cursor=cursor;this.more=rows.length===16&&cursor!=='1';this.receiptsLoaded=true;
   this.renderReceipts();
-  if(!reset&&!rows.length)this.message('没有更早的转发记录。');
+  if(this.logNotice)this.message('');
+  if(!reset&&!rows.length&&!this.pending)this.message('没有更早的转发记录。',true);
  }
 
 }

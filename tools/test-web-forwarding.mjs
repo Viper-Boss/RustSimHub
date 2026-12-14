@@ -662,3 +662,118 @@ console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation
  assert.deepEqual(f.view().rules,[]);assert.match(f.confirmations.at(-1),/总开关也会关闭/);
 }
 console.log('PASS: independent missed, answered, rejected, outgoing switches and isolated destinations.');
+
+const logRecord={seq:'2',id:other,message_id:rule,target_id:id,synthetic:false,state:'confirmed'};
+const logPage={through:'2',removable:1,records:[logRecord]};
+{
+ const f=fixture({onRequest:c=>c.op==='forwarding_log_page'?logPage:undefined});
+ f.apply({enabled:false,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:[]},1);
+ await f.read();
+ f.$('fw-log-target').value=id;await f.$('fw-log-target').onchange();
+ f.panel.select('channels');f.panel.edit('channel',f.view().targets[0]);
+ await f.$('fw-dialog-remove').onclick();
+ assert.equal(f.view().targets.length,0);
+ assert.equal(f.$('fw-log-target').value,'all');
+ assert.equal(f.panel.receiptRows.length,0);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ await f.$('fw-log-clear').onclick();
+ assert.equal(f.calls.some(c=>c.op==='forwarding_log_clear'),false);
+ f.panel.select('records');
+ while(f.panel.busy)await turn();
+ assert.deepEqual(f.calls.at(-1),{op:'forwarding_log_page',before:null,limit:16,filter:{}});
+}
+for(const invalid of [{seq:'x'},{seq:'3'},{target_id:other},{state:'failed'},{synthetic:true}]){
+ const f=fixture({existing:true,onRequest:c=>c.op==='forwarding_log_page'?{...logPage,records:[{...logRecord,...invalid}]}:undefined});
+ f.$('fw-record-filter').value='confirmed';f.$('fw-log-kind').value='sms';f.$('fw-log-target').value=id;
+ await f.read();
+ assert.equal(f.panel.logSnapshot,null);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ await f.$('fw-log-clear').onclick();
+ assert.equal(f.calls.some(c=>c.op==='forwarding_log_clear'),false);
+}
+{
+ let moving=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_log_page')return logPage;
+  if(c.op==='forwarding_status'&&moving)f.$('fw-log-target').value='all';
+ }});
+ await f.read();f.$('fw-log-target').value=id;await f.$('fw-log-target').onchange();moving=true;
+ await f.$('fw-log-clear').onclick();
+ assert.equal(f.calls.some(c=>c.op==='forwarding_log_clear'),false);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ assert.match(allText(f),/筛选范围已变化/);
+}
+for(const mode of ['single','filtered','lost','read-failed']){
+ let cleared=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_log_page'){
+   if(cleared&&mode==='read-failed')throw Error(secret);
+   return cleared?{through:'3',removable:0,records:[]}:logPage;
+  }
+  if(c.op==='forwarding_log_clear'){
+   cleared=true;
+   if(mode==='lost')throw Error(secret);
+   return {changed:1};
+  }
+ }});
+ await f.read();f.$('fw-log-target').value=id;await f.$('fw-log-target').onchange();
+ if(mode==='single'){
+  f.panel.receiptDetails(f.panel.receiptRows[0],null);
+  assert.equal(f.$('fw-dialog-remove').disabled,false);
+  await f.$('fw-dialog-remove').onclick();
+ }else await f.$('fw-log-clear').onclick();
+ assert.deepEqual(f.calls.filter(c=>c.op==='forwarding_log_clear'),[
+  {op:'forwarding_log_clear',filter:{target:id},only:mode==='single'?'2':null,through:'2'}
+ ]);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ assert.equal(f.panel.receiptRows.length,0);
+ assert.match(allText(f),mode==='lost'?/删除结果待核对/:mode==='read-failed'?/已删除 1 条.*列表读取失败/:/已删除 1 条/);
+ assert.ok(!allText(f).includes(secret));
+}
+for(const unavailable of [{delivery_api:false},{process_state_verified:false},{state:'awaiting_service'},{synthetic_test_api:false},{quick_test_api:false}]){
+ let down=false;
+ const quick='quick_test_api' in unavailable;
+ const f=fixture({existing:true,quick,onRequest:c=>down&&c.op==='forwarding_status'?{...f.status(),...unavailable}:undefined});
+ await f.read();
+ if(!quick)await f.panel.action(g=>f.panel.toggle(g));
+ assert.equal(f.panel.testReady,true);
+ down=true;
+ await f.panel.action(g=>f.panel.test(g,id));
+ assert.equal(f.calls.some(c=>['forwarding_test','forwarding_quick_test'].includes(c.op)),false);
+ assert.equal(f.pending(),null);assert.equal(f.panel.testReady,false);
+ assert.match(allText(f),/本次未提交测试/);
+}
+console.log('PASS: forwarding deletion follows validated receipt filters and sequence boundaries, uncertain deletes require refresh, test dispatch rechecks live service health.');
+
+{
+ let unhealthy=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_log_page')return logPage;
+  if(unhealthy&&c.op==='forwarding_status')throw Object.assign(Error(secret),{coreCode:'busy'});
+ }});
+ await f.read();unhealthy=true;
+ f.panel.receiptDetails(f.panel.receiptRows[0],null);
+ await f.$('fw-dialog-remove').onclick();
+ assert.equal(f.$('fw-dialog').open,true);
+ assert.equal(f.$('fw-dialog-error').hidden,false);
+ assert.match(f.$('fw-dialog-error').textContent,/请先刷新/);
+ assert.ok(!allText(f).includes(secret));
+ f.$('fw-dialog-close').onclick();
+ assert.equal(f.$('fw-dialog-error').hidden,true);
+ assert.equal(f.calls.some(c=>c.op==='forwarding_log_clear'),false);
+}
+{
+ let lost=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_log_page')return lost?{through:'2',removable:0,records:[]}:logPage;
+  if(c.op==='forwarding_log_clear'){lost=true;throw Error(secret);}
+ }});
+ await f.read();
+ await f.$('fw-log-clear').onclick();
+ assert.match(allText(f),/删除结果待核对/);
+ await f.$('forwarding-receipts-refresh').onclick();
+ assert.equal(f.$('forwarding-state').textContent,'');
+ assert.equal(f.panel.receiptsLoaded,true);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_log_clear').length,1);
+}
+console.log('PASS: receipt dialog preflight errors remain visible and refreshing receipts clears stale list errors without resubmission.');

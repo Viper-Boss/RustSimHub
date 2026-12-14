@@ -790,6 +790,8 @@ def verify_phone(page):
     page.locator('#phone-refresh').click()
     live=page.locator('#phone-live')
     live.get_by_text('0100000000',exact=False).wait_for()
+    expect(page.locator('#page-overview .metric-card:nth-child(2) .metric-bottom strong')).to_have_text('有来电')
+    expect(page.locator('#phoneActivity')).to_have_text('有来电 · 打开电话')
     assert page.locator('#c-ph-keys').get_attribute('data-mode')=='call'
     assert page.locator('#c-ph-keys .dialer-tones').is_visible()
     assert page.locator('#c-ph-keys [data-key="+"]').is_hidden()
@@ -993,7 +995,7 @@ def verify_phone_readonly(page):
         for button in ('#phone-dial','#phone-manual-prepare','[data-test=outgoing]','[data-test=incoming]'):
             assert page.locator(button).is_disabled(),button
         assert page.locator('#quickSmsButton').is_enabled()
-    sample('ready','可接听')
+    sample('ready','当前空闲')
     page.wait_for_function("()=>!document.querySelector('#phone-dial').disabled")
     print('PASS uninstalled and read-only call control, SMS separation and restoration')
 
@@ -1763,6 +1765,16 @@ def verify_workspace(browser):
                     assert '3.00 GB' in page.locator('#perfData small').text_content()
                     assert page.locator('#perfCpu strong').text_content()=='25%'
                     assert '117.0' in page.locator('#hwMemoryTrendPath').get_attribute('d')
+                    for prefix in ('perf','settings'):
+                        for metric in ('Cpu','Memory','Storage','Data'):
+                            path=page.locator(f'#{prefix}{metric}MiniLine').get_attribute('d')
+                            assert 'L' in path and 'NaN' not in path, (prefix, metric, path)
+                    for size in (12, 30, 60):
+                        button=page.locator(f'[data-trend-window="{size}"]')
+                        button.click()
+                        expect(button).to_have_attribute('aria-pressed','true')
+                        expect(page.locator('[data-trend-window][aria-pressed="true"]')).to_have_count(1)
+                        expect(page.locator('#trendMemoryPeak')).to_have_text('25%')
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
                     cursor=page.locator('#trendCursor')
                     cursor.press('ArrowLeft')
@@ -1958,7 +1970,9 @@ def verify_workspace(browser):
                 if width==390:
                     page.locator('#diagnosticsReport summary').click()
                     preview=page.locator('#diagnosticsPreview')
-                    assert preview.is_visible()
+                    expect(preview).to_be_visible()
+                    # The native details toggle event runs after the panel becomes visible.
+                    page.wait_for_function("() => document.querySelector('#diagnosticsPreview').textContent.trim().startsWith('{')")
                     report=json.loads(preview.text_content())
                     assert download_diagnostics(page,'diagnosticsDownload')==report
                     page.evaluate('''() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{

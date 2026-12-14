@@ -2,10 +2,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
+import vm from 'node:vm';
 import {bindDataRoaming} from '../crates/edge/src/web/data-roaming.js';
 if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto});
 const source=await readFile(new URL('../crates/edge/src/web/network.js',import.meta.url));
-const {bytes,rate,policyInput,radioRows,NetworkPanel}=await import('data:text/javascript;base64,'+source.toString('base64'));
+const {bytes,rate,policyInput,radioRows,NetworkPanel,isNetworkTestLink,servingFrequencies}=await import('data:text/javascript;base64,'+source.toString('base64'));
 assert.equal(bytes(1e9),'1.00 GB');assert.equal(bytes(-1),'暂不可用');assert.match(rate(125000),/1.00 Mbps/);
 assert.deepEqual(policyInput(true,'1.5','31'),{enabled:true,limit_bytes:1500000000,reset_day:31});
 for(const values of [['',1],['NaN',1],['Infinity',1],[1,0],[1,32],[1,1.5],[100001,1]])assert.throws(()=>policyInput(true,...values));
@@ -169,3 +170,75 @@ function roamingFixture(respond){
  }finally{if(original===undefined)delete globalThis.confirm;else globalThis.confirm=original;}
 }
 console.log('PASS: roaming permission, no stale toggle, reauthentication, delayed matching receipt, changed profile and fee consent');
+
+// The same ordinary-data state must drive all four workspace indicators.
+{
+ const code=async file=>(await readFile(new URL('../crates/edge/src/web/'+file,import.meta.url),'utf8'))
+   .replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+ const nodes=new Map(), noop=()=>{};
+ const make=()=>Object.assign(new Element(),{dataset:{},classList:{toggle:noop},style:{setProperty:noop},setAttribute:noop,querySelector:get});
+ function get(id){if(!nodes.has(id)) nodes.set(id,make());return nodes.get(id);}
+ const document={getElementById:get,querySelector:get,querySelectorAll:()=>[],createElement:make};
+ const run=async (file,result,globals={})=>new vm.Script(await code(file)+'\n'+result)
+   .runInNewContext({document,...globals});
+ const networkView=await run('console.js','networkView');
+ const renderNetworkLinks=await run('workspace/network-controls.js','renderNetworkLinks',{bytes});
+ const {DeviceIntegration,TrafficSamples}=await run('workspace/integration.js','({DeviceIntegration,TrafficSamples})',
+   {networkView,isNetworkTestLink,servingFrequencies,renderNetworkLinks,location:{hostname:'example.invalid'},Option:Element});
+ const ui=Object.assign(Object.create(DeviceIntegration.prototype),{networkPolicy:{observe:noop},updateNetworkTestControls:noop,
+   traffic:new TrafficSamples(),phone:{render:noop},updateTestButtons:noop});
+ const device={kind:'cellular',interface:'wwan0',state:'100 (connected)',ipv4:['192.0.2.3/24'],dns_ipv4:['192.0.2.53']};
+ const reading={available:true,devices:[{...device,apn:'internet'}],rx_bytes_per_second:100,tx_bytes_per_second:25,
+   cellular:{available:true,signal_percent:81,operator:'CHN-UNICOM',operator_code:'46001',registration:'home',
+     access_technologies:['lte'],serving_cell:{earfcn:123,channel_derived:{band:3}}}};
+ const render=(sample,basic)=>{ui.renderDeviceNetwork(sample,basic);ui.renderNetwork(sample,basic);};
+ const check=(state,label,overview=label)=>{
+   assert.equal(get('deviceTopbar').dataset.dataState,state);
+   assert.equal(get('simData').textContent,label);
+   assert.equal(get('cellularStatus').textContent,label);
+   assert.equal(get('overviewCellState').textContent,overview);
+ };
+ ui.renderLine({status:'ready',line:1});
+ for(const apn of ['ims','IMS.mnc001.mcc460.gprs','emergency','carrier-volte','mms']){
+   render({...reading,devices:[{...device,apn}]});
+   check('off','未连接');
+   assert.equal(get('simPercent').textContent,'81%');
+   assert.equal(get('networkReceiveRate').textContent,'—');
+   assert.equal(ui.networkTestLinks.length,0);
+ }
+ render({...reading,devices:[{...device,apn:'ims'},...reading.devices]});
+ check('on','已连接');
+ assert.equal(ui.networkTestLinks.length,1);
+ assert.equal(get('simOperator').textContent,'中国联通');
+ render({...reading,devices:[{...device,apn:'--'}]});
+ check('unknown','状态未确认');
+ render({...reading,mobile_data:{available:true,enabled:false}});
+ check('off','未连接');
+ render({available:false},{schema:1,cellular_enabled:false});
+ check('off','未连接');
+ render({...reading,sample_unix_seconds:25});
+ ui.renderLine({status:'ready',line:2});
+ render({...reading,sample_unix_seconds:25});
+ check('unknown','状态未确认');
+ assert.equal(get('simPercent').textContent,'—');
+ render({...reading,sample_unix_seconds:30});
+ check('on','已连接');
+ assert.equal(get('simPercent').textContent,'81%');
+ ui.renderLine({status:'ready',line:3,radio:{operator_code:'46000'}});
+ assert.equal(get('simPercent').textContent,'—');
+ assert.equal(get('networkReceiveRate').textContent,'—');
+ render(reading);
+ check('unknown','状态未确认');
+ assert.equal(get('simBand').textContent,'—');
+ for(const [status,label] of [['absent','未检测到 SIM'],['locked','SIM 已锁定'],['unavailable','状态未确认']]){
+   ui.renderLine({status,line:3});
+   render({...reading,mobile_data:{available:true,enabled:true}});
+   const unknown=status==='unavailable';
+   check(unknown?'unknown':'off',unknown?'状态未确认':'未连接',label);
+   for(const id of ['simOperator','simPercent','simRegistration','simBand','simEarfcn','.gauge-number strong','networkReceiveRate']){
+     assert.equal(get(id).textContent,'—',id);
+   }
+   assert.equal(ui.networkTestLinks.length,0);
+ }
+}
+console.log('PASS: workspace ordinary data excludes IMS, stale radio values and SIM transitions clear across panels');
