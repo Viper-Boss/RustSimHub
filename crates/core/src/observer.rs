@@ -304,9 +304,11 @@ async fn snapshot(
         sim,
         iccid,
         own_number,
-        radio: read_radio
-            .then(|| Radio::from_modem(&p))
-            .unwrap_or_default(),
+        radio: if read_radio {
+            Radio::from_modem(&p)
+        } else {
+            Radio::default()
+        },
         status,
         state,
     })
