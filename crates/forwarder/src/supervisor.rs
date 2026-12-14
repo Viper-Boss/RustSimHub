@@ -231,6 +231,17 @@ pub async fn action(context: Context, action: &str) -> Result<()> {
         }
         return Ok(());
     }
+    // The boot oneshot can run before Wi-Fi obtains an address and DNS.
+    // Do not hold the control lock, request a grant or start a worker here.
+    // Reconcile reads the current policy and validates the route again below.
+    if action == "reconcile" && uptime()? < 90_000 {
+        network::wait_for_boot_route(
+            || context.gate().is_file() && !context.proof().exists(),
+            || network::route(&context).is_ok(),
+            Duration::from_millis(500),
+        )
+        .await;
+    }
     let _lock = lock(&context.runtime.join("control.lock"))?;
     match action {
         "reconcile" => reconcile(&context).await,
