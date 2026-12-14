@@ -195,14 +195,16 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
             return subprocess.run(['systemctl', '--no-ask-password', *args], check=check,
                                   capture_output=True, text=True, timeout=22)
 
-        def rpc(uid, command, protocol=4, allow_denied=False):
+        def rpc(uid, command, protocol=4, polling_receipt=False):
             request = {'protocol': protocol, 'id': str(uuid.uuid4()), 'command': command}
             result = subprocess.run([sys.executable, str(base/'client.py'), '--client', sock], input=json.dumps(request),
                 text=True, capture_output=True, timeout=13 if managed else 6,
                 user=uid, group=IPC, extra_groups=[IPC], cwd=base)
             assert result.returncode == 0, 'Core transport failed'
             response = json.loads(result.stdout)
-            assert 'error' not in response or (allow_denied and response.get('error') == 'denied'), 'Core refused request'
+            if 'error' in response:
+                assert (polling_receipt and command['op'] == 'forwarding_test_request'
+                        and response['error'] in ('busy', 'denied')), 'Core refused request'
             return response
 
         def root(action, check=True):
@@ -401,7 +403,7 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
                 probe_observation = {}
                 def probe_closed(request_id, state, reason=None):
                     receipt = rpc(EDGE, {'op': 'forwarding_test_request', 'token': owner, 'request_id': request_id}, 2,
-                                  allow_denied=True)
+                                  polling_receipt=True)
                     # This read shares Core's nonblocking Auth/queue mutexes
                     # with the worker. A refused read is not a final receipt.
                     # Retry only observation within the existing 20s bound;
