@@ -63,8 +63,8 @@ def verified_stage(stage, env, out):
     for name in ['go.mod', 'go.sum', 'sdk_test.go', 'minimal_test.go', 'mask_test.go']:
         assert not (stage / name).is_symlink() and (stage / name).is_file() and (stage / name).stat().st_size < 128 * 1024
     original = (base.ROOT / 'go.mod').read_text()
-    module = original.replace('github.com/gorilla/websocket v1.4.2', 'github.com/gorilla/websocket v1.5.3')
-    module += '\n// Verified upstream mask backport; not an unmodified official release.\nreplace github.com/gorilla/websocket => ./source/gorilla-websocket\n'
+    assert 'github.com/gorilla/websocket v1.5.3' in original
+    module = original + '\n// Verified upstream mask backport; not an unmodified official release.\nreplace github.com/gorilla/websocket => ./source/gorilla-websocket\n'
     sums = (base.ROOT / 'go.sum').read_text().splitlines()
     sums += ['github.com/gorilla/websocket v1.5.3 ' + tag['module_sum'], 'github.com/gorilla/websocket v1.5.3/go.mod ' + tag['go_mod_sum']]
     assert (stage / 'go.mod').read_text() == module
