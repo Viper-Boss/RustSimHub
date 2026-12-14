@@ -552,7 +552,7 @@ def verify_bulk_records(page):
     page.wait_for_function("() => document.querySelector('.page.active').id==='page-phone'")
     first=page.locator('[data-call-detail="00000000-0000-4000-8000-000000000030"]')
     first.click()
-    page.get_by_text('0100000000',exact=False).wait_for()
+    page.locator('#callDetailOutput').get_by_text('0100000000',exact=False).wait_for()
     page.locator('#callDetailClose').click()
     page.locator('#callSelect').click()
     assert page.locator('[data-call-select]').count()==2
