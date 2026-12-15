@@ -302,8 +302,8 @@ mod tests {
     fn absent_storage_is_unknown_and_root_capacity_is_valid() {
         let directory = tempfile::tempdir().unwrap();
         assert_eq!(storage_bytes(&directory.path().join("missing")), None);
-        let (total, available) = storage_bytes(Path::new("/")).unwrap();
-        assert!(total > 0 && available <= total);
+        let (total, available, free) = storage_bytes(Path::new("/")).unwrap();
+        assert!(total > 0 && available <= free && free <= total);
     }
 
     #[test]

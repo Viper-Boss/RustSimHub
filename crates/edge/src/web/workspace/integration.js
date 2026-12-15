@@ -92,9 +92,6 @@ function currentRadio(line,sample,cachedSignal=null) {
   } else if (!passive && monitorSignal !== null) {
     signal_percent = monitorSignal;
     signal_recent = true;
-  } else if (validSignalPercent(cachedSignal) !== null) {
-    signal_percent = validSignalPercent(cachedSignal);
-    signal_recent = false;
   }
   return {...monitor,...passive,signal_percent,signal_recent,operator:networkView({cellular:{operator}}).operator};
 }
