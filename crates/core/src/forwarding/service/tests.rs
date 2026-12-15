@@ -694,7 +694,8 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
                 attempt_id: claim.attempt_id,
                 outcome: DeliveryOutcome::NotSubmitted {
                     reason: Failure::Connect,
-                },
+                }
+                .into(),
             },
         )
         .await
@@ -710,7 +711,8 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
                 outcome: DeliveryOutcome::Unknown {
                     status: None,
                     reason: Failure::Unconfirmed,
-                },
+                }
+                .into(),
             },
         )
         .await
