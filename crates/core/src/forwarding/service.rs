@@ -420,7 +420,7 @@ impl Coordinator {
                     let rec_start = uptime()?;
                     let rec_job = timeout(self.budget(), async {
                         let connection = self.connection().await?;
-                        job(&connection, &self.units[0]).await
+                        self::job(&connection, &self.units[0]).await
                     })
                     .await;
                     let rec_obs = match rec_job {

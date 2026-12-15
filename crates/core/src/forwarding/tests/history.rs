@@ -542,10 +542,19 @@ async fn smtp_history_preserves_trusted_date_across_seconds_and_original_owner_c
 async fn failed_not_submitted_job_can_be_manually_retried_via_history_backfill() {
     let f = Fixture::new();
     f.incoming("Failed connect message");
-    assert_eq!(f.request(f.configure(0, REQUEST, true)).await["generation"], 1);
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
     let preview = f.request(prepare(&f, CHANGE, 1)).await;
-    assert_eq!(preview["preview"]["deliveries"].as_array().unwrap().len(), 1);
-    assert_eq!(f.request(commit(&f, CHANGE, 1, false)).await["state"], "submitted");
+    assert_eq!(
+        preview["preview"]["deliveries"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(
+        f.request(commit(&f, CHANGE, 1, false)).await["state"],
+        "submitted"
+    );
     {
         let mut s = f.control.0.lock().unwrap();
         let q = s.queue.as_mut().unwrap();
