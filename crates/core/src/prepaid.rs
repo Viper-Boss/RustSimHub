@@ -44,9 +44,11 @@ impl Default for Mode {
 pub struct NoticeStatus {
     pub kind: String,
     pub at: i64,
+    #[serde(default)]
     pub queued: bool,
+    #[serde(default)]
     pub delivered: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
@@ -675,6 +677,21 @@ fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) {
         if cfg.pending_notices.len() > 8 {
             let drop = cfg.pending_notices.len() - 8;
             cfg.pending_notices.drain(0..drop);
+            let at = now_unix();
+            match cfg.last_notice.as_mut() {
+                Some(status) => {
+                    status.error = Some("pending_notice_backlog_overflow".into());
+                }
+                None => {
+                    cfg.last_notice = Some(NoticeStatus {
+                        kind: "backlog".into(),
+                        at,
+                        queued: false,
+                        delivered: false,
+                        error: Some("pending_notice_backlog_overflow".into()),
+                    });
+                }
+            }
         }
     }
 }
@@ -1001,6 +1018,9 @@ pub fn api_configure(
         }
         next_cfg.action_hint = trimmed.to_owned();
     }
+    if !next_cfg.enabled {
+        next_cfg.pending_notices.clear();
+    }
     let mut staged = rt.store.clone();
     staged.sims.insert(sim_id.clone(), next_cfg.clone());
     save_file(&rt.path, &staged)?;
@@ -1050,7 +1070,10 @@ pub fn api_reset(
     let now = now_unix();
     let notice = {
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-        let mut staged = rt.store.clone();
+        if !next_cfg.enabled {
+        next_cfg.pending_notices.clear();
+    }
+    let mut staged = rt.store.clone();
         let notice = apply_manual_reset(&mut staged, &sim_id, &request_id, plan_expiry_date, now)
             .map_err(|_| Error::InvalidInput)?;
         save_file(&rt.path, &staged)?;

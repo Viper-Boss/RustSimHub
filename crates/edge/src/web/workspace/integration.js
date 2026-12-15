@@ -867,13 +867,18 @@ export class DeviceIntegration {
   }
   async readPrepaid() {
     if (!this.real) return;
-    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
+    const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
+    if ($('prepaidSave') && !this.prepaidData?.sim_ready) $('prepaidSave').disabled = true;
     try {
       const data = await this.api.auth({ op: 'prepaid_status' });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
       this.renderPrepaid(data);
     } catch {
-      if (this.current(epoch) && gen === this.prepaidGeneration && $('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
+        this.prepaidData = null;
+        if ($('prepaidSave')) $('prepaidSave').disabled = true;
+        if ($('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
+      }
     }
   }
   renderPrepaid(data) {
@@ -958,6 +963,7 @@ export class DeviceIntegration {
       }
     }
     this.syncPrepaidModeFields();
+    if ($('prepaidSave')) $('prepaidSave').disabled = !(data.sim_ready && data.sim_tag);
     if ($('prepaidSettingsStatus')) {
       $('prepaidSettingsStatus').textContent = data.sim_ready ? '已按本机稳定 SIM 身份加载配置。' : '当前未检测到就绪 SIM 卡。';
     }
@@ -965,9 +971,9 @@ export class DeviceIntegration {
   async savePrepaid() {
     this.requireLogin();
     const button = $('prepaidSave');
-    if (button.disabled) return;
+    if (button.disabled || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
     button.disabled = true;
-    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
+    const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     try {
       const mode = $('prepaidMode').value;
       const config = {
@@ -1000,7 +1006,7 @@ export class DeviceIntegration {
     this.requireLogin();
     if (this.prepaidResetting) return;
     this.prepaidResetting = true;
-    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
+    const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
     this.pendingPrepaidResetId = requestId;
     const buttons = [$('prepaidQuickReset'), $('prepaidSettingsReset')].filter(Boolean);
