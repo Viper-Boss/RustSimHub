@@ -146,11 +146,16 @@ pub(crate) fn processes() -> Option<Value> {
     Some(json!({"processes":shown,"truncated":rows.next().is_some()}))
 }
 
-fn storage_bytes(path: &Path) -> Option<(u64, u64)> {
+fn storage_bytes(path: &Path) -> Option<(u64, u64, u64)> {
     let fs = rustix::fs::statvfs(path).ok()?;
-    let total = fs.f_blocks.checked_mul(fs.f_frsize)?;
-    let available = fs.f_bavail.checked_mul(fs.f_frsize)?;
-    (total > 0 && available <= total).then_some((total, available))
+    storage_parts(fs.f_blocks, fs.f_bfree, fs.f_bavail, fs.f_frsize)
+}
+
+fn storage_parts(blocks: u64, bfree: u64, bavail: u64, frsize: u64) -> Option<(u64, u64, u64)> {
+    let total = blocks.checked_mul(frsize)?;
+    let free = bfree.checked_mul(frsize)?;
+    let available = bavail.checked_mul(frsize)?;
+    (total > 0 && available <= free && free <= total).then_some((total, available, free))
 }
 
 fn wifi_status() -> Value {
@@ -205,8 +210,12 @@ pub(crate) fn snapshot() -> Value {
         "memory_available_bytes": meminfo_bytes(&mem, "MemAvailable"),
         "storage_total_bytes": storage.map(|s| s.0),
         "storage_free_bytes": storage.map(|s| s.1),
+        "storage_used_bytes": storage.map(|s| s.0 - s.2),
+        "storage_reserved_bytes": storage.map(|s| s.2 - s.1),
         "data_storage_total_bytes": data_storage.map(|s| s.0),
         "data_storage_free_bytes": data_storage.map(|s| s.1),
+        "data_storage_used_bytes": data_storage.map(|s| s.0 - s.2),
+        "data_storage_reserved_bytes": data_storage.map(|s| s.2 - s.1),
         "temperature_c": temperature(),
         "uptime_seconds": read_bounded(Path::new("/proc/uptime")).and_then(|t| first_f64(&t)).map(|v| v as u64),
         "wifi": wifi_status(),
@@ -293,8 +302,8 @@ mod tests {
     fn absent_storage_is_unknown_and_root_capacity_is_valid() {
         let directory = tempfile::tempdir().unwrap();
         assert_eq!(storage_bytes(&directory.path().join("missing")), None);
-        let (total, available) = storage_bytes(Path::new("/")).unwrap();
-        assert!(total > 0 && available <= total);
+        let (total, available, free) = storage_bytes(Path::new("/")).unwrap();
+        assert!(total > 0 && available <= free && free <= total);
     }
 
     #[test]
@@ -344,8 +353,12 @@ mod tests {
             "memory_available_bytes",
             "storage_total_bytes",
             "storage_free_bytes",
+            "storage_used_bytes",
+            "storage_reserved_bytes",
             "data_storage_total_bytes",
             "data_storage_free_bytes",
+            "data_storage_used_bytes",
+            "data_storage_reserved_bytes",
             "temperature_c",
             "uptime_seconds",
             "wifi",
@@ -355,5 +368,17 @@ mod tests {
         .collect();
         assert_eq!(keys, expected);
         assert_eq!(value["firmware_version"], env!("CARGO_PKG_VERSION"));
+    }
+
+    #[test]
+    fn storage_parts_separate_used_reserved_and_available() {
+        let (total, available, free) = storage_parts(1000, 900, 800, 4096).unwrap();
+        assert_eq!(total, 4_096_000);
+        assert_eq!(total - free, 409_600);
+        assert_eq!(free - available, 409_600);
+        assert_eq!(available, 3_276_800);
+        assert_eq!(storage_parts(1000, 800, 900, 4096), None);
+        assert_eq!(storage_parts(1000, 1001, 900, 4096), None);
+        assert_eq!(storage_parts(0, 0, 0, 4096), None);
     }
 }

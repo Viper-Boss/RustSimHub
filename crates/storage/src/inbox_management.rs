@@ -678,6 +678,23 @@ mod tests {
         assert_ne!(saved_other.id, id);
         assert!(saved_other.duplicate_candidate.is_none());
         assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 2);
+
+        // Control 3: empty timestamp after purge must NOT be silently dropped on a new source.
+        let mut empty_ts_1 = message(line_other);
+        empty_ts_1.source = "me-empty-1".into();
+        empty_ts_1.timestamp = String::new();
+        let saved_empty_1 = h.receive_sms(empty_ts_1).unwrap();
+        h.set_sms_deleted(owner.clone(), saved_empty_1.id.clone(), true)
+            .unwrap();
+        let st = h.sms_folder_status(owner.clone()).unwrap();
+        h.apply_sms_folder(owner.clone(), st.version, st.head_seq, true)
+            .unwrap();
+        let mut empty_ts_2 = message(line_other);
+        empty_ts_2.source = "me-empty-2".into();
+        empty_ts_2.timestamp = String::new();
+        let saved_empty_2 = h.receive_sms(empty_ts_2).unwrap();
+        assert_ne!(saved_empty_2.id, saved_empty_1.id);
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 3);
     }
     #[test]
     fn batch_is_atomic_and_folder_confirmation_refuses_stale_counts() {

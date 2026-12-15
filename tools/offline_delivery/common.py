@@ -51,9 +51,11 @@ def parse(data):
     def constant(_):
         raise Invalid('json_constant')
     try:
-        return json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
+        result = json.loads(data, object_pairs_hook=pairs, parse_constant=constant)
     except (ValueError, UnicodeError, RecursionError):
         raise Invalid('json') from None
+    need(type(result) is dict, 'json_object')
+    return result
 
 
 class Directory(audit.Directory):

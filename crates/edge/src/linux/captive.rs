@@ -172,11 +172,35 @@ pub(super) async fn serve(addr: SocketAddr, app: App) {
         limit: Arc::new(Semaphore::new(4)),
         ..app
     };
+    let routes = router(app);
+    let slots = Arc::new(Semaphore::new(16));
+    let mut tasks = JoinSet::new();
     loop {
-        match tokio::net::TcpListener::bind(addr).await {
-            Ok(listener) => {
-                let _ = axum::serve(listener, router(app.clone())).await;
-            }
+        match TcpListener::bind(addr).await {
+            Ok(listener) => loop {
+                tokio::select! {
+                    biased;
+                    _ = tasks.join_next(), if !tasks.is_empty() => {}
+                    accepted = listener.accept() => {
+                        let Ok((stream, _)) = accepted else { break; };
+                        let Ok(slot) = slots.clone().try_acquire_owned() else { continue; };
+                        let service = TowerToHyperService::new(routes.clone());
+                        tasks.spawn(async move {
+                            let _slot = slot;
+                            let mut http = hyper::server::conn::http1::Builder::new();
+                            http.timer(TokioTimer::new())
+                                .header_read_timeout(Duration::from_secs(3))
+                                .max_headers(32)
+                                .max_buf_size(16_384);
+                            let _ = timeout(
+                                Duration::from_secs(30),
+                                http.serve_connection(TokioIo::new(stream), service),
+                            )
+                            .await;
+                        });
+                    }
+                }
+            },
             Err(_) => tokio::time::sleep(Duration::from_secs(5)).await,
         }
     }

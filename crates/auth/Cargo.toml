@@ -16,18 +16,21 @@ rustsimhub-domain = { path = "../domain" }
 rustsimhub-policy = { path = "../policy" }
 rustsimhub-storage = { path = "../storage" }
 rustsimhub-recovery-session = { path = "../recovery-session", optional = true }
-ed25519-dalek = { version = "2.2", features = ["zeroize"] }
-getrandom = "0.4"
-zeroize = "1"
-sha2 = "0.10"
+ed25519-dalek = { workspace = true, features = ["zeroize"] }
+getrandom.workspace = true
+zeroize.workspace = true
+sha2.workspace = true
 hmac = "0.12"
 uuid = { version = "1", optional = true }
-fs2 = "0.4"
+fs2.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["process", "fs"] }
+rustix = { workspace = true, features = ["process", "fs"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

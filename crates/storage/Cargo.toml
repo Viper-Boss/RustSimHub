@@ -13,15 +13,18 @@ nkn-session-candidate = []
 [dependencies]
 rustsimhub-domain = { path = "../domain" }
 rustsimhub-policy = { path = "../policy" }
-rusqlite = { version = "0.40.2", features = ["bundled", "backup"] }
-fs2 = "0.4"
-sha2 = "0.10"
+rusqlite = { workspace = true, features = ["backup"] }
+fs2.workspace = true
+sha2.workspace = true
 uuid = { version = "1", features = ["v4"] }
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["process"] }
+rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
+
+[lints]
+workspace = true

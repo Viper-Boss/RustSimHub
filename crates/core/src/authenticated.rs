@@ -40,17 +40,11 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | RecoveryRevoke { .. }
         | RecoveryKey { .. }
         | RecoveryRequest { .. }) => crate::recovery_authorization::dispatch(auth, command)?,
-        BluetoothModeStatus { .. } | UsbShareStatus { .. } | UsbShareSet { .. } => {
+        BluetoothModeStatus { .. }
+        | BluetoothModeSet { .. }
+        | UsbShareStatus { .. }
+        | UsbShareSet { .. } => {
             return Err(rustsimhub_auth::Error::Forbidden);
-        }
-        BluetoothModeSet {
-            token,
-            expected,
-            mode,
-        } => {
-            auth.recent_owner(&token)?;
-            let body = format!("C {expected} {mode}\n");
-            crate::bluetooth_mode::request(body.as_bytes())?
         }
         ConfigurationIndicator {
             token,
@@ -596,6 +590,16 @@ pub(crate) async fn handle(
             .await?
     } else if let AuthCommand::BluetoothModeStatus { token } = request.command {
         tokio::task::spawn_blocking(move || crate::bluetooth_mode::status(&auth, &token)).await?
+    } else if let AuthCommand::BluetoothModeSet {
+        token,
+        expected,
+        mode,
+    } = request.command
+    {
+        tokio::task::spawn_blocking(move || {
+            crate::bluetooth_mode::set(&auth, &token, &expected, &mode)
+        })
+        .await?
     } else if matches!(
         request.command,
         AuthCommand::AirsimStatus { .. }

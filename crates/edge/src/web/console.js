@@ -30,7 +30,7 @@ const level=(v,steps)=>{const n=finite(v);if(n===null)return 0;return steps.redu
 export const rsrpLevel=v=>finite(v)!==null&&v<0&&v>-160?level(v,[-115,-105,-95,-85]):0;
 export const rsrqLevel=v=>finite(v)!==null&&v<=0&&v>-40?level(v,[-19,-15,-12,-9]):0;
 export const sinrLevel=v=>finite(v)!==null&&v>-30&&v<60?level(v,[0,5,13,20]):0;
-export function signalLabel(percent){const p=finite(percent);if(p===null||p<0||p>100)return {bars:0,label:'未知',tone:'off'};const bars=p>=75?4:p>=50?3:p>=25?2:p>0?1:0;return {bars,label:['无信号','较弱','一般','良好','优秀'][bars],tone:bars>=2?'':'off'};}
+export function signalLabel(percent,recent=true){const p=finite(percent);if(recent===false){return {bars:0,label:p!==null&&p>=0&&p<=100?'上次读数':'待更新',tone:'off'};}if(p===null||p<0||p>100)return {bars:0,label:'未知',tone:'off'};const bars=p>=75?4:p>=50?3:p>=25?2:p>0?1:0;return {bars,label:['无信号','较弱','一般','良好','优秀'][bars],tone:bars>=2?'':'off'};}
 const connected=d=>String(d?.state).startsWith('100 ');
 const firstAddress=d=>Array.isArray(d?.ipv4)?text(String(d.ipv4[0]??'').split('/')[0],64):null;
 const OPERATOR_NAMES={
@@ -52,7 +52,7 @@ export function networkView(sample,wlan){
  const wifiState=known?{online:link.connected,present:true,name:text(link.interface,32),ip:link.connected?text(link.ipv4,64):null}:
   {online:connected(wifi),present:!!wifi,name:text(wifi?.interface||wifi?.device,32),ip:connected(wifi)?firstAddress(wifi):null};
  const tech=Array.isArray(c.access_technologies)?c.access_technologies.filter(t=>typeof t==='string').slice(0,3).map(t=>t.toUpperCase()==='LTE'?'4G (LTE)':t.toUpperCase()).join(' / '):'';
- return {operator:operatorName(c.operator),tech:tech||null,registration:({home:'已注册',roaming:'漫游',searching:'正在搜索',denied:'注册被拒绝'})[c.registration]||null,band:Number.isInteger(band)&&band>0?`Band ${band}`:null,signal:signalLabel(c.signal_percent),rsrp:finite(cell.rsrp),rsrq:finite(cell.rsrq),sinr:finite(cell.sinr),
+ return {operator:operatorName(c.operator),tech:tech||null,registration:({home:'已注册',roaming:'漫游',searching:'正在搜索',denied:'注册被拒绝'})[c.registration]||null,band:Number.isInteger(band)&&band>0?`Band ${band}`:null,signal:signalLabel(c.signal_percent,c.signal_recent),signal_recent:typeof c.signal_recent==='boolean'?c.signal_recent:null,rsrp:finite(cell.rsrp),rsrq:finite(cell.rsrq),sinr:finite(cell.sinr),
   wifi:wifiState,data:{online:connected(modem),ip:connected(modem)?firstAddress(modem):null}};
 }
 // 设备时间：采样时间加上收到后经过的时间；与本机差超过60秒提示未同步。
@@ -743,16 +743,17 @@ export class ConsoleDashboard{
   const u=record(sample?.usage);this.$('c-cell-usage').textContent=!sample?'—':u.uncertain===true?'计量不确定':`↓ ${bytesText(u.rx_bytes)} ↑ ${bytesText(u.tx_bytes)} (本月)`;
   [...this.$('c-cell-bars').children].forEach((b,i)=>b.classList.toggle('on',i<v.signal.bars));this.$('c-cell-bars').setAttribute('aria-label',`信号 ${v.signal.bars}/4 格`);this.$('c-cell-state').textContent=`信号：${v.signal.label}`;
   const percent=finite(sample?.cellular?.signal_percent);
+  const signalStale=sample?.cellular?.signal_recent===false;
   const hasPercent=percent!==null&&percent>=0&&percent<=100;
   this.$('c-gauge-percent').textContent=hasPercent?String(Math.round(percent)):'—';
   this.$('c-gauge-unit').hidden=!hasPercent;
-  this.$('c-gauge-value').setAttribute('stroke-dasharray',(hasPercent?percent:0)+' 100');
+  this.$('c-gauge-value').setAttribute('stroke-dasharray',(hasPercent&&!signalStale?percent:0)+' 100');
   const q=this.$('c-quality');q.textContent=v.signal.label;q.classList.toggle('off',v.signal.tone==='off');
   this.$('c-rsrp').textContent=v.rsrp===null?'—':`${String(v.rsrp).replace('-','−')} dBm`;this.$('c-rsrq').textContent=v.rsrq===null?'—':`${String(v.rsrq).replace('-','−')} dB`;this.$('c-sinr').textContent=v.sinr===null?'—':`${String(v.sinr).replace('-','−')} dB`;
   this.dots('c-rsrp-dots',rsrpLevel(v.rsrp));this.dots('c-rsrq-dots',rsrqLevel(v.rsrq));this.dots('c-sinr-dots',sinrLevel(v.sinr));
   this.renderSmsStorage(sample?.sms_storage);
   const c=record(sample?.cellular),cell=record(c.serving_cell),unit=(n,u)=>n===null?'—':`${String(n).replace('-','−')} ${u}`,list=Array.isArray(c.configured_bands)?c.configured_bands.filter(b=>typeof b==='string').slice(0,8).join(', '):'';
-  for(const [id,value] of [['c-sm-op',v.operator||'—'],['c-sm-tech',v.tech||'—'],['c-sm-reg',v.registration||'—'],['c-sm-rsrp',unit(v.rsrp,'dBm')],['c-sm-rsrq',unit(v.rsrq,'dB')],['c-sm-sinr',unit(v.sinr,'dB')],['c-sm-band',v.band||'—'],['c-sm-earfcn',Number.isInteger(cell.earfcn)&&cell.earfcn>=0?String(cell.earfcn):'—'],['c-sm-pci',cell.physical_cell_id==null?'—':text(String(cell.physical_cell_id),16)||'—'],['c-sm-cell',/^[0-9a-f]+$/i.test(String(cell.cell_id??''))?`0x${cell.cell_id}`:'—'],['c-sm-tac',/^[0-9a-f]+$/i.test(String(cell.tracking_area_code??''))?`0x${cell.tracking_area_code}`:'—'],['c-sm-modem',text(c.state,24)||'—'],['c-sm-plmn',text(c.operator_code,8)||'—'],['c-sm-pct',finite(c.signal_percent)===null?'—':`${c.signal_percent}%`],['c-sm-bands',list||'—'],['c-sm-data',sample?(v.data.online?'已连接':'未连接'):'—']])this.$(id).textContent=value;
+  for(const [id,value] of [['c-sm-op',v.operator||'—'],['c-sm-tech',v.tech||'—'],['c-sm-reg',v.registration||'—'],['c-sm-rsrp',unit(v.rsrp,'dBm')],['c-sm-rsrq',unit(v.rsrq,'dB')],['c-sm-sinr',unit(v.sinr,'dB')],['c-sm-band',v.band||'—'],['c-sm-earfcn',Number.isInteger(cell.earfcn)&&cell.earfcn>=0?String(cell.earfcn):'—'],['c-sm-pci',cell.physical_cell_id==null?'—':text(String(cell.physical_cell_id),16)||'—'],['c-sm-cell',/^[0-9a-f]+$/i.test(String(cell.cell_id??''))?`0x${cell.cell_id}`:'—'],['c-sm-tac',/^[0-9a-f]+$/i.test(String(cell.tracking_area_code??''))?`0x${cell.tracking_area_code}`:'—'],['c-sm-modem',text(c.state,24)||'—'],['c-sm-plmn',text(c.operator_code,8)||'—'],['c-sm-pct',!hasPercent?(signalStale?'待更新':'—'):signalStale?`上次读数 ${Math.round(percent)}%`:`${percent}%`],['c-sm-bands',list||'—'],['c-sm-data',sample?(v.data.online?'已连接':'未连接'):'—']])this.$(id).textContent=value;
   const on=(id,yes,y,n)=>{const p=this.$(id);p.textContent=yes?y:n;p.classList.toggle('off',!yes);};on('c-nw-data',v.data.online,'已连接','未连接');on('c-mh-sim-p',!!sample&&!!v.operator,'已连接','未就绪');
   const usage=record(sample?.usage),policy=record(sample?.policy),total=finite(usage.total_bytes),limit=policy.enabled===true?finite(policy.limit_bytes):null;
   for(const [id,value] of [['c-nw-op',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-nw-cell-ip',v.data.ip||'—'],['c-nw-total',usage.uncertain===true?'计量不确定':bytesText(total)],['c-nw-limit',limit?`/ ${bytesText(limit)}`:'未设限额'],['c-nw-rx',bytesText(usage.rx_bytes)],['c-nw-tx',bytesText(usage.tx_bytes)],['c-nw-rate-rx',rateText(sample?.rx_bytes_per_second)],['c-nw-rate-tx',rateText(sample?.tx_bytes_per_second)],['c-nw-period',text(usage.period_end,16)?`${usage.period_end} 重置`:''],['c-mh-sim-n',[v.operator,v.tech].filter(Boolean).join(' ')||'—'],['c-mh-sim-s',`信号${v.signal.label}`]])this.$(id).textContent=value;
