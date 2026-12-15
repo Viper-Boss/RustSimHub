@@ -587,6 +587,98 @@ mod tests {
             .execute("DELETE FROM inbox_tombstones WHERE sms_id=?", [id])
             .is_err());
     }
+
+    #[test]
+    fn deleted_or_purged_sms_does_not_reappear_on_mirror_or_sim_reinsert() {
+        let (directory, store, owner, id) = fixture();
+        let h = store.handle();
+        let line1 = h.line_epoch().unwrap();
+
+        // Move to trash (not purged yet).
+        h.set_sms_deleted(owner.clone(), id.clone(), true).unwrap();
+        let head_after_delete = h.inbox_event_head().unwrap().seq;
+
+        // Same-SIM SM mirror while in trash must not reappear or emit sms_received.
+        let mut sm_mirror = message(line1);
+        sm_mirror.source = "sm-mirror-1".into();
+        assert_eq!(h.receive_sms(sm_mirror).unwrap().id, id);
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 0);
+        assert_eq!(h.inbox_event_head().unwrap().seq, head_after_delete);
+
+        // Empty trash (purge).
+        let status = h.sms_folder_status(owner.clone()).unwrap();
+        assert_eq!(
+            h.apply_sms_folder(owner.clone(), status.version, status.head_seq, true)
+                .unwrap(),
+            1
+        );
+        let head_after_purge = h.inbox_event_head().unwrap().seq;
+
+        // Same-SIM SM mirror after purge must stay suppressed and keep payload erased.
+        let mut sm_after_purge = message(line1);
+        sm_after_purge.source = "sm-mirror-2".into();
+        assert_eq!(h.receive_sms(sm_after_purge).unwrap().id, id);
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 0);
+        assert_eq!(
+            h.deleted_inbox(owner.clone(), None, 16)
+                .unwrap()
+                .messages
+                .len(),
+            0
+        );
+        assert_eq!(h.inbox_event_head().unwrap().seq, head_after_purge);
+
+        // Re-insert the same SIM (new line_epoch, same fingerprint [1; 32]).
+        let line2 = h
+            .observe_line(LineObservation {
+                backend: "modem-reinsert".into(),
+                fingerprint: Some([1; 32]),
+                status: LineStatus::Ready,
+            })
+            .unwrap()
+            .line;
+        assert!(line2.0 > line1.0);
+        let head_after_reinsert = h.inbox_event_head().unwrap().seq;
+        let mut reinserted = message(line2);
+        reinserted.source = "me-after-reinsert".into();
+        assert_eq!(h.receive_sms(reinserted).unwrap().id, id);
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 0);
+        assert_eq!(h.inbox_event_head().unwrap().seq, head_after_reinsert);
+        let db = Connection::open(directory.path().join("store.sqlite3")).unwrap();
+        let erased: i64 = db
+            .query_row(
+                "SELECT length(sender)+length(timestamp)+length(body)+length(data) FROM inbox WHERE id=?",
+                [&id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(erased, 0);
+
+        // Control 1: same SIM + same body + different timestamp is a genuinely new message.
+        let mut new_ts = message(line2);
+        new_ts.source = "me-new-ts".into();
+        new_ts.timestamp = "2026-01-02T00:00:00Z".into();
+        let saved_new_ts = h.receive_sms(new_ts).unwrap();
+        assert_ne!(saved_new_ts.id, id);
+        assert!(saved_new_ts.duplicate_candidate.is_none());
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 1);
+
+        // Control 2: different SIM with identical payload is a genuinely new message.
+        let line_other = h
+            .observe_line(LineObservation {
+                backend: "modem-other-sim".into(),
+                fingerprint: Some([2; 32]),
+                status: LineStatus::Ready,
+            })
+            .unwrap()
+            .line;
+        let mut other_sim = message(line_other);
+        other_sim.source = "me-other-sim".into();
+        let saved_other = h.receive_sms(other_sim).unwrap();
+        assert_ne!(saved_other.id, id);
+        assert!(saved_other.duplicate_candidate.is_none());
+        assert_eq!(h.inbox(None, 16).unwrap().messages.len(), 2);
+    }
     #[test]
     fn batch_is_atomic_and_folder_confirmation_refuses_stale_counts() {
         let (_directory, store, owner, id) = fixture();

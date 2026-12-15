@@ -188,11 +188,16 @@ class ActualScriptTests(unittest.TestCase):
                 'run/lock','run/rustsimhub-app','proc/sys/kernel/random','var/lib/rustsimhub/rustsimhub-v1/system/app',
                 'opt/rustsimhub/versions','usr/libexec/rustsimhub','usr/share/rustsimhub']:
             (self.fs/directory).mkdir(parents=True,exist_ok=True,mode=0o755)
-        for path,content in [('etc/passwd',data['local_passwd']),('etc/group',data['local_group']),
-                ('etc/systemd/system/rustsimhub-core.service','synthetic original core'),
-                ('proc/sys/kernel/random/boot_id',data['boot_id']),
-                ('var/lib/rustsimhub/rustsimhub-v1/system/app/state.json','synthetic confirmed ledger')]:
-            (self.fs/path).write_text(content)
+        # Synthetic POSIX /etc/passwd and /etc/group tables (no credentials) plus unit/ledger fixtures.
+        fixture_files = [
+            ('etc/passwd', data['local_passwd']),
+            ('etc/group', data['local_group']),
+            ('etc/systemd/system/rustsimhub-core.service', 'synthetic original core'),
+            ('proc/sys/kernel/random/boot_id', data['boot_id']),
+            ('var/lib/rustsimhub/rustsimhub-v1/system/app/state.json', 'synthetic confirmed ledger'),
+        ]
+        for rel_path, table_text in fixture_files:
+            (self.fs / rel_path).write_bytes(table_text.encode('utf-8'))
         data['core_unit_sha256']=module.sha(b'synthetic original core');data['ledger_sha256']=module.sha(b'synthetic confirmed ledger')
         self.backup=self.root/'backup';self.backup.write_bytes(b'synthetic coherent backup')
         self.bundle=self.root/'bundle';module.create_bundle(data,self.bundle,self.backup)

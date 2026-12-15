@@ -1478,7 +1478,7 @@ export class DeviceIntegration {
       $('hw'+name).textContent = value;
       $('hw'+name+'Bar').style.width = width;
       $('hw'+name+'State').textContent = usageText ?
-        usageText+'\n'+keepUnitsTogether(detail) : detail.replace('\n',' · ');
+        usageText+'\n'+keepUnitsTogether(detail) : detail.replaceAll('\n',' · ');
     }
     $('settingsSample').textContent = $('perfTime').textContent = sampled ? '采样于 '+sampled : '设备读数更新失败';
     $('settingsDeviceReading').textContent = sample ? '已读取' : '读数不可用';

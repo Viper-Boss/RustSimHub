@@ -23,7 +23,13 @@ struct UsbSetup {
 }
 
 async fn setup_api(State(setup): State<UsbSetup>, body: Bytes) -> Response {
-    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+    if body.is_empty() || body.len() > rustsimhub_wire::MAX_FRAME {
+        return denied(StatusCode::BAD_REQUEST);
+    }
+    let Ok(text) = std::str::from_utf8(&body) else {
+        return denied(StatusCode::BAD_REQUEST);
+    };
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(text) else {
         return denied(StatusCode::BAD_REQUEST);
     };
     let Some(command) = value["command"].as_object_mut() else {

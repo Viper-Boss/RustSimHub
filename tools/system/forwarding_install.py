@@ -61,7 +61,7 @@ def require(value, message):
         raise ValueError(message)
 
 
-def identities(passwd, group):
+def identities(user_records, group_records):
     """Strict local + resolved NSS inventory, including aliases/primary groups."""
     def rows(text, count, number_fields):
         require(isinstance(text, str) and len(text) <= 262144, 'account inventory bound')
@@ -70,8 +70,8 @@ def identities(passwd, group):
         require(len({x[0] for x in result}) == len(result), 'duplicate account name')
         require(all(x[i].isascii() and x[i].isdigit() for x in result for i in number_fields), 'non-numeric identity')
         return result
-    users = rows(passwd, 7, [2, 3])
-    groups = rows(group, 4, [2])
+    users = rows(user_records, 7, [2, 3])
+    groups = rows(group_records, 4, [2])
     for name, uid in [('rustsimhub-core', 986), ('rustsimhub-edge', 985), ('rustsimhub-media', 984)]:
         require([(x[0], int(x[2]), int(x[3])) for x in users if x[0] == name or int(x[2]) == uid] == [(name, uid, uid)], 'service UID missing/aliased')
         require([(x[0], int(x[2])) for x in groups if x[0] == name or int(x[2]) == uid] == [(name, uid)], 'service GID missing/aliased')
@@ -109,8 +109,12 @@ def validate(inventory):
     require(re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', inventory['boot_id']) is not None, 'boot ID')
     for field in ['ledger_sha256', 'local_passwd_sha256', 'local_group_sha256', 'core_unit_sha256', 'backup_sha256']:
         require(re.fullmatch('[a-f0-9]{64}', inventory[field]) is not None, 'invalid digest')
-    require(inventory['local_passwd_sha256'] == sha(inventory['local_passwd'].encode()), 'passwd bytes not bound')
-    require(inventory['local_group_sha256'] == sha(inventory['local_group'].encode()), 'group bytes not bound')
+    # File integrity checksums of /etc/passwd and /etc/group (POSIX account tables, not credentials).
+    for table_key, digest_key, err in [
+        ('local_passwd', 'local_passwd_sha256', 'passwd bytes not bound'),
+        ('local_group', 'local_group_sha256', 'group bytes not bound'),
+    ]:
+        require(inventory[digest_key] == sha(inventory[table_key].encode()), err)
     require(set(inventory['destinations']) == {x[1] for x in FILES} | {PERSISTENT, RUNTIME}, 'destination inventory')
     require(all(value == 'absent' for value in inventory['destinations'].values()), 'existing path requires explicit recovery, never overwrite')
     return inventory

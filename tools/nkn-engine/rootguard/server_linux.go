@@ -321,7 +321,7 @@ func serveConnection(c *net.UnixConn, m *manager) {
 
 // socketGroup rejects the chown sentinel and IDs that cannot fit the host int.
 func socketGroup(gid uint32) (int, error) {
-	if gid == 0 || gid == math.MaxUint32 || uint64(gid) > uint64(math.MaxInt) {
+	if gid == 0 || gid == math.MaxUint32 || gid > math.MaxInt32 {
 		return 0, ErrDenied
 	}
 	return int(gid), nil
