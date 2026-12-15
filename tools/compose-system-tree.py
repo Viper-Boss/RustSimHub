@@ -269,13 +269,25 @@ def main():
         audio_profile, _ = audio_modules.profile()
         audio_modules.verify_artifacts(args.audio_modules, audio_profile)
     led_build = None
+    led_binary = None
     if args.status_led_artifacts:
         led = args.status_led_artifacts.resolve(strict=True)
         led_build = json.loads((led/'build.json').read_text())
         assert led_build['revision'] == revision
         assert led_build['target'] == 'aarch64-unknown-linux-gnu'
-        assert base_tools.sha256_file(led/'rustsimhub-status-led') == led_build['binary_sha256']
-        assert 'AArch64' in subprocess.check_output(['readelf','-h',str(led/'rustsimhub-status-led')],text=True)
+        led_binary = led / 'rustsimhub-status-led'
+        assert led_binary.is_file() and not led_binary.is_symlink(), 'Missing rustsimhub-status-led binary in --status-led-artifacts'
+        assert base_tools.sha256_file(led_binary) == led_build['binary_sha256'], 'rustsimhub-status-led SHA-256 mismatch'
+        assert 'AArch64' in subprocess.check_output(['readelf','-h',str(led_binary)],text=True)
+    elif 'rustsimhub-status-led' in build['artifact_sha256']:
+        led_binary = artifacts / 'rustsimhub-status-led'
+        assert led_binary.is_file() and not led_binary.is_symlink(), 'Missing rustsimhub-status-led binary in artifacts'
+        led_sha = build['artifact_sha256']['rustsimhub-status-led']
+        assert base_tools.sha256_file(led_binary) == led_sha, 'rustsimhub-status-led SHA-256 mismatch'
+        assert 'AArch64' in subprocess.check_output(['readelf','-h',str(led_binary)],text=True)
+        led_build = {'source': 'artifacts', 'revision': build['revision'], 'target': build['target'], 'binary_sha256': led_sha}
+    elif startup:
+        raise AssertionError('Delivery build requires rustsimhub-status-led binary and digest (via --status-led-artifacts or artifacts/build.json)')
     network_build = None
     if args.network_agent_artifacts:
         network = args.network_agent_artifacts.resolve(strict=True)
@@ -318,8 +330,14 @@ def main():
             overlay_hashes[relative] = hashlib.sha256(data).hexdigest()
         if led_build:
             target = destination(tree, 'usr/libexec/rustsimhub/rustsimhub-status-led')
-            shutil.copyfile(led/'rustsimhub-status-led',target)
-            os.chown(target,0,0);target.chmod(0o555)
+            shutil.copyfile(led_binary, target)
+            os.chown(target, 0, 0); target.chmod(0o555)
+            assert base_tools.sha256_file(target) == led_build['binary_sha256']
+        else:
+            # Never ship an enabled/auto unit without its executable.
+            unit = tree / 'etc/systemd/system/rustsimhub-status-led.service'
+            if unit.exists():
+                unit.unlink()
         if network_build:
             target = destination(tree, 'usr/libexec/rustsimhub/rustsimhub-network-agent')
             shutil.copyfile(network/'rustsimhub-network-agent',target)
@@ -421,6 +439,11 @@ def main():
         candidate['firstboot_ap_layer'] = firstboot_layer
         candidate['firstboot_ap_installed'] = bool(firstboot_layer)
         candidate['status_led_installed'] = bool(led_build)
+        candidate['status_led_enabled'] = bool(led_build)
+        if led_build:
+            assert (tree / 'usr/libexec/rustsimhub/rustsimhub-status-led').is_file()
+            assert (tree / 'etc/systemd/system/multi-user.target.wants/rustsimhub-status-led.service').is_symlink()
+            candidate['status_led_sha256'] = led_build['binary_sha256']
         candidate['network_agent_installed'] = bool(network_build)
         if network_build: candidate['network_agent_build'] = network_build
         if led_build: candidate['status_led_build'] = led_build

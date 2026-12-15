@@ -6,6 +6,7 @@ fn online() -> Inputs {
     Inputs {
         internet: true,
         wifi_connected: true,
+        wifi_internet: true,
         ..Inputs::default()
     }
 }
@@ -24,20 +25,23 @@ fn all_rgb_channels_and_network_combinations_keep_the_fixed_user_palette() {
     ] {
         assert_eq!(color.channels(), channels);
     }
-    for (internet, wifi, cellular, color) in [
-        (false, false, false, Color::Yellow),
-        (false, true, false, Color::Yellow),
-        (false, false, true, Color::Yellow),
-        (false, true, true, Color::Yellow),
-        (true, false, false, Color::Yellow),
-        (true, true, false, Color::Blue),
-        (true, false, true, Color::Green),
-        (true, true, true, Color::Green),
+    for (wifi, wifi_internet, cellular, cellular_internet, color) in [
+        (false, false, false, false, Color::Yellow),
+        (true, false, false, false, Color::Yellow),
+        (false, false, true, false, Color::Yellow),
+        (true, false, true, false, Color::Yellow),
+        (false, true, false, false, Color::Yellow),
+        (true, true, false, false, Color::Blue),
+        (true, true, true, false, Color::Blue),
+        (false, false, true, true, Color::Green),
+        (true, true, true, true, Color::Green),
     ] {
         let input = Inputs {
-            internet,
+            internet: wifi_internet || cellular_internet,
             wifi_connected: wifi,
+            wifi_internet,
             cellular_connected: cellular,
+            cellular_internet,
             ..Inputs::default()
         };
         assert_eq!(Policy::default().frame(input, 301, None), color);
@@ -194,7 +198,11 @@ fn configuration_suppresses_notifications_and_returns_to_current_network_without
     assert_eq!(p.frame(s, 3000, None), Color::Off);
     s.configuring = false;
     s.cellular_connected = true;
-    assert_eq!(p.frame(s, 6000, None), Color::Green);
+    assert_eq!(p.frame(s, 6000, None), Color::Blue);
+    s.cellular_internet = true;
+    assert_eq!(p.frame(s, 6005, None), Color::Green);
+    s.cellular_internet = false;
+    s.wifi_internet = false;
     s.internet = false;
     assert_eq!(p.frame(s, 6010, None), Color::Yellow);
     s.disabled = true;

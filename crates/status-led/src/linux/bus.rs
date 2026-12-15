@@ -202,7 +202,13 @@ async fn probe(c: &zbus::Connection, complete: bool) -> Result<Inputs> {
         if ip4 > 4 || ip6 > 4 {
             return Err("invalid cached connectivity".into());
         }
-        input.internet |= ip4 == 4 || ip6 == 4;
+        let online = ip4 == 4 || ip6 == 4;
+        if kind == 2 {
+            input.wifi_internet |= online;
+        } else {
+            input.cellular_internet |= online;
+        }
+        input.internet = input.wifi_internet || input.cellular_internet;
     }
     if bus.get_name_owner(SD.try_into()?).await? != systemd
         || bus.get_name_owner(NM.try_into()?).await? != network

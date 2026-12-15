@@ -11,6 +11,15 @@ umask 077
 root=${RSH_FIELD_ROOT:-}
 services="rustsimhub-core rustsimhub-edge rustsimhub-media rustsimhub-status-led rustsimhub-network-agent ModemManager NetworkManager rmtfs nassimhub-agent"
 leds="red: green:wan blue:"
+if [ -r "$root/sys/firmware/devicetree/base/compatible" ]; then
+  if tr '\000' '\n' < "$root/sys/firmware/devicetree/base/compatible" | grep -Fxq 'thwc,ufi001c'; then
+    leds="red:power green:wlan blue:wan"
+  elif tr '\000' '\n' < "$root/sys/firmware/devicetree/base/compatible" | grep -Fxq 'thwc,ufi003'; then
+    leds="red: green:wan blue:"
+  else
+    leds=""
+  fi
+fi
 
 services_state() {
   for unit in $services; do

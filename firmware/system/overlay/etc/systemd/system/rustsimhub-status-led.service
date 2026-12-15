@@ -1,10 +1,13 @@
 [Unit]
-Description=UFI003 fixed RGB status indicator
-ConditionPathExists=/sys/class/leds/green:wan/brightness
+Description=UFI003/UFI001C fixed RGB status indicator
+ConditionPathExists=|/sys/class/leds/green:wan/brightness
+ConditionPathExists=|/sys/class/leds/green:wlan/brightness
 After=systemd-udev-trigger.service NetworkManager.service
 
 [Service]
 Type=simple
+RuntimeDirectory=rustsimhub-status-led
+RuntimeDirectoryMode=0755
 ExecStart=/usr/libexec/rustsimhub/rustsimhub-status-led
 ExecStopPost=/usr/libexec/rustsimhub/rustsimhub-status-led --off
 Restart=on-failure
@@ -22,8 +25,8 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-ReadWritePaths=/sys/devices/platform/leds/leds/green:wan
-ReadWritePaths=/sys/devices/platform/leds/leds/red: /sys/devices/platform/leds/leds/blue:
+ReadWritePaths=-/sys/devices/platform/leds/leds/red: -/sys/devices/platform/leds/leds/green:wan -/sys/devices/platform/leds/leds/blue:
+ReadWritePaths=-/sys/devices/platform/leds/leds/red:power -/sys/devices/platform/leds/leds/green:wlan -/sys/devices/platform/leds/leds/blue:wan
 RestrictAddressFamilies=AF_UNIX
 UMask=0077
 MemoryMax=16M

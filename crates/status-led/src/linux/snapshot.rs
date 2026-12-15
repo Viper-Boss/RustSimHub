@@ -43,6 +43,7 @@ mod tests {
     fn online() -> Inputs {
         Inputs {
             wifi_connected: true,
+            wifi_internet: true,
             internet: true,
             ..Inputs::default()
         }
@@ -97,6 +98,7 @@ mod tests {
         let renewed = Snapshot::new(
             Inputs {
                 cellular_connected: true,
+                cellular_internet: true,
                 internet: true,
                 ..Inputs::default()
             },
