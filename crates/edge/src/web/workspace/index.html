@@ -876,6 +876,18 @@
           <code id="pendingOperationId"></code>
         </details>
       </article>
+      <article class="card service-health-card" id="serviceHealthCard">
+        <div class="card-head"><div><h3>分项健康度</h3><p>按模块独立呈现最新读取状态，互不混同。</p></div></div>
+        <dl class="service-health-grid">
+          <div><dt>API</dt><dd><span class="pill neutral" id="healthApi">待读取</span></dd></div>
+          <div><dt>SIM</dt><dd><span class="pill neutral" id="healthSim">待读取</span></dd></div>
+          <div><dt>网络</dt><dd><span class="pill neutral" id="healthNetwork">待读取</span></dd></div>
+          <div><dt>短信</dt><dd><span class="pill neutral" id="healthSms">待读取</span></dd></div>
+          <div><dt>通话</dt><dd><span class="pill neutral" id="healthCall">待读取</span></dd></div>
+          <div><dt>媒体</dt><dd><span class="pill neutral" id="healthMedia">待读取</span></dd></div>
+          <div><dt>转发</dt><dd><span class="pill neutral" id="healthForwarding">待读取</span></dd></div>
+        </dl>
+      </article>
       <article class="card workspace-configuration"><div class="card-head"><div><h3>配置状态</h3><p>查询短信转发服务当前的运行证据。</p></div></div><div id="workspaceConfiguration"></div></article>
       <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output" role="status">尚未查询</pre><details class="diagnostics-report" id="diagnosticsReport"><summary>脱敏诊断报告</summary><pre id="diagnosticsPreview" class="raw-output" aria-label="脱敏诊断报告"></pre><div class="inline-actions"><button class="button secondary" type="button" id="diagnosticsCopy">复制报告</button><button class="button secondary" type="button" id="diagnosticsDownload">下载 JSON</button></div></details></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article>
       <article class="card" id="nknToolsCounts">

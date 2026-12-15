@@ -30,7 +30,7 @@ const level=(v,steps)=>{const n=finite(v);if(n===null)return 0;return steps.redu
 export const rsrpLevel=v=>finite(v)!==null&&v<0&&v>-160?level(v,[-115,-105,-95,-85]):0;
 export const rsrqLevel=v=>finite(v)!==null&&v<=0&&v>-40?level(v,[-19,-15,-12,-9]):0;
 export const sinrLevel=v=>finite(v)!==null&&v>-30&&v<60?level(v,[0,5,13,20]):0;
-export function signalLabel(percent,recent=true){const p=finite(percent);if(recent===false){return {bars:0,label:p!==null&&p>=0&&p<=100?'上次读数':'待更新',tone:'off'};}if(p===null||p<0||p>100)return {bars:0,label:'未知',tone:'off'};const bars=p>=75?4:p>=50?3:p>=25?2:p>0?1:0;return {bars,label:['无信号','较弱','一般','良好','优秀'][bars],tone:bars>=2?'':'off'};}
+export function signalLabel(percent,recent=true){const p=finite(percent);if(recent===false){return {bars:0,label:p!==null&&p>=0&&p<=100?'上次读数':'待更新',tone:'off'};}if(p===null||p<0||p>100)return {bars:0,label:'未知',tone:'off'};const bars=p>=75?4:p>=50?3:p>=25?2:p>0?1:0;return {bars,label:['较弱','较弱','一般','良好','优秀'][bars],tone:bars>=2?'':'off'};}
 const connected=d=>String(d?.state).startsWith('100 ');
 const firstAddress=d=>Array.isArray(d?.ipv4)?text(String(d.ipv4[0]??'').split('/')[0],64):null;
 const OPERATOR_NAMES={

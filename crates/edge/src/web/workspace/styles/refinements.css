@@ -359,6 +359,32 @@
 .fingerprint, .fingerprint strong { min-width: 0; overflow-wrap: anywhere; }
 .workspace-maintenance a { height: auto; min-height: 44px; white-space: normal; }
 
+.service-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
+  gap: 10px 14px;
+  margin: 0;
+}
+.service-health-grid > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  min-width: 0;
+}
+.service-health-grid dt {
+  font-size: var(--font-caption);
+  color: var(--text-2);
+  margin: 0;
+}
+.service-health-grid dd {
+  margin: 0;
+}
+
 .firmware-panel { display: grid; gap: 16px; }
 .firmware-panel > p { margin: 0; }
 .firmware-panel .card-head { margin: 0; border-top: 1px solid var(--border); padding-top: 16px; }

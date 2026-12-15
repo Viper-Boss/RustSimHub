@@ -1127,17 +1127,32 @@ export class DeviceIntegration {
 
   startPolling() {
     this.stopPolling();
+    const gen = (this.pollGeneration = (this.pollGeneration || 0) + 1);
+    const epoch = this.viewEpoch;
     // The phone controller observes the active call itself. Avoid competing
     // with its lease renewal and hangup while the modem is ringing.
     const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
-    this.poll = setInterval(() => { if (!defer() && !this.statusPending) void this.refreshStatus(); }, 5000);
+    const active = () => this.real && this.pollGeneration === gen && this.viewEpoch === epoch;
+    this.statusBackoffMs = 5000;
+    const scheduleStatus = () => {
+      if (!active()) return;
+      this.poll = setTimeout(async () => {
+        this.poll = null;
+        if (!active()) return;
+        if (!defer() && !this.statusPending) {
+          try { await this.refreshStatus(); } catch {}
+        }
+        if (active()) scheduleStatus();
+      }, this.statusBackoffMs);
+    };
+    scheduleStatus();
     this.listPoll = setInterval(() => {
-      if (defer()) return;
-      this.refreshLists();
+      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
+      void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
     }, 12000);
   }
-  stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
+  stopPolling() { this.pollGeneration = (this.pollGeneration || 0) + 1; clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
 
   onPage(page) {
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
@@ -1208,12 +1223,13 @@ export class DeviceIntegration {
       this.emit('打开工具与诊断', 'b');
       void this.readSmsCapability();
       void this.readTestCapabilities();
+      void this.readForwardingHealth();
     }
   }
 
   async refreshAll() {
     if (!this.real) { this.openLogin(); return; }
-    const reads = [this.refreshStatus(), this.refreshLists()];
+    const reads = [this.refreshStatus(true), this.refreshLists()];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
     if (this.activePage === 'forwarding' && !this.forwardPanel.view && !this.forwardPanel.draft &&
         !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
@@ -1228,6 +1244,9 @@ export class DeviceIntegration {
     if (this.activePage === 'bluetooth') reads.push(this.bluetoothPanel.read());
     if (this.activePage === 'account') this.renderAccount();
     if (this.activePage === 'messages' && $('trashCard').hidden) reads.push(this.readSmsOtp());
+    if (this.activePage === 'tools') {
+      reads.push(this.readTestCapabilities(), this.readForwardingHealth());
+    }
     await Promise.allSettled(reads);
   }
   async readSnapshot(command, current) {
@@ -1244,12 +1263,23 @@ export class DeviceIntegration {
       }
     }
   }
-  async refreshStatus() {
+  async refreshStatus(force = false) {
     if (!this.real) return;
+    if (this.statusInFlight && !force) return this.statusInFlight;
+    if (force) this.statusBackoffMs = 5000;
     const generation = ++this.statusGeneration;
     this.statusPending = true;
-    try { await this.readStatus(generation); }
-    finally { if (generation === this.statusGeneration) this.statusPending = false; }
+    const job = (async () => {
+      try { await this.readStatus(generation); }
+      finally {
+        if (generation === this.statusGeneration) {
+          this.statusPending = false;
+          this.statusInFlight = null;
+        }
+      }
+    })();
+    this.statusInFlight = job;
+    return job;
   }
   async readStatus(generation) {
     const epoch = this.viewEpoch;
@@ -1273,14 +1303,15 @@ export class DeviceIntegration {
       return value;
     };
     const callRevision=this.callRevision;
+    const skipCallPoll = this.activePage === 'phone' && this.phone?.managing;
     const [system, line, call] = await Promise.allSettled([
       read('system_status').then(publishSystem, error => { publishSystem(null); throw error; }),
       read('line_status').then(publishLine, error => { publishLine(null); throw error; }),
-      read('call_status')
+      skipCallPoll ? Promise.resolve(null) : read('call_status')
     ]);
     if (!current()) return;
     // A phone operation may have supplied a newer call snapshot while the other reads waited.
-    const publishCall=callRevision===this.callRevision && !this.phoneBusy() && !this.callTest?.running;
+    const publishCall=!skipCallPoll && callRevision===this.callRevision && !this.phoneBusy() && !this.callTest?.running;
     if (publishCall) this.renderCallStatus(call.status==='fulfilled' ? call.value : {available:false});
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
@@ -1291,7 +1322,8 @@ export class DeviceIntegration {
       if (!current()) return;
     }
     const failures = [];
-    const responded = [system,line,call,network].some(result => result.status === 'fulfilled');
+    const responded = [system,line,call,network].some(result => result.status === 'fulfilled' && result.value !== null);
+    this.statusBackoffMs = responded ? 5000 : Math.min((this.statusBackoffMs || 5000) * 2, 30000);
     document.documentElement.dataset.connection = responded ? 'online' : 'uncertain';
     $('connectionLabel').textContent = responded ? '已连接设备' : '连接待确认';
     $('workspaceDeviceState').textContent = responded ? '已连接' : '连接待确认';
@@ -1314,6 +1346,72 @@ export class DeviceIntegration {
       if (issue) this.emit('状态更新失败：'+issue,'n');
       else this.emit('设备状态已恢复更新');
     }
+    if (!responded) {
+      this.mediaCapabilityKnown = false;
+      this.forwardingHealth = null;
+    }
+    const simReady = line.status === 'fulfilled' && this.line?.status === 'ready';
+    let callHealth = this.lastCallHealth || { label: '待确认', ok: false };
+    if (!skipCallPoll) {
+      if (call.status !== 'fulfilled' || call.value?.available !== true) {
+        callHealth = { label: '不可用', ok: false };
+      } else if (call.value?.control_api === false) {
+        callHealth = { label: '仅只读', ok: false };
+      } else if (!simReady) {
+        callHealth = { label: '待就绪', ok: false };
+      } else {
+        callHealth = { label: '可用', ok: true };
+      }
+      this.lastCallHealth = callHealth;
+    } else if (!simReady) {
+      callHealth = { label: '待就绪', ok: false };
+    }
+    this.renderServiceHealth({
+      api: responded,
+      sim: line.status === 'fulfilled' ? this.line?.status : 'error',
+      network: network.status === 'fulfilled' && network.value?.available === true,
+      call: callHealth,
+    });
+  }
+  async readForwardingHealth() {
+    if (!this.real) return;
+    const epoch = this.viewEpoch, gen = (this.fwHealthGen = (this.fwHealthGen || 0) + 1);
+    try {
+      const status = await this.api.auth({ op: 'forwarding_status' });
+      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+      this.forwardingHealth = status && typeof status === 'object'
+        ? { enabled: status.enabled === true, state: status.state || '', available: status.available === true }
+        : null;
+    } catch {
+      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+      this.forwardingHealth = null;
+    }
+    this.renderServiceHealth();
+  }
+  renderServiceHealth(probe = {}) {
+    const paint = (id, label, ok) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = label;
+      el.classList?.toggle?.('success', ok === true);
+      el.classList?.toggle?.('neutral', ok !== true);
+    };
+    if (probe.api !== undefined) paint('healthApi', probe.api ? '正常' : '异常', probe.api);
+    if (probe.sim !== undefined) {
+      const simOk = probe.sim === 'ready';
+      paint('healthSim', simOk ? '已就绪' : probe.sim === 'error' ? '读取失败' : (LINE[probe.sim] || '待确认'), simOk);
+    }
+    if (probe.network !== undefined) paint('healthNetwork', probe.network ? '正常' : '待确认', probe.network);
+    const smsOk = !this.listNotice?.sms && this.inboxTotal !== undefined && this.inboxTotal !== null;
+    paint('healthSms', this.listNotice?.sms ? '异常' : smsOk ? '正常' : '待读取', smsOk);
+    if (probe.call !== undefined) paint('healthCall', probe.call.label, probe.call.ok);
+    const mediaLabel = probe.api === false || !this.mediaCapabilityKnown ? '待确认' : (this.mediaAvailable ? '已启用' : '未启用');
+    paint('healthMedia', mediaLabel, probe.api !== false && this.mediaCapabilityKnown === true && this.mediaAvailable === true);
+    const fw = this.forwardPanel?.view || this.forwardingHealth;
+    if (!fw) paint('healthForwarding', '待读取', false);
+    else if (fw.enabled && fw.state === 'running') paint('healthForwarding', '已运行', true);
+    else if (fw.enabled) paint('healthForwarding', '已开启（待确认）', false);
+    else paint('healthForwarding', '默认关闭', false);
   }
   closeMessage() {
     this.messageDetailGeneration++;
@@ -1345,29 +1443,39 @@ export class DeviceIntegration {
   }
   async refreshLists(force = false) {
     if (!this.real) return;
-    if (this.listsBusy && !force) return;
+    if (this.listsInFlight && !force) return this.listsInFlight;
     this.listsBusy = true;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
     const current=()=>this.current(epoch)&&generation===this.listGeneration;
-    try {
-      const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
-        this.readSnapshot({op,before:null,limit:16},current)));
-      if (!current()) return;
-      const results={sms:false,call:false};
-      for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
-        try {
-          if (result.status==='rejected') throw result.reason;
-          const page=result.value;
-          if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
-            throw Error('设备返回的记录列表不完整');
-          this.listNotice[kind]='';
-          if (kind==='sms') this.applyInbox(page,force);
-          else this.applyCalls(page,force);
-          results[kind]=true;
-        } catch (error) { this.listReadFailed(kind,error); }
+    const job = (async () => {
+      try {
+        const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
+          this.readSnapshot({op,before:null,limit:16},current)));
+        if (!current()) return;
+        const results={sms:false,call:false};
+        for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
+          try {
+            if (result.status==='rejected') throw result.reason;
+            const page=result.value;
+            if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
+              throw Error('设备返回的记录列表不完整');
+            this.listNotice[kind]='';
+            if (kind==='sms') this.applyInbox(page,force);
+            else this.applyCalls(page,force);
+            results[kind]=true;
+          } catch (error) { this.listReadFailed(kind,error); }
+        }
+        this.renderServiceHealth();
+        return results;
+      } finally {
+        if (generation === this.listGeneration) {
+          this.listsBusy = false;
+          this.listsInFlight = null;
+        }
       }
-      return results;
-    } finally { if (generation === this.listGeneration) this.listsBusy = false; }
+    })();
+    this.listsInFlight = job;
+    return job;
   }
   resetSmsOtp() {
     this.smsOtpJob=null;
@@ -1424,8 +1532,15 @@ export class DeviceIntegration {
   }
   async loadMoreMessages() {
     this.requireLogin();
+    if ($('moreMessages').disabled) return;
+    if (this.listsInFlight) {
+      const waitEpoch = this.viewEpoch;
+      await this.listsInFlight.catch(() => {});
+      if (!this.current(waitEpoch)) return;
+    }
     if (!this.inboxCursor || this.listsBusy || $('moreMessages').disabled) return;
     const epoch = this.viewEpoch, generation = this.listGeneration;
+    this.loadingMessages = true;
     $('moreMessages').disabled = true; $('moreMessages').textContent = '加载中…';
     try {
       const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent(epoch);
@@ -1440,7 +1555,7 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('sms',error);
     }
-    finally { $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
+    finally { this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
   }
   syncCallPaging() {
     const done = !this.callsCursor || this.getCalls().length >= this.callsTotal;
@@ -3291,19 +3406,22 @@ export class DeviceIntegration {
     $('testStop').disabled = !['outgoing','incoming'].includes(this.testTask);
   }
   async readTestCapabilities() {
-    const epoch = this.viewEpoch;
+    const epoch = this.viewEpoch, gen = (this.mediaCapGen = (this.mediaCapGen || 0) + 1);
     this.updateTestButtons();
-    let available = false;
+    let available = false, known = false;
     try {
       const response = await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});
       const result = await response.json();
-      available = response.ok && result.protocol === 1 && result.enabled === true;
+      known = response.ok && result.protocol === 1;
+      available = known && result.enabled === true;
     } catch {}
-    if (!this.current(epoch)) return;
+    if (!this.current(epoch) || gen !== this.mediaCapGen) return;
+    this.mediaCapabilityKnown = known;
     this.mediaAvailable = available;
     $('phone-media').textContent = available ? '拨号或接听前需允许麦克风。' : '设备暂未提供浏览器通话音频。';
     $('testMediaState').textContent = available ? '设备支持浏览器通话音频' : '设备暂未提供浏览器通话音频，拨出和来电测试不可用。';
     this.updateTestButtons();
+    this.renderServiceHealth();
   }
   async runTest(kind) {
     this.requireLogin();
