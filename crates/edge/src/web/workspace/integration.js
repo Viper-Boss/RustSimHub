@@ -1320,7 +1320,7 @@ export class DeviceIntegration {
   }
   async readForwardingHealth() {
     if (!this.real) return;
-    const epoch = this.viewEpoch, gen = ++this.fwHealthGen;
+    const epoch = this.viewEpoch, gen = (this.fwHealthGen = (this.fwHealthGen || 0) + 1);
     try {
       const status = await this.api.auth({ op: 'forwarding_status' });
       if (!this.current(epoch) || gen !== this.fwHealthGen) return;
@@ -3264,7 +3264,7 @@ export class DeviceIntegration {
     $('testStop').disabled = !['outgoing','incoming'].includes(this.testTask);
   }
   async readTestCapabilities() {
-    const epoch = this.viewEpoch, gen = ++this.mediaCapGen;
+    const epoch = this.viewEpoch, gen = (this.mediaCapGen = (this.mediaCapGen || 0) + 1);
     this.updateTestButtons();
     let available = false, known = false;
     try {
