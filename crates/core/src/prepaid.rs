@@ -1450,10 +1450,9 @@ mod tests {
         assert_eq!(cfg.pending_notices[0].dedup_key, "prepaid-reset:sim:1");
 
         // Legacy NoticeStatus without `queued` field must still deserialize cleanly.
-        let legacy: NoticeStatus = serde_json::from_str(
-            r#"{"kind":"outbound_sms","at":1700000000,"delivered":true}"#,
-        )
-        .unwrap();
+        let legacy: NoticeStatus =
+            serde_json::from_str(r#"{"kind":"outbound_sms","at":1700000000,"delivered":true}"#)
+                .unwrap();
         assert!(!legacy.queued);
         assert!(legacy.delivered);
         assert!(legacy.error.is_none());
