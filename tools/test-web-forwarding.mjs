@@ -826,3 +826,10 @@ console.log('PASS: forwarding deletion follows validated receipt filters and seq
  assert.match(f.$('forwarding-state').textContent,/设备拒绝了请求/);
 }
 console.log('PASS: explicit forwarding recovery, status breakdown, duplicate-click lock, and concurrent-disable denial behave safely.');
+for(const htmlPath of ['../crates/edge/src/web/index.html','../crates/edge/src/web/workspace/index.html']){
+ const html=await readFile(new URL(htmlPath,import.meta.url),'utf8');
+ for(const domId of ['forwarding-recover','fw-policy-state','fw-service-state','fw-queue-state','fw-last-failure']){
+  assert.ok(html.includes(`id="${domId}"`),`${htmlPath} must include #${domId}`);
+ }
+}
+console.log('PASS: both legacy and workspace consoles expose explicit forwarding recovery and status breakdown markup.');

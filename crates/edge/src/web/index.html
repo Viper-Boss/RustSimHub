@@ -519,7 +519,8 @@
 </div>
 <div class="fw-page" id="fw-page-settings" aria-labelledby="fw-settings-title" hidden>
  <div class="fw-page-head"><h2 id="fw-settings-title">转发设置</h2><button type="button" id="forwarding-refresh">刷新配置</button></div>
- <div class="fw-setting"><div><h3>转发总开关</h3><p id="fw-toggle-hint">请先读取转发配置。</p></div><button type="button" class="fw-primary" id="forwarding-toggle" disabled>开启转发</button></div>
+ <div class="fw-setting"><div><h3>转发总开关</h3><p id="fw-toggle-hint">请先读取转发配置。</p></div><div class="fw-actions"><button type="button" id="forwarding-recover" hidden disabled>恢复投递服务</button><button type="button" class="fw-primary" id="forwarding-toggle" disabled>开启转发</button></div></div>
+ <div class="fw-setting" id="fw-status-breakdown"><div><h3>运行与队列摘要</h3><p>策略：<strong id="fw-policy-state">未读取</strong> · 服务：<strong id="fw-service-state">尚未读取转发状态</strong></p><p>积压：<span id="fw-queue-state">—</span> · 最近失败：<span id="fw-last-failure">无</span></p></div></div>
  <div id="fw-calls" hidden>
   <h3>通话通知</h3>
   <p>通话结束后，把对方号码和时间发到对应通道。仅通知新通话，不补发历史记录。</p>

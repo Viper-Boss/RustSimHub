@@ -463,6 +463,24 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         view.enabled = meta.enabled;
         Ok(view)
     }
+    /// Read-only check for queued jobs or uncaptured SMS beyond the saved cursor.
+    pub fn has_pending_work(&self, reader: &rustsimhub_storage::Handle) -> Result<bool> {
+        let m = self.meta()?;
+        if !m.enabled {
+            return Ok(false);
+        }
+        let queued: i64 = self.conn.query_row(
+            "SELECT count(*) FROM jobs WHERE state='queued'",
+            [],
+            |r| r.get(0),
+        )?;
+        if queued > 0 {
+            return Ok(true);
+        }
+        let head = reader.inbox_event_head().map_err(|_| Error::Storage)?;
+        let head_seq = cursor(&head, &self.binding.realm)?;
+        Ok(head_seq > m.seq)
+    }
     fn owned_policy(&self) -> Result<Policy> {
         let meta = self.meta()?;
         let bytes = zeroize::Zeroizing::new(serde_json::to_vec(meta.policy.as_ref())?);

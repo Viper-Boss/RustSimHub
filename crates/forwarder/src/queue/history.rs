@@ -386,7 +386,16 @@ impl Queue {
                         .iter()
                         .find(|t| &t.id == target_id)
                         .ok_or(Error::Storage)?;
-                    let job_id = Uuid::new_v4().to_string();
+                    let existing_failed: Option<String> = self
+                        .conn
+                        .query_row(
+                            "SELECT id FROM jobs WHERE message_id=? AND target_id=? \
+                             AND generation=? AND line=? AND state='failed'",
+                            params![sms.id, target_id, generation as i64, line.0 as i64],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let job_id = existing_failed.unwrap_or_else(|| Uuid::new_v4().to_string());
                     #[cfg(feature = "smtp-production-candidate")]
                     let request = crate::model::prepare_with_date(
                         target,
@@ -556,10 +565,28 @@ impl Queue {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let mut new_inserts = 0usize;
+        for delivery in &saved.preview.deliveries {
+            let existing: Option<(i64, String, i64)> = tx
+                .query_row(
+                    "SELECT seq,id,line FROM jobs WHERE message_id=? AND target_id=? \
+                     AND generation=? AND state='failed'",
+                    params![delivery.message_id, delivery.target_id, generation as i64],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((_, existing_id, existing_line)) = existing {
+                if existing_id != delivery.id || existing_line != line.0 as i64 {
+                    return Err(Error::Conflict);
+                }
+            } else {
+                new_inserts += 1;
+            }
+        }
         if pending < 0
             || total < 0
             || pending as usize + requests.len() > MAX_PENDING
-            || total as usize + requests.len() > MAX_RECEIPTS
+            || total as usize + new_inserts > MAX_RECEIPTS
         {
             return Err(Error::Full);
         }
@@ -574,14 +601,36 @@ impl Queue {
             if exists {
                 return Err(Error::Conflict);
             }
-            // Definitively NotSubmitted (`failed`) jobs in the same generation
-            // may be manually re-queued through explicit history preview/commit.
-            tx.execute(
-                "DELETE FROM jobs WHERE message_id=? AND target_id=? AND generation=? \
-                 AND state='failed'",
-                params![delivery.message_id, delivery.target_id, generation as i64],
-            )?;
-            tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
+            // Re-queue a definitively NotSubmitted (`failed`) job in place when
+            // secondary confirmation is bound to its exact original job ID, so
+            // prior batch receipts and archiveability remain intact.
+            let existing_seq: Option<i64> = tx
+                .query_row(
+                    "SELECT seq FROM jobs WHERE id=? AND message_id=? AND target_id=? \
+                     AND generation=? AND line=? AND state='failed'",
+                    params![
+                        delivery.id,
+                        delivery.message_id,
+                        delivery.target_id,
+                        generation as i64,
+                        line.0 as i64
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(seq) = existing_seq {
+                let updated = tx.execute(
+                    "UPDATE jobs SET rule_id=?1,state='queued',attempt_id=NULL,request=?2 \
+                     WHERE seq=?3 AND id=?4 AND state='failed'",
+                    params![delivery.rule_id, request.as_str(), seq, delivery.id],
+                )?;
+                if updated != 1 {
+                    return Err(Error::Conflict);
+                }
+                tx.execute("DELETE FROM receipt_failure WHERE seq=?", [seq])?;
+            } else {
+                tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
+            }
         }
         tx.execute(
             "UPDATE history_batches SET state='submitted' WHERE id=? AND state='prepared'",

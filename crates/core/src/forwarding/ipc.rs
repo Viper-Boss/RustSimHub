@@ -64,7 +64,7 @@ impl Access {
     }
 }
 impl Controller {
-    async fn private_request(
+    pub(super) async fn private_request(
         &self,
         auth: Arc<Mutex<Auth>>,
         route: Route,
@@ -130,7 +130,7 @@ pub(crate) async fn cli(
     Ok(())
 }
 impl Management {
-    fn root_open(&mut self, auth: &Auth) -> Result<bool> {
+    pub(super) fn root_open(&mut self, auth: &Auth) -> Result<bool> {
         if self.queue.is_none() {
             match fs::symlink_metadata(&self.directory) {
                 Ok(_) => self.queue = Some(denied(Queue::open_current(&self.directory, auth))?),

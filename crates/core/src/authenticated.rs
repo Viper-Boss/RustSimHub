@@ -1447,6 +1447,12 @@ async fn serve_inner_media(
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
         update_upload.clone(),
     ));
+    let mut forwarding_recovery = Box::pin(async {
+        if let Some(controller) = forwarding.clone() {
+            controller.run_recovery(auth.clone()).await;
+        }
+        std::future::pending::<()>().await
+    });
     tokio::pin!(stop);
     let result: Result<()> = loop {
         let accepted = tokio::select! {
@@ -1455,6 +1461,7 @@ async fn serve_inner_media(
             _=&mut nkn_worker=>break Err("candidate provider host stopped".into()),
             _=&mut recovery_worker=>break Err("candidate recovery host stopped".into()),
             _=&mut usb_nas=>unreachable!(),
+            _=&mut forwarding_recovery=>unreachable!(),
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
             _=&mut upload_cleanup=>break Err("update upload cleanup stopped".into()),

@@ -55,6 +55,11 @@ impl Controller {
     pub fn service_management(&self) -> bool {
         self.1.is_some()
     }
+    pub async fn run_recovery(&self, auth: Arc<Mutex<Auth>>) {
+        if let Some(coordinator) = self.1.as_ref() {
+            coordinator.run_recovery(self, auth).await;
+        }
+    }
     #[cfg(feature = "dev-fixtures")]
     pub(crate) fn with_fixture_management(mut self, path: &Path) -> Result<Self> {
         self.1 = Some(Arc::new(service::Coordinator::fixture(path)?));
@@ -232,9 +237,10 @@ impl Management {
                     return Err(Error::Forbidden);
                 }
                 denied(b.check_current(auth))?;
-                // Revoke any stale worker lease so reconcile must re-verify
-                // Owner, SIM, egress route, and single-instance with a fresh lease.
-                self.worker = None;
+                // Never drop `self.worker` directly: supervisor::reconcile
+                // inspects the live process first, keeps a healthy lease intact,
+                // and calls Retire (preserving State::Unknown for any in-flight
+                // claim) only when the worker is confirmed stale or dead.
                 let mut value = self.status(b)?;
                 value["owner_session_management"] = true.into();
                 value

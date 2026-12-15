@@ -17,6 +17,7 @@ const REPORT: &str = "/run/rustsimhub-forwarding/status.json";
 const BUDGET: Duration = Duration::from_secs(8);
 const AUTO_RECOVERY_MAX_ATTEMPTS: u8 = 3;
 const AUTO_RECOVERY_BACKOFF_MS: [u64; 3] = [15_000, 60_000, 180_000];
+const AUTO_RECOVERY_POLL_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy)]
 enum Completion {
     Done,
@@ -26,9 +27,29 @@ enum Completion {
 #[derive(Clone, PartialEq, Eq)]
 struct RecoveryEpisode {
     generation: u64,
-    binding: Option<[u8; 32]>,
+    binding: [u8; 32],
+    line: u64,
     attempts: u8,
-    last_attempt_ms: u64,
+    last_event_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RecoveryDecision {
+    Wait,
+    Attempt(u8),
+    Exhausted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryTick {
+    Idle,
+    Busy,
+    Healthy,
+    Waiting,
+    Exhausted,
+    Recovered(u8),
+    Failed(u8),
+    Aborted,
 }
 
 struct RecoveryScheduler {
@@ -45,59 +66,49 @@ impl RecoveryScheduler {
     }
 
     fn attempts_for(&self, generation: u64, binding: Option<[u8; 32]>) -> u8 {
-        match &self.episode {
-            Some(ep) if ep.generation == generation && ep.binding == binding => ep.attempts,
+        match (&self.episode, binding) {
+            (Some(ep), Some(b)) if ep.generation == generation && ep.binding == b => ep.attempts,
             _ => 0,
         }
     }
 
-    fn can_attempt(
+    fn poll(
         &mut self,
         now_ms: u64,
         generation: u64,
-        binding: Option<[u8; 32]>,
-        enabled: bool,
-        quick_test_active: bool,
-        queued: u64,
-    ) -> bool {
-        if !enabled || quick_test_active || queued == 0 || generation == 0 {
-            return false;
+        binding: [u8; 32],
+        line: u64,
+    ) -> RecoveryDecision {
+        if generation == 0 {
+            return RecoveryDecision::Wait;
         }
-        if let Some(ep) = &self.episode {
-            if ep.generation != generation || ep.binding != binding {
-                self.episode = None;
-                return true;
-            }
-            if ep.attempts >= AUTO_RECOVERY_MAX_ATTEMPTS {
-                return false;
-            }
-            if ep.attempts > 0 {
-                let idx = usize::from(ep.attempts - 1).min(self.backoff_ms.len() - 1);
-                if now_ms.saturating_sub(ep.last_attempt_ms) < self.backoff_ms[idx] {
-                    return false;
-                }
-            }
-        }
-        true
-    }
-
-    fn record_attempt(&mut self, now_ms: u64, generation: u64, binding: Option<[u8; 32]>) -> u8 {
-        match &mut self.episode {
-            Some(ep) if ep.generation == generation && ep.binding == binding => {
-                ep.attempts = ep.attempts.saturating_add(1);
-                ep.last_attempt_ms = now_ms;
-                ep.attempts
+        let ep = match &mut self.episode {
+            Some(ep)
+                if ep.generation == generation && ep.binding == binding && ep.line == line =>
+            {
+                ep
             }
             _ => {
                 self.episode = Some(RecoveryEpisode {
                     generation,
                     binding,
-                    attempts: 1,
-                    last_attempt_ms: now_ms,
+                    line,
+                    attempts: 0,
+                    last_event_ms: now_ms,
                 });
-                1
+                return RecoveryDecision::Wait;
             }
+        };
+        if ep.attempts >= AUTO_RECOVERY_MAX_ATTEMPTS {
+            return RecoveryDecision::Exhausted;
         }
+        let delay = self.backoff_ms[usize::from(ep.attempts).min(self.backoff_ms.len() - 1)];
+        if now_ms.saturating_sub(ep.last_event_ms) < delay {
+            return RecoveryDecision::Wait;
+        }
+        ep.attempts = ep.attempts.saturating_add(1);
+        ep.last_event_ms = now_ms;
+        RecoveryDecision::Attempt(ep.attempts)
     }
 
     fn record_healthy(&mut self) {
@@ -144,6 +155,7 @@ struct TestContext {
     report: PathBuf,
     uid: u32,
     budget: Duration,
+    poll_interval: Duration,
 }
 #[derive(Clone, PartialEq, Eq)]
 struct Snapshot {
@@ -373,104 +385,9 @@ impl Coordinator {
         let digest = before.digest()?;
         let before_generation = before.generation;
         let running = value["state"] == "running" && value["process_state_verified"] == true;
-        if running && before.enabled {
+        if (running && before.enabled) || !before.enabled {
             if let Ok(mut sched) = self.recovery.lock() {
                 sched.record_healthy();
-            }
-        } else if action == Action::Status && before.enabled {
-            let quick_active = value["quick_test_active"] == true;
-            let queued = value["queued"].as_u64().unwrap_or(0);
-            let now_ms = uptime()?;
-            let should_recover = self
-                .recovery
-                .lock()
-                .map(|mut sched| {
-                    if sched.can_attempt(
-                        now_ms,
-                        before.generation,
-                        digest,
-                        before.enabled,
-                        quick_active,
-                        queued,
-                    ) {
-                        sched.record_attempt(now_ms, before.generation, digest);
-                        true
-                    } else {
-                        false
-                    }
-                })
-                .unwrap_or(false);
-            if should_recover {
-                let state = controller.0.clone();
-                let auth_revoke = auth.clone();
-                let token_revoke = token.clone();
-                let before_revoke = before.clone();
-                let still_eligible = tokio::task::spawn_blocking(move || -> Result<bool> {
-                    let mut a = auth_revoke.lock().map_err(|_| Error::Io)?;
-                    let mut s = state.lock().map_err(|_| Error::Io)?;
-                    let (current, _) = Snapshot::new(&mut a, &mut s, &token_revoke)?;
-                    if current != before_revoke || !current.enabled || s.quick.is_some() {
-                        return Ok(false);
-                    }
-                    s.worker = None;
-                    Ok(true)
-                })
-                .await
-                .map_err(|_| Error::Forbidden)??;
-                if still_eligible {
-                    let rec_start = uptime()?;
-                    let rec_job = timeout(self.budget(), async {
-                        let connection = self.connection().await?;
-                        self::job(&connection, &self.units[0]).await
-                    })
-                    .await;
-                    let rec_obs = match rec_job {
-                        Ok(Ok(Completion::Done)) => {
-                            let path = self.report_path().to_owned();
-                            let uid = self.report_uid();
-                            tokio::task::spawn_blocking(move || read_report(&path, uid))
-                                .await
-                                .ok()
-                                .and_then(std::result::Result::ok)
-                        }
-                        _ => None,
-                    };
-                    let rec_outcome = match rec_job {
-                        Ok(Ok(Completion::Done)) => "completed",
-                        Ok(Ok(Completion::Failed)) => "failed",
-                        _ => "unconfirmed",
-                    };
-                    let state = controller.0.clone();
-                    value = tokio::task::spawn_blocking(move || {
-                        let mut a = auth.lock().map_err(|_| Error::Io)?;
-                        let mut s = state.lock().map_err(|_| Error::Io)?;
-                        let (after, mut value) = Snapshot::new(&mut a, &mut s, &token)?;
-                        if before != after {
-                            return Err(Error::Forbidden);
-                        }
-                        value["service_management_api"] = true.into();
-                        value["quick_test_api"] = true.into();
-                        value["service_action"] = rec_outcome.into();
-                        value["state"] = "awaiting_service".into();
-                        if let Some(report) = rec_obs {
-                            if verified(&after, &report, rec_start, &boot()?, uptime()?)? {
-                                value["state"] = report.state.into();
-                                value["process_state_verified"] = true.into();
-                                value["worker_pid"] = report.worker_pid.into();
-                                value["delivery_api"] = true.into();
-                                value["auto_recovered"] = true.into();
-                            }
-                        }
-                        Ok(value)
-                    })
-                    .await
-                    .map_err(|_| Error::Forbidden)??;
-                    if value["state"] == "running" && value["process_state_verified"] == true {
-                        if let Ok(mut sched) = self.recovery.lock() {
-                            sched.record_healthy();
-                        }
-                    }
-                }
             }
         }
         let attempts = self
@@ -481,6 +398,192 @@ impl Coordinator {
         value["recovery_attempts"] = attempts.into();
         value["recovery_max_attempts"] = AUTO_RECOVERY_MAX_ATTEMPTS.into();
         Ok(value)
+    }
+    pub async fn run_recovery(&self, controller: &Controller, auth: Arc<Mutex<Auth>>) {
+        let interval = self.poll_interval();
+        loop {
+            tokio::time::sleep(interval).await;
+            let Ok(now_ms) = uptime() else {
+                continue;
+            };
+            let _ = self.recovery_tick(controller, auth.clone(), now_ms).await;
+        }
+    }
+    pub(super) async fn recovery_tick(
+        &self,
+        controller: &Controller,
+        auth: Arc<Mutex<Auth>>,
+        now_ms: u64,
+    ) -> RecoveryTick {
+        let Ok(_slot) = self.slot.try_lock() else {
+            return RecoveryTick::Busy;
+        };
+        let state = controller.0.clone();
+        let auth_check = auth.clone();
+        let inspected = tokio::task::spawn_blocking(
+            move || -> Option<std::result::Result<(Snapshot, [u8; 32], u64), RecoveryTick>> {
+            let a = auth_check.try_lock().ok()?;
+            let mut s = state.try_lock().ok()?;
+            if !matches!(s.root_open(&a), Ok(true)) {
+                return Some(Err(RecoveryTick::Idle));
+            }
+            if s.quick.is_some() {
+                return Some(Err(RecoveryTick::Idle));
+            }
+            let q = s.queue.as_ref()?;
+            let Ok(status) = q.status() else {
+                return Some(Err(RecoveryTick::Idle));
+            };
+            if !status.enabled {
+                return Some(Err(RecoveryTick::Idle));
+            }
+            let Ok(binding) = q.current_binding(&a) else {
+                return Some(Err(RecoveryTick::Idle));
+            };
+            let Ok(line) = s.reader.line_status() else {
+                return Some(Err(RecoveryTick::Idle));
+            };
+            if line.status != rustsimhub_storage::LineStatus::Ready {
+                return Some(Err(RecoveryTick::Idle));
+            }
+            let worker_alive = s
+                .worker
+                .as_ref()
+                .and_then(|w| w.health_binding(&a).ok())
+                .is_some_and(|(gen, _)| gen == status.generation);
+            if worker_alive {
+                return Some(Err(RecoveryTick::Healthy));
+            }
+            if !matches!(q.has_pending_work(&s.reader), Ok(true)) {
+                return Some(Err(RecoveryTick::Idle));
+            }
+            let Ok(bytes) = serde_json::to_vec(&binding) else {
+                return Some(Err(RecoveryTick::Idle));
+            };
+            let digest: [u8; 32] = Sha256::digest(&bytes).into();
+            let snap = Snapshot {
+                binding,
+                core: a.observer_instance().to_owned(),
+                generation: status.generation,
+                enabled: true,
+                configured: true,
+            };
+            Some(Ok((snap, digest, line.line.0)))
+        })
+        .await;
+        let (before, digest, line_epoch) = match inspected {
+            Ok(Some(Ok(tuple))) => tuple,
+            Ok(Some(Err(RecoveryTick::Healthy))) => {
+                if let Ok(mut sched) = self.recovery.lock() {
+                    sched.record_healthy();
+                }
+                return RecoveryTick::Healthy;
+            }
+            Ok(Some(Err(RecoveryTick::Idle))) => {
+                // Reset episode if policy is disabled or unconfigured.
+                let disabled = {
+                    let s = controller.0.try_lock();
+                    s.ok()
+                        .and_then(|s| s.queue.as_ref().and_then(|q| q.status().ok()))
+                        .is_none_or(|st| !st.enabled)
+                };
+                if disabled {
+                    if let Ok(mut sched) = self.recovery.lock() {
+                        sched.record_healthy();
+                    }
+                }
+                return RecoveryTick::Idle;
+            }
+            _ => return RecoveryTick::Busy,
+        };
+        let decision = self
+            .recovery
+            .lock()
+            .map(|mut sched| sched.poll(now_ms, before.generation, digest, line_epoch))
+            .unwrap_or(RecoveryDecision::Wait);
+        let attempt = match decision {
+            RecoveryDecision::Wait => return RecoveryTick::Waiting,
+            RecoveryDecision::Exhausted => return RecoveryTick::Exhausted,
+            RecoveryDecision::Attempt(n) => n,
+        };
+        let Ok(start) = uptime() else {
+            return RecoveryTick::Failed(attempt);
+        };
+        // Never clear `self.worker`: supervisor::reconcile keeps any healthy
+        // process/lease intact and uses Retire (marking in_flight -> Unknown)
+        // only when the worker is confirmed dead or stale.
+        let rec_job = timeout(self.budget(), async {
+            let connection = self.connection().await?;
+            job(&connection, &self.units[0]).await
+        })
+        .await;
+        let observation = match rec_job {
+            Ok(Ok(Completion::Done)) => {
+                let path = self.report_path().to_owned();
+                let uid = self.report_uid();
+                tokio::task::spawn_blocking(move || read_report(&path, uid))
+                    .await
+                    .ok()
+                    .and_then(std::result::Result::ok)
+            }
+            _ => None,
+        };
+        let state = controller.0.clone();
+        let before_check = before.clone();
+        let outcome = tokio::task::spawn_blocking(move || -> RecoveryTick {
+            let Ok(a) = auth.lock() else {
+                return RecoveryTick::Failed(attempt);
+            };
+            let Ok(mut s) = state.lock() else {
+                return RecoveryTick::Failed(attempt);
+            };
+            if !matches!(s.root_open(&a), Ok(true)) || s.quick.is_some() {
+                return RecoveryTick::Aborted;
+            }
+            let Some(q) = s.queue.as_ref() else {
+                return RecoveryTick::Aborted;
+            };
+            let Ok(status) = q.status() else {
+                return RecoveryTick::Aborted;
+            };
+            let Ok(binding) = q.current_binding(&a) else {
+                return RecoveryTick::Aborted;
+            };
+            let Ok(line) = s.reader.line_status() else {
+                return RecoveryTick::Aborted;
+            };
+            if !status.enabled
+                || status.generation != before_check.generation
+                || binding != before_check.binding
+                || line.status != rustsimhub_storage::LineStatus::Ready
+                || line.line.0 != line_epoch
+            {
+                return RecoveryTick::Aborted;
+            }
+            let after = Snapshot {
+                binding,
+                core: a.observer_instance().to_owned(),
+                generation: status.generation,
+                enabled: true,
+                configured: true,
+            };
+            if let Some(report) = observation {
+                if let (Ok(boot_id), Ok(now)) = (boot(), uptime()) {
+                    if matches!(verified(&after, &report, start, &boot_id, now), Ok(true)) {
+                        return RecoveryTick::Recovered(attempt);
+                    }
+                }
+            }
+            RecoveryTick::Failed(attempt)
+        })
+        .await
+        .unwrap_or(RecoveryTick::Failed(attempt));
+        if matches!(outcome, RecoveryTick::Recovered(_) | RecoveryTick::Aborted) {
+            if let Ok(mut sched) = self.recovery.lock() {
+                sched.record_healthy();
+            }
+        }
+        outcome
     }
     pub(super) async fn cleanup_probe(
         &self,
@@ -556,6 +659,13 @@ impl Coordinator {
             return test.budget;
         }
         BUDGET
+    }
+    fn poll_interval(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(test) = &self.test {
+            return test.poll_interval;
+        }
+        AUTO_RECOVERY_POLL_INTERVAL
     }
 }
 async fn job(c: &zbus::Connection, unit: &str) -> Result<Completion> {

@@ -187,6 +187,7 @@ async fn managed(
             } else {
                 Duration::from_secs(4)
             },
+            poll_interval: AUTO_RECOVERY_POLL_INTERVAL,
         }),
     }));
     (server, calls, directory)
@@ -523,34 +524,283 @@ fn root_report_metadata_and_all_binding_fields_are_checked() {
 }
 
 #[test]
-fn recovery_scheduler_enforces_spacing_attempt_cap_and_disable_fencing() {
+fn recovery_scheduler_enforces_all_three_intervals_and_attempt_cap() {
     let mut sched = RecoveryScheduler::new([15_000, 60_000, 180_000]);
-    let b1 = Some([1u8; 32]);
-    let b2 = Some([2u8; 32]);
-    // Refuses when disabled, quick test active, or nothing queued.
-    assert!(!sched.can_attempt(1_000, 1, b1, false, false, 1));
-    assert!(!sched.can_attempt(1_000, 1, b1, true, true, 1));
-    assert!(!sched.can_attempt(1_000, 1, b1, true, false, 0));
-    // Attempt 1 allowed immediately.
-    assert!(sched.can_attempt(1_000, 1, b1, true, false, 1));
-    assert_eq!(sched.record_attempt(1_000, 1, b1), 1);
-    // Spaced by 15s before attempt 2.
-    assert!(!sched.can_attempt(15_999, 1, b1, true, false, 1));
-    assert!(sched.can_attempt(16_000, 1, b1, true, false, 1));
-    assert_eq!(sched.record_attempt(16_000, 1, b1), 2);
-    // Spaced by 60s before attempt 3.
-    assert!(!sched.can_attempt(75_999, 1, b1, true, false, 1));
-    assert!(sched.can_attempt(76_000, 1, b1, true, false, 1));
-    assert_eq!(sched.record_attempt(76_000, 1, b1), 3);
+    let b1 = [1u8; 32];
+    let b2 = [2u8; 32];
+    // First observation starts episode and waits 15s.
+    assert_eq!(sched.poll(1_000, 1, b1, 1), RecoveryDecision::Wait);
+    assert_eq!(sched.attempts_for(1, Some(b1)), 0);
+    assert_eq!(sched.poll(15_999, 1, b1, 1), RecoveryDecision::Wait);
+    // Attempt 1 fires after 15s.
+    assert_eq!(sched.poll(16_000, 1, b1, 1), RecoveryDecision::Attempt(1));
+    assert_eq!(sched.attempts_for(1, Some(b1)), 1);
+    // Attempt 2 fires after 60s.
+    assert_eq!(sched.poll(75_999, 1, b1, 1), RecoveryDecision::Wait);
+    assert_eq!(sched.poll(76_000, 1, b1, 1), RecoveryDecision::Attempt(2));
+    assert_eq!(sched.attempts_for(1, Some(b1)), 2);
+    // Attempt 3 fires after 180s (third backoff interval is actually exercised!).
+    assert_eq!(sched.poll(255_999, 1, b1, 1), RecoveryDecision::Wait);
+    assert_eq!(sched.poll(256_000, 1, b1, 1), RecoveryDecision::Attempt(3));
+    assert_eq!(sched.attempts_for(1, Some(b1)), 3);
     // Capped at 3 attempts even after long elapsed time.
-    assert!(!sched.can_attempt(1_000_000, 1, b1, true, false, 1));
+    assert_eq!(sched.poll(1_000_000, 1, b1, 1), RecoveryDecision::Exhausted);
     // Healthy verification resets episode.
     sched.record_healthy();
-    assert_eq!(sched.attempts_for(1, b1), 0);
-    assert!(sched.can_attempt(1_000_000, 1, b1, true, false, 1));
-    assert_eq!(sched.record_attempt(1_000_000, 1, b1), 1);
-    // Binding change (e.g. SIM/Owner change) resets episode cleanly.
-    assert!(sched.can_attempt(1_000_001, 1, b2, true, false, 1));
+    assert_eq!(sched.attempts_for(1, Some(b1)), 0);
+    assert_eq!(sched.poll(1_000_000, 1, b1, 1), RecoveryDecision::Wait);
+    assert_eq!(
+        sched.poll(1_015_000, 1, b1, 1),
+        RecoveryDecision::Attempt(1)
+    );
+    // Binding change or SIM line change resets episode cleanly.
+    assert_eq!(sched.poll(1_015_001, 1, b2, 1), RecoveryDecision::Wait);
+    assert_eq!(sched.poll(1_015_002, 1, b2, 2), RecoveryDecision::Wait);
+}
+
+#[tokio::test]
+async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_unknown() {
+    use rustsimhub_forwarder::{worker_ipc as wire, DeliveryOutcome, Failure, Secret, State};
+    let mut f = Fixture::new();
+    let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    f.incoming("in-flight message");
+    f.incoming("queued second message");
+    let grant = f
+        .control
+        .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::Grant {})
+        .await
+        .unwrap();
+    let lease = Secret::new(grant["lease"].as_str().unwrap().into());
+    let lease_sha256: [u8; 32] = serde_json::from_value(grant["lease_sha256"].clone()).unwrap();
+    let acquired = f
+        .control
+        .private_request(
+            f.auth.clone(),
+            ipc::Route::Worker,
+            wire::Command::Acquire {
+                lease: lease.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let claim: rustsimhub_forwarder::Claim =
+        serde_json::from_value(acquired["claim"].clone()).unwrap();
+
+    // 1) Stale page (wrong generation) is rejected without disturbing lease/in_flight.
+    assert_eq!(
+        f.request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 2,
+        })
+        .await["error"],
+        "denied"
+    );
+    assert_eq!(
+        f.control
+            .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::State {})
+            .await
+            .unwrap()["lease_active"],
+        true
+    );
+
+    // 2) Clicking recover while delivery is in_flight must NOT drop the worker lease.
+    let recovered = f
+        .request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 1,
+        })
+        .await;
+    assert_eq!(recovered["state"], "running", "{recovered}");
+    assert_eq!(recovered["in_flight"], 1);
+    assert_eq!(recovered["queued"], 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        f.control
+            .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::State {})
+            .await
+            .unwrap()["lease_active"],
+        true
+    );
+
+    // 3) Status probe timeout must NOT drop the worker lease or lose the in_flight claim.
+    let (_timeout_server, _timeout_calls, _timeout_dir) = managed(&mut f, Mode::Timeout).await;
+    let timed_out = f
+        .request(AuthCommand::ForwardingStatus { token: token(&f) })
+        .await;
+    assert_eq!(timed_out["process_state_verified"], false);
+    assert_eq!(timed_out["in_flight"], 1);
+    assert_eq!(
+        f.control
+            .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::State {})
+            .await
+            .unwrap()["lease_active"],
+        true
+    );
+
+    // 4) When supervisor confirms the worker is dead and calls Retire, the in_flight
+    // claim becomes Unknown (never re-sent) and unblocks the second queued message.
+    let retired = f
+        .control
+        .private_request(
+            f.auth.clone(),
+            ipc::Route::Root,
+            wire::Command::Retire { lease_sha256 },
+        )
+        .await
+        .unwrap();
+    assert_eq!(retired["revoked"], true);
+    let after_retire = f
+        .control
+        .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::State {})
+        .await
+        .unwrap();
+    assert_eq!(after_retire["in_flight"], 0);
+    assert_eq!(after_retire["unknown"], 1);
+    assert_eq!(after_retire["queued"], 1);
+
+    // Replacement worker can claim ONLY the second message; first stays Unknown.
+    let grant2 = f
+        .control
+        .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::Grant {})
+        .await
+        .unwrap();
+    let lease2 = Secret::new(grant2["lease"].as_str().unwrap().into());
+    let second = f
+        .control
+        .private_request(
+            f.auth.clone(),
+            ipc::Route::Worker,
+            wire::Command::Acquire {
+                lease: lease2.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let claim2: rustsimhub_forwarder::Claim =
+        serde_json::from_value(second["claim"].clone()).unwrap();
+    assert_ne!(claim2.id, claim.id);
+    // Late finish from old worker lease is rejected; second claim can finish normally.
+    assert!(f
+        .control
+        .private_request(
+            f.auth.clone(),
+            ipc::Route::Worker,
+            wire::Command::Finish {
+                lease,
+                attempt_id: claim.attempt_id,
+                outcome: DeliveryOutcome::NotSubmitted {
+                    reason: Failure::Connect,
+                },
+            },
+        )
+        .await
+        .is_err());
+    let done = f
+        .control
+        .private_request(
+            f.auth.clone(),
+            ipc::Route::Worker,
+            wire::Command::Finish {
+                lease: lease2,
+                attempt_id: claim2.attempt_id,
+                outcome: DeliveryOutcome::Unknown {
+                    reason: Failure::Unconfirmed,
+                },
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(done["state"], json!(State::Unknown));
+}
+
+#[tokio::test]
+async fn background_recovery_detects_new_sms_with_empty_queue_caps_retries_and_aborts_on_disable() {
+    let mut f = Fixture::new();
+    let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+
+    // Empty queue (queued == 0), worker stopped (no lease), new SMS arrives, NO browser open!
+    f.incoming("new sms while worker stopped");
+    let coordinator = f.control.1.as_ref().unwrap().clone();
+    {
+        let mut sched = coordinator.recovery.lock().unwrap();
+        *sched = RecoveryScheduler::new([20, 40, 80]);
+    }
+    let t0 = uptime().unwrap();
+    assert_eq!(
+        coordinator
+            .recovery_tick(&f.control, f.auth.clone(), t0)
+            .await,
+        RecoveryTick::Waiting
+    );
+    assert_eq!(
+        coordinator
+            .recovery_tick(&f.control, f.auth.clone(), t0 + 25)
+            .await,
+        RecoveryTick::Recovered(1)
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+
+    // Real scheduled task with persistent failure stops after 3 attempts (20ms, 40ms, 80ms).
+    let (_fail_server, fail_calls, _fail_dir) = managed(&mut f, Mode::Failed).await;
+    let fail_coord = f.control.1.as_ref().unwrap().clone();
+    {
+        let mut sched = fail_coord.recovery.lock().unwrap();
+        *sched = RecoveryScheduler::new([20, 40, 80]);
+    }
+    let control_clone = f.control.clone();
+    let auth_clone = f.auth.clone();
+    let runner = tokio::spawn(async move {
+        let mut t = uptime().unwrap();
+        for _ in 0..30 {
+            let tick = fail_coord
+                .recovery_tick(&control_clone, auth_clone.clone(), t)
+                .await;
+            if tick == RecoveryTick::Exhausted {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            t += 20;
+        }
+    });
+    runner.await.unwrap();
+    assert_eq!(fail_calls.load(Ordering::SeqCst), 3);
+
+    // Concurrent disable during recovery aborts cleanly and resets episode.
+    let (_race_server, _race_calls, _race_dir) = managed(&mut f, Mode::ChangePolicy).await;
+    let race_coord = f.control.1.as_ref().unwrap().clone();
+    {
+        let mut sched = race_coord.recovery.lock().unwrap();
+        *sched = RecoveryScheduler::new([10, 20, 40]);
+    }
+    let t1 = uptime().unwrap();
+    assert_eq!(
+        race_coord
+            .recovery_tick(&f.control, f.auth.clone(), t1)
+            .await,
+        RecoveryTick::Waiting
+    );
+    assert_eq!(
+        race_coord
+            .recovery_tick(&f.control, f.auth.clone(), t1 + 15)
+            .await,
+        RecoveryTick::Aborted
+    );
+    // Policy is now disabled, so further ticks stay Idle.
+    assert_eq!(
+        race_coord
+            .recovery_tick(&f.control, f.auth.clone(), t1 + 100)
+            .await,
+        RecoveryTick::Idle
+    );
 }
 
 #[tokio::test]
