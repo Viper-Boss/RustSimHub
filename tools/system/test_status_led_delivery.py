@@ -163,6 +163,15 @@ class StatusLedInstallerTests(unittest.TestCase):
         self.assertNotEqual(rb_trunc.returncode, 0)
         self.assertEqual(bin_dst.read_bytes(), self.binary.read_bytes())
 
+        # An absent flag must never delete a live file when the backup contradicts it.
+        manifest = backup_trunc / 'manifest'
+        original = manifest.read_text()
+        manifest.write_text(original.replace('binary=present', 'binary=absent'))
+        conflict = self.run_installer('--rollback', str(backup_trunc))
+        self.assertNotEqual(conflict.returncode, 0)
+        self.assertEqual(bin_dst.read_bytes(), self.binary.read_bytes())
+        manifest.write_text(original)
+
         # 6. Deleting wants= line from manifest must refuse rollback without changing target.
         manifest_path = backup_trunc / 'manifest'
         (backup_trunc / 'rustsimhub-status-led').write_bytes(self.binary.read_bytes())

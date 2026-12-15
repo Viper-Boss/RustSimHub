@@ -108,6 +108,13 @@ if [ "$mode" = rollback ]; then
     fname=$2
     min_size=$3
     bpath="$backup_dir/$fname"
+    if [ "$4" = absent ]; then
+      if [ -e "$bpath" ] || [ -L "$bpath" ] || grep -Eq "^${key}_(size|sha256)=" "$manifest"; then
+        echo "status-led rollback: conflicting absent entry for $fname" >&2
+        exit 1
+      fi
+      return 0
+    fi
     [ -f "$bpath" ] && [ ! -L "$bpath" ] || { echo "status-led rollback: missing backup $fname" >&2; exit 1; }
     exp_size=$(manifest_get_unique "${key}_size" "$manifest") || { echo "status-led rollback: missing ${key}_size" >&2; exit 1; }
     exp_sha=$(manifest_get_unique "${key}_sha256" "$manifest") || { echo "status-led rollback: missing ${key}_sha256" >&2; exit 1; }
@@ -119,9 +126,9 @@ if [ "$mode" = rollback ]; then
     [ "$act_size" = "$exp_size" ] && [ "$act_sha" = "$exp_sha" ] || { echo "status-led rollback: backup $fname integrity mismatch" >&2; exit 1; }
   }
 
-  if [ "$bin_state" = present ]; then verify_backup_file binary rustsimhub-status-led 1; fi
-  if [ "$unit_state" = present ]; then verify_backup_file unit rustsimhub-status-led.service 1; fi
-  if [ "$conf_state" = present ]; then verify_backup_file conf status-led.conf 1; fi
+  verify_backup_file binary rustsimhub-status-led 1 "$bin_state"
+  verify_backup_file unit rustsimhub-status-led.service 1 "$unit_state"
+  verify_backup_file conf status-led.conf 1 "$conf_state"
 
   if [ "$bin_state" = present ]; then
     mkdir -p "$(dirname "$bin_dst")"
