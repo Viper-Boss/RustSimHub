@@ -1488,6 +1488,12 @@ async fn serve_inner_media(
         auth.clone(),
         forwarding.clone(),
     ));
+    let mut opensource_notice_scheduler = Box::pin(crate::opensource_notice::run(
+        forwarding_state.clone(),
+        store.handle(),
+        auth.clone(),
+        forwarding.clone(),
+    ));
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
         update_upload.clone(),
     ));
@@ -1509,6 +1515,7 @@ async fn serve_inner_media(
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
             _=&mut prepaid_scheduler=>break Err("prepaid scheduler stopped".into()),
+            _=&mut opensource_notice_scheduler=>break Err("opensource notice scheduler stopped".into()),
             _=&mut upload_cleanup=>break Err("update upload cleanup stopped".into()),
             _=&mut observer=>break Err("observer stopped".into()),
             _=&mut sending=>break Err("sender stopped".into()),
