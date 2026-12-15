@@ -65,6 +65,8 @@ if [ "$board" = thwc,ufi001c ]; then
   install -m 0600 "$profile/$name" "$work/$name"
  done
  (cd "$work"; sha256sum --status -c SHA256SUMS)
+ rm -f -- "$run/ready.new"
+ (set -C; printf '%s\n' "$work" > "$run/ready.new") && mv -T -- "$run/ready.new" "$run/ready"
  echo 'rmtfs: verified private owner profile, temporary working files'
  exec /usr/bin/rmtfs -o "$work" -s
 fi

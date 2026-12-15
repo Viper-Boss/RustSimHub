@@ -7,6 +7,22 @@ sys=/sys/class/remoteproc
 test -e "$bundle" || exit 0
 /usr/local/libexec/rustsimhub-device-firmware --check
 (cd /usr/lib/firmware && sha256sum --status -c "$bundle/SHA256SUMS")
+if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/compatible | grep -Fqx thwc,ufi001c && [ -d /run/rustsimhub-rmtfs ]; then
+ wait_rmtfs=20
+ while [ "$wait_rmtfs" -gt 0 ]; do
+  if [ -f /var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled ] && [ ! -f /run/rustsimhub-rmtfs/ready ]; then
+   wait_rmtfs=$((wait_rmtfs - 1))
+   sleep 1
+   continue
+  fi
+  if command -v pidof >/dev/null 2>&1 && ! pidof rmtfs >/dev/null 2>&1; then
+   wait_rmtfs=$((wait_rmtfs - 1))
+   sleep 1
+   continue
+  fi
+  break
+ done
+fi
 found=0
 for p in "$sys"/*; do
  test -d "$p" || continue

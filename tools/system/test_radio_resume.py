@@ -28,8 +28,14 @@ class ResumeTests(unittest.TestCase):
         (p/'name').write_text(name);(p/'state').write_text(state)
         return p/'state'
 
-    def run_script(self):
+    def run_script(self, compatible=None, runtime=None, marker=None):
         text=SCRIPT.read_text().replace('$(/usr/local/libexec/rustsimhub-firmware-cache-path)',str(self.bundle)).replace('/sys/class/remoteproc',str(self.sys)).replace('/usr/lib/firmware',str(self.dest)).replace('/usr/local/libexec/rustsimhub-device-firmware --check',self.check)
+        if compatible is not None:
+            text=text.replace('/proc/device-tree/compatible',str(compatible))
+        if runtime is not None:
+            text=text.replace('/run/rustsimhub-rmtfs',str(runtime))
+        if marker is not None:
+            text=text.replace('/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled',str(marker))
         p=self.root/'resume';p.write_text(text)
         return subprocess.run(['sh',str(p)],env=self.env,capture_output=True,text=True)
 
@@ -59,6 +65,37 @@ class ResumeTests(unittest.TestCase):
         a=self.proc(0,'4080000.remoteproc','offline')
         self.assertEqual(self.run_script().returncode,0)
         self.assertEqual(a.read_text(),'offline')
+
+    def test_ufi003_skips_ufi001c_rmtfs_ready_wait(self):
+        a=self.proc(0,'4080000.remoteproc','offline');b=self.proc(1,'a204000.remoteproc','offline')
+        compat=self.root/'compatible';compat.write_bytes(b'thwc,ufi003\0qcom,msm8916\0')
+        runtime=self.root/'rmtfs-run';runtime.mkdir()
+        marker=self.root/'carrier-voice.enabled';marker.write_text('RustSimHub.Ufi003.Unicom.VoLTE.v1\n')
+        sleep_log=self.root/'sleep.log'
+        fake_sleep=self.bin/'sleep'
+        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\n')
+        fake_sleep.chmod(0o755)
+        r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(a.read_text(),'start');self.assertEqual(b.read_text(),'start')
+        self.assertFalse(sleep_log.exists())
+
+    def test_ufi001c_waits_for_rmtfs_ready_before_starting_radio(self):
+        a=self.proc(0,'4080000.remoteproc','offline');b=self.proc(1,'a204000.remoteproc','offline')
+        compat=self.root/'compatible';compat.write_bytes(b'thwc,ufi001c\0qcom,msm8916\0')
+        runtime=self.root/'rmtfs-run';runtime.mkdir()
+        marker=self.root/'carrier-voice.enabled';marker.write_text('RustSimHub.Ufi001c.Unicom.VoLTE.v1\n')
+        sleep_log=self.root/'sleep.log'
+        fake_pidof=self.bin/'pidof'
+        fake_pidof.write_text('#!/bin/sh\necho 1234\n')
+        fake_pidof.chmod(0o755)
+        fake_sleep=self.bin/'sleep'
+        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\ntouch {runtime}/ready\n')
+        fake_sleep.chmod(0o755)
+        r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(a.read_text(),'start');self.assertEqual(b.read_text(),'start')
+        self.assertEqual(sleep_log.read_text().splitlines(),['slept'])
 
 class StartupPolicyTests(unittest.TestCase):
     def test_management_survives_a_modem_failure(self):

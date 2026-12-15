@@ -49,7 +49,11 @@ sample() {
   [ "$current" = voice-domain=2 ] && [ -z "$state" ] || return 0
   (set -C; printf 'RustSimHub.CarrierVoice.Intent.v1.ps\n' > "$owned") || return 0
   sync -f "$owned"
-  if "$helper" "$action" >/dev/null 2>&1; then echo 'carrier voice: Unicom runtime PS preference read back'; fi
+  if "$helper" "$action" >/dev/null 2>&1; then
+   echo 'carrier voice: Unicom runtime PS preference read back'
+  else
+   echo "carrier voice: $action failed (exit $?)" >&2
+  fi
  else
   if [ "$current" = voice-domain=2 ]; then rm -- "$owned"; return 0; fi
   [ "$current" = voice-domain=3 ] && [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ] || return 0
@@ -60,6 +64,8 @@ sample() {
   if "$helper" "$action" >/dev/null 2>&1; then
    rm -- "$owned"
    echo 'carrier voice: restored own previous CS preference after carrier change'
+  else
+   echo "carrier voice: $action failed (exit $?)" >&2
   fi
  fi
 }
