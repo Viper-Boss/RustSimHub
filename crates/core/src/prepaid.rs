@@ -1485,9 +1485,9 @@ mod tests {
             &mut cfg,
             OutboundNotice {
                 dedup_key: "prepaid-reset:sim:concurrent".into(),
-                target_id: None,
+                target_id: "target-a".into(),
                 title: "t-c".into(),
-                body: "b-c".into(),
+                text: "b-c".into(),
                 event: "outbound_sms".into(),
             },
         );
