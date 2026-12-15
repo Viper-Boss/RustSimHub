@@ -106,27 +106,31 @@ def compare(left, right):
         require_completed(directory)
     need(reports[0] == reports[1], 'reproducibility')
     report = reports[0]
-    need(report.get('kind') == 'rootfs-material-candidate', 'report')
+    need(type(report) is dict and report.get('kind') == 'rootfs-material-candidate', 'report')
     need(report.get('contracts') == contracts(), 'contract_revision')
     unhashed = dict(report)
     expected_content = unhashed.pop('content_sha256', None)
     need(digest(canonical(unhashed)) == expected_content, 'report_integrity')
-    need(len(report.get('files', [])) == len(ROLES), 'role_count')
+    need(type(report.get('files')) is list and len(report['files']) == len(ROLES), 'role_count')
     seen = set()
     for entry in report['files']:
-        role = entry['role']
+        need(type(entry) is dict, 'role_entry')
+        role = entry.get('role')
         need(role in ROLES and role not in seen, 'role')
         seen.add(role)
         path, mode, _ = ROLES[role]
-        need(entry['path'] == path and entry['mode'] == format(mode, '04o'), 'target')
+        need(entry.get('path') == path and entry.get('mode') == format(mode, '04o'), 'target')
+        need(type(entry.get('bytes')) is int, 'bytes')
+        hexadecimal(entry.get('sha256'))
         for directory in (left, right):
             data = directory.read('rootfs/' + path, MAX_FILE, mode)
             need(len(data) == entry['bytes'] and digest(data) == entry['sha256'], 'integrity')
     configs = fixed_files()
-    need(set(report.get('configs', {})) == set(configs), 'configs')
+    need(type(report.get('configs')) is dict and set(report['configs']) == set(configs), 'configs')
     for path, expected in report['configs'].items():
         fixed_data, mode = configs[path]
-        need(expected['mode'] == format(mode, '04o'), 'mode')
+        need(type(expected) is dict and expected.get('mode') == format(mode, '04o'), 'mode')
+        hexadecimal(expected.get('sha256'))
         need(expected['sha256'] == digest(fixed_data), 'config_source')
         for directory in (left, right):
             need(digest(directory.read('rootfs/' + path, 65536, mode)) == expected['sha256'], 'integrity')
