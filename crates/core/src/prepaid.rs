@@ -1070,10 +1070,7 @@ pub fn api_reset(
     let now = now_unix();
     let notice = {
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-        if !next_cfg.enabled {
-        next_cfg.pending_notices.clear();
-    }
-    let mut staged = rt.store.clone();
+        let mut staged = rt.store.clone();
         let notice = apply_manual_reset(&mut staged, &sim_id, &request_id, plan_expiry_date, now)
             .map_err(|_| Error::InvalidInput)?;
         save_file(&rt.path, &staged)?;
