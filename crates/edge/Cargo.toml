@@ -20,14 +20,17 @@ serde_json.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 hyper = { version = "1", features = ["client", "server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
-tokio = { version = "1", features = ["rt", "macros", "net", "time", "io-util", "sync", "signal"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "time", "io-util", "sync", "signal"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
-sha2 = "0.10"
+sha2.workspace = true
 socket2 = { version = "0.6.5", features = ["all"] }
-getrandom = "0.4"
+getrandom.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-ed25519-dalek = "2.2"
-tempfile = "3"
+ed25519-dalek.workspace = true
+tempfile.workspace = true
 tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

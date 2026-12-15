@@ -10,3 +10,6 @@ rustsimhub-domain = { path = "../domain" }
 rustsimhub-policy = { path = "../policy" }
 serde.workspace = true
 serde_json.workspace = true
+
+[lints]
+workspace = true

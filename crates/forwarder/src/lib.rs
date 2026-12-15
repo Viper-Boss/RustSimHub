@@ -72,7 +72,15 @@ impl From<serde_json::Error> for Error {
 }
 #[cfg(target_os = "linux")]
 impl From<rusqlite::Error> for Error {
-    fn from(_: rusqlite::Error) -> Self {
+    fn from(value: rusqlite::Error) -> Self {
+        if let rusqlite::Error::SqliteFailure(error, _) = value {
+            use rusqlite::ErrorCode::*;
+            return match error.code {
+                DatabaseBusy | DatabaseLocked => Self::Busy,
+                DiskFull => Self::Full,
+                _ => Self::Storage,
+            };
+        }
         Self::Storage
     }
 }

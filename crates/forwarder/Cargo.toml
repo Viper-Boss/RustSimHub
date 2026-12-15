@@ -17,30 +17,33 @@ rustsimhub-auth = { path = "../auth" }
 rustsimhub-policy = { path = "../policy" }
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 uuid = { version = "1", features = ["v4"] }
-zeroize = "1"
+zeroize.workspace = true
 http = "1"
 regex-lite = "=0.1.9"
 time = { version = "0.3.55", features = ["parsing", "formatting"] }
-base64 = "=0.23.1"
+base64.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rusqlite = { version = "0.40.2", features = ["bundled", "hooks"] }
-fs2 = "0.4"
-rustix = { version = "1", features = ["process", "fs", "time", "net", "thread"] }
-tokio = { version = "1", features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
+rusqlite = { workspace = true, features = ["hooks"] }
+fs2.workspace = true
+rustix = { workspace = true, features = ["process", "fs", "time", "net", "thread"] }
+tokio = { workspace = true, features = ["rt", "net", "io-util", "time", "sync", "macros", "signal", "process"] }
 socket2 = { version = "=0.6.5", features = ["all"] }
 hickory-proto = { version = "=0.26.3", default-features = false, features = ["std"] }
-getrandom = "0.4"
+getrandom.workspace = true
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 
 [dev-dependencies]
-tempfile = "3"
-ed25519-dalek = "2.2"
+tempfile.workspace = true
+ed25519-dalek.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
+
+[lints]
+workspace = true

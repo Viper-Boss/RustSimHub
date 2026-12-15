@@ -25,9 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
-    io::Write,
     net::IpAddr,
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -203,21 +201,15 @@ pub(crate) fn sms_time_ms(text: &str) -> Option<i64> {
     Some((days * 86_400 + hour * 3600 + minute * 60 + second - offset_minutes * 60) * 1000)
 }
 
-fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     let temporary = path.with_extension("json.new");
     let _ = std::fs::remove_file(&temporary);
-    {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-    }
-    std::fs::rename(&temporary, path)?;
+    rustsimhub_auth::write_private_new(&temporary, bytes)?;
+    std::fs::rename(&temporary, path).map_err(|_| Error::Io)?;
     if let Some(parent) = path.parent() {
-        std::fs::File::open(parent)?.sync_all()?;
+        std::fs::File::open(parent)
+            .and_then(|dir| dir.sync_all())
+            .map_err(|_| Error::Io)?;
     }
     Ok(())
 }
@@ -747,7 +739,7 @@ impl Controller {
         calls: Option<Arc<dyn CallPort>>,
         single_peer: bool,
     ) -> Result<Self, Error> {
-        let stored = match std::fs::symlink_metadata(&path) {
+        let mut stored: Stored = match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Stored {
                 format: 1,
                 enabled: false,
@@ -756,17 +748,18 @@ impl Controller {
                 gateway: State::new().map_err(|_| Error::Entropy)?,
                 baselines: HashMap::new(),
             },
-            Ok(meta) if meta.is_file() && meta.len() <= MAX_FILE => {
-                serde_json::from_slice(&std::fs::read(&path).map_err(|_| Error::Io)?)
-                    .map_err(|_| Error::Storage)?
+            Ok(_) => {
+                let raw = rustsimhub_auth::read_private(&path, MAX_FILE as usize)
+                    .map_err(|_| Error::Storage)?;
+                serde_json::from_slice(&raw).map_err(|_| Error::Storage)?
             }
-            _ => return Err(Error::Storage),
+            Err(_) => return Err(Error::Storage),
         };
-        let seed = match &stored.seed {
+        let seed = match stored.seed.take().map(Zeroizing::new) {
             None => None,
             Some(text) => {
                 let bytes = Zeroizing::new(
-                    rustsimhub_airsim::decode_base64url(text).map_err(|_| Error::Storage)?,
+                    rustsimhub_airsim::decode_base64url(&text).map_err(|_| Error::Storage)?,
                 );
                 Some(Zeroizing::new(
                     <[u8; 32]>::try_from(&bytes[..]).map_err(|_| Error::Storage)?,
@@ -820,16 +813,32 @@ impl Controller {
 
     fn save(&self, inner: &mut Inner, force: bool) -> Result<(), Error> {
         let state = match inner.gateway.take_dirty() {
-            Some(state) => serde_json::to_value(state).map_err(|_| Error::Storage)?,
+            Some(state) => state,
             None if !force => return Ok(()),
             None => return self.save_all(inner),
         };
-        let stored = json!({
-            "format": 1, "enabled": inner.enabled, "pcm_rate": inner.pcm_rate,
-            "seed": inner.seed.as_ref().map(|s| rustsimhub_airsim::base64url(&s[..])),
-            "gateway": state, "baselines": inner.baselines,
-        });
-        let bytes = Zeroizing::new(serde_json::to_vec(&stored).map_err(|_| Error::Storage)?);
+        #[derive(Serialize)]
+        struct Outgoing<'a> {
+            format: u32,
+            enabled: bool,
+            pcm_rate: u32,
+            seed: Option<&'a str>,
+            gateway: &'a State,
+            baselines: &'a HashMap<String, InboxCursor>,
+        }
+        let seed = inner
+            .seed
+            .as_ref()
+            .map(|s| Zeroizing::new(rustsimhub_airsim::base64url(&s[..])));
+        let outgoing = Outgoing {
+            format: 1,
+            enabled: inner.enabled,
+            pcm_rate: inner.pcm_rate,
+            seed: seed.as_deref().map(String::as_str),
+            gateway: state,
+            baselines: &inner.baselines,
+        };
+        let bytes = Zeroizing::new(serde_json::to_vec(&outgoing).map_err(|_| Error::Storage)?);
         if write_private(&self.path, &bytes).is_err() {
             if self.single_peer {
                 inner.storage_failed = true;

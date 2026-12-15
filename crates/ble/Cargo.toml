@@ -26,21 +26,21 @@ core-channel-candidate = ["dep:tokio", "tokio/net", "tokio/io-util", "tokio/time
 [target.'cfg(target_os = "linux")'.dependencies]
 rustsimhub-airsim = { path = "../airsim", optional = true }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
-zeroize = { version = "1", optional = true }
-zbus = { version = "5.19", optional = true, default-features = false, features = ["tokio"] }
-tokio = { version = "1", optional = true, features = ["sync"] }
+zeroize = { workspace = true, optional = true }
+zbus = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true, features = ["sync"] }
 futures-lite = { version = "2", optional = true }
 socket2 = { version = "0.6.5", optional = true, features = ["all"] }
 libc = { version = "0.2", optional = true }
-rustix = { version = "1", optional = true, features = ["process", "fs", "net"] }
-getrandom = { version = "0.4", optional = true }
+rustix = { workspace = true, optional = true, features = ["process", "fs", "net"] }
+getrandom = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
-tempfile = "3"
-tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt", "macros", "time", "sync"] }
 
 [[bin]]
 name = "rustsimhub-ble"
@@ -73,3 +73,6 @@ required-features = ["airsim-pairing"]
 name = "rustsimhub-nas-bluetooth"
 path = "src/bin/nas_bluetooth.rs"
 required-features = ["nas-bluetooth"]
+
+[lints]
+workspace = true

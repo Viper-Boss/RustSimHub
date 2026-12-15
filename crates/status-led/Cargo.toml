@@ -10,12 +10,15 @@ serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["fs"] }
-tokio = { version = "1", features = ["rt", "net", "time", "macros", "sync"] }
-zbus = { version = "5.19", default-features = false, features = ["tokio"] }
+rustix = { workspace = true, features = ["fs"] }
+tokio = { workspace = true, features = ["rt", "net", "time", "macros", "sync"] }
+zbus.workspace = true
 
 [dev-dependencies]
-tempfile = "3"
+tempfile.workspace = true
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "5.19", default-features = false, features = ["tokio", "p2p", "bus-impl"] }
+zbus = { workspace = true, features = ["p2p", "bus-impl"] }
+
+[lints]
+workspace = true
