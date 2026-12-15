@@ -429,9 +429,21 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
             .unwrap_or_default()
     };
     Ok((
-        json!({"available":true,"operator":text(&all,"/modem/3gpp/operator-name",128),"operator_code":text(&all,"/modem/3gpp/operator-code",8),"registration":text(&all,"/modem/3gpp/registration-state",32),"state":text(&all,"/modem/generic/state",32),"access_technologies":list_field("/modem/generic/access-technologies"),"signal_percent":numeric(&all,"/modem/generic/signal-quality/value"),"configured_bands":list_field("/modem/generic/current-bands"),"supported_bands":list_field("/modem/generic/supported-bands"),"serving_cell":cell}),
+        json!({"available":true,"operator":text(&all,"/modem/3gpp/operator-name",128),"operator_code":text(&all,"/modem/3gpp/operator-code",8),"registration":text(&all,"/modem/3gpp/registration-state",32),"state":text(&all,"/modem/generic/state",32),"access_technologies":list_field("/modem/generic/access-technologies"),"signal_percent":numeric(&all,"/modem/generic/signal-quality/value"),"signal_recent":signal_quality_recent(&all),"configured_bands":list_field("/modem/generic/current-bands"),"supported_bands":list_field("/modem/generic/supported-bands"),"serving_cell":cell}),
         key,
     ))
+}
+
+fn signal_quality_recent(value: &Value) -> Option<bool> {
+    let field = value.pointer("/modem/generic/signal-quality/recent")?;
+    if let Some(flag) = field.as_bool() {
+        return Some(flag);
+    }
+    match field.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
 }
 fn mobile_data_radio(salt: &str) -> Result<crate::mobile_data::Radio> {
     let (_, modem) = collect_modem()?;
