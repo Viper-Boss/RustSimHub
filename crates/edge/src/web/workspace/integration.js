@@ -1174,6 +1174,7 @@ export class DeviceIntegration {
       this.emit('打开工具与诊断', 'b');
       void this.readSmsCapability();
       void this.readTestCapabilities();
+      void this.readForwardingHealth();
     }
   }
 
@@ -1188,6 +1189,9 @@ export class DeviceIntegration {
     if (this.activePage === 'settings') reads.push(this.usbShare.read());
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
     if (this.activePage === 'messages' && $('trashCard').hidden) reads.push(this.readSmsOtp());
+    if (this.activePage === 'tools') {
+      reads.push(this.readTestCapabilities(), this.readForwardingHealth());
+    }
     await Promise.allSettled(reads);
   }
   async readSnapshot(command, current) {
@@ -1287,12 +1291,47 @@ export class DeviceIntegration {
       if (issue) this.emit('状态更新失败：'+issue,'n');
       else this.emit('设备状态已恢复更新');
     }
+    if (!responded) {
+      this.mediaCapabilityKnown = false;
+      this.forwardingHealth = null;
+    }
+    const simReady = line.status === 'fulfilled' && this.line?.status === 'ready';
+    let callHealth = this.lastCallHealth || { label: '待确认', ok: false };
+    if (!skipCallPoll) {
+      if (call.status !== 'fulfilled' || call.value?.available !== true) {
+        callHealth = { label: '不可用', ok: false };
+      } else if (call.value?.control_api === false) {
+        callHealth = { label: '仅只读', ok: false };
+      } else if (!simReady) {
+        callHealth = { label: '待就绪', ok: false };
+      } else {
+        callHealth = { label: '可用', ok: true };
+      }
+      this.lastCallHealth = callHealth;
+    } else if (!simReady) {
+      callHealth = { label: '待就绪', ok: false };
+    }
     this.renderServiceHealth({
       api: responded,
       sim: line.status === 'fulfilled' ? this.line?.status : 'error',
       network: network.status === 'fulfilled' && network.value?.available === true,
-      call: skipCallPoll ? true : (call.status === 'fulfilled' && call.value?.available === true),
+      call: callHealth,
     });
+  }
+  async readForwardingHealth() {
+    if (!this.real) return;
+    const epoch = this.viewEpoch, gen = ++this.fwHealthGen;
+    try {
+      const status = await this.api.auth({ op: 'forwarding_status' });
+      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+      this.forwardingHealth = status && typeof status === 'object'
+        ? { enabled: status.enabled === true, state: status.state || '', available: status.available === true }
+        : null;
+    } catch {
+      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+      this.forwardingHealth = null;
+    }
+    this.renderServiceHealth();
   }
   renderServiceHealth(probe = {}) {
     const paint = (id, label, ok) => {
@@ -1310,10 +1349,14 @@ export class DeviceIntegration {
     if (probe.network !== undefined) paint('healthNetwork', probe.network ? '正常' : '待确认', probe.network);
     const smsOk = !this.listNotice?.sms && this.inboxTotal !== undefined && this.inboxTotal !== null;
     paint('healthSms', this.listNotice?.sms ? '异常' : smsOk ? '正常' : '待读取', smsOk);
-    if (probe.call !== undefined) paint('healthCall', probe.call ? '可用' : '不可用', probe.call);
-    paint('healthMedia', this.mediaAvailable ? '已启用' : '未启用', this.mediaAvailable === true);
-    const fw = this.forwardPanel?.view;
-    paint('healthForwarding', !fw ? '待读取' : fw.enabled ? '已开启' : '默认关闭', Boolean(fw?.enabled));
+    if (probe.call !== undefined) paint('healthCall', probe.call.label, probe.call.ok);
+    const mediaLabel = probe.api === false || !this.mediaCapabilityKnown ? '待确认' : (this.mediaAvailable ? '已启用' : '未启用');
+    paint('healthMedia', mediaLabel, probe.api !== false && this.mediaCapabilityKnown === true && this.mediaAvailable === true);
+    const fw = this.forwardPanel?.view || this.forwardingHealth;
+    if (!fw) paint('healthForwarding', '待读取', false);
+    else if (fw.enabled && fw.state === 'running') paint('healthForwarding', '已运行', true);
+    else if (fw.enabled) paint('healthForwarding', '已开启（待确认）', false);
+    else paint('healthForwarding', '默认关闭', false);
   }
   closeMessage() {
     this.messageDetailGeneration++;
@@ -3221,19 +3264,22 @@ export class DeviceIntegration {
     $('testStop').disabled = !['outgoing','incoming'].includes(this.testTask);
   }
   async readTestCapabilities() {
-    const epoch = this.viewEpoch;
+    const epoch = this.viewEpoch, gen = ++this.mediaCapGen;
     this.updateTestButtons();
-    let available = false;
+    let available = false, known = false;
     try {
       const response = await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});
       const result = await response.json();
-      available = response.ok && result.protocol === 1 && result.enabled === true;
+      known = response.ok && result.protocol === 1;
+      available = known && result.enabled === true;
     } catch {}
-    if (!this.current(epoch)) return;
+    if (!this.current(epoch) || gen !== this.mediaCapGen) return;
+    this.mediaCapabilityKnown = known;
     this.mediaAvailable = available;
     $('phone-media').textContent = available ? '拨号或接听前需允许麦克风。' : '设备暂未提供浏览器通话音频。';
     $('testMediaState').textContent = available ? '设备支持浏览器通话音频' : '设备暂未提供浏览器通话音频，拨出和来电测试不可用。';
     this.updateTestButtons();
+    this.renderServiceHealth();
   }
   async runTest(kind) {
     this.requireLogin();
