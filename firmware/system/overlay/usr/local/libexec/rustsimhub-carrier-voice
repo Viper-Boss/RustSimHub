@@ -12,6 +12,38 @@ owned=/run/rustsimhub-carrier-voice/ps-applied
 marker=/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled
 test -f "$marker" && test ! -L "$marker"
 profile=$(cat "$marker")
+effective_reported=
+write_effective() {
+ eff_dir=$(dirname "$owned")
+ [ -d "$eff_dir" ] && printf '%s\n' "$1" > "$eff_dir/effective" 2>/dev/null || true
+}
+calls_idle() {
+ calls=$(mmcli --timeout=3 -m any --voice-list-calls 2>/dev/null) || return 1
+ if [ "$calls" != 'No calls were found' ] && [ "$calls" != 'No calls were found.' ]; then
+  printf '%s\n' "$calls" | awk '
+   NF != 3 || $1 !~ /^\/org\/freedesktop\/ModemManager1\/Call\/[0-9]+$/ || $2 !~ /^(incoming|outgoing)$/ || $3 != "(terminated)" { exit 1 }
+   END { if (NR < 1 || NR > 64) exit 1 }
+  ' || return 1
+ fi
+ return 0
+}
+reverify_before_mutation() {
+ test -f "$marker" && test ! -L "$marker" || return 1
+ [ "$(cat "$marker" 2>/dev/null || true)" = "$profile" ] || return 1
+ m2=$(mmcli --timeout=3 -m any -K 2>/dev/null) || return 1
+ s2=$(printf '%s\n' "$m2" | awk '$1 == "modem.generic.sim" && $2 == ":" { print $3; exit }')
+ [ "$s2" = "$sim" ] || return 1
+ r2=$(mmcli --timeout=3 -i "$s2" -K 2>/dev/null) || return 1
+ o2=$(printf '%s\n' "$r2" | awk '$1 == "sim.properties.operator-code" && $2 == ":" { print $3; exit }')
+ [ "$o2" = "$operator" ] || return 1
+ if [ "$profile" = RustSimHub.Ufi001c.Unicom.VoLTE.v1 ] && [ "$action" = --voice-domain-ps-preferred ]; then
+  printf '%s\n' "$m2" | grep -Eq '^modem.3gpp.registration-state +: home$' || return 1
+  printf '%s\n' "$m2" | grep -Eq '^modem.3gpp.operator-code +: (46001|46009)$' || return 1
+  printf '%s\n' "$m2" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || return 1
+ fi
+ calls_idle || return 1
+ return 0
+}
 sample() {
  state=
  if [ -e "$owned" ] || [ -L "$owned" ]; then
@@ -27,7 +59,7 @@ sample() {
  operator=$(printf '%s\n' "$report" | awk '$1 == "sim.properties.operator-code" && $2 == ":" { print $3; exit }')
  printf '%s\n' "$operator" | grep -Eq '^[0-9]{5,6}$' || return 0
  case "$operator" in 46001|46009) action=--voice-domain-ps-preferred;; *) action=--voice-domain-cs-preferred;; esac
- if [ "$action" = --voice-domain-cs-preferred ] && [ -z "$state" ]; then return 0; fi
+ if [ "$action" = --voice-domain-cs-preferred ] && [ -z "$state" ]; then write_effective baseline; return 0; fi
  if [ "$profile" = RustSimHub.Ufi001c.Unicom.VoLTE.v1 ] && [ "$action" = --voice-domain-ps-preferred ]; then
   # On this board, let the modem rejoin its LTE home network before changing voice preference.
   printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.registration-state +: home$' || return 0
@@ -35,36 +67,51 @@ sample() {
   printf '%s\n' "$modem" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || return 0
  fi
  # Retained terminal objects are history; any other object/state blocks changes.
- calls=$(mmcli --timeout=3 -m any --voice-list-calls 2>/dev/null) || return 0
- if [ "$calls" != 'No calls were found' ] && [ "$calls" != 'No calls were found.' ]; then
-  printf '%s\n' "$calls" | awk '
-   NF != 3 || $1 !~ /^\/org\/freedesktop\/ModemManager1\/Call\/[0-9]+$/ || $2 !~ /^(incoming|outgoing)$/ || $3 != "(terminated)" { exit 1 }
-   END { if (NR < 1 || NR > 64) exit 1 }
-  ' || return 0
- fi
+ calls_idle || return 0
  current=$("$helper" --voice-domain-get 2>/dev/null) || return 0
  if [ "$action" = --voice-domain-ps-preferred ]; then
+  if [ "$current" = voice-domain=3 ]; then
+   write_effective active
+   effective_reported=active
+   return 0
+  fi
+  if [ "$current" = voice-domain=2 ] && [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ]; then
+   write_effective stale-after-attempt
+   if [ "$effective_reported" != stale ]; then
+    echo 'carrier voice: previous PS intent is no longer active (readback voice-domain=2); manual review or restart required' >&2
+    effective_reported=stale
+   fi
+   return 0
+  fi
   # Persist intent BEFORE the only mutation. Even a lost response or a service
   # restart cannot silently repeat it. A preexisting PS preference is not ours.
   [ "$current" = voice-domain=2 ] && [ -z "$state" ] || return 0
+  reverify_before_mutation || return 0
   (set -C; printf 'RustSimHub.CarrierVoice.Intent.v1.ps\n' > "$owned") || return 0
   sync -f "$owned"
   if "$helper" "$action" >/dev/null 2>&1; then
+   write_effective active
+   effective_reported=active
    echo 'carrier voice: Unicom runtime PS preference read back'
   else
+   write_effective unconfirmed
    echo "carrier voice: $action failed (exit $?)" >&2
   fi
  else
-  if [ "$current" = voice-domain=2 ]; then rm -- "$owned"; return 0; fi
+  if [ "$current" = voice-domain=2 ]; then rm -- "$owned"; write_effective baseline; effective_reported=baseline; return 0; fi
   [ "$current" = voice-domain=3 ] && [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ] || return 0
+  reverify_before_mutation || return 0
   (set -C; printf 'RustSimHub.CarrierVoice.Intent.v1.cs\n' > "$owned.pending") || return 0
   sync -f "$owned.pending"
   mv -T -- "$owned.pending" "$owned"
   sync -f "$owned"
   if "$helper" "$action" >/dev/null 2>&1; then
    rm -- "$owned"
+   write_effective baseline
+   effective_reported=baseline
    echo 'carrier voice: restored own previous CS preference after carrier change'
   else
+   write_effective unconfirmed
    echo "carrier voice: $action failed (exit $?)" >&2
   fi
  fi

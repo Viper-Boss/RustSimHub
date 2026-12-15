@@ -90,12 +90,25 @@ class ResumeTests(unittest.TestCase):
         fake_pidof.write_text('#!/bin/sh\necho 1234\n')
         fake_pidof.chmod(0o755)
         fake_sleep=self.bin/'sleep'
-        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\ntouch {runtime}/ready\n')
+        work=runtime/'working.test'
+        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\nmkdir -p {work}\nprintf "%s\\n" {work} > {runtime}/ready\n')
         fake_sleep.chmod(0o755)
         r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
         self.assertEqual(r.returncode,0,r.stderr)
         self.assertEqual(a.read_text(),'start');self.assertEqual(b.read_text(),'start')
         self.assertEqual(sleep_log.read_text().splitlines(),['slept'])
+
+    def test_ufi001c_rejects_stale_ready_dir_without_starting_radio(self):
+        a=self.proc(0,'4080000.remoteproc','offline');b=self.proc(1,'a204000.remoteproc','offline')
+        compat=self.root/'compatible';compat.write_bytes(b'thwc,ufi001c\0qcom,msm8916\0')
+        runtime=self.root/'rmtfs-run';runtime.mkdir()
+        (runtime/'ready').write_text(str(runtime/'deleted-work')+'\n')
+        marker=self.root/'carrier-voice.enabled';marker.write_text('RustSimHub.Ufi001c.Unicom.VoLTE.v1\n')
+        fake_pidof=self.bin/'pidof';fake_pidof.write_text('#!/bin/sh\necho 1234\n');fake_pidof.chmod(0o755)
+        fake_sleep=self.bin/'sleep';fake_sleep.write_text('#!/bin/sh\ntrue\n');fake_sleep.chmod(0o755)
+        r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(a.read_text(),'offline');self.assertEqual(b.read_text(),'offline')
 
 class StartupPolicyTests(unittest.TestCase):
     def test_management_survives_a_modem_failure(self):

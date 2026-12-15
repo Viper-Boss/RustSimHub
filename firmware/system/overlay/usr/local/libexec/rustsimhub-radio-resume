@@ -7,21 +7,26 @@ sys=/sys/class/remoteproc
 test -e "$bundle" || exit 0
 /usr/local/libexec/rustsimhub-device-firmware --check
 (cd /usr/lib/firmware && sha256sum --status -c "$bundle/SHA256SUMS")
-if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/compatible | grep -Fqx thwc,ufi001c && [ -d /run/rustsimhub-rmtfs ]; then
+budget=60
+if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/compatible | grep -Fqx thwc,ufi001c && [ -f /var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled ]; then
  wait_rmtfs=20
- while [ "$wait_rmtfs" -gt 0 ]; do
-  if [ -f /var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled ] && [ ! -f /run/rustsimhub-rmtfs/ready ]; then
-   wait_rmtfs=$((wait_rmtfs - 1))
-   sleep 1
-   continue
+ ready_ok=no
+ while [ "$wait_rmtfs" -gt 0 ] && [ "$budget" -gt 0 ]; do
+  work=
+  if [ -f /run/rustsimhub-rmtfs/ready ] && [ ! -L /run/rustsimhub-rmtfs/ready ]; then
+   work=$(cat /run/rustsimhub-rmtfs/ready 2>/dev/null || true)
   fi
-  if command -v pidof >/dev/null 2>&1 && ! pidof rmtfs >/dev/null 2>&1; then
-   wait_rmtfs=$((wait_rmtfs - 1))
-   sleep 1
-   continue
+  if [ -n "$work" ] && [ -d "$work" ]; then
+   if ! command -v pidof >/dev/null 2>&1 || pidof rmtfs >/dev/null 2>&1; then
+    ready_ok=yes
+    break
+   fi
   fi
-  break
+  wait_rmtfs=$((wait_rmtfs - 1))
+  budget=$((budget - 1))
+  sleep 1
  done
+ test "$ready_ok" = yes || { echo 'radio resume: UFI001C rmtfs working profile not ready' >&2; exit 1; }
 fi
 found=0
 for p in "$sys"/*; do
@@ -35,10 +40,9 @@ for p in "$sys"/*; do
   offline) printf start > "$p/state";;
   *) echo "radio resume: $name state $state requires manual review" >&2; exit 1;;
  esac
- left=30
  while [ "$(cat "$p/state")" != running ]; do
-  left=$((left - 1))
-  test "$left" -gt 0 || { echo "radio resume: $name did not start" >&2; exit 1; }
+  test "$budget" -gt 0 || { echo "radio resume: $name did not start within deadline" >&2; exit 1; }
+  budget=$((budget - 1))
   sleep 1
  done
  echo "radio resume: $name running"
