@@ -41,8 +41,8 @@ function makeHarness(opts = {}) {
     crypto: { randomUUID: () => `00000000-0000-4000-8000-${String(seq++).padStart(12, '0')}` },
     setInterval(fn, ms) { const t = { fn, ms, cleared: false }; timers.push(t); return t; },
     clearInterval(t) { if (t) t.cleared = true; },
-    setTimeout(fn) { fn(); return 1; },
-    clearTimeout() {},
+    setTimeout(fn, ms) { if (opts.deferTimers) { const t = { fn, ms, cleared: false }; timers.push(t); return t; } fn(); return 1; },
+    clearTimeout(t) { if (t) t.cleared = true; },
   };
   let track = { readyState: 'live', enabled: true, stopped: false, stop() { this.stopped = true; this.readyState = 'ended'; } };
   const audio = {
@@ -77,6 +77,10 @@ function makeHarness(opts = {}) {
     setLease: l => { lease = l; },
     request: async cmd => {
       sent.push(cmd);
+      if (opts.onRequest) {
+        const custom = await opts.onRequest(cmd);
+        if (custom !== null && custom !== undefined) return custom;
+      }
       if (cmd.op === 'line_status') {
         lineReads++;
         if (onSecondLine && lineReads === 2) await onSecondLine({ audio, track, setLine: v => { line = v; } });
@@ -193,4 +197,35 @@ function makeHarness(opts = {}) {
   assert.equal(reloaded.audio.state, 'closed', 'query() must not auto-open mic');
 }
 
-console.log('PASS PR #292 phone regressions: line-swap, audio-drop, DTMF lease renewal, reconnect fence, reload after DTMF');
+// 6. Short remaining lease TTL (2s, 5s, 8s) renews before connect() opens audio
+for (const ttl of [2, 5, 8]) {
+  const events = [];
+  const h = makeHarness({
+    deferTimers: true,
+    calls: [{ id: CALL_ID, line: 2, direction: 2, modem_state: 4, state: 'active', availability: 'observed' }],
+    pending: null,
+    activeCall: { id: OP_DIAL, type: 'call', kind: 'dial', line: 2, state: 'submitted' },
+    onRequest: async cmd => {
+      if (cmd.op === 'call_operation') {
+        return {
+          operation: { id: OP_DIAL, kind: 'dial', line: 2, state: 'submitted', call_id: CALL_ID },
+          lease: { call_id: CALL_ID, line: 2, boot: BOOT, generation: 1, expires_in_seconds: ttl },
+        };
+      }
+      if (cmd.op === 'renew_call') {
+        events.push('renew');
+        return { lease: { ...cmd.lease, expires_in_seconds: 30 } };
+      }
+      return null;
+    },
+  });
+  const origStart = h.audio.start.bind(h.audio);
+  h.audio.start = async (...args) => { events.push('audio'); return origStart(...args); };
+  await h.phone.run(() => h.phone.query());
+  await h.phone.run(() => h.phone.connect());
+  assert.equal(events[0], 'renew', `TTL ${ttl}s must renew before starting audio`);
+  assert.equal(events[1], 'audio', `TTL ${ttl}s must start audio after successful renewal`);
+  assert.equal(h.getLease()?.expires_in_seconds, 30);
+}
+
+console.log('PASS PR #292 phone regressions: line-swap, audio-drop, DTMF lease renewal, reconnect fence, reload after DTMF, short-TTL renew');

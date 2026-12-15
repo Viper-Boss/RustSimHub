@@ -1007,8 +1007,8 @@ export class DeviceIntegration {
   async restorePendingOperation() {
     const epoch = this.viewEpoch;
     const [operation, activeCall] = await Promise.all([
-      this.api.loadOperation('current'),
-      this.api.loadOperation('active-call').catch(() => null),
+      Promise.resolve(this.api.loadOperation('current')),
+      Promise.resolve(this.api.loadOperation('active-call')).catch(() => null),
     ]);
     if (!this.current(epoch)) return;
     this.pendingOperation = operation;
@@ -2011,49 +2011,57 @@ export class DeviceIntegration {
     return {id:view.id,line,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
   }
   hydrateCallNumbers() {
-    if (!this.real || this.activePage!=='phone') return;
+    if (!this.real || this.activePage!=='phone' || this.callNumberDenied) return;
     if (this.callNumberHydrating) { this.callNumberHydrateAgain=true; return; }
     this.callNumberChecked=this.callNumberChecked || new Set();
-    const pending=()=>this.getCalls().filter(row=>row.number==='号码未知' && !this.callNumberChecked.has(this.callNumberKey(row.id, row.line)));
-    if (!pending().length) return;
+    this.callNumberRetryAfter=this.callNumberRetryAfter || new Map();
+    const now=Date.now();
+    const pending=()=>this.getCalls().filter(row=>{
+      const key=this.callNumberKey(row.id, row.line);
+      return row.number==='号码未知' && !this.callNumberChecked.has(key) && (this.callNumberRetryAfter.get(key) || 0) <= now;
+    });
+    const batch=pending().slice(0, 16);
+    if (!batch.length) return;
     const epoch=this.viewEpoch, lineEpoch=this.line?.line;
     this.callNumberHydrating=true;
     this.callNumberHydrateAgain=false;
     (async()=>{
       let updated=false;
       try {
-        while (this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
-          const batch=pending().slice(0, 16);
-          if (!batch.length) break;
-          for (const row of batch) {
-            if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone') break;
-            const key=this.callNumberKey(row.id, row.line);
-            if (this.callNumberChecked.has(key)) continue;
-            try {
-              const reply=await this.api.auth({op:'call_detail',call_id:row.id});
-              if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
-              if (reply?.id!==row.id || (row.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==row.line)) continue;
-              const num=text(reply?.number,'');
-              if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
-              this.callNumberChecked.add(key);
-              if (num) {
-                this.callNumbers=this.callNumbers || new Map();
-                if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
-                this.callNumbers.set(key,num);
-                row.number=num;
-                updated=true;
-              }
-            } catch { break; }
+        for (const row of batch) {
+          if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone' || this.callNumberDenied) break;
+          const key=this.callNumberKey(row.id, row.line);
+          if (this.callNumberChecked.has(key)) continue;
+          try {
+            const reply=await this.api.auth({op:'call_detail',call_id:row.id});
+            if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
+            if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
+            this.callNumberChecked.add(key);
+            this.callNumberRetryAfter.delete(key);
+            if (reply?.id!==row.id || (row.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==row.line)) continue;
+            const num=text(reply?.number,'');
+            if (num) {
+              this.callNumbers=this.callNumbers || new Map();
+              if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
+              this.callNumbers.set(key,num);
+              row.number=num;
+              updated=true;
+            }
+          } catch (error) {
+            if (['denied','owner_reauthentication_required'].includes(error?.coreCode) || [401,403].includes(error?.httpStatus)) {
+              this.callNumberDenied=true;
+              break;
+            }
+            if (this.callNumberRetryAfter.size>=512) this.callNumberRetryAfter.delete(this.callNumberRetryAfter.keys().next().value);
+            this.callNumberRetryAfter.set(key, Date.now() + 15_000);
           }
-          if (updated && this.current(epoch) && this.line?.line===lineEpoch) {
-            this.renderCalls();
-            updated=false;
-          }
-          if (!pending().length) break;
+        }
+        if (updated && this.current(epoch) && this.line?.line===lineEpoch) {
+          this.renderCalls();
         }
       } finally {
         this.callNumberHydrating=false;
-        if (this.callNumberHydrateAgain && this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
+        if (this.callNumberHydrateAgain && !this.callNumberDenied && this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
           this.callNumberHydrateAgain=false;
           this.hydrateCallNumbers();
         }

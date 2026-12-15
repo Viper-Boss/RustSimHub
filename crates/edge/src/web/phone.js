@@ -52,7 +52,9 @@ export class DailyPhone {
  now(){return this.env.performance?.now()??Date.now();}
  current(g,a){if(!this.enabled||g!==this.generation||a!==undefined&&a!==this.action)throw Error('本次电话操作已停止');}
  loseControl(message){
-  this.lease=null;this.managing=false;this.confirmedControl=false;this.setLease(null);void this.closeMedia();
+  this.lease=null;this.managing=false;this.confirmedControl=false;this.setLease(null);
+  this.env.clearTimeout?.(this.renewTimer);this.renewTimer=null;
+  void this.closeMedia();
   if(message)this.say(message);
   this.render();
  }
@@ -61,10 +63,36 @@ export class DailyPhone {
   this.activeCallRef=value;
   if(this.setActiveCall){this.current(g,a);await this.setActiveCall(value,()=>this.current(g,a));this.current(g,a);}
  }
- async renewLeaseIfDue(g,rethrowTemporary=false){
+ leaseRemainingMs(){
+  if(!this.lease)return 0;
+  return this.lease.expires_in_seconds*1000-(this.now()-this.lastRenew);
+ }
+ leaseRenewalDue(){
+  if(!this.lease)return false;
+  const ttl=this.lease.expires_in_seconds*1000;
+  const elapsed=this.now()-this.lastRenew;
+  const remaining=ttl-elapsed;
+  return remaining<=10_000 || elapsed>=Math.min(8000,Math.floor(ttl/2));
+ }
+ scheduleLeaseRenewal(){
+  this.env.clearTimeout?.(this.renewTimer);this.renewTimer=null;
+  if(!this.enabled||!this.lease||!this.confirmedControl||!this.env.setTimeout)return;
+  const remaining=this.leaseRemainingMs();
+  if(remaining<=0)return;
+  const ttl=this.lease.expires_in_seconds*1000;
+  const wait=remaining<=10_000?0:Math.max(0,Math.min(remaining-10_000,Math.min(8000,Math.floor(ttl/2))));
+  const g=this.generation;
+  this.renewTimer=this.env.setTimeout(()=>{
+   this.renewTimer=null;
+   if(this.enabled&&g===this.generation&&this.lease&&this.confirmedControl&&this.now()>=this.nextPollAt){
+    void this.renewLeaseIfDue(g);
+   }
+  },wait);
+ }
+ async renewLeaseIfDue(g,rethrowTemporary=false,force=false){
   if(!this.enabled||!this.token()||!this.lease||!this.confirmedControl||this.renewing)return;
   if(!this.hasLiveLease()){if(g===this.generation)this.loseControl('控制租约已到期；声音已关闭');return;}
-  if(this.now()-this.lastRenew<8000)return;
+  if(!force&&!this.leaseRenewalDue())return;
   const old=this.lease;this.renewing=true;
   try{
    const result=await this.request({op:'renew_call',lease:old});
@@ -74,6 +102,7 @@ export class DailyPhone {
     this.loseControl('控制租约失去确认；声音已关闭');return;
    }
    this.lease=renewed;this.setLease(renewed);this.lastRenew=this.now();
+   this.scheduleLeaseRenewal();
   }catch(error){
    if(!this.enabled||g!==this.generation||this.lease!==old)return;
    this.backoff(error);
@@ -108,6 +137,7 @@ export class DailyPhone {
  backoff(error){if(error?.httpStatus===429)this.nextPollAt=this.now()+OVERLOAD_BACKOFF_MS;}
  reset(){
   this.enabled=false;++this.generation;++this.action;this.working=false;this.managing=false;this.confirmedControl=false;this.connectedCall=null;this.lease=null;this.activeCallRef=null;this.renewing=false;this.setLease(null);this.calls=[];this.snapshot=null;this.polling=null;this.audioAttempted=false;this.observedFingerprint=null;this.number=null;this.numberRead=null;this.nextPollAt=0;this.manualDraft=null;
+  this.env.clearTimeout?.(this.renewTimer);this.renewTimer=null;
   this.env.clearInterval(this.timer);void this.closeMedia();this.say('请先登录，来电会在这里显示。');this.render();
  }
  start(){
@@ -353,7 +383,7 @@ export class DailyPhone {
   const lease=boundLease(result.lease,submitted.call_id,line);
   pending={...started,state:submitted.state,call_id:submitted.call_id};await this.persist(pending,g,a);
   if(['dial','accept'].includes(action)&&lease){
-   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!!pending.manual||!this.confirmedControl;
+   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!!pending.manual||!this.confirmedControl;this.scheduleLeaseRenewal();
    if(submitted.state==='submitted')await this.saveActiveCall({...pending,state:'submitted',call_id:submitted.call_id,line},g,a);
   }
   if(submitted.state!=='submitted'){if(action!=='dtmf')void this.closeMedia();throw Error('本次电话操作结果未确认，请查询；不会自动重试');}
@@ -457,7 +487,7 @@ export class DailyPhone {
   const live=op.line===snapshot.line&&snapshot.calls.some(call=>call.id===op.call_id);
   const lease=live?boundLease(result.lease,op.call_id,snapshot.line):null;
   if(lease){
-   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=op.state==='submitted';this.audioAttempted=true;
+   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=op.state==='submitted';this.audioAttempted=true;this.scheduleLeaseRenewal();
    if(op.state==='submitted'&&['dial','accept'].includes(old.action))await this.saveActiveCall(updated,g,a);
   }else if(op.line!==snapshot.line||!live||!lease){
    await this.saveActiveCall(null,g,a);
@@ -484,21 +514,26 @@ export class DailyPhone {
  async connect(){
   const g=this.generation,a=this.action,lease=this.lease;if(!lease||!this.confirmedControl||!this.hasLiveLease())throw Error('请先查询并确认当前电话控制权');
   await this.ensureSession();this.current(g,a);
-  const snapshot=await this.snapshotNow(g,a);if(snapshot.line!==lease.line||!snapshot.calls.some(call=>call.id===lease.call_id&&call.modem_state===4))throw Error('请等待电话接通');
+  if(this.leaseRenewalDue()){
+   await this.renewLeaseIfDue(g,true,true);this.current(g,a);
+   if(!this.lease||!this.confirmedControl||!this.hasLiveLease())throw Error('当前通话控制权已失效，已取消声音连接');
+  }
+  const activeLease=this.lease;
+  const snapshot=await this.snapshotNow(g,a);if(snapshot.line!==activeLease.line||!snapshot.calls.some(call=>call.id===activeLease.call_id&&call.modem_state===4))throw Error('请等待电话接通');
   try{
    const stream=await this.input(g,a);
    await this.ensureSession();this.current(g,a);
-   if(!this.lease||this.lease.call_id!==lease.call_id||this.lease.line!==lease.line||this.lease.boot!==lease.boot||this.lease.generation!==lease.generation||!this.confirmedControl||!this.hasLiveLease()){
+   if(!this.lease||this.lease.call_id!==activeLease.call_id||this.lease.line!==activeLease.line||this.lease.boot!==activeLease.boot||this.lease.generation!==activeLease.generation||!this.confirmedControl||!this.hasLiveLease()){
     throw Error('当前通话控制权已失效，已取消声音连接');
    }
    const after=await this.snapshotNow(g,a);this.current(g,a);
-   if(after.line!==lease.line||!after.calls.some(call=>call.id===lease.call_id&&call.modem_state===4&&call.state==='active')){
+   if(after.line!==activeLease.line||!after.calls.some(call=>call.id===activeLease.call_id&&call.modem_state===4&&call.state==='active')){
     throw Error('通话或线路已变化，已取消声音连接');
    }
    if(!this.hasLiveLease()||stream.getAudioTracks().some(track=>track.readyState==='ended'||track.stopped===true)){
     throw Error('通话控制权或麦克风已失效，已取消声音连接');
    }
-   await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.say('声音已连接');
+   await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.scheduleLeaseRenewal();this.say('声音已连接');
   }
   catch(error){if(g===this.generation&&a===this.action)void this.closeMedia();throw error;}
  }

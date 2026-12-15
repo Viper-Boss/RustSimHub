@@ -639,6 +639,7 @@
 .live-phone-card .phone-audio-actions,
 .live-phone-card .phone-tone-options { display: none; }
 #page-phone:has(.dialer-grid[data-mode="call"]) .phone-audio-actions,
+#page-phone:has(#phone-hangup:not(:disabled)) .phone-audio-actions,
 #page-phone:has(#phone-audio-state:not(:empty)) .phone-audio-actions { display: flex; }
 #page-phone:has(.dialer-grid[data-mode="call"]) .phone-tone-options { display: block; }
 
