@@ -928,6 +928,8 @@ export class DeviceIntegration {
     if ($('prepaidOverviewNote')) {
       if (data.status === 'needs_setup') $('prepaidOverviewNote').textContent = '尚未录入有效起点或截止日，请先在设置中录入上次有效日期（不以开机或首次开启时间冒充）。';
       else if (data.status === 'expired') $('prepaidOverviewNote').textContent = '预计截止日已到，请核实运营商实际状态（本设备不推断已停机）。';
+      else if (data.dropped_pending_notices > 0) $('prepaidOverviewNote').textContent = `存在 ${data.pending_notices_count || 0} 条待重发通知，另有 ${data.dropped_pending_notices} 条历史通知因队列上限被合并丢弃，请检查转发通道。`;
+      else if (data.pending_notices_count > 0) $('prepaidOverviewNote').textContent = `有 ${data.pending_notices_count} 条通知待重试投递，本地重计状态已保留。`;
       else if (data.last_notice && !data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = `最近一次推送未入队（${data.last_notice.error || '通道不可用'}），本地重计状态已保留。`;
       else if (data.last_notice && data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = '最近一次推送已入转发队列，等待投递回执。';
       else $('prepaidOverviewNote').textContent = '';

@@ -85,6 +85,8 @@ pub struct SimConfig {
     #[serde(default)]
     pub pending_notices: Vec<OutboundNotice>,
     #[serde(default)]
+    pub dropped_pending_notices: u64,
+    #[serde(default)]
     pub last_notice: Option<NoticeStatus>,
 }
 
@@ -116,6 +118,7 @@ impl Default for SimConfig {
             last_daily_reminder_date: None,
             seen_events: Vec::new(),
             pending_notices: Vec::new(),
+            dropped_pending_notices: 0,
             last_notice: None,
         }
     }
@@ -677,10 +680,31 @@ fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) -> bool {
         if cfg.pending_notices.len() > 8 {
             let drop = cfg.pending_notices.len() - 8;
             cfg.pending_notices.drain(0..drop);
+            cfg.dropped_pending_notices = cfg.dropped_pending_notices.saturating_add(drop as u64);
             return true;
         }
     }
     false
+}
+
+fn reconcile_pending_notices(
+    cfg: &mut SimConfig,
+    succeeded_keys: &std::collections::HashSet<String>,
+    last_status: Option<NoticeStatus>,
+) {
+    if !cfg.enabled {
+        cfg.pending_notices.clear();
+        cfg.dropped_pending_notices = 0;
+        return;
+    }
+    cfg.pending_notices
+        .retain(|n| !succeeded_keys.contains(&n.dedup_key));
+    if let Some(mut st) = last_status {
+        if cfg.dropped_pending_notices > 0 && st.error.is_none() {
+            st.error = Some("pending_notice_backlog_overflow".into());
+        }
+        cfg.last_notice = Some(st);
+    }
 }
 
 fn daily_prefix(sim_id: &str) -> String {
@@ -840,6 +864,8 @@ fn status_json(
         "timezone_offset_minutes": cfg.timezone_offset_minutes,
         "target_id": cfg.target_id,
         "action_hint": cfg.action_hint,
+        "pending_notices_count": cfg.pending_notices.len(),
+        "dropped_pending_notices": cfg.dropped_pending_notices,
         "last_notice": cfg.last_notice,
         "forwarding_enabled": forwarding_enabled,
         "targets": targets.iter().map(|(id, kind)| json!({"id": id, "kind": kind})).collect::<Vec<_>>(),
@@ -1009,6 +1035,7 @@ pub fn api_configure(
     }
     if !next_cfg.enabled {
         next_cfg.pending_notices.clear();
+        next_cfg.dropped_pending_notices = 0;
     }
     let mut staged = rt.store.clone();
     staged.sims.insert(sim_id.clone(), next_cfg.clone());
@@ -1130,21 +1157,18 @@ pub async fn run(
             };
             if !pending_list.is_empty() {
                 if let Ok(guard) = a.try_lock() {
-                    let mut remaining = Vec::new();
+                    let mut succeeded_keys = std::collections::HashSet::new();
                     let mut last_status = None;
                     for notice in pending_list {
                         let st = deliver_notice(fw.as_ref(), Some(&guard), line, &notice, now);
-                        if !st.queued {
-                            remaining.push(notice);
+                        if st.queued {
+                            succeeded_keys.insert(notice.dedup_key);
                         }
                         last_status = Some(st);
                     }
                     if let Ok(mut rt) = runtime().lock() {
                         if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                            cfg.pending_notices = remaining;
-                            if last_status.is_some() {
-                                cfg.last_notice = last_status;
-                            }
+                            reconcile_pending_notices(cfg, &succeeded_keys, last_status);
                             let _ = save_file(&rt.path, &rt.store);
                         }
                     }
@@ -1447,7 +1471,61 @@ mod tests {
         }
         assert!(overflowed);
         assert_eq!(cfg.pending_notices.len(), 8);
+        assert_eq!(cfg.dropped_pending_notices, 1);
         assert_eq!(cfg.pending_notices[0].dedup_key, "prepaid-reset:sim:1");
+
+        // Concurrent 10th notice arrives while retrying the first 8; reconcile must keep
+        // the concurrent notice AND preserve dropped_pending_notices even after retries succeed.
+        let snapshot_keys: std::collections::HashSet<String> = cfg
+            .pending_notices
+            .iter()
+            .map(|n| n.dedup_key.clone())
+            .collect();
+        queue_pending_notice(
+            &mut cfg,
+            OutboundNotice {
+                dedup_key: "prepaid-reset:sim:concurrent".into(),
+                target_id: None,
+                title: "t-c".into(),
+                body: "b-c".into(),
+                event: "outbound_sms".into(),
+            },
+        );
+        assert_eq!(cfg.dropped_pending_notices, 2);
+        reconcile_pending_notices(
+            &mut cfg,
+            &snapshot_keys,
+            Some(NoticeStatus {
+                kind: "outbound_sms".into(),
+                at: 1_700_000_010,
+                queued: true,
+                delivered: false,
+                error: None,
+            }),
+        );
+        assert_eq!(cfg.pending_notices.len(), 1);
+        assert_eq!(
+            cfg.pending_notices[0].dedup_key,
+            "prepaid-reset:sim:concurrent"
+        );
+        assert_eq!(cfg.dropped_pending_notices, 2);
+        assert_eq!(
+            cfg.last_notice.as_ref().and_then(|n| n.error.as_deref()),
+            Some("pending_notice_backlog_overflow")
+        );
+
+        // Round-trip through JSON persistence retains pending + dropped counts.
+        let encoded = serde_json::to_string(&cfg).unwrap();
+        let reloaded: SimConfig = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(reloaded.pending_notices.len(), 1);
+        assert_eq!(reloaded.dropped_pending_notices, 2);
+
+        // Disabling clears both pending and dropped counts.
+        let mut disabled = reloaded;
+        disabled.enabled = false;
+        reconcile_pending_notices(&mut disabled, &std::collections::HashSet::new(), None);
+        assert!(disabled.pending_notices.is_empty());
+        assert_eq!(disabled.dropped_pending_notices, 0);
 
         // Legacy NoticeStatus without `queued` field must still deserialize cleanly.
         let legacy: NoticeStatus =
