@@ -100,7 +100,19 @@ impl Controller {
             }
         }
         let queue = state.queue.as_mut().ok_or("forwarding_unavailable")?;
-        let request_id = uuid::Uuid::new_v4().to_string();
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).map_err(|_| "forwarding_unavailable")?;
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let hex: String = b.iter().map(|v| format!("{v:02x}")).collect();
+        let request_id = format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
         match queue.enqueue_notice_current(
             auth,
             &request_id,
