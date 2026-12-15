@@ -461,11 +461,14 @@ export class DeviceIntegration {
       keypadInputId:'phone-number', pollWhen:() => (this.activePage === 'phone' && !document.hidden) || this.phone.managing,
       canDial:() => !this.communicationHold(),
       onCallStatus:status => this.renderCallStatus(status),
+      onRender:() => this.renderCallMeta(),
       reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
       confirmManual:message=>confirm(message),
       ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
       request:command => this.api.auth(command), getPending:() => this.pendingOperation,
       setPending:(value,check) => this.savePhoneOperation(value,check),
+      getActiveCall:() => this.activeCallOperation,
+      setActiveCall:(value,check) => this.saveActiveCallOperation(value,check),
       archiveKnown:record => this.archivePhoneOperation(record,false),
       archivePending:record => this.archivePhoneOperation(record,true),
       blocked:() => this.testRunning || this.smsBusy || this.wifiBusy || this.apWifi.working || this.apWifi.managing,
@@ -885,6 +888,18 @@ export class DeviceIntegration {
     this.pendingOperation = next;
     this.renderPendingOperation();
   }
+  async saveActiveCallOperation(value, check = () => {}) {
+    const epoch = this.viewEpoch;
+    const next = value && {...value,created_at:this.activeCallOperation?.id === value.id ? this.activeCallOperation.created_at : new Date().toISOString()};
+    await this.api.atomicStored('operation:active-call', () => {
+      this.requireCurrent(epoch);
+      check();
+      return next;
+    });
+    this.requireCurrent(epoch);
+    this.activeCallOperation = next;
+    this.renderPendingOperation();
+  }
   async archivePhoneOperation(record, uncertain) {
     const epoch = this.viewEpoch;
     await this.api.atomicStored(uncertain ? 'ended-hangup-receipts' : 'phone-operation-receipts', stored => {
@@ -933,8 +948,10 @@ export class DeviceIntegration {
   renderPendingOperation() {
     this.phone?.render();
     const op = this.pendingOperation;
+    const phoneOp = op?.type === 'call' ? op : (this.activeCallOperation?.type === 'call' ? this.activeCallOperation : null);
     $('pendingOperationCard').hidden = !op;
-    $('pendingPhoneLink').hidden = $('phoneReceipt').hidden = op?.type !== 'call';
+    $('pendingPhoneLink').hidden = !phoneOp;
+    $('phoneReceipt').hidden = !phoneOp;
     $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
     $('phone-sms-pending').hidden = op?.type !== 'sms';
     $('pendingSmsReview').hidden = !this.reviewableSms();
@@ -944,11 +961,11 @@ export class DeviceIntegration {
     number.textContent = op?.id || '';
     const phoneTech = $('phoneReceiptTechnical'), phoneTechBody = $('phoneReceiptTechnicalBody');
     if (phoneTech?.dataset && phoneTechBody) {
-      if (!op || op.type !== 'call' || op.id !== phoneTech.dataset.opId) phoneTech.open = false;
-      phoneTech.dataset.opId = op?.type === 'call' ? (op.id || '') : '';
-      const lineMismatch = op?.type === 'call' && Number.isSafeInteger(op.line) && Number.isSafeInteger(this.line?.line) && op.line !== this.line.line;
-      phoneTechBody.textContent = op?.type === 'call'
-        ? [`操作编号：${op.id || '—'}`, `动作：${op.action || '—'}`, `状态：${op.state || '—'}`,
+      if (!phoneOp || phoneOp.id !== phoneTech.dataset.opId) phoneTech.open = false;
+      phoneTech.dataset.opId = phoneOp ? (phoneOp.id || '') : '';
+      const lineMismatch = phoneOp && Number.isSafeInteger(phoneOp.line) && Number.isSafeInteger(this.line?.line) && phoneOp.line !== this.line.line;
+      phoneTechBody.textContent = phoneOp
+        ? [`操作编号：${phoneOp.id || '—'}`, `动作：${phoneOp.action || '—'}`, `状态：${phoneOp.state || '—'}`,
            lineMismatch ? '提示：当前 SIM 代次已变化，请仅核对原回执，切勿自动重发。' : ''].filter(Boolean).join('\n')
         : '';
     }
@@ -989,9 +1006,13 @@ export class DeviceIntegration {
   }
   async restorePendingOperation() {
     const epoch = this.viewEpoch;
-    const operation = await this.api.loadOperation('current');
+    const [operation, activeCall] = await Promise.all([
+      this.api.loadOperation('current'),
+      this.api.loadOperation('active-call').catch(() => null),
+    ]);
     if (!this.current(epoch)) return;
     this.pendingOperation = operation;
+    this.activeCallOperation = activeCall?.type === 'call' ? activeCall : null;
     this.persistedOperation = this.pendingOperation && {...this.pendingOperation};
     this.renderPendingOperation();
     if (operation && !this.canCloseOperation(operation)) {
@@ -1157,6 +1178,7 @@ export class DeviceIntegration {
     }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     this.activePage = page;
+    if (page === 'phone') this.hydrateCallNumbers();
     if (page === 'messages') void this.readSmsOtp();
     if (page === 'gnss') void this.readGnss();
     else this.gnssJob = null;
@@ -1978,38 +2000,64 @@ export class DeviceIntegration {
     return {id:m.id,from:text(m.display?.sender,'未知发件人'),preview,body:preview,time:time.short,date:time.full,
       code:otpOf(preview),read:this.smsRead.has(m.id)||m.read===true?true:m.read===false?false:null,color:'green',real:true};
   }
-  callNumberKey(id) {
-    return `${Number.isSafeInteger(this.line?.line) ? this.line.line : 'unknown'}:${id}`;
+  callNumberKey(id, line = null) {
+    const resolved = Number.isSafeInteger(line) ? line : (Number.isSafeInteger(this.line?.line) ? this.line.line : 'unknown');
+    return `${resolved}:${id}`;
   }
   mapCall(c) {
     const view=callView(c);
-    const cached=view.number==='号码未知'?this.callNumbers?.get(this.callNumberKey(view.id)):null;
-    return {id:view.id,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
+    const line=Number.isSafeInteger(c?.line) ? c.line : null;
+    const cached=view.number==='号码未知'?this.callNumbers?.get(this.callNumberKey(view.id, line)):null;
+    return {id:view.id,line,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
   }
   hydrateCallNumbers() {
-    if (!this.real || this.activePage!=='phone' || this.callNumberHydrating) return;
-    const rows=this.getCalls().slice(0,12).filter(row=>row.number==='号码未知' && !this.callNumbers?.has(this.callNumberKey(row.id)));
-    if (!rows.length) return;
+    if (!this.real || this.activePage!=='phone') return;
+    if (this.callNumberHydrating) { this.callNumberHydrateAgain=true; return; }
+    this.callNumberChecked=this.callNumberChecked || new Set();
+    const pending=()=>this.getCalls().filter(row=>row.number==='号码未知' && !this.callNumberChecked.has(this.callNumberKey(row.id, row.line)));
+    if (!pending().length) return;
     const epoch=this.viewEpoch, lineEpoch=this.line?.line;
     this.callNumberHydrating=true;
+    this.callNumberHydrateAgain=false;
     (async()=>{
+      let updated=false;
       try {
-        for (const row of rows) {
-          if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone') break;
-          try {
-            const reply=await this.api.auth({op:'call_detail',call_id:row.id});
-            if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
-            const num=text(reply?.number,'');
-            if (num) {
-              this.callNumbers=this.callNumbers || new Map();
-              if (this.callNumbers.size>=256) this.callNumbers.delete(this.callNumbers.keys().next().value);
-              this.callNumbers.set(this.callNumberKey(row.id),num);
-              row.number=num;
-            }
-          } catch { break; }
+        while (this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
+          const batch=pending().slice(0, 16);
+          if (!batch.length) break;
+          for (const row of batch) {
+            if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone') break;
+            const key=this.callNumberKey(row.id, row.line);
+            if (this.callNumberChecked.has(key)) continue;
+            try {
+              const reply=await this.api.auth({op:'call_detail',call_id:row.id});
+              if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
+              if (reply?.id!==row.id || (row.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==row.line)) continue;
+              const num=text(reply?.number,'');
+              if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
+              this.callNumberChecked.add(key);
+              if (num) {
+                this.callNumbers=this.callNumbers || new Map();
+                if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
+                this.callNumbers.set(key,num);
+                row.number=num;
+                updated=true;
+              }
+            } catch { break; }
+          }
+          if (updated && this.current(epoch) && this.line?.line===lineEpoch) {
+            this.renderCalls();
+            updated=false;
+          }
+          if (!pending().length) break;
         }
-        if (this.current(epoch) && this.line?.line===lineEpoch) this.renderCalls();
-      } finally { this.callNumberHydrating=false; }
+      } finally {
+        this.callNumberHydrating=false;
+        if (this.callNumberHydrateAgain && this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
+          this.callNumberHydrateAgain=false;
+          this.hydrateCallNumbers();
+        }
+      }
     })();
   }
   applyInbox(page,force = false) {
@@ -2062,6 +2110,7 @@ export class DeviceIntegration {
     const ids = new Set(this.getCalls().map(c => c.id));
     this.getCalls().push(...(page.calls || []).filter(c => !ids.has(c.id)).map(c => this.mapCall(c)));
     this.renderRecordActions();
+    this.hydrateCallNumbers();
   }
 
   async openMessage(id) {
@@ -2364,11 +2413,16 @@ export class DeviceIntegration {
       if (!current()) return;
       if (reply?.id!==id) throw Error('通话详情与所选记录不匹配');
       const view=callView(reply);
+      const match=this.getCalls().find(row=>row.id===id);
+      if (match && match.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==match.line) throw Error('通话详情线路与所选记录不匹配');
       const num=text(reply.number,'');
+      const line=Number.isSafeInteger(reply?.line) ? reply.line : (match?.line ?? null);
       if (num) {
         this.callNumbers=this.callNumbers || new Map();
-        this.callNumbers.set(this.callNumberKey(id),num);
-        const match=this.getCalls().find(row=>row.id===id);
+        const key=this.callNumberKey(id, line);
+        this.callNumbers.set(key,num);
+        this.callNumberChecked=this.callNumberChecked || new Set();
+        this.callNumberChecked.add(key);
         if (match && match.number!==num) { match.number=num; this.renderCalls(); }
       }
       $('callDetailOutput').textContent=[num || '号码未知',view.label].join('\n');
@@ -2594,12 +2648,14 @@ export class DeviceIntegration {
     $('phoneActivity').textContent = label+' · 打开电话';
     const phoneLayout = $('#page-phone .phone-layout');
     if (phoneLayout?.dataset) phoneLayout.dataset.activeCall = phase ? 'true' : 'false';
+    this.lastCallMetaArgs = [calls, phase];
     this.renderCallMeta(calls, phase);
   }
   renderCallMeta(calls, phase) {
     const meta = $('phoneCallMeta');
     if (!meta) return;
-    const active = phase ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
+    if (calls === undefined && this.lastCallMetaArgs) [calls, phase] = this.lastCallMetaArgs;
+    const active = phase && Array.isArray(calls) ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
     meta.hidden = !active;
     if (!active) {
       if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
@@ -2608,17 +2664,37 @@ export class DeviceIntegration {
       return;
     }
     const dir = active.direction === 1 ? '来电' : active.direction === 2 ? '去电' : '未知';
-    $('phoneMetaNumber').textContent = text(active.number, '号码未知');
+    const matchedPhoneNumber = this.phone?.number?.id === active.id && this.phone?.number?.line === active.line ? this.phone.number.value : '';
+    const cachedNumber = this.callNumbers?.get(this.callNumberKey(active.id, active.line)) || '';
+    $('phoneMetaNumber').textContent = text(active.number, '') || text(matchedPhoneNumber, '') || text(cachedNumber, '') || '号码未知';
     $('phoneMetaDirection').textContent = dir;
     $('phoneMetaStage').textContent = phase[2];
-    const muted = $('phone-muted')?.checked === true;
-    const audioText = $('phone-audio-state')?.textContent || '';
+    const audioState = this.audio?.state || 'closed';
+    const tracks = (this.audio?.stream?.getAudioTracks?.() || this.phone?.stream?.getAudioTracks?.() || []).filter(t => t.readyState === 'live');
+    const muted = this.audio?.muted === true || $('phone-muted')?.checked === true;
+    const micOn = tracks.length > 0 && tracks.some(t => t.enabled);
     const audioEl = $('callAudio');
-    const audioUp = !this.mediaAvailable ? '音频未启用' : muted ? '已静音' : /已连接|已建立|通话音频/.test(audioText) ? '已开启' : '待建立';
-    const audioDown = !this.mediaAvailable ? '不可用' : (audioEl && !audioEl.paused && !audioEl.muted) ? '播放中' : /已连接|已建立/.test(audioText) ? '已就绪' : '未建立';
-    $('phoneMetaMic').textContent = !this.mediaAvailable ? '设备未启用' : muted ? '已静音' : '已开启';
+    let micLabel = '未开启';
+    if (!this.mediaAvailable) micLabel = '设备未启用';
+    else if (!tracks.length) micLabel = '未开启';
+    else if (muted || !micOn) micLabel = '已静音';
+    else micLabel = '已开启';
+    let audioUp = '未建立';
+    let audioDown = '未建立';
+    if (!this.mediaAvailable) {
+      audioUp = '音频未启用';
+      audioDown = '不可用';
+    } else if (audioState === 'active') {
+      audioUp = (muted || !micOn) ? '已静音' : '已连接';
+      audioDown = (audioEl && !audioEl.paused && !audioEl.muted) ? '播放中' : '已连接';
+    } else if (['ready', 'primed', 'connecting', 'handshaking', 'opening', 'priming'].includes(audioState)) {
+      audioUp = '准备中';
+      audioDown = '待建立';
+    }
+    $('phoneMetaMic').textContent = micLabel;
     $('phoneMetaAudio').textContent = `上行：${audioUp} / 下行：${audioDown}`;
-    if (active.modem_state === 4) {
+    const isConnected = active.modem_state === 4 || (active.modem_state === 5 && this.callConnectedId === active.id);
+    if (isConnected) {
       if (this.callConnectedId !== active.id) {
         this.callConnectedId = active.id;
         this.callConnectedSince = Date.now();
@@ -2626,7 +2702,8 @@ export class DeviceIntegration {
       const updateDuration = () => {
         const secs = Math.max(0, Math.floor((Date.now() - (this.callConnectedSince || Date.now())) / 1000));
         const el = $('phoneMetaDuration');
-        if (el) el.textContent = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+        const fmt = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
+        if (el) el.textContent = active.modem_state === 5 ? `${fmt}（保持中）` : fmt;
       };
       updateDuration();
       if (!this.callDurationTimer && typeof window !== 'undefined' && typeof window.setInterval === 'function') this.callDurationTimer = window.setInterval(updateDuration, 1000);

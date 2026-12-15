@@ -415,7 +415,6 @@
               <button class="dial-secondary dial-plus" type="button" data-key="+" aria-label="添加国际区号加号">+</button>
               <div class="dialer-primary">
                 <button class="call-button" id="phone-dial" type="button" aria-label="拨号"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>拨号</button>
-                <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
               </div>
               <button class="dial-secondary" id="c-ph-back" type="button" aria-label="删除一位" title="删除一位"><svg class="i" aria-hidden="true"><use href="#i-backspace"/></svg></button>
               <button class="dial-secondary" id="dialClear" type="button" aria-label="清空" title="清空"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -437,6 +436,7 @@
             <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
             <div class="inline-actions phone-audio-actions">
+              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
               <button class="button secondary" id="phone-connect" type="button">连接声音</button><button class="button secondary" id="phone-play" type="button">播放声音</button>
               <label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label>
             </div>
