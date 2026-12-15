@@ -574,7 +574,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
         .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::Grant {})
         .await
         .unwrap();
-    let lease = Secret::new(grant["lease"].as_str().unwrap().into());
+    let lease_secret = |v: &Value| Secret::new(v["lease"].as_str().unwrap().into());
     let lease_sha256: [u8; 32] = serde_json::from_value(grant["lease_sha256"].clone()).unwrap();
     let acquired = f
         .control
@@ -582,7 +582,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Acquire {
-                lease: lease.clone(),
+                lease: lease_secret(&grant),
             },
         )
         .await
@@ -668,14 +668,13 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
         .private_request(f.auth.clone(), ipc::Route::Root, wire::Command::Grant {})
         .await
         .unwrap();
-    let lease2 = Secret::new(grant2["lease"].as_str().unwrap().into());
     let second = f
         .control
         .private_request(
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Acquire {
-                lease: lease2.clone(),
+                lease: lease_secret(&grant2),
             },
         )
         .await
@@ -690,7 +689,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Finish {
-                lease,
+                lease: lease_secret(&grant),
                 attempt_id: claim.attempt_id,
                 outcome: DeliveryOutcome::NotSubmitted {
                     reason: Failure::Connect,
@@ -705,9 +704,10 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Finish {
-                lease: lease2,
+                lease: lease_secret(&grant2),
                 attempt_id: claim2.attempt_id,
                 outcome: DeliveryOutcome::Unknown {
+                    status: None,
                     reason: Failure::Unconfirmed,
                 },
             },
