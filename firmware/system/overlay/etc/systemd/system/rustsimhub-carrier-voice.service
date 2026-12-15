@@ -2,6 +2,7 @@
 Description=Bounded runtime Unicom voice preference
 Wants=ModemManager.service
 After=ModemManager.service
+RequiresMountsFor=/var/lib/rustsimhub
 ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled
 
 [Service]
