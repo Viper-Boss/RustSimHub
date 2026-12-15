@@ -1088,14 +1088,22 @@ export class DeviceIntegration {
     // The phone controller observes the active call itself. Avoid competing
     // with its lease renewal and hangup while the modem is ringing.
     const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
-    this.poll = setInterval(() => { if (!defer() && !this.statusPending) void this.refreshStatus(); }, 5000);
+    this.statusBackoffMs = 5000;
+    const scheduleStatus = () => {
+      this.poll = setTimeout(async () => {
+        if (!this.real) return;
+        if (!defer() && !this.statusPending) await this.refreshStatus();
+        if (this.real) scheduleStatus();
+      }, this.statusBackoffMs);
+    };
+    scheduleStatus();
     this.listPoll = setInterval(() => {
-      if (defer()) return;
-      this.refreshLists();
+      if (defer() || this.listsBusy) return;
+      void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
     }, 12000);
   }
-  stopPolling() { clearInterval(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
+  stopPolling() { clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
 
   onPage(page) {
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
@@ -1196,12 +1204,23 @@ export class DeviceIntegration {
       }
     }
   }
-  async refreshStatus() {
+  async refreshStatus(force = false) {
     if (!this.real) return;
+    if (this.statusInFlight && !force) return this.statusInFlight;
+    if (force) this.statusBackoffMs = 5000;
     const generation = ++this.statusGeneration;
     this.statusPending = true;
-    try { await this.readStatus(generation); }
-    finally { if (generation === this.statusGeneration) this.statusPending = false; }
+    const job = (async () => {
+      try { await this.readStatus(generation); }
+      finally {
+        if (generation === this.statusGeneration) {
+          this.statusPending = false;
+          this.statusInFlight = null;
+        }
+      }
+    })();
+    this.statusInFlight = job;
+    return job;
   }
   async readStatus(generation) {
     const epoch = this.viewEpoch;
@@ -1225,14 +1244,15 @@ export class DeviceIntegration {
       return value;
     };
     const callRevision=this.callRevision;
+    const skipCallPoll = this.activePage === 'phone' && this.phone?.managing;
     const [system, line, call] = await Promise.allSettled([
       read('system_status').then(publishSystem, error => { publishSystem(null); throw error; }),
       read('line_status').then(publishLine, error => { publishLine(null); throw error; }),
-      read('call_status')
+      skipCallPoll ? Promise.resolve(null) : read('call_status')
     ]);
     if (!current()) return;
     // A phone operation may have supplied a newer call snapshot while the other reads waited.
-    const publishCall=callRevision===this.callRevision && !this.phoneBusy() && !this.callTest?.running;
+    const publishCall=!skipCallPoll && callRevision===this.callRevision && !this.phoneBusy() && !this.callTest?.running;
     if (publishCall) this.renderCallStatus(call.status==='fulfilled' ? call.value : {available:false});
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
@@ -1243,7 +1263,8 @@ export class DeviceIntegration {
       if (!current()) return;
     }
     const failures = [];
-    const responded = [system,line,call,network].some(result => result.status === 'fulfilled');
+    const responded = [system,line,call,network].some(result => result.status === 'fulfilled' && result.value !== null);
+    this.statusBackoffMs = responded ? 5000 : Math.min((this.statusBackoffMs || 5000) * 2, 30000);
     document.documentElement.dataset.connection = responded ? 'online' : 'uncertain';
     $('connectionLabel').textContent = responded ? '已连接设备' : '连接待确认';
     $('workspaceDeviceState').textContent = responded ? '已连接' : '连接待确认';
@@ -1266,6 +1287,33 @@ export class DeviceIntegration {
       if (issue) this.emit('状态更新失败：'+issue,'n');
       else this.emit('设备状态已恢复更新');
     }
+    this.renderServiceHealth({
+      api: responded,
+      sim: line.status === 'fulfilled' ? this.line?.status : 'error',
+      network: network.status === 'fulfilled' && network.value?.available === true,
+      call: skipCallPoll ? true : (call.status === 'fulfilled' && call.value?.available === true),
+    });
+  }
+  renderServiceHealth(probe = {}) {
+    const paint = (id, label, ok) => {
+      const el = $(id);
+      if (!el) return;
+      el.textContent = label;
+      el.classList?.toggle?.('success', ok === true);
+      el.classList?.toggle?.('neutral', ok !== true);
+    };
+    if (probe.api !== undefined) paint('healthApi', probe.api ? '正常' : '异常', probe.api);
+    if (probe.sim !== undefined) {
+      const simOk = probe.sim === 'ready';
+      paint('healthSim', simOk ? '已就绪' : probe.sim === 'error' ? '读取失败' : (LINE[probe.sim] || '待确认'), simOk);
+    }
+    if (probe.network !== undefined) paint('healthNetwork', probe.network ? '正常' : '待确认', probe.network);
+    const smsOk = !this.listNotice?.sms && this.inboxTotal !== undefined && this.inboxTotal !== null;
+    paint('healthSms', this.listNotice?.sms ? '异常' : smsOk ? '正常' : '待读取', smsOk);
+    if (probe.call !== undefined) paint('healthCall', probe.call ? '可用' : '不可用', probe.call);
+    paint('healthMedia', this.mediaAvailable ? '已启用' : '未启用', this.mediaAvailable === true);
+    const fw = this.forwardPanel?.view;
+    paint('healthForwarding', !fw ? '待读取' : fw.enabled ? '已开启' : '默认关闭', Boolean(fw?.enabled));
   }
   closeMessage() {
     this.messageDetailGeneration++;
@@ -1297,29 +1345,39 @@ export class DeviceIntegration {
   }
   async refreshLists(force = false) {
     if (!this.real) return;
-    if (this.listsBusy && !force) return;
+    if (this.listsInFlight && !force) return this.listsInFlight;
     this.listsBusy = true;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
     const current=()=>this.current(epoch)&&generation===this.listGeneration;
-    try {
-      const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
-        this.readSnapshot({op,before:null,limit:16},current)));
-      if (!current()) return;
-      const results={sms:false,call:false};
-      for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
-        try {
-          if (result.status==='rejected') throw result.reason;
-          const page=result.value;
-          if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
-            throw Error('设备返回的记录列表不完整');
-          this.listNotice[kind]='';
-          if (kind==='sms') this.applyInbox(page,force);
-          else this.applyCalls(page,force);
-          results[kind]=true;
-        } catch (error) { this.listReadFailed(kind,error); }
+    const job = (async () => {
+      try {
+        const [inbox, calls] = await Promise.allSettled(['inbox_recent','calls_recent'].map(op=>
+          this.readSnapshot({op,before:null,limit:16},current)));
+        if (!current()) return;
+        const results={sms:false,call:false};
+        for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
+          try {
+            if (result.status==='rejected') throw result.reason;
+            const page=result.value;
+            if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
+              throw Error('设备返回的记录列表不完整');
+            this.listNotice[kind]='';
+            if (kind==='sms') this.applyInbox(page,force);
+            else this.applyCalls(page,force);
+            results[kind]=true;
+          } catch (error) { this.listReadFailed(kind,error); }
+        }
+        this.renderServiceHealth();
+        return results;
+      } finally {
+        if (generation === this.listGeneration) {
+          this.listsBusy = false;
+          this.listsInFlight = null;
+        }
       }
-      return results;
-    } finally { if (generation === this.listGeneration) this.listsBusy = false; }
+    })();
+    this.listsInFlight = job;
+    return job;
   }
   resetSmsOtp() {
     this.smsOtpJob=null;
