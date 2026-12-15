@@ -44,9 +44,14 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
     toggle.disabled=!canChoose(selectedNas?'airsim':'nassimhub');
     toggle.textContent=selectedNas?'关闭 NasSimHub 蓝牙':'开启 NasSimHub 蓝牙';
     toggle.setAttribute('aria-pressed',String(selectedNas));
+    const inactiveLabel = mode?.service_state === 'missing_dependency' || mode?.bluez_available === false
+      ? '缺少系统蓝牙依赖（bluetooth.service / bluetoothd 未安装或不可用）。'
+      : mode?.service_state === 'unpaired'
+      ? 'AirSIM 手机蓝牙尚未配对。'
+      : '蓝牙服务未运行。';
     $('bt-mode-status').textContent=message || (!signedIn()?'请先用所有者身份登录。':!mode?'等待设备状态。':
       mode.pending?'正在切换到 '+modes[mode.pending]+'…':
-      (mode.effective?'当前使用 '+modes[mode.effective]+'。':'蓝牙服务未运行。')+
+      (mode.effective?'当前使用 '+modes[mode.effective]+'。':inactiveLabel)+
       (mode.last_error ? errors[mode.last_error] || '上次切换未确认，请刷新状态。' : mode.nas_configured?'':'NasSimHub 需要先配置 N1 配对。'));
     $('bt-nas-binding-read').disabled=!ready || !!job;
     $('bt-nas-binding-code').disabled=!ready || !!job || !binding || binding.pairings.length!==0 || codeTimer!==null;
@@ -110,12 +115,26 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
       catch (error) { if (!transientReadError(error) || wait===1100) throw error; }
     }
   }
+  async function pollPending(current, initial) {
+    let status = initial;
+    for (let attempt = 0; current(); attempt++) {
+      acceptMode(status, attempt === 0);
+      message = '';
+      render();
+      if (!status.pending) return;
+      if (attempt === 40) { message = '切换仍在进行，请刷新状态确认。'; return; }
+      await delay(800);
+      if (!current()) return;
+      status = await readStatus(current);
+      if (!status) return;
+    }
+  }
   function read() {
     return run('read',async current => {
       message='正在读取设备状态…'; render();
       const state=await readStatus(current);
-      if (!current()) return;
-      acceptMode(state,true); message='';
+      if (!current() || !state) return;
+      await pollPending(current, state);
     });
   }
   function apply(name=target) {
@@ -123,15 +142,9 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
     const expected=mode.mode;
     return run('mode',async current => {
       message='正在提交切换…'; binding=null; clearCode(); render();
-      let status=await auth({op:'bluetooth_mode_set',expected,mode:name});
-      for (let attempt=0; current(); attempt++) {
-        acceptMode(status); message=''; render();
-        if (!status.pending) return;
-        if (attempt===40) { message='切换仍在进行，请刷新状态确认。'; return; }
-        await delay(800);
-        if (!current()) return;
-        status=await readStatus(current);
-      }
+      const status=await auth({op:'bluetooth_mode_set',expected,mode:name});
+      if (!current()) return;
+      await pollPending(current, status);
     });
   }
   async function readBinding(current) {
@@ -140,7 +153,8 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
     if (typeof status?.enabled !== 'boolean' || !Array.isArray(status.pairings) ||
         status.pairings.length>1 || status.pairings.some(item=>!/^[a-f0-9]{24}$/.test(item?.id))) throw Error('绑定状态无效');
     binding=status;
-    if (status.pairings.length || codeTimer===null) clearCode();
+    const windowClosed = Object.hasOwn(status, 'window_seconds') && !(status.window_seconds > 0);
+    if (status.pairings.length || codeTimer===null || windowClosed) clearCode();
     return status;
   }
   for (const name of Object.keys(modes)) $('bt-mode-'+name).onclick=() => {
@@ -167,8 +181,13 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
       }
       const result=await nasAuth('airsim_open_pairing');
       if (!current() || !nasReady()) return;
-      if (!/^[0-9]{6}$/.test(result?.code) || !Number.isSafeInteger(result.expires_at)) throw Error('配对码结果无效');
-      const remaining=Math.min(120000,result.expires_at*1000-clock());
+      const relSeconds = Number.isSafeInteger(result?.expires_in_seconds) ? result.expires_in_seconds
+        : Number.isSafeInteger(result?.window_seconds) ? result.window_seconds : null;
+      if (!/^[0-9]{6}$/.test(result?.code) || (relSeconds === null && !Number.isSafeInteger(result?.expires_at)))
+        throw Error('配对码结果无效');
+      const remaining = relSeconds !== null
+        ? (relSeconds > 0 && relSeconds <= 120 ? relSeconds * 1000 : 0)
+        : Math.min(120000, result.expires_at * 1000 - clock());
       if (remaining<=0) throw Error('设备返回的配对码已过期');
       bindingMessage='一次性配对码 '+result.code+'。请在 N1 输入。';
       codeTimer=timers.setTimeout(() => { clearCode(); bindingMessage='配对码已过期，请刷新绑定状态。'; render(); },remaining);

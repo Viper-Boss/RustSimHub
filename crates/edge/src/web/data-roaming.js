@@ -12,7 +12,7 @@ const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const WAIT_MS=10_000;
 const GRANT_DEFAULT_MS=60_000;
 
-export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sleep,
+export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,lineKey=()=>null,delay=sleep,
  now=()=>performance.now(),startTimer=setInterval,stopTimer=clearInterval}) {
  let unresolved=null;
  let dataRoaming=null,roamingRead=null,roamingWrite=null,roamingIntent=null,roamingNeedsLogin=false,roamingMessage='';
@@ -20,17 +20,25 @@ export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sl
  const roamingTitle=$('data-roaming-confirm-title'),roamingStep=$('data-roaming-step');
  const roamingNote=$('data-roaming-confirm-note');
  const roamingSubmit=$('data-roaming-submit'),roamingToggle=$('data-roaming-toggle'),roamingStatus=$('data-roaming-state');
+ const roamingAck=$('data-roaming-ack');
+ const lineInvalid=intent=>intent.line!==null&&(lineKey()!==intent.line||lineKey()==='not-ready');
  function drawDataRoaming(){
   const enabled=dataRoaming?.enabled===true;
+  const lineBlocked=lineKey()==='not-ready';
   roamingToggle.setAttribute('aria-checked',dataRoaming?.available===true?String(enabled):'false');
   $('data-roaming-label').textContent=dataRoaming?.available===true?(enabled?'开启':'关闭'):dataRoaming?.available===false?'不可用':'未读取';
-  roamingToggle.disabled=!signedIn()||dataRoaming?.available!==true||!!roamingRead||!!roamingWrite||roamingNeedsLogin;
+  roamingToggle.disabled=!signedIn()||lineBlocked||dataRoaming?.available!==true||!!roamingRead||!!roamingWrite||roamingNeedsLogin;
   $('data-roaming-login').hidden=!roamingNeedsLogin;
+  const needsManualAck=!!unresolved&&!unresolved.id&&dataRoaming?.available===true&&!roamingWrite&&!roamingNeedsLogin;
+  if(roamingAck){roamingAck.hidden=!needsManualAck;roamingAck.disabled=!!roamingRead||!!roamingWrite;}
   const current=dataRoaming?.available===true?
    (enabled?'普通蜂窝数据配置允许漫游，不代表正在漫游。':'普通蜂窝数据配置禁止漫游。'):
    (dataRoaming?.reason||(dataRoaming?.available===false?'设备当前未提供漫游设置。':'正在同步设备状态…'));
+  const unresolvedNote=!unresolved?'':
+   unresolved.id?'上次操作结果待核对。':
+   dataRoaming?.available===true?'（上次请求未收到受理回执，无关联 ID，请核对当前读数后确认，不会重发。）':'上次操作结果待核对。';
   roamingStatus.textContent=roamingMessage||(!signedIn()?'请用所有者身份登录。':
-   (unresolved?'上次操作结果待核对。':'')+current);
+   (dataRoaming?.available===true&&unresolved&&!unresolved.id?`当前读数：${current}${unresolvedNote}`:unresolvedNote+current));
  }
  function closeConfirmation(){
   if(roamingIntent?.timer!=null)stopTimer(roamingIntent.timer);
@@ -49,7 +57,24 @@ export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sl
    roamingNeedsLogin=true;dataRoaming=null;
    return '请验证所有者身份后重试。';
   }
+  if(['stale','conflict','precondition_failed','version_mismatch','line_unavailable'].includes(error?.coreCode)||error?.httpStatus===409){
+   dataRoaming=null;
+   return 'SIM 或漫游状态已变更，请重新核对当前设置。';
+  }
   return fallback;
+ }
+ function syncLine(){
+  if(roamingIntent&&lineInvalid(roamingIntent)){
+   closeConfirmation();
+   dataRoaming=null;
+   roamingMessage='SIM 线路已变更或不可用，已取消开启，请重新核对。';
+   drawDataRoaming();
+   return;
+  }
+  if(lineKey()==='not-ready'&&dataRoaming){
+   dataRoaming=null;
+   drawDataRoaming();
+  }
  }
  function acceptState(info){
   dataRoaming=checkedState(info);
@@ -127,7 +152,7 @@ export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sl
  async function toggleDataRoaming(){
   if(roamingToggle.disabled||roamingDialog.open)return;
   if(dataRoaming.enabled){await setDataRoaming(false,dataRoaming.version);return;}
-  roamingIntent={epoch:sessionEpoch(),version:dataRoaming.version};
+  roamingIntent={epoch:sessionEpoch(),version:dataRoaming.version,line:lineKey()};
   roamingStep.textContent='数据漫游 · 1 / 2';
   roamingTitle.textContent='开启数据漫游？';
   roamingNote.textContent='使用漫游数据可能产生额外费用，以运营商账单为准。';
@@ -136,10 +161,16 @@ export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sl
   roamingDialog.showModal();
  }
  const isCurrent=intent=>roamingIntent===intent&&roamingDialog.open&&signedIn()&&
-  sessionEpoch()===intent.epoch&&dataRoaming?.version===intent.version&&dataRoaming.enabled===false;
+  sessionEpoch()===intent.epoch&&!lineInvalid(intent)&&dataRoaming?.available===true&&
+  dataRoaming?.version===intent.version&&dataRoaming.enabled===false;
  function showConfirmationTime(intent){
   if(roamingIntent!==intent)return;
-  if(!isCurrent(intent)){closeConfirmation();return;}
+  if(!isCurrent(intent)){
+   const changed=lineInvalid(intent);
+   closeConfirmation();
+   if(changed){roamingMessage='SIM 线路已变更或不可用，已取消开启，请重新核对。';drawDataRoaming();}
+   return;
+  }
   const time=now();
   if(time>=intent.expires){
    closeConfirmation();
@@ -202,7 +233,8 @@ export function bindDataRoaming({$,auth,signedIn,sessionEpoch,run,login,delay=sl
  });
  $('data-roaming-toggle').onclick=()=>run(toggleDataRoaming);
  $('data-roaming-login').onclick=()=>run(async()=>{await login();await readDataRoaming();});
+ if(roamingAck)roamingAck.onclick=()=>{unresolved=null;roamingMessage='';drawDataRoaming();};
  function poll(){if(!roamingNeedsLogin&&!roamingDialog.open)return readDataRoaming();}
  drawDataRoaming();
- return {read:readDataRoaming,reset:resetDataRoaming,poll};
+ return {read:readDataRoaming,reset:resetDataRoaming,poll,syncLine};
 }

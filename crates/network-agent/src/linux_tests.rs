@@ -230,3 +230,17 @@ fn failed_atomic_rename_keeps_destination_and_new_pending_checkpoint() {
     assert_eq!(fs::read(destination.join("evidence")).unwrap(), b"retained");
     read_state(&dir.path().join(".meter.json.pending")).unwrap();
 }
+
+#[test]
+fn signal_quality_recent_parses_mmcli_strings_and_booleans() {
+    let yes = json!({"modem": {"generic": {"signal-quality": {"value": "0", "recent": "yes"}}}});
+    let no = json!({"modem": {"generic": {"signal-quality": {"value": "67", "recent": "no"}}}});
+    let bool_true = json!({"modem": {"generic": {"signal-quality": {"recent": true}}}});
+    let bool_false = json!({"modem": {"generic": {"signal-quality": {"recent": false}}}});
+    let missing = json!({"modem": {"generic": {"signal-quality": {"value": "67"}}}});
+    assert_eq!(signal_quality_recent(&yes), Some(true));
+    assert_eq!(signal_quality_recent(&no), Some(false));
+    assert_eq!(signal_quality_recent(&bool_true), Some(true));
+    assert_eq!(signal_quality_recent(&bool_false), Some(false));
+    assert_eq!(signal_quality_recent(&missing), None);
+}

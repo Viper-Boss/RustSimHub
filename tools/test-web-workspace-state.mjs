@@ -404,7 +404,7 @@ const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
   assert.equal(get('hwCpuState').textContent,'暂无读数');
   assert.equal(get('hwMemoryState').textContent,'暂无读数');
   assert.equal(get('hwStorageState').textContent,'0\u00a0B / 4.00\u00a0KB\n可用 4.00\u00a0KB');
-  assert.equal(get('hwDataState').textContent,'1.00\u00a0KB / 4.00\u00a0KB\n可用 3.00\u00a0KB');
+  assert.equal(get('hwDataState').textContent,'1.00\u00a0KB / 4.00\u00a0KB\n含系统预留 · 可用 3.00\u00a0KB');
   assert.equal(get('settingsData').querySelector('.performance-usage').textContent,'1.00\u00a0KB / 4.00\u00a0KB');
   fail = true;
   await ui.refreshStatus();
