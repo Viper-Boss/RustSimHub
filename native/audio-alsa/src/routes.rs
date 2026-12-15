@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Fixed platform initialization. Never opens PCM or accepts a control name.
-use crate::{probe, CString, Ctl, ElemId, ElemIface, ElemType, ElemValue, CTL, ROUTES};
+use crate::{probe, CString, Ctl, ElemId, ElemIface, ElemType, ElemValue, CARD, CTL, ROUTES};
 use std::{io, time::Duration};
 
 const STREAMS: [&str; 4] = ["pcm0p", "pcm1c", "pcm4p", "pcm4c"];
@@ -16,7 +16,7 @@ trait Readiness {
 struct ProcReadiness(std::time::Instant);
 impl Readiness for ProcReadiness {
     fn status(&mut self, stream: &str) -> io::Result<String> {
-        std::fs::read_to_string(format!("/proc/asound/card0/{stream}/sub0/status"))
+        std::fs::read_to_string(format!("/proc/asound/{CARD}/{stream}/sub0/status"))
     }
     fn elapsed(&self) -> Duration {
         self.0.elapsed()
