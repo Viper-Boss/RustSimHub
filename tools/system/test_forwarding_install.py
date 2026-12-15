@@ -15,19 +15,35 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
+SYNTHETIC_ETC_USERS = (
+    'root:x:0:0:root:/root:/bin/sh\n'
+    + ''.join(
+        f'rustsimhub-{name}:x:{uid}:{uid}::/nonexistent:/usr/sbin/nologin\n'
+        for name, uid in [('core', 986), ('edge', 985), ('media', 984)]
+    )
+)
+SYNTHETIC_ETC_GROUPS = (
+    'root:x:0:\n'
+    'rustsimhub-core:x:986:\n'
+    'rustsimhub-edge:x:985:\n'
+    'rustsimhub-media:x:984:\n'
+    'rustsimhub-ipc:x:987:rustsimhub-core,rustsimhub-edge,rustsimhub-media\n'
+)
+
+
 def inventory(manifest=module.RUNTIME_MANIFEST):
     epoch, board, source = module.SUPPORTED_APPLICATIONS[manifest]
-    passwd = 'root:x:0:0:root:/root:/bin/sh\n' + ''.join(f'rustsimhub-{name}:x:{uid}:{uid}::{"/nonexistent"}:/usr/sbin/nologin\n' for name, uid in [('core', 986), ('edge', 985), ('media', 984)])
-    group = 'root:x:0:\nrustsimhub-core:x:986:\nrustsimhub-edge:x:985:\nrustsimhub-media:x:984:\nrustsimhub-ipc:x:987:rustsimhub-core,rustsimhub-edge,rustsimhub-media\n'
-    return {'format': 1, 'local_passwd': passwd, 'local_group': group, 'nss_passwd': passwd, 'nss_group': group,
+    user_table = SYNTHETIC_ETC_USERS
+    group_table = SYNTHETIC_ETC_GROUPS
+    return {'format': 1, 'local_passwd': user_table, 'local_group': group_table, 'nss_passwd': user_table, 'nss_group': group_table,
         'application': {'source_sha256': source, 'manifest_sha256': manifest, 'board': board,
             'manifest_format': 2, 'epoch': epoch, 'schema_min': 6, 'schema_max': 6,
             'confirmed': {'epoch': epoch, 'hash': manifest}, 'floor': epoch, 'candidate': None, 'attempted': False, 'verified': True},
         'core_exec_start': module.BASE_EXEC, 'systemd_version': 257, 'forwarder_uid_pids': [],
         'active_calls': 0, 'pcm_closed': True, 'ordinary_data_connected': False, 'recovery_used': False,
         'backup_verified': True, 'boot_id': '01234567-0123-0123-0123-0123456789ab',
-        'ledger_sha256': '1'*64, 'local_passwd_sha256': module.sha(passwd.encode()),
-        'local_group_sha256': module.sha(group.encode()), 'core_unit_sha256': module.RELEASE_178_CORE_UNIT,
+        'ledger_sha256': '1'*64, 'local_passwd_sha256': module.sha(user_table.encode()),
+        'local_group_sha256': module.sha(group_table.encode()), 'core_unit_sha256': module.RELEASE_178_CORE_UNIT,
         'backup_sha256': module.sha(b'synthetic coherent backup'),
         'destinations': {x: 'absent' for x in [*[row[1] for row in module.FILES], module.PERSISTENT, module.RUNTIME]}}
 
@@ -188,10 +204,10 @@ class ActualScriptTests(unittest.TestCase):
                 'run/lock','run/rustsimhub-app','proc/sys/kernel/random','var/lib/rustsimhub/rustsimhub-v1/system/app',
                 'opt/rustsimhub/versions','usr/libexec/rustsimhub','usr/share/rustsimhub']:
             (self.fs/directory).mkdir(parents=True,exist_ok=True,mode=0o755)
-        # Synthetic POSIX /etc/passwd and /etc/group tables (no credentials) plus unit/ledger fixtures.
+        # Synthetic POSIX /etc/passwd and /etc/group tables (x shadow placeholders, no credentials).
         fixture_files = [
-            ('etc/passwd', data['local_passwd']),
-            ('etc/group', data['local_group']),
+            ('etc/passwd', SYNTHETIC_ETC_USERS),
+            ('etc/group', SYNTHETIC_ETC_GROUPS),
             ('etc/systemd/system/rustsimhub-core.service', 'synthetic original core'),
             ('proc/sys/kernel/random/boot_id', data['boot_id']),
             ('var/lib/rustsimhub/rustsimhub-v1/system/app/state.json', 'synthetic confirmed ledger'),

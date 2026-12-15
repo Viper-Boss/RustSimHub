@@ -116,6 +116,11 @@
   }
 }
 
+@media (min-width: 1021px) and (max-width: 1200px) {
+  #page-sim .radio-metrics > div { padding-inline: 4px; }
+  #page-sim .radio-metrics strong { font-size: 1rem; }
+}
+
 @media(max-width:1020px) {
   :root {
     --sidebar-w: 200px;
@@ -162,9 +167,63 @@
     grid-template-columns: 1fr;
   }
 
-  .signal-card {
-    display: none;
+  #page-sim .sim-layout { grid-template-columns: repeat(auto-fit,minmax(min(100%,320px),1fr)); }
+  #page-sim .sim-profile { padding: 16px; gap: 12px; flex-wrap: wrap; }
+  #page-sim .sim-chip-large { width: 52px; height: 66px; }
+  #page-sim .sim-profile h2 { font-size: 1.2rem; overflow-wrap: anywhere; }
+  #page-sim .signal-card { min-width: 0; padding: 16px; }
+  #page-sim .radio-metrics {
+    grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 6px;
   }
+  #page-sim .radio-metrics > div {
+    padding: 10px 4px;
+    overflow-wrap: anywhere;
+  }
+
+  @media (max-width: 420px) {
+    #page-sim .radio-metrics { grid-template-columns: minmax(0,1fr); }
+    #page-sim .radio-metrics > div {
+      display: grid;
+      grid-template-columns: 3rem 1fr auto;
+      align-items: center;
+      gap: 6px;
+      padding: 10px;
+      text-align: left;
+    }
+    #page-sim .radio-metrics strong { grid-column: 3; grid-row: 1; margin: 0; }
+  }
+
+  #page-overview .signal-card {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+    align-items: center;
+    gap: 8px 16px;
+    padding: 16px 18px;
+  }
+
+  #page-overview .signal-card .card-head {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+
+  .signal-meta {
+    grid-column: 1;
+    grid-row: 2 / 4;
+    margin: 0;
+    gap: 5px 12px;
+    padding: 0;
+    border: 0;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,100px),1fr));
+    overflow-wrap: anywhere;
+  }
+
+  .signal-meta>div+div { padding: 0; border: 0; }
+  .signal-gauge { width: 124px; height: 68px; margin: 0; }
+  .gauge-number { inset: 28px 0 0; }
+  .gauge-number strong { display: inline; font-size: 1.45rem; }
+  .signal-bars { grid-column: 2; gap: 8px; }
+  .signal-bars div { height: 14px; }
 
   .device-hero {
     min-height: 290px;
@@ -227,6 +286,12 @@
   .flow-node small {
     display: none;
   }
+}
+
+@media(max-width:912px) {
+  .phone-layout { grid-template-columns: minmax(0,1fr); }
+  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
+  .phone-layout[data-active-call="true"] > .phone-side > .live-phone-card { order: -1; }
 }
 
 @media(max-width:760px) {
@@ -538,10 +603,6 @@
     border-top: 1px solid var(--border);
     min-height: 370px;
   }
-
-  .phone-layout { grid-template-columns: minmax(0,1fr); }
-  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
-  .phone-layout[data-active-call="true"] > .phone-side > .live-phone-card { order: -1; }
 
   .dialer-display,
   .dialer-grid,

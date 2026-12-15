@@ -1163,6 +1163,20 @@ def verify_topbar_device(page, width):
         refresh(mode,'on')
         expect(number).to_have_text('+86 131 0000 1234')
         expect(technology).to_have_text(label)
+        assert number.evaluate('el => el.scrollWidth <= el.clientWidth'), width
+    for mode, expected in [('topbar-hk','+852 5000 1234'), ('topbar-pt','+351 910 000 123')]:
+        refresh(mode,'on')
+        expect(number).to_have_text(expected)
+        expect(page.locator('#topbarOperatorLabel')).to_have_text('漫游网络')
+        signal = page.locator('#page-overview .signal-card')
+        expect(signal).to_be_visible()
+        expect(signal.locator('.signal-meta > div:nth-child(2) span')).to_have_text('漫游网络')
+        expect(signal.locator('.gauge-number strong')).to_have_text('81')
+        assert signal.evaluate('e=>e.scrollWidth<=e.clientWidth+1'), width
+        for field in (operator, rates):
+            assert field.evaluate('el => el.scrollWidth <= el.clientWidth'), width
+        expect(operator).to_have_text('中国联通')
+        assert number.evaluate('el => el.scrollWidth <= el.clientWidth'), width
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
     out = Path(os.getenv('RSH_TOPBAR_SCREENSHOTS', '.local/workspace-console'))
     out.mkdir(parents=True, exist_ok=True)
@@ -1605,6 +1619,11 @@ def verify_workspace(browser):
         for name in ('phone','network','hardware','sim','bluetooth','gnss','forwarding','security','processes','events','tools','settings'):
             page.evaluate('(name) => { location.hash = name; }', name)
             page.wait_for_function("name => document.querySelector('.page.active').id === 'page-' + name", arg=name)
+            if name == 'sim':
+                metrics = page.locator('#page-sim .radio-metrics')
+                expect(metrics).to_be_visible()
+                if width <= 420:
+                    assert metrics.evaluate('e=>e.clientWidth >= innerWidth - 90'), width
             assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width,name,page.locator('.page.active *').evaluate_all("els=>els.filter(e=>e.getBoundingClientRect().right>innerWidth+1).slice(0,18).map(e=>[e.tagName,e.id,e.className,e.getBoundingClientRect().right])"))
             if name == 'gnss':
                 verify_gnss(page,width)

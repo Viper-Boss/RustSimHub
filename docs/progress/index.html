@@ -253,12 +253,17 @@ function button(action,id,...children) {
   return node;
 }
 function safeHref(url) {
-  const value = String(url ?? '');
-  return /^(?:https?:\/\/|#|\.{0,2}\/)/i.test(value) ? value : '#';
+  const value = String(url ?? '').trim();
+  if (/^#[A-Za-z0-9_-]+$/.test(value)) return value;
+  try {
+    const parsed = new URL(value);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return parsed.href;
+  } catch {}
+  return '#';
 }
 function link(url,label,className) {
   const node=element('a',className,label);
-  node.setAttribute('href',safeHref(url));
+  node.href=safeHref(url);
   node.target='_blank';
   node.rel='noopener';
   return node;

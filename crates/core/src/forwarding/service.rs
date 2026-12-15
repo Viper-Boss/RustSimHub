@@ -43,6 +43,7 @@ enum RecoveryDecision {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum RecoveryTick {
     Idle,
+    Disabled,
     Busy,
     Healthy,
     Waiting,
@@ -83,9 +84,7 @@ impl RecoveryScheduler {
             return RecoveryDecision::Wait;
         }
         let ep = match &mut self.episode {
-            Some(ep)
-                if ep.generation == generation && ep.binding == binding && ep.line == line =>
-            {
+            Some(ep) if ep.generation == generation && ep.binding == binding && ep.line == line => {
                 ep
             }
             _ => {
@@ -422,54 +421,55 @@ impl Coordinator {
         let auth_check = auth.clone();
         let inspected = tokio::task::spawn_blocking(
             move || -> Option<std::result::Result<(Snapshot, [u8; 32], u64), RecoveryTick>> {
-            let a = auth_check.try_lock().ok()?;
-            let mut s = state.try_lock().ok()?;
-            if !matches!(s.root_open(&a), Ok(true)) {
-                return Some(Err(RecoveryTick::Idle));
-            }
-            if s.quick.is_some() {
-                return Some(Err(RecoveryTick::Idle));
-            }
-            let q = s.queue.as_ref()?;
-            let Ok(status) = q.status() else {
-                return Some(Err(RecoveryTick::Idle));
-            };
-            if !status.enabled {
-                return Some(Err(RecoveryTick::Idle));
-            }
-            let Ok(binding) = q.current_binding(&a) else {
-                return Some(Err(RecoveryTick::Idle));
-            };
-            let Ok(line) = s.reader.line_status() else {
-                return Some(Err(RecoveryTick::Idle));
-            };
-            if line.status != rustsimhub_storage::LineStatus::Ready {
-                return Some(Err(RecoveryTick::Idle));
-            }
-            let worker_alive = s
-                .worker
-                .as_ref()
-                .and_then(|w| w.health_binding(&a).ok())
-                .is_some_and(|(gen, _)| gen == status.generation);
-            if worker_alive {
-                return Some(Err(RecoveryTick::Healthy));
-            }
-            if !matches!(q.has_pending_work(&s.reader), Ok(true)) {
-                return Some(Err(RecoveryTick::Idle));
-            }
-            let Ok(bytes) = serde_json::to_vec(&binding) else {
-                return Some(Err(RecoveryTick::Idle));
-            };
-            let digest: [u8; 32] = Sha256::digest(&bytes).into();
-            let snap = Snapshot {
-                binding,
-                core: a.observer_instance().to_owned(),
-                generation: status.generation,
-                enabled: true,
-                configured: true,
-            };
-            Some(Ok((snap, digest, line.line.0)))
-        })
+                let a = auth_check.try_lock().ok()?;
+                let mut s = state.try_lock().ok()?;
+                if !matches!(s.root_open(&a), Ok(true)) {
+                    return Some(Err(RecoveryTick::Idle));
+                }
+                if s.quick.is_some() {
+                    return Some(Err(RecoveryTick::Idle));
+                }
+                let q = s.queue.as_ref()?;
+                let Ok(status) = q.status() else {
+                    return Some(Err(RecoveryTick::Idle));
+                };
+                if !status.enabled {
+                    return Some(Err(RecoveryTick::Disabled));
+                }
+                let Ok(binding) = q.current_binding(&a) else {
+                    return Some(Err(RecoveryTick::Idle));
+                };
+                let Ok(line) = s.reader.line_status() else {
+                    return Some(Err(RecoveryTick::Idle));
+                };
+                if line.status != rustsimhub_storage::LineStatus::Ready {
+                    return Some(Err(RecoveryTick::Idle));
+                }
+                let worker_alive = s
+                    .worker
+                    .as_ref()
+                    .and_then(|w| w.health_binding(&a).ok())
+                    .is_some_and(|(gen, _)| gen == status.generation);
+                if worker_alive {
+                    return Some(Err(RecoveryTick::Healthy));
+                }
+                if !matches!(q.has_pending_work(&s.reader), Ok(true)) {
+                    return Some(Err(RecoveryTick::Idle));
+                }
+                let Ok(bytes) = serde_json::to_vec(&binding) else {
+                    return Some(Err(RecoveryTick::Idle));
+                };
+                let digest: [u8; 32] = Sha256::digest(&bytes).into();
+                let snap = Snapshot {
+                    binding,
+                    core: a.observer_instance().to_owned(),
+                    generation: status.generation,
+                    enabled: true,
+                    configured: true,
+                };
+                Some(Ok((snap, digest, line.line.0)))
+            },
+        )
         .await;
         let (before, digest, line_epoch) = match inspected {
             Ok(Some(Ok(tuple))) => tuple,
@@ -479,21 +479,15 @@ impl Coordinator {
                 }
                 return RecoveryTick::Healthy;
             }
-            Ok(Some(Err(RecoveryTick::Idle))) => {
-                // Reset episode if policy is disabled or unconfigured.
-                let disabled = {
-                    let s = controller.0.try_lock();
-                    s.ok()
-                        .and_then(|s| s.queue.as_ref().and_then(|q| q.status().ok()))
-                        .is_none_or(|st| !st.enabled)
-                };
-                if disabled {
-                    if let Ok(mut sched) = self.recovery.lock() {
-                        sched.record_healthy();
-                    }
+            // Only an observed disable resets the retry budget. A busy lock,
+            // missing SIM or transient read error must not grant more retries.
+            Ok(Some(Err(RecoveryTick::Disabled))) => {
+                if let Ok(mut sched) = self.recovery.lock() {
+                    sched.record_healthy();
                 }
                 return RecoveryTick::Idle;
             }
+            Ok(Some(Err(RecoveryTick::Idle))) => return RecoveryTick::Idle,
             _ => return RecoveryTick::Busy,
         };
         let decision = self

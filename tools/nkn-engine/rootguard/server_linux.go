@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -320,15 +321,13 @@ func serveConnection(c *net.UnixConn, m *manager) {
 }
 
 // socketGroup rejects the chown sentinel and IDs that cannot fit the host int.
-func socketGroup(gid uint32) (int, error) {
-	if gid == 0 || gid == math.MaxUint32 || uint64(gid) > uint64(math.MaxInt) {
+func socketGroup(raw string) (int, error) {
+	// Keep the validated decimal group ID intact until the native-int API boundary.
+	group, err := strconv.Atoi(raw)
+	if err != nil || group <= 0 || uint64(group) >= math.MaxUint32 {
 		return 0, ErrDenied
 	}
-	v := int(gid)
-	if v <= 0 {
-		return 0, ErrDenied
-	}
-	return v, nil
+	return group, nil
 }
 
 // Serve is explicit candidate activation by an already installed Root unit.

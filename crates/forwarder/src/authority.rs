@@ -186,6 +186,33 @@ impl Queue {
     }
     /// The worker MUST call this via its Core IPC before any application write;
     /// a locally cached Binding or boolean cannot stand in for this result.
+    pub fn notice_targets_current(&self, auth: &Auth) -> Result<(bool, Vec<(String, String)>)> {
+        self.binding().check_current(auth)?;
+        self.notice_targets(self.binding())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_notice_current(
+        &mut self,
+        auth: &Auth,
+        request_id: &str,
+        dedup_key: &str,
+        target_id: &str,
+        line: rustsimhub_domain::LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> Result<Receipt> {
+        let binding = self.binding().clone();
+        binding.check_current(auth)?;
+        self.enqueue_notice(
+            &binding, request_id, dedup_key, target_id, line, title, text, event,
+        )
+    }
+    pub fn cancel_queued_notices_current(&mut self, auth: &Auth, prefix: &str) -> Result<usize> {
+        let binding = self.binding().clone();
+        binding.check_current(auth)?;
+        self.cancel_queued_notices(&binding, prefix)
+    }
     pub fn check_current_claim(&self, auth: &Auth, reader: &Handle, claim: &Claim) -> Result<()> {
         self.binding().check_current(auth)?;
         if reader
@@ -520,6 +547,7 @@ mod tests {
         let request_id = Uuid::new_v4().to_string();
         q.configure_owner(&mut auth, &h, token.expose(), 0, &request_id, combined)
             .unwrap();
+        assert!(!q.has_pending_work(&h).unwrap());
         observe("missed", 1, 3);
         observe("answered", 1, 3);
         observe("answered", 1, 4);
@@ -562,6 +590,7 @@ mod tests {
             observe(name, direction, 7);
             observe(name, direction, 7);
         }
+        assert!(q.has_pending_work(&h).unwrap());
         h.receive_sms(IncomingSms {
             line,
             source: "one-sms".into(),
@@ -638,12 +667,25 @@ mod tests {
             outgoing,
         )
         .unwrap();
+        assert!(!q.has_pending_work(&h).unwrap());
+        h.receive_sms(IncomingSms {
+            line,
+            source: "irrelevant-sms".into(),
+            sender: "synthetic".into(),
+            timestamp: "synthetic".into(),
+            text: "call only".into(),
+            data: vec![],
+        })
+        .unwrap();
+        assert!(!q.has_pending_work(&h).unwrap());
         observe("not-selected", 1, 3);
         observe("not-selected", 1, 7);
         observe("selected", 2, 1);
         observe("selected", 2, 7);
+        assert!(q.has_pending_work(&h).unwrap());
         assert_eq!(q.capture_current(&auth, &h, 4).unwrap(), 1);
         let claim = q.claim_current(&auth, &h, 4).unwrap().unwrap();
+        assert!(q.has_pending_work(&h).unwrap());
         assert!(claim
             .https_request()
             .unwrap()

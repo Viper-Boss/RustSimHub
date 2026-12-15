@@ -44,8 +44,9 @@ type configuration struct {
 	UsageTransactionProtocol uint8    `json:"usage_transaction_protocol,omitempty"`
 }
 type roles struct {
-	core, coreGID, engine, engineGID uint32
-	all                              [6]uint32
+	core, engine, engineGID uint32
+	coreGID                 string
+	all                     [6]uint32
 }
 type Policy struct {
 	config     configuration
@@ -162,7 +163,7 @@ func installedRoles() (roles, error) {
 		result.all[i] = uint32(uid)
 		if i == 0 {
 			result.core = uint32(uid)
-			result.coreGID = uint32(gid)
+			result.coreGID = u.Gid
 		}
 		if i == 5 {
 			groups, e := u.GroupIds()

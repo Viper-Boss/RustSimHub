@@ -5,11 +5,25 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const consoleCode=await readFile(new URL('../crates/edge/src/web/console.js', import.meta.url));
-const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
+const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
 const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', import.meta.url));
 const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
 const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
 const controller = new vm.Script(source.replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\nDeviceIntegration;', {filename:'integration.js'});
+{
+  const scrolls=[];
+  const {ui,get}=fixture(null,Date,{window:{scrollY:210,innerHeight:780,scrollTo:pos=>scrolls.push(pos.top)}});
+  Object.assign(ui,{activePage:'phone',line:{status:'ready',line:1},callTest:{running:false},
+    phone:{observeCallStatus(){}},updateTestButtons(){},renderCallMeta(){}});
+  get('#page-phone .phone-layout').dataset.activeCall='true';
+  get('.topbar').getBoundingClientRect=()=>({bottom:215});
+  get('#page-phone .page-heading').getBoundingClientRect=()=>({height:60,top:60,bottom:120});
+  const idle={available:true,active_calls:0,live_calls:[]};
+  ui.renderCallStatus(idle);
+  ui.renderCallStatus(idle);
+  assert.deepEqual(scrolls,[43], 'uncover the call outcome once, without moving on subsequent polls');
+}
+
 const turn = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
   let resolve, reject;
@@ -39,7 +53,7 @@ function fixture(hold, Clock=Date, globals={}) {
   }
   const document = {getElementById:get, querySelector:get, createElement:node, documentElement:node()};
   document.querySelectorAll = () => [];
-  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
+  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
   const resettable = {reset:noop};
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
@@ -65,6 +79,7 @@ function fixture(hold, Clock=Date, globals={}) {
   ui.api.auth=async command=>{
     commands.push(command.op);
     if(command.op==='health')return health;
+    if(command.op==='prepaid_status')return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
     if(command.op==='wifi_begin')throw Object.assign(Error('denied'),{coreCode:'denied'});
     assert.equal(command.op,'wifi_connect_status');
     assert.equal(command.idempotency_key,JSON.parse(records.get('rsh-station-wifi')).key);
@@ -113,7 +128,7 @@ function fixture(hold, Clock=Date, globals={}) {
   await ui.wifiAction('wifi_status');
   assert.equal(records.size,0);
   assert.equal(get('wifiBegin').disabled,true);
-  assert.deepEqual(commands.filter(op=>op!=='health'),['wifi_begin','wifi_connect_status']);
+  assert.deepEqual(commands.filter(op=>op!=='health'&&op!=='prepaid_status'),['wifi_begin','wifi_connect_status']);
 }
 console.log('PASS Wi-Fi trial capability, stale health, independent saved-network API and outstanding receipt recovery');
 
@@ -259,6 +274,24 @@ console.log('PASS workspace login ignores stale receipts, policy and refresh com
     ui.renderDeviceLine({...ui.line,own_number});
     assert.equal(get('topbarLineNumber').textContent,'+86 138 0000 0000');
   }
+  for (const [digits,expected] of [
+    ['8613800000000','+86 138 0000 0000'],
+    ['85250001234','+852 5000 1234'],
+    ['351910000123','+351 910 000 123']
+  ]) {
+    for (const prefix of ['', '+', '00']) {
+      const own_number=prefix+digits;
+      const line=Object.freeze({...ui.line,own_number});
+      ui.renderDeviceLine(line);
+      assert.equal(get('topbarLineNumber').textContent,expected);
+      ui.renderDeviceLine({...line,status:'locked'});
+      assert.equal(get('topbarLineNumber').textContent,'号码未提供');
+    }
+  }
+  for (const own_number of ['10010','+85212345','910000123','50001234','+12025550123']) {
+    ui.renderDeviceLine({...ui.line,own_number});
+    assert.equal(get('topbarLineNumber').textContent,own_number);
+  }
   for (const [band,label] of [[3,'4G FDD-LTE'],[41,'4G TD-LTE'],[null,'4G LTE'],[32,'4G LTE']]) {
     const format = new vm.Script(source.replace(/^import .*;$/gm,'').replace(/^export /gm,'') + '\nnetworkTechnology;').runInNewContext();
     assert.equal(format({access_technologies:['lte'],serving_cell:{channel_derived:{band}}}),label);
@@ -269,6 +302,7 @@ console.log('PASS workspace login ignores stale receipts, policy and refresh com
   for (const [operator,operator_code,expected] of [
     ['CHN-CT','46011','中国电信'],
     ['CHN-CMCC','46000','中国移动'],
+    ['Vodafone PT','26801','沃达丰'],
     ['Club','45400','Club']
   ]) {
     const cellular = {...ui.line.radio,operator,operator_code};

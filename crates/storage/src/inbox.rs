@@ -215,6 +215,20 @@ impl Handle {
     pub fn line_status(&self) -> Result<LineView> {
         self.call(|db| db.line_view())
     }
+    pub fn current_sim_fingerprint(&self) -> Result<(LineEpoch, String, Option<[u8; 32]>)> {
+        self.call(|db| {
+            let (line, status, raw): (i64, String, Option<Vec<u8>>) = db.connection.query_row(
+                "SELECT m.line_epoch, o.status, o.sim_fingerprint FROM meta m, line_observation o WHERE m.singleton=1 AND o.singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )?;
+            let fingerprint = match raw {
+                Some(bytes) => Some(bytes.try_into().map_err(|_| Error::Corrupt)?),
+                None => None,
+            };
+            Ok((LineEpoch(line.try_into().map_err(|_| Error::Corrupt)?), status, fingerprint))
+        })
+    }
     pub fn receive_sms(&self, input: IncomingSms) -> Result<SmsSummary> {
         self.call(move |db| db.receive(input))
     }

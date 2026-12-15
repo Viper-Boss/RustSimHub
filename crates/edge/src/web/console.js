@@ -33,7 +33,17 @@ export const sinrLevel=v=>finite(v)!==null&&v>-30&&v<60?level(v,[0,5,13,20]):0;
 export function signalLabel(percent,recent=true){const p=finite(percent);if(recent===false){return {bars:0,label:p!==null&&p>=0&&p<=100?'上次读数':'待更新',tone:'off'};}if(p===null||p<0||p>100)return {bars:0,label:'未知',tone:'off'};const bars=p>=75?4:p>=50?3:p>=25?2:p>0?1:0;return {bars,label:['较弱','较弱','一般','良好','优秀'][bars],tone:bars>=2?'':'off'};}
 const connected=d=>String(d?.state).startsWith('100 ');
 const firstAddress=d=>Array.isArray(d?.ipv4)?text(String(d.ipv4[0]??'').split('/')[0],64):null;
+// Display only. Never infer the SIM's country from the visited network.
+export function displayOwnNumber(line){
+ const value=line?.own_number;
+ if(line?.status!=='ready'||typeof value!=='string'||!/^\+?[0-9]{3,15}$/.test(value))return null;
+ return value
+  .replace(/^(?:(?:\+|00)?86)?(1[3-9]\d)(\d{4})(\d{4})$/, '+86 $1 $2 $3')
+  .replace(/^(?:\+|00)?852(\d{4})(\d{4})$/, '+852 $1 $2')
+  .replace(/^(?:\+|00)?351(\d{3})(\d{3})(\d{3})$/, '+351 $1 $2 $3');
+}
 const OPERATOR_NAMES={
+  VODAFONE:'沃达丰',VODAFONEPT:'沃达丰',VODAFONEPORTUGAL:'沃达丰','26801':'沃达丰',
   CHNMOBILE:'中国移动',CHINAMOBILE:'中国移动',CMCC:'中国移动',CHNCMCC:'中国移动',CHNCM:'中国移动',
   CHNUNICOM:'中国联通',CHINAUNICOM:'中国联通',UNICOM:'中国联通',CHNCU:'中国联通',
   CHNTELECOM:'中国电信',CHINATELECOM:'中国电信',CTCC:'中国电信',CHNCT:'中国电信',
@@ -860,8 +870,7 @@ export class ConsoleDashboard{
   if(identity!==undefined)this.lineEpoch=identity;
   const label=LINE[record(line).status]||(line?'SIM 状态未知':null);
   if(line||this.lineEpoch===null){
-   const number=line?.status==='ready'&&typeof line.own_number==='string'&&/^\+?[0-9]{3,15}$/.test(line.own_number)?line.own_number:null;
-   this.$('c-sm-number').textContent=number||'未读取到号码';
+   this.$('c-sm-number').textContent=displayOwnNumber(line)||'未读取到号码';
   }
   if(label){this.$('c-sim').textContent=label;this.$('c-sm-line').textContent=label;if(label!==this.lastLine){this.log(label,label==='SIM 就绪'?'g':'n');this.lastLine=label;}}
   const fullInbox=mode==='inbox',fullCalls=mode==='calls';

@@ -582,7 +582,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Acquire {
-                lease: lease.clone(),
+                lease: Secret::new(grant["lease"].as_str().unwrap().into()),
             },
         )
         .await
@@ -675,7 +675,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             f.auth.clone(),
             ipc::Route::Worker,
             wire::Command::Acquire {
-                lease: lease2.clone(),
+                lease: Secret::new(grant2["lease"].as_str().unwrap().into()),
             },
         )
         .await
@@ -708,6 +708,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
                 lease: lease2,
                 attempt_id: claim2.attempt_id,
                 outcome: DeliveryOutcome::Unknown {
+                    status: None,
                     reason: Failure::Unconfirmed,
                 },
             },
