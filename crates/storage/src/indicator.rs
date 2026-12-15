@@ -74,10 +74,8 @@ mod tests {
         assert_eq!(s.calls[0].0, "call-two");
         let before_hide = h.indicator_version().unwrap();
         h.call(|db| {
-            db.connection.execute(
-                "INSERT INTO call_history_hidden(id) VALUES('call-two')",
-                [],
-            )?;
+            db.connection
+                .execute("INSERT INTO call_history_hidden(id) VALUES('call-two')", [])?;
             Ok(())
         })
         .unwrap();
