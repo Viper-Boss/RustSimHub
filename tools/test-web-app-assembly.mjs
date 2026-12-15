@@ -63,6 +63,7 @@ async function handle(c){
   return {available:true,sample_unix_seconds:Math.floor(Date.now()/1000),boot_id:'11111111-1111-4111-8111-111111111111',devices:[{kind:'wifi',interface:'wlan0',state:'100 connected',ipv4:['192.0.2.2'],dns_ipv4:['192.0.2.53']}],cellular:{},policy,usage:{uncertain:false,rx_bytes:0,tx_bytes:0,total_bytes:0,remaining_bytes:1e9,limit_reached:false},last_request_id:id,policy_applied:applied};
  }
  case 'network_status':case 'sms_management_status':return {available:false};
+ case 'prepaid_status':return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
  default:throw Error('Unexpected assembly fixture operation: '+c.op);
  }
 }

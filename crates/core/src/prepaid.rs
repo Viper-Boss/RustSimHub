@@ -667,7 +667,7 @@ fn deliver_notice(
     }
 }
 
-fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) {
+fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) -> bool {
     if !cfg
         .pending_notices
         .iter()
@@ -677,23 +677,10 @@ fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) {
         if cfg.pending_notices.len() > 8 {
             let drop = cfg.pending_notices.len() - 8;
             cfg.pending_notices.drain(0..drop);
-            let at = now_unix();
-            match cfg.last_notice.as_mut() {
-                Some(status) => {
-                    status.error = Some("pending_notice_backlog_overflow".into());
-                }
-                None => {
-                    cfg.last_notice = Some(NoticeStatus {
-                        kind: "backlog".into(),
-                        at,
-                        queued: false,
-                        delivered: false,
-                        error: Some("pending_notice_backlog_overflow".into()),
-                    });
-                }
-            }
+            return true;
         }
     }
+    false
 }
 
 fn daily_prefix(sim_id: &str) -> String {
@@ -742,8 +729,9 @@ pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) 
         };
         if let Ok(mut rt) = runtime().lock() {
             if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                if !status.queued {
-                    queue_pending_notice(cfg, notice);
+                let mut status = status;
+                if !status.queued && queue_pending_notice(cfg, notice) {
+                    status.error = Some("pending_notice_backlog_overflow".into());
                 }
                 cfg.last_notice = Some(status);
                 let _ = save_file(&rt.path, &rt.store);
@@ -794,8 +782,9 @@ pub fn record_outbound_call_answered(fingerprint: [u8; 32], line: LineEpoch, cal
         };
         if let Ok(mut rt) = runtime().lock() {
             if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                if !status.queued {
-                    queue_pending_notice(cfg, notice);
+                let mut status = status;
+                if !status.queued && queue_pending_notice(cfg, notice) {
+                    status.error = Some("pending_notice_backlog_overflow".into());
                 }
                 cfg.last_notice = Some(status);
                 let _ = save_file(&rt.path, &rt.store);
@@ -1062,10 +1051,8 @@ pub fn api_reset(
     }
     let sim_id = sim_id_hex(&fp);
     let current_tag = &sim_id[..8.min(sim_id.len())];
-    if let Some(ref expected) = expected_sim_tag {
-        if !expected.is_empty() && expected != current_tag {
-            return Err(Error::Forbidden);
-        }
+    if expected_sim_tag.as_deref() != Some(current_tag) {
+        return Err(Error::Forbidden);
     }
     let now = now_unix();
     let notice = {
@@ -1084,8 +1071,9 @@ pub fn api_reset(
         let status = deliver_notice(forwarding, Some(auth), line, &notice, now);
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
         if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-            if !status.queued {
-                queue_pending_notice(cfg, notice);
+            let mut status = status;
+            if !status.queued && queue_pending_notice(cfg, notice) {
+                status.error = Some("pending_notice_backlog_overflow".into());
             }
             cfg.last_notice = Some(status);
             let _ = save_file(&rt.path, &rt.store);
@@ -1436,5 +1424,38 @@ mod tests {
         )
         .unwrap()
         .is_none());
+    }
+
+    #[test]
+    fn nine_pending_notices_surface_backlog_overflow_and_legacy_notice_deserializes() {
+        let mut cfg = SimConfig {
+            enabled: true,
+            ..SimConfig::default()
+        };
+        let mut overflowed = false;
+        for i in 0..9 {
+            let notice = OutboundNotice {
+                dedup_key: format!("prepaid-reset:sim:{i}"),
+                target_id: None,
+                title: format!("t-{i}"),
+                body: format!("b-{i}"),
+                event: "outbound_sms".into(),
+            };
+            if queue_pending_notice(&mut cfg, notice) {
+                overflowed = true;
+            }
+        }
+        assert!(overflowed);
+        assert_eq!(cfg.pending_notices.len(), 8);
+        assert_eq!(cfg.pending_notices[0].dedup_key, "prepaid-reset:sim:1");
+
+        // Legacy NoticeStatus without `queued` field must still deserialize cleanly.
+        let legacy: NoticeStatus = serde_json::from_str(
+            r#"{"kind":"outbound_sms","at":1700000000,"delivered":true}"#,
+        )
+        .unwrap();
+        assert!(!legacy.queued);
+        assert!(legacy.delivered);
+        assert!(legacy.error.is_none());
     }
 }

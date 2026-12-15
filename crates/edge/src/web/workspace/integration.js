@@ -865,10 +865,18 @@ export class DeviceIntegration {
     }
     this.syncPrepaidModeFields();
   }
+  syncPrepaidButtons() {
+    const confirmed = Boolean(this.prepaidData?.sim_ready && this.prepaidData?.sim_tag);
+    if ($('prepaidSave')) $('prepaidSave').disabled = !confirmed;
+    const canReset = confirmed && Boolean(this.prepaidData?.enabled) && !this.prepaidResetting;
+    for (const id of ['prepaidQuickReset', 'prepaidSettingsReset']) {
+      if ($(id)) $(id).disabled = !canReset;
+    }
+  }
   async readPrepaid() {
     if (!this.real) return;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
-    if ($('prepaidSave') && !this.prepaidData?.sim_ready) $('prepaidSave').disabled = true;
+    this.syncPrepaidButtons();
     try {
       const data = await this.api.auth({ op: 'prepaid_status' });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
@@ -876,7 +884,7 @@ export class DeviceIntegration {
     } catch {
       if (this.current(epoch) && gen === this.prepaidGeneration) {
         this.prepaidData = null;
-        if ($('prepaidSave')) $('prepaidSave').disabled = true;
+        this.syncPrepaidButtons();
         if ($('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
       }
     }
@@ -963,7 +971,7 @@ export class DeviceIntegration {
       }
     }
     this.syncPrepaidModeFields();
-    if ($('prepaidSave')) $('prepaidSave').disabled = !(data.sim_ready && data.sim_tag);
+    this.syncPrepaidButtons();
     if ($('prepaidSettingsStatus')) {
       $('prepaidSettingsStatus').textContent = data.sim_ready ? '已按本机稳定 SIM 身份加载配置。' : '当前未检测到就绪 SIM 卡。';
     }
@@ -1004,20 +1012,19 @@ export class DeviceIntegration {
   }
   async resetPrepaid() {
     this.requireLogin();
-    if (this.prepaidResetting) return;
+    if (this.prepaidResetting || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
     this.prepaidResetting = true;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
     this.pendingPrepaidResetId = requestId;
-    const buttons = [$('prepaidQuickReset'), $('prepaidSettingsReset')].filter(Boolean);
-    for (const b of buttons) b.disabled = true;
+    this.syncPrepaidButtons();
     try {
       const planExpiry = $('prepaidMode')?.value === 'plan_expiry' ? ($('prepaidPlanExpiry')?.value || null) : null;
       const data = await this.api.auth({
         op: 'prepaid_reset',
         request_id: requestId,
         plan_expiry_date: planExpiry,
-        expected_sim_tag: this.prepaidData?.sim_tag || null,
+        expected_sim_tag: this.prepaidData.sim_tag,
       });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
       this.pendingPrepaidResetId = null;
@@ -1031,7 +1038,7 @@ export class DeviceIntegration {
       }
     } finally {
       this.prepaidResetting = false;
-      for (const b of buttons) b.disabled = false;
+      this.syncPrepaidButtons();
     }
   }
   async readConfiguration({signal}) {

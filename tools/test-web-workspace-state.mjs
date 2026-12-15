@@ -65,6 +65,7 @@ function fixture(hold, Clock=Date, globals={}) {
   ui.api.auth=async command=>{
     commands.push(command.op);
     if(command.op==='health')return health;
+    if(command.op==='prepaid_status')return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
     if(command.op==='wifi_begin')throw Object.assign(Error('denied'),{coreCode:'denied'});
     assert.equal(command.op,'wifi_connect_status');
     assert.equal(command.idempotency_key,JSON.parse(records.get('rsh-station-wifi')).key);
@@ -113,7 +114,7 @@ function fixture(hold, Clock=Date, globals={}) {
   await ui.wifiAction('wifi_status');
   assert.equal(records.size,0);
   assert.equal(get('wifiBegin').disabled,true);
-  assert.deepEqual(commands.filter(op=>op!=='health'),['wifi_begin','wifi_connect_status']);
+  assert.deepEqual(commands.filter(op=>op!=='health'&&op!=='prepaid_status'),['wifi_begin','wifi_connect_status']);
 }
 console.log('PASS Wi-Fi trial capability, stale health, independent saved-network API and outstanding receipt recovery');
 
