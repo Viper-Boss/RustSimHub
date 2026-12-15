@@ -776,4 +776,53 @@ console.log('PASS: forwarding deletion follows validated receipt filters and seq
  assert.equal(f.panel.receiptsLoaded,true);
  assert.equal(f.calls.filter(c=>c.op==='forwarding_log_clear').length,1);
 }
-console.log('PASS: receipt dialog preflight errors remain visible and refreshing receipts clears stale list errors without resubmission.');
+ console.log('PASS: receipt dialog preflight errors remain visible and refreshing receipts clears stale list errors without resubmission.');
+
+{
+ let running=false,recoverGate=deferred(),recoverCalls=0;
+ const f=fixture({existing:true,onRequest:async c=>{
+  if(c.op==='forwarding_status'){
+   return {...f.status(),enabled:true,state:running?'running':'awaiting_service',process_state_verified:running,queued:running?0:2,in_flight:0,unknown:0,failed:1,last_failure_reason:'connect'};
+  }
+  if(c.op==='forwarding_recover'){
+   recoverCalls++;
+   assert.equal(c.expected_generation,1);
+   await recoverGate.promise;
+   running=true;
+   return {...f.status(),enabled:true,state:'running',process_state_verified:true,queued:0,in_flight:0,unknown:0,failed:1,last_failure_reason:'connect'};
+  }
+ }});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ assert.equal(f.$('fw-policy-state').textContent,'已开启');
+ assert.match(f.$('fw-service-state').textContent,/尚未确认/);
+ assert.equal(f.$('fw-queue-state').textContent,'待发 2 · 递送中 0 · 结果不明 0 · 失败 1');
+ assert.match(f.$('fw-last-failure').textContent,/未能连接投递目标/);
+ assert.equal(f.$('forwarding-recover').hidden,false);
+ assert.equal(f.$('forwarding-recover').disabled,false);
+ // Double-click while in-flight must only dispatch once and must lock toggle.
+ const p1=f.$('forwarding-recover').onclick();
+ const p2=f.$('forwarding-recover').onclick();
+ assert.equal(f.$('forwarding-recover').disabled,true);
+ assert.equal(f.$('forwarding-toggle').disabled,true);
+ recoverGate.resolve();
+ await Promise.all([p1,p2]);
+ assert.equal(recoverCalls,1);
+ assert.equal(f.writes.length,0);
+ assert.equal(f.$('forwarding-recover').hidden,true);
+ assert.equal(f.$('fw-policy-state').textContent,'已开启');
+ assert.equal(f.$('fw-service-state').textContent,'转发服务运行中');
+ assert.match(f.$('forwarding-state').textContent,/已恢复运行/);
+}
+{
+ const f=fixture({existing:true,onRequest:async c=>{
+  if(c.op==='forwarding_status')return {...f.status(),enabled:true,state:'awaiting_service',process_state_verified:false,queued:1,failed:0};
+  if(c.op==='forwarding_recover')throw Object.assign(Error('stale'),{coreCode:'denied'});
+ }});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ await f.$('forwarding-recover').onclick();
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_recover').length,1);
+ assert.match(f.$('forwarding-state').textContent,/设备拒绝了请求/);
+}
+console.log('PASS: explicit forwarding recovery, status breakdown, duplicate-click lock, and concurrent-disable denial behave safely.');

@@ -9,7 +9,7 @@ const retryableRead=error=>error?.coreCode==='busy'||[429,502,503,504].includes(
 const accessDenied=error=>error?.coreCode==='denied'||[401,403].includes(error?.httpStatus);
 const accessHint='设备拒绝了请求。请确认已使用所有者账号登录，且设备支持短信转发。';
 const quickRouteHint='暂未读到可用的投递网络。请检查设备的网络和 DNS，再刷新。';
-const serviceCheckHint='转发策略已开启，后台投递服务尚未确认运行。可在「设置与补发」刷新配置。';
+const serviceCheckHint='转发策略已开启，后台投递服务尚未确认运行。请点「恢复投递服务」重新校验并启动，或在下方历史补发中手动处理失败项。';
 async function readDuringPoll(read){
  try{return await read();}catch(error){if(!retryableRead(error))throw error;}
 }
@@ -174,6 +174,8 @@ export class ForwardingPanel {
    ['forwarding-query',g=>this.query(g)],['forwarding-archive',g=>this.archiveUnknown(g)],
    ['forwarding-receipts-refresh',g=>this.refreshRecords(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
   ])this.$(id).onclick=()=>this.action(fn);
+  const recoverBtn=this.$('forwarding-recover');
+  if(recoverBtn)recoverBtn.onclick=()=>this.action(g=>this.recover(g));
   this.pages=['records','channels','rules','settings'];
   for(const page of this.pages)this.$('fw-nav-'+page).onclick=()=>this.select(page);
   for(const id of ['fw-record-filter','fw-log-kind','fw-log-target'])this.$(id).onchange=()=>this.action(g=>this.receipts(g,true));
@@ -242,6 +244,23 @@ export class ForwardingPanel {
   const running=this.sample?.state==='running'&&this.sample.enabled===true&&this.sample.process_state_verified===true;
   badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'等待投递服务';
   badge.className='fw-status'+(running?' is-on':'');
+  const recoverBtn=this.$('forwarding-recover');
+  if(recoverBtn){
+   const canRecover=this.sample?.enabled===true&&this.sample.service_management_api===true&&!running;
+   recoverBtn.hidden=!canRecover;
+   recoverBtn.disabled=blocked||!canRecover;
+  }
+  const policyEl=this.$('fw-policy-state'),serviceEl=this.$('fw-service-state'),queueEl=this.$('fw-queue-state'),failureEl=this.$('fw-last-failure');
+  if(policyEl)policyEl.textContent=!this.sample?'未读取':this.sample.enabled?'已开启':'已关闭';
+  if(serviceEl)serviceEl.textContent=processText(this.sample);
+  if(queueEl){
+   if(!this.sample)queueEl.textContent='—';
+   else queueEl.textContent=`待发 ${this.sample.queued??0} · 递送中 ${this.sample.in_flight??0} · 结果不明 ${this.sample.unknown??0} · 失败 ${this.sample.failed??0}`;
+  }
+  if(failureEl){
+   const reason=this.sample?.last_failure_reason;
+   failureEl.textContent=typeof reason==='string'&&reason?(Object.hasOwn(failureHints,reason)?failureHints[reason]:reason):'无';
+  }
   this.$('fw-calls').hidden=!supported;
   for(const {kind,filter,toggle,hint,edit} of this.callRows){
    const rule=this.view?.rules.find(r=>r.share===kind),full=!rule&&rules>=32;
@@ -613,6 +632,14 @@ export class ForwardingPanel {
   const hint=this.view.rules.filter(callRule).map(r=>callKinds[r.share]+'的'+callNumber(r.share)+'和时间会发送到 '+r.targets.map(id=>this.channelName(id)).join('、')+'。').join('');
   if(!this.confirm((enabled?'开启转发？'+(this.view.rules.some(r=>!callRule(r))?'按规则处理新短信。':'')+hint:'关闭总开关并停止所有转发？')+(enabled&&this.view.rules.some(r=>r.share==='full_text')?'现有规则会向目标发送完整短信正文。':'')))return;
   await this.mutate(g,enabled?'enable':'disable',{op:'set_forwarding_enabled',enabled});
+ }
+ async recover(g){
+  this.current(g);requireValue(this.ready&&this.sample&&!this.pending,'请先读取状态并核对上次保存');
+  requireValue(this.sample.service_management_api===true&&this.sample.enabled===true&&this.sample.quick_test_active!==true,'当前状态无需或暂不能恢复投递服务。');
+  const result=this.status(await this.request({op:'forwarding_recover',expected_generation:this.sample.generation}));this.current(g);
+  this.sample=result;this.ready=this.manageable(result);this.render();
+  const running=result.state==='running'&&result.process_state_verified===true;
+  this.message(running?'投递服务已恢复运行，待发队列将继续投递。':'已尝试恢复投递服务，但尚未确认运行。请检查网络出口或稍后重试。');
  }
  async query(g){
   this.current(g);

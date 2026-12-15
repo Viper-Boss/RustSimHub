@@ -177,6 +177,7 @@ async fn managed(
         slot: AsyncMutex::new(()),
         units: [RECONCILE.into(), STATUS.into()],
         report: REPORT.into(),
+        recovery: Mutex::new(RecoveryScheduler::new(AUTO_RECOVERY_BACKOFF_MS)),
         test: Some(TestContext {
             connection: client.unwrap(),
             report,
@@ -519,4 +520,85 @@ fn root_report_metadata_and_all_binding_fields_are_checked() {
     ] {
         assert_eq!(job_id(invalid), None);
     }
+}
+
+#[test]
+fn recovery_scheduler_enforces_spacing_attempt_cap_and_disable_fencing() {
+    let mut sched = RecoveryScheduler::new([15_000, 60_000, 180_000]);
+    let b1 = Some([1u8; 32]);
+    let b2 = Some([2u8; 32]);
+    // Refuses when disabled, quick test active, or nothing queued.
+    assert!(!sched.can_attempt(1_000, 1, b1, false, false, 1));
+    assert!(!sched.can_attempt(1_000, 1, b1, true, true, 1));
+    assert!(!sched.can_attempt(1_000, 1, b1, true, false, 0));
+    // Attempt 1 allowed immediately.
+    assert!(sched.can_attempt(1_000, 1, b1, true, false, 1));
+    assert_eq!(sched.record_attempt(1_000, 1, b1), 1);
+    // Spaced by 15s before attempt 2.
+    assert!(!sched.can_attempt(15_999, 1, b1, true, false, 1));
+    assert!(sched.can_attempt(16_000, 1, b1, true, false, 1));
+    assert_eq!(sched.record_attempt(16_000, 1, b1), 2);
+    // Spaced by 60s before attempt 3.
+    assert!(!sched.can_attempt(75_999, 1, b1, true, false, 1));
+    assert!(sched.can_attempt(76_000, 1, b1, true, false, 1));
+    assert_eq!(sched.record_attempt(76_000, 1, b1), 3);
+    // Capped at 3 attempts even after long elapsed time.
+    assert!(!sched.can_attempt(1_000_000, 1, b1, true, false, 1));
+    // Healthy verification resets episode.
+    sched.record_healthy();
+    assert_eq!(sched.attempts_for(1, b1), 0);
+    assert!(sched.can_attempt(1_000_000, 1, b1, true, false, 1));
+    assert_eq!(sched.record_attempt(1_000_000, 1, b1), 1);
+    // Binding change (e.g. SIM/Owner change) resets episode cleanly.
+    assert!(sched.can_attempt(1_000_001, 1, b2, true, false, 1));
+}
+
+#[tokio::test]
+async fn explicit_recovery_reconciles_without_mutating_generation_and_rejects_disabled_or_stale() {
+    let mut f = Fixture::new();
+    let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
+    // Disabled policy cannot be recovered.
+    assert_eq!(
+        f.request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 1,
+        })
+        .await["error"],
+        "denied"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let configured = f.request(f.configure(0, REQUEST, true)).await;
+    assert_eq!(configured["generation"], 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Stale generation is refused without admitting a Root job.
+    assert_eq!(
+        f.request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 2,
+        })
+        .await["error"],
+        "denied"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    // Matching enabled generation reconciles and keeps generation unchanged.
+    let recovered = f
+        .request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 1,
+        })
+        .await;
+    assert_eq!(recovered["generation"], 1, "{recovered}");
+    assert_eq!(recovered["enabled"], true);
+    assert_eq!(recovered["state"], "running");
+    assert_eq!(recovered["process_state_verified"], true);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // Concurrent disable while recovering fails closed (Mode::ChangePolicy).
+    let (_server2, _calls2, _directory2) = managed(&mut f, Mode::ChangePolicy).await;
+    let raced = f
+        .request(AuthCommand::ForwardingRecover {
+            token: token(&f),
+            expected_generation: 1,
+        })
+        .await;
+    assert_eq!(raced["error"], "denied", "{raced}");
 }

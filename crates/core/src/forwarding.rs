@@ -141,7 +141,7 @@ impl Management {
                 v
             }
             None => json!({"configured":false,"enabled":false,"generation":0,
-                "queued":0,"in_flight":0,"unknown":0,"process_state_verified":false}),
+                "queued":0,"in_flight":0,"unknown":0,"failed":0,"process_state_verified":false}),
         };
         // Intent is deliberately separate from observed service/process state.
         value["available"] = true.into();
@@ -172,6 +172,7 @@ impl Management {
             && matches!(
                 command,
                 AuthCommand::SetForwardingEnabled { .. }
+                    | AuthCommand::ForwardingRecover { .. }
                     | AuthCommand::ForwardingConfigure { .. }
                     | AuthCommand::ForwardingTest { .. }
                     | AuthCommand::ForwardingPrune { .. }
@@ -217,6 +218,24 @@ impl Management {
                 let b = denied(Binding::from_owner(auth, &token))?;
                 let mut value = self.status(b.clone())?;
                 denied(b.check_current(auth))?;
+                value["owner_session_management"] = true.into();
+                value
+            }
+            AuthCommand::ForwardingRecover {
+                token,
+                expected_generation,
+            } => {
+                let b = denied(Binding::from_owner(auth, &token))?;
+                let q = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
+                let status = denied(q.status())?;
+                if !status.enabled || status.generation != expected_generation {
+                    return Err(Error::Forbidden);
+                }
+                denied(b.check_current(auth))?;
+                // Revoke any stale worker lease so reconcile must re-verify
+                // Owner, SIM, egress route, and single-instance with a fresh lease.
+                self.worker = None;
+                let mut value = self.status(b)?;
                 value["owner_session_management"] = true.into();
                 value
             }

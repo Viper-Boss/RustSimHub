@@ -15,13 +15,97 @@ const RECONCILE: &str = "rustsimhub-forwarder-reconcile.service";
 const STATUS: &str = "rustsimhub-forwarder-status.service";
 const REPORT: &str = "/run/rustsimhub-forwarding/status.json";
 const BUDGET: Duration = Duration::from_secs(8);
+const AUTO_RECOVERY_MAX_ATTEMPTS: u8 = 3;
+const AUTO_RECOVERY_BACKOFF_MS: [u64; 3] = [15_000, 60_000, 180_000];
 #[derive(Clone, Copy)]
 enum Completion {
     Done,
     Failed,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, PartialEq, Eq)]
+struct RecoveryEpisode {
+    generation: u64,
+    binding: Option<[u8; 32]>,
+    attempts: u8,
+    last_attempt_ms: u64,
+}
+
+struct RecoveryScheduler {
+    backoff_ms: [u64; 3],
+    episode: Option<RecoveryEpisode>,
+}
+
+impl RecoveryScheduler {
+    fn new(backoff_ms: [u64; 3]) -> Self {
+        Self {
+            backoff_ms,
+            episode: None,
+        }
+    }
+
+    fn attempts_for(&self, generation: u64, binding: Option<[u8; 32]>) -> u8 {
+        match &self.episode {
+            Some(ep) if ep.generation == generation && ep.binding == binding => ep.attempts,
+            _ => 0,
+        }
+    }
+
+    fn can_attempt(
+        &mut self,
+        now_ms: u64,
+        generation: u64,
+        binding: Option<[u8; 32]>,
+        enabled: bool,
+        quick_test_active: bool,
+        queued: u64,
+    ) -> bool {
+        if !enabled || quick_test_active || queued == 0 || generation == 0 {
+            return false;
+        }
+        if let Some(ep) = &self.episode {
+            if ep.generation != generation || ep.binding != binding {
+                self.episode = None;
+                return true;
+            }
+            if ep.attempts >= AUTO_RECOVERY_MAX_ATTEMPTS {
+                return false;
+            }
+            if ep.attempts > 0 {
+                let idx = usize::from(ep.attempts - 1).min(self.backoff_ms.len() - 1);
+                if now_ms.saturating_sub(ep.last_attempt_ms) < self.backoff_ms[idx] {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn record_attempt(&mut self, now_ms: u64, generation: u64, binding: Option<[u8; 32]>) -> u8 {
+        match &mut self.episode {
+            Some(ep) if ep.generation == generation && ep.binding == binding => {
+                ep.attempts = ep.attempts.saturating_add(1);
+                ep.last_attempt_ms = now_ms;
+                ep.attempts
+            }
+            _ => {
+                self.episode = Some(RecoveryEpisode {
+                    generation,
+                    binding,
+                    attempts: 1,
+                    last_attempt_ms: now_ms,
+                });
+                1
+            }
+        }
+    }
+
+    fn record_healthy(&mut self) {
+        self.episode = None;
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Action {
     Reconcile,
     Status,
@@ -29,9 +113,9 @@ pub(super) enum Action {
 impl Action {
     pub fn from_command(command: &AuthCommand) -> Option<Self> {
         match command {
-            AuthCommand::SetForwardingEnabled { .. } | AuthCommand::ForwardingConfigure { .. } => {
-                Some(Self::Reconcile)
-            }
+            AuthCommand::SetForwardingEnabled { .. }
+            | AuthCommand::ForwardingConfigure { .. }
+            | AuthCommand::ForwardingRecover { .. } => Some(Self::Reconcile),
             AuthCommand::ForwardingStatus { .. } => Some(Self::Status),
             _ => None,
         }
@@ -40,6 +124,7 @@ impl Action {
         match command {
             AuthCommand::SetForwardingEnabled { token, .. }
             | AuthCommand::ForwardingConfigure { token, .. }
+            | AuthCommand::ForwardingRecover { token, .. }
             | AuthCommand::ForwardingStatus { token } => token,
             _ => unreachable!("internal action must match a forwarding command"),
         }
@@ -49,6 +134,7 @@ pub(super) struct Coordinator {
     slot: AsyncMutex<()>,
     units: [String; 2],
     report: PathBuf,
+    recovery: Mutex<RecoveryScheduler>,
     #[cfg(test)]
     test: Option<TestContext>,
 }
@@ -110,6 +196,7 @@ impl Coordinator {
             slot: AsyncMutex::new(()),
             units: [RECONCILE.into(), STATUS.into()],
             report: REPORT.into(),
+            recovery: Mutex::new(RecoveryScheduler::new(AUTO_RECOVERY_BACKOFF_MS)),
             #[cfg(test)]
             test: None,
         }
@@ -163,6 +250,7 @@ impl Coordinator {
             slot: AsyncMutex::new(()),
             units: [settings.reconcile, settings.status],
             report: settings.report,
+            recovery: Mutex::new(RecoveryScheduler::new(AUTO_RECOVERY_BACKOFF_MS)),
             #[cfg(test)]
             test: None,
         })
@@ -238,14 +326,17 @@ impl Coordinator {
             _ => "unconfirmed", // A lost StartUnit reply is never retried.
         };
         let state = controller.0.clone();
-        tokio::task::spawn_blocking(move || {
+        let auth_check = auth.clone();
+        let token_check = token.clone();
+        let before_check = before.clone();
+        let mut value = tokio::task::spawn_blocking(move || {
             // The Root call is over: wait for the locks (each holder releases them without
             // awaiting) instead of reporting Busy, so Busy from this function always means
             // "nothing was dispatched or called" and a caller may retry it.
-            let mut a = auth.lock().map_err(|_| Error::Io)?;
+            let mut a = auth_check.lock().map_err(|_| Error::Io)?;
             let mut s = state.lock().map_err(|_| Error::Io)?;
-            let (after, mut value) = Snapshot::new(&mut a, &mut s, &token)?;
-            if before != after {
+            let (after, mut value) = Snapshot::new(&mut a, &mut s, &token_check)?;
+            if before_check != after {
                 return Err(Error::Forbidden);
             }
             value["service_management_api"] = true.into();
@@ -277,7 +368,118 @@ impl Coordinator {
             Ok(value)
         })
         .await
-        .map_err(|_| Error::Forbidden)?
+        .map_err(|_| Error::Forbidden)??;
+
+        let digest = before.digest()?;
+        let running = value["state"] == "running" && value["process_state_verified"] == true;
+        if running && before.enabled {
+            if let Ok(mut sched) = self.recovery.lock() {
+                sched.record_healthy();
+            }
+        } else if action == Action::Status && before.enabled {
+            let quick_active = value["quick_test_active"] == true;
+            let queued = value["queued"].as_u64().unwrap_or(0);
+            let now_ms = uptime()?;
+            let should_recover = self
+                .recovery
+                .lock()
+                .map(|mut sched| {
+                    if sched.can_attempt(
+                        now_ms,
+                        before.generation,
+                        digest,
+                        before.enabled,
+                        quick_active,
+                        queued,
+                    ) {
+                        sched.record_attempt(now_ms, before.generation, digest);
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if should_recover {
+                let state = controller.0.clone();
+                let auth_revoke = auth.clone();
+                let token_revoke = token.clone();
+                let before_revoke = before.clone();
+                let still_eligible = tokio::task::spawn_blocking(move || {
+                    let mut a = auth_revoke.lock().map_err(|_| Error::Io)?;
+                    let mut s = state.lock().map_err(|_| Error::Io)?;
+                    let (current, _) = Snapshot::new(&mut a, &mut s, &token_revoke)?;
+                    if current != before_revoke || !current.enabled || s.quick.is_some() {
+                        return Ok(false);
+                    }
+                    s.worker = None;
+                    Ok(true)
+                })
+                .await
+                .map_err(|_| Error::Forbidden)??;
+                if still_eligible {
+                    let rec_start = uptime()?;
+                    let rec_job = timeout(self.budget(), async {
+                        let connection = self.connection().await?;
+                        job(&connection, &self.units[0]).await
+                    })
+                    .await;
+                    let rec_obs = match rec_job {
+                        Ok(Ok(Completion::Done)) => {
+                            let path = self.report_path().to_owned();
+                            let uid = self.report_uid();
+                            tokio::task::spawn_blocking(move || read_report(&path, uid))
+                                .await
+                                .ok()
+                                .and_then(std::result::Result::ok)
+                        }
+                        _ => None,
+                    };
+                    let rec_outcome = match rec_job {
+                        Ok(Ok(Completion::Done)) => "completed",
+                        Ok(Ok(Completion::Failed)) => "failed",
+                        _ => "unconfirmed",
+                    };
+                    let state = controller.0.clone();
+                    value = tokio::task::spawn_blocking(move || {
+                        let mut a = auth.lock().map_err(|_| Error::Io)?;
+                        let mut s = state.lock().map_err(|_| Error::Io)?;
+                        let (after, mut value) = Snapshot::new(&mut a, &mut s, &token)?;
+                        if before != after {
+                            return Err(Error::Forbidden);
+                        }
+                        value["service_management_api"] = true.into();
+                        value["quick_test_api"] = true.into();
+                        value["service_action"] = rec_outcome.into();
+                        value["state"] = "awaiting_service".into();
+                        if let Some(report) = rec_obs {
+                            if verified(&after, &report, rec_start, &boot()?, uptime()?)? {
+                                value["state"] = report.state.into();
+                                value["process_state_verified"] = true.into();
+                                value["worker_pid"] = report.worker_pid.into();
+                                value["delivery_api"] = true.into();
+                                value["auto_recovered"] = true.into();
+                            }
+                        }
+                        Ok(value)
+                    })
+                    .await
+                    .map_err(|_| Error::Forbidden)??;
+                    if value["state"] == "running" && value["process_state_verified"] == true {
+                        if let Ok(mut sched) = self.recovery.lock() {
+                            sched.record_healthy();
+                        }
+                    }
+                }
+            }
+        }
+        let attempts = self
+            .recovery
+            .lock()
+            .map(|sched| sched.attempts_for(before.generation, digest))
+            .unwrap_or(0);
+        value["recovery_attempts"] = attempts.into();
+        value["recovery_max_attempts"] = AUTO_RECOVERY_MAX_ATTEMPTS.into();
+        Ok(value)
     }
     pub(super) async fn cleanup_probe(
         &self,

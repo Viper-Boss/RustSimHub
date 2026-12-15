@@ -537,3 +537,57 @@ async fn smtp_history_preserves_trusted_date_across_seconds_and_original_owner_c
     q.check_current_claim(&f.auth.lock().unwrap(), &f.store.handle(), &claim)
         .unwrap();
 }
+
+#[tokio::test]
+async fn failed_not_submitted_job_can_be_manually_retried_via_history_backfill() {
+    let f = Fixture::new();
+    f.incoming("Failed connect message");
+    assert_eq!(f.request(f.configure(0, REQUEST, true)).await["generation"], 1);
+    let preview = f.request(prepare(&f, CHANGE, 1)).await;
+    assert_eq!(preview["preview"]["deliveries"].as_array().unwrap().len(), 1);
+    assert_eq!(f.request(commit(&f, CHANGE, 1, false)).await["state"], "submitted");
+    {
+        let mut s = f.control.0.lock().unwrap();
+        let q = s.queue.as_mut().unwrap();
+        let claim = q
+            .claim_current(&f.auth.lock().unwrap(), &f.store.handle(), 1)
+            .unwrap()
+            .unwrap();
+        let binding = q.current_binding(&f.auth.lock().unwrap()).unwrap();
+        q.finish_report(
+            &binding,
+            &claim,
+            rustsimhub_forwarder::State::Failed,
+            Some(rustsimhub_forwarder::Failure::Connect),
+        )
+        .unwrap();
+    }
+    let status = f
+        .request(AuthCommand::ForwardingStatus {
+            token: f.token.clone(),
+        })
+        .await;
+    assert_eq!(status["failed"], 1);
+    assert_eq!(status["last_failure_reason"], "connect");
+    // Same-generation history preview must offer the definitively NotSubmitted
+    // (`failed`) delivery for explicit manual retry instead of skipping it.
+    let retry_preview = f.request(prepare(&f, SECOND, 1)).await;
+    assert_eq!(retry_preview["state"], "prepared");
+    assert_eq!(retry_preview["preview"]["already_queued_or_recorded"], 0);
+    assert_eq!(
+        retry_preview["preview"]["deliveries"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let retried = f.request(commit(&f, SECOND, 1, false)).await;
+    assert_eq!(retried["state"], "submitted");
+    let status_after = f
+        .request(AuthCommand::ForwardingStatus {
+            token: f.token.clone(),
+        })
+        .await;
+    assert_eq!(status_after["queued"], 1);
+    assert_eq!(status_after["failed"], 0);
+}

@@ -66,6 +66,9 @@ pub struct Status {
     pub queued: usize,
     pub in_flight: usize,
     pub unknown: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_failure_reason: Option<crate::Failure>,
     // Intent alone is never proof that the eventual service has stopped.
     pub process_state_verified: bool,
 }
@@ -434,12 +437,23 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                     })?;
             usize::try_from(count).map_err(|_| Error::Storage)
         };
+        let last_failure_reason: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT f.reason FROM jobs j JOIN receipt_failure f ON f.seq=j.seq \
+                 WHERE j.state IN('failed','unknown','cancelled') ORDER BY j.seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
         Ok(Status {
             enabled: m.enabled,
             generation: m.generation as u64,
             queued: count("queued")?,
             in_flight: count("in_flight")?,
             unknown: count("unknown")?,
+            failed: count("failed")?,
+            last_failure_reason: log::parse_failure(last_failure_reason),
             process_state_verified: false,
         })
     }

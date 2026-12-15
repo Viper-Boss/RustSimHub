@@ -366,7 +366,13 @@ impl Queue {
                     if !preview.range.targets.contains(target_id) || !targets.insert(target_id) {
                         continue;
                     }
-                    let exists: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? AND (generation=? OR state IN('queued','in_flight','unknown','confirmed')))", params![sms.id,target_id,generation as i64], |r| r.get(0))?;
+                    let exists: bool = self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? \
+                         AND ((generation=? AND state!='failed') \
+                         OR state IN('queued','in_flight','unknown','confirmed')))",
+                        params![sms.id, target_id, generation as i64],
+                        |r| r.get(0),
+                    )?;
                     if exists {
                         preview.already_queued_or_recorded += 1;
                         continue;
@@ -558,10 +564,23 @@ impl Queue {
             return Err(Error::Full);
         }
         for (delivery, request) in saved.preview.deliveries.iter().zip(&requests) {
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? AND (generation=? OR state IN('queued','in_flight','unknown','confirmed')))", params![delivery.message_id,delivery.target_id,generation as i64], |r| r.get(0))?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? \
+                 AND ((generation=? AND state!='failed') \
+                 OR state IN('queued','in_flight','unknown','confirmed')))",
+                params![delivery.message_id, delivery.target_id, generation as i64],
+                |r| r.get(0),
+            )?;
             if exists {
                 return Err(Error::Conflict);
             }
+            // Definitively NotSubmitted (`failed`) jobs in the same generation
+            // may be manually re-queued through explicit history preview/commit.
+            tx.execute(
+                "DELETE FROM jobs WHERE message_id=? AND target_id=? AND generation=? \
+                 AND state='failed'",
+                params![delivery.message_id, delivery.target_id, generation as i64],
+            )?;
             tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
         }
         tx.execute(

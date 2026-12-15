@@ -135,6 +135,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | SetupApWifiCommitStatus { .. }
         | NetworkDiagnostics { .. }
         | ForwardingStatus { .. }
+        | ForwardingRecover { .. }
         | SetForwardingEnabled { .. }
         | ForwardingConfigure { .. }
         | ForwardingRules { .. }
@@ -519,6 +520,7 @@ pub(crate) async fn handle(
     let forwarding_command = matches!(
         request.command,
         AuthCommand::ForwardingStatus { .. }
+            | AuthCommand::ForwardingRecover { .. }
             | AuthCommand::SetForwardingEnabled { .. }
             | AuthCommand::ForwardingConfigure { .. }
             | AuthCommand::ForwardingRules { .. }

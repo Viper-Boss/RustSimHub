@@ -253,6 +253,10 @@ pub enum AuthCommand {
     ForwardingStatus {
         token: String,
     },
+    ForwardingRecover {
+        token: String,
+        expected_generation: u64,
+    },
     SetForwardingEnabled {
         token: String,
         expected_generation: u64,
@@ -1072,6 +1076,17 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         }
         AuthCommand::ForwardingStatus { token } | AuthCommand::ForwardingRules { token } => {
             if token.len() != 64 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::ForwardingRecover {
+            token,
+            expected_generation,
+        } => {
+            if token.len() != 64
+                || *expected_generation == 0
+                || *expected_generation > i64::MAX as u64
+            {
                 return Err(invalid());
             }
         }
