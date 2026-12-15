@@ -2837,7 +2837,7 @@ export class DeviceIntegration {
       $(id).hidden = status?.enabled !== true;
       $(id).disabled = locked;
     }
-    $('airsimPair').disabled = locked || !!this.airsimPairing || (status?.window_seconds > 0);
+    $('airsimPair').disabled = locked || !!this.airsimPairing;
     $('airsimClosePairing').disabled = locked;
     $$('[data-airsim-revoke]').forEach(button => { button.disabled = locked || !status; });
   }
@@ -2969,7 +2969,7 @@ export class DeviceIntegration {
   }
 
   openAirsimPairing() {
-    if (this.airsimStatus?.enabled !== true || this.airsimPairing || this.airsimStatus?.window_seconds > 0) return;
+    if (this.airsimStatus?.enabled !== true || this.airsimPairing) return;
     return this.runAirsim(false, async current => {
       const started = performance.now();
       const ticket = await this.api.auth({op:'airsim_open_pairing'});
