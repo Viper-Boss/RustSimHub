@@ -3124,8 +3124,9 @@ export class DeviceIntegration {
     if (phoneLayout?.dataset) phoneLayout.dataset.activeCall = isActive ? 'true' : 'false';
     this.lastCallMetaArgs = [calls, phase];
     this.renderCallMeta(calls, phase);
-    if (enteredLiveControl && this.activePage === 'phone' && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      const target = $('phone-hangup') || $('#page-phone .live-phone-card');
+    const returnedToIdle = wasActive && idle;
+    if ((enteredLiveControl || returnedToIdle) && this.activePage === 'phone' && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      const target = returnedToIdle ? $('#page-phone .page-heading') || $('phone-state') : $('phone-hangup') || $('#page-phone .live-phone-card');
       const rect = target?.getBoundingClientRect?.();
       if (rect && (rect.height > 0 || rect.width > 0)) {
         // On narrow screens the sticky header wraps to several rows.

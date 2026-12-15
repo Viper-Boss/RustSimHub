@@ -889,10 +889,17 @@ html { scroll-padding-block: 5rem; }
   .topbar-insights { display:contents }
   .topbar-leading { grid-area:1 / 1 }
   .nkn-topbar { grid-area:1 / 2 }
-  .device-topbar { grid-area:1 / 3; width:min(100%,36rem); justify-self:center }
+  .device-topbar {
+    grid-area:1 / 3;
+    width:min(100%,36rem);
+    justify-self:center;
+    grid-template-columns:minmax(7.5rem,1.16fr) minmax(max-content,1.32fr) minmax(0,.78fr) minmax(0,1.35fr);
+  }
   .topbar-right { grid-area:1 / 4 }
 }
 @media (min-width:2250px) and (max-width:2480px) {
+  .topbar { padding-inline:.5rem }
+  .topbar-right .top-divider, .owner-button > .i, .owner-button small { display:none }
   .device-topbar > div { padding-inline:.3rem }
 }
 @media (max-width:1720px) {

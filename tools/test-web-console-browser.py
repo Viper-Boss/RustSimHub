@@ -1168,6 +1168,8 @@ def verify_topbar_device(page, width):
         refresh(mode,'on')
         expect(number).to_have_text(expected)
         expect(page.locator('#topbarOperatorLabel')).to_have_text('漫游网络')
+        for field in (operator, rates):
+            assert field.evaluate('el => el.scrollWidth <= el.clientWidth'), width
         expect(operator).to_have_text('中国联通')
         assert number.evaluate('el => el.scrollWidth <= el.clientWidth'), width
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width

@@ -10,6 +10,20 @@ const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', im
 const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
 const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
 const controller = new vm.Script(source.replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\nDeviceIntegration;', {filename:'integration.js'});
+{
+  const scrolls=[];
+  const {ui,get}=fixture(null,Date,{window:{scrollY:210,innerHeight:780,scrollTo:pos=>scrolls.push(pos.top)}});
+  Object.assign(ui,{activePage:'phone',line:{status:'ready',line:1},callTest:{running:false},
+    phone:{observeCallStatus(){}},updateTestButtons(){},renderCallMeta(){}});
+  get('#page-phone .phone-layout').dataset.activeCall='true';
+  get('.topbar').getBoundingClientRect=()=>({bottom:215});
+  get('#page-phone .page-heading').getBoundingClientRect=()=>({height:60,top:60,bottom:120});
+  const idle={available:true,active_calls:0,live_calls:[]};
+  ui.renderCallStatus(idle);
+  ui.renderCallStatus(idle);
+  assert.deepEqual(scrolls,[43], 'uncover the call outcome once, without moving on subsequent polls');
+}
+
 const turn = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
   let resolve, reject;

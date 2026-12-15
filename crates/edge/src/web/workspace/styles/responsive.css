@@ -229,6 +229,12 @@
   }
 }
 
+@media(max-width:912px) {
+  .phone-layout { grid-template-columns: minmax(0,1fr); }
+  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
+  .phone-layout[data-active-call="true"] > .phone-side > .live-phone-card { order: -1; }
+}
+
 @media(max-width:760px) {
   :root {
     --sidebar-w: 246px;
@@ -538,10 +544,6 @@
     border-top: 1px solid var(--border);
     min-height: 370px;
   }
-
-  .phone-layout { grid-template-columns: minmax(0,1fr); }
-  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
-  .phone-layout[data-active-call="true"] > .phone-side > .live-phone-card { order: -1; }
 
   .dialer-display,
   .dialer-grid,
