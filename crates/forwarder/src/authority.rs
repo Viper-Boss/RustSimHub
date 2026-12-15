@@ -197,7 +197,7 @@ impl Queue {
         request_id: &str,
         dedup_key: &str,
         target_id: &str,
-        line: LineEpoch,
+        line: rustsimhub_domain::LineEpoch,
         title: &str,
         text: &str,
         event: &str,
