@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const consoleCode=await readFile(new URL('../crates/edge/src/web/console.js', import.meta.url));
-const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
+const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
 const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', import.meta.url));
 const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
 const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
@@ -39,7 +39,7 @@ function fixture(hold, Clock=Date, globals={}) {
   }
   const document = {getElementById:get, querySelector:get, createElement:node, documentElement:node()};
   document.querySelectorAll = () => [];
-  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
+  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
   const resettable = {reset:noop};
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
@@ -259,6 +259,24 @@ console.log('PASS workspace login ignores stale receipts, policy and refresh com
     ui.renderDeviceLine({...ui.line,own_number});
     assert.equal(get('topbarLineNumber').textContent,'+86 138 0000 0000');
   }
+  for (const [digits,expected] of [
+    ['8613800000000','+86 138 0000 0000'],
+    ['85250001234','+852 5000 1234'],
+    ['351910000123','+351 910 000 123']
+  ]) {
+    for (const prefix of ['', '+', '00']) {
+      const own_number=prefix+digits;
+      const line=Object.freeze({...ui.line,own_number});
+      ui.renderDeviceLine(line);
+      assert.equal(get('topbarLineNumber').textContent,expected);
+      ui.renderDeviceLine({...line,status:'locked'});
+      assert.equal(get('topbarLineNumber').textContent,'号码未提供');
+    }
+  }
+  for (const own_number of ['10010','+85212345','910000123','50001234','+12025550123']) {
+    ui.renderDeviceLine({...ui.line,own_number});
+    assert.equal(get('topbarLineNumber').textContent,own_number);
+  }
   for (const [band,label] of [[3,'4G FDD-LTE'],[41,'4G TD-LTE'],[null,'4G LTE'],[32,'4G LTE']]) {
     const format = new vm.Script(source.replace(/^import .*;$/gm,'').replace(/^export /gm,'') + '\nnetworkTechnology;').runInNewContext();
     assert.equal(format({access_technologies:['lte'],serving_cell:{channel_derived:{band}}}),label);
@@ -269,6 +287,7 @@ console.log('PASS workspace login ignores stale receipts, policy and refresh com
   for (const [operator,operator_code,expected] of [
     ['CHN-CT','46011','中国电信'],
     ['CHN-CMCC','46000','中国移动'],
+    ['Vodafone PT','26801','沃达丰'],
     ['Club','45400','Club']
   ]) {
     const cellular = {...ui.line.radio,operator,operator_code};

@@ -9,7 +9,7 @@ import { DailyPhone, checkedCallOperation } from '/phone.js';
 import { SmsManager, smsBodyText } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
-import { airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
+import { airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
@@ -96,6 +96,7 @@ function currentRadio(line,sample,cachedSignal=null) {
   return {...monitor,...passive,signal_percent,signal_recent,operator:networkView({cellular:{operator}}).operator};
 }
 
+const roamingStates = new Set(['roaming','roaming-sms-only','roaming-csfb-not-preferred']);
 const registrationLabels = new Map([
   ['idle','未注册'], ['home','已注册'], ['searching','搜索中'], ['denied','注册被拒绝'],
   ['roaming','漫游'], ['home-sms-only','仅短信'], ['roaming-sms-only','仅短信漫游'],
@@ -1890,7 +1891,9 @@ export class DeviceIntegration {
         }
       }
     } else if (line.status === 'ready') {
-      this.renderRadioIndicators(currentRadio(line,this.networkForLine(this.network)));
+      const radio = currentRadio(line,this.networkForLine(this.network));
+      this.renderRadioIndicators(radio);
+      this.renderRegistration(radio);
     }
     if (previous!==this.communicationHold()) {
       this.onSmsChange?.();
@@ -1899,7 +1902,6 @@ export class DeviceIntegration {
     }
     const label = LINE[line.status] || 'SIM 状态未知';
     $('simLineState').textContent = label;
-    $('phoneLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
   }
@@ -1917,10 +1919,16 @@ export class DeviceIntegration {
     $('topbarAddress').title = address === host ? host : `${address} · 通过 ${host} 访问`;
   }
 
+  renderRegistration(radio) {
+    const roaming = roamingStates.has(radio.registration);
+    $('topbarOperatorLabel').textContent = roaming ? '漫游网络' : '运营商';
+    const smsOnly = ['home-sms-only','roaming-sms-only'].includes(radio.registration);
+    $('phoneLineState').textContent = smsOnly ? registrationLabels.get(radio.registration)
+      : roaming ? '漫游中 · 通话可能收费' : LINE[this.line?.status] || 'SIM 状态未知';
+  }
+
   renderDeviceLine(line) {
-    const number = line?.status === 'ready' && typeof line.own_number === 'string' &&
-      /^\+?[0-9]{3,15}$/.test(line.own_number) ? line.own_number : null;
-    $('topbarLineNumber').textContent = number?.replace(/^(?:\+?86)?(1[3-9]\d)(\d{4})(\d{4})$/, '+86 $1 $2 $3') || '号码未提供';
+    $('topbarLineNumber').textContent = displayOwnNumber(line) || '号码未提供';
   }
 
   networkForLine(sample) {
@@ -1940,6 +1948,7 @@ export class DeviceIntegration {
     sample = this.networkForLine(sample);
     const radio = currentRadio(this.line,sample);
     $('topbarOperator').textContent = radio.operator || '未知';
+    this.renderRegistration(radio);
     const data = this.line?.status === 'ready' && sample?.available === true ? sample.mobile_data : null;
     const state = ordinaryDataStatus(this.line,sample,basic);
     this.updateMobileData?.(data,state);
@@ -2211,7 +2220,7 @@ export class DeviceIntegration {
     $('overviewCell').dataset.state = noSim || locked ? 'offline' : link ? 'online' : linksKnown ? 'offline' : 'unknown';
     $('overviewCellState').textContent = noSim || locked ? LINE[simState] :
       link ? '已连接' : linksKnown ? '未连接' : '状态未确认';
-    const roaming = ['roaming','roaming-sms-only','roaming-csfb-not-preferred'].includes(cell.registration)
+    const roaming = roamingStates.has(cell.registration)
       ? registrationLabels.get(cell.registration) : '';
     const signalText = stale ? (signal === null ? '信号待更新' : '上次信号 '+Math.round(signal)+'%') :
       (signal === null ? '' : '信号 '+Math.round(signal)+'%');

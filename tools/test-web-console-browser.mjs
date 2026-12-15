@@ -131,7 +131,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {request_id:mobileData.request_id,state:'pending'};
  }
  case 'network_diagnostics':{
-  if(['topbar-active','topbar-local','topbar-cn-prefix','topbar-cn-plus','topbar-control'].includes(mode)){
+  if(['topbar-active','topbar-local','topbar-cn-prefix','topbar-cn-plus','topbar-hk','topbar-pt','topbar-control'].includes(mode)){
    const control=mode==='topbar-control';
    const band=mode==='topbar-local'?3:mode==='topbar-cn-prefix'?41:null;
    return {schema:1,available:true,
@@ -345,9 +345,9 @@ replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:
 replace("case 'line_status':return {status:'ready',line:7};",`case 'line_status':{
   if(mode==='topbar-denied')return {error:'denied'};
   const observed=mode.startsWith('topbar-');
-  const numbers={'topbar-local':'13100001234','topbar-cn-prefix':'8613100001234','topbar-cn-plus':'+8613100001234'};
+  const numbers={'topbar-local':'13100001234','topbar-cn-prefix':'8613100001234','topbar-cn-plus':'+8613100001234','topbar-hk':'85250001234','topbar-pt':'351910000123'};
   return {status:mode==='sim-absent'?'absent':'ready',line:consoleData.line,...(observed?{
-    own_number:numbers[mode]||'+12025550123',radio:{operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}
+    own_number:numbers[mode]||'+12025550123',radio:{registration:['topbar-hk','topbar-pt'].includes(mode)?'roaming':'home',operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}
   }:{})};
  }
  case 'airsim_status':return mode==='airsim-denied'?{error:'denied'}:airsimData;`);

@@ -1163,6 +1163,13 @@ def verify_topbar_device(page, width):
         refresh(mode,'on')
         expect(number).to_have_text('+86 131 0000 1234')
         expect(technology).to_have_text(label)
+        assert number.evaluate('el => el.scrollWidth <= el.clientWidth'), width
+    for mode, expected in [('topbar-hk','+852 5000 1234'), ('topbar-pt','+351 910 000 123')]:
+        refresh(mode,'on')
+        expect(number).to_have_text(expected)
+        expect(page.locator('#topbarOperatorLabel')).to_have_text('漫游网络')
+        expect(operator).to_have_text('中国联通')
+        assert number.evaluate('el => el.scrollWidth <= el.clientWidth'), width
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
     out = Path(os.getenv('RSH_TOPBAR_SCREENSHOTS', '.local/workspace-console'))
     out.mkdir(parents=True, exist_ok=True)
