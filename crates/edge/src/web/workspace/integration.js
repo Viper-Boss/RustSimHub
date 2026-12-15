@@ -1179,7 +1179,7 @@ export class DeviceIntegration {
 
   async refreshAll() {
     if (!this.real) { this.openLogin(); return; }
-    const reads = [this.refreshStatus(), this.refreshLists()];
+    const reads = [this.refreshStatus(true), this.refreshLists()];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
     if (this.activePage === 'forwarding' && !this.forwardPanel.view && !this.forwardPanel.draft &&
         !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
