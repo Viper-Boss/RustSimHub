@@ -1290,9 +1290,9 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 || !request_id
                     .bytes()
                     .all(|b| b.is_ascii_hexdigit() || b == b'-')
-                || plan_expiry_date
-                    .as_ref()
-                    .is_some_and(|d| d.len() != 10 || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-'))
+                || plan_expiry_date.as_ref().is_some_and(|d| {
+                    d.len() != 10 || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                })
             {
                 return Err(invalid());
             }

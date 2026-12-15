@@ -60,13 +60,13 @@ mod airsim;
 #[cfg(target_os = "linux")]
 mod observer;
 #[cfg(target_os = "linux")]
+mod prepaid;
+#[cfg(target_os = "linux")]
 mod recovery_authorization;
 #[cfg(feature = "dev-fixtures")]
 mod recovery_check;
 #[cfg(all(test, target_os = "linux"))]
 mod recovery_ipc_contract_tests;
-#[cfg(target_os = "linux")]
-mod prepaid;
 #[cfg(target_os = "linux")]
 mod sender;
 #[cfg(target_os = "linux")]

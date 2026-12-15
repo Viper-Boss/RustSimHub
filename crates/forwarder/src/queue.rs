@@ -1171,11 +1171,11 @@ impl Queue {
                 request.as_str(),
             ],
         )?;
-        let seq: i64 = self.conn.query_row(
-            "SELECT seq FROM jobs WHERE id=?",
-            [request_id],
-            |r| r.get(0),
-        )?;
+        let seq: i64 =
+            self.conn
+                .query_row("SELECT seq FROM jobs WHERE id=?", [request_id], |r| {
+                    r.get(0)
+                })?;
         self.receipts(seq - 1, 1)?
             .into_iter()
             .next()

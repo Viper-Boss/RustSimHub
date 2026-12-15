@@ -387,7 +387,11 @@ fn build_reset_notice(
         .unwrap_or_else(|| "无".into());
     let hard_note = match (view.communication_deadline, cfg.hard_deadline.as_deref()) {
         (Some(comm), Some(hard)) if comm.format() != hard => {
-            format!("（本地通信推算 {}，独立硬截止日 {} 未顺延）", comm.format(), hard)
+            format!(
+                "（本地通信推算 {}，独立硬截止日 {} 未顺延）",
+                comm.format(),
+                hard
+            )
         }
         _ => String::new(),
     };
@@ -397,7 +401,10 @@ fn build_reset_notice(
     );
     Some(OutboundNotice {
         target_id: target_id.to_owned(),
-        dedup_key: format!("prepaid-reset:{}:{event_key}", &sim_id[..16.min(sim_id.len())]),
+        dedup_key: format!(
+            "prepaid-reset:{}:{event_key}",
+            &sim_id[..16.min(sim_id.len())]
+        ),
         title: "预付费卡已重新计时".into(),
         text,
         event: "prepaid_activation_reset".into(),
@@ -660,8 +667,15 @@ pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) 
         let Ok(mut rt) = runtime().lock() else {
             return;
         };
-        let notice = apply_communication_event(&mut rt.store, &sim_id, &event_id, "outbound_sms", now);
-        if notice.is_some() || rt.store.sims.get(&sim_id).is_some_and(|c| c.last_activity_at == Some(now)) {
+        let notice =
+            apply_communication_event(&mut rt.store, &sim_id, &event_id, "outbound_sms", now);
+        if notice.is_some()
+            || rt
+                .store
+                .sims
+                .get(&sim_id)
+                .is_some_and(|c| c.last_activity_at == Some(now))
+        {
             let _ = save_file(&rt.path, &rt.store);
         }
         (notice, rt.forwarding.clone(), rt.auth.clone())
@@ -700,7 +714,13 @@ pub fn record_outbound_call_answered(fingerprint: [u8; 32], line: LineEpoch, cal
         };
         let notice =
             apply_communication_event(&mut rt.store, &sim_id, &event_id, "outbound_call", now);
-        if notice.is_some() || rt.store.sims.get(&sim_id).is_some_and(|c| c.last_activity_at == Some(now)) {
+        if notice.is_some()
+            || rt
+                .store
+                .sims
+                .get(&sim_id)
+                .is_some_and(|c| c.last_activity_at == Some(now))
+        {
             let _ = save_file(&rt.path, &rt.store);
         }
         (notice, rt.forwarding.clone(), rt.auth.clone())
@@ -852,10 +872,7 @@ pub fn api_configure(
     if let Some(mode) = obj.get("mode").and_then(Value::as_str) {
         cfg.mode = match mode {
             "days" => {
-                let d = obj
-                    .get("days")
-                    .and_then(Value::as_u64)
-                    .unwrap_or(180);
+                let d = obj.get("days").and_then(Value::as_u64).unwrap_or(180);
                 if !(1..=3650).contains(&d) {
                     return Err(Error::InvalidInput);
                 }
@@ -1173,23 +1190,26 @@ mod tests {
         assert_eq!(n1.unwrap().title, "预付费卡已重新计时");
 
         // Duplicate event ID is ignored.
-        assert!(
-            apply_communication_event(&mut store, &sim, "sms:op-1", "outbound_sms", t_sms + 10)
-                .is_none()
-        );
-        // Stale older timestamp cannot rewind latest date.
-        assert!(
-            apply_communication_event(&mut store, &sim, "sms:old", "outbound_sms", t_sms - 3600)
-                .is_none()
-        );
-        // Independent second valid event (answered outbound call) pushes again!
-        let n2 = apply_communication_event(
+        assert!(apply_communication_event(
             &mut store,
             &sim,
-            "call:call-2",
-            "outbound_call",
-            t_sms + 60,
-        );
+            "sms:op-1",
+            "outbound_sms",
+            t_sms + 10
+        )
+        .is_none());
+        // Stale older timestamp cannot rewind latest date.
+        assert!(apply_communication_event(
+            &mut store,
+            &sim,
+            "sms:old",
+            "outbound_sms",
+            t_sms - 3600
+        )
+        .is_none());
+        // Independent second valid event (answered outbound call) pushes again!
+        let n2 =
+            apply_communication_event(&mut store, &sim, "call:call-2", "outbound_call", t_sms + 60);
         assert!(n2.is_some());
         assert!(n2.unwrap().text.contains("主动外呼已接通"));
     }
@@ -1208,7 +1228,10 @@ mod tests {
                 ..SimConfig::default()
             },
         );
-        assert_eq!(compute(&store.sims[&sim], ts(2026, 6, 1, 0)).status, "needs_setup");
+        assert_eq!(
+            compute(&store.sims[&sim], ts(2026, 6, 1, 0)).status,
+            "needs_setup"
+        );
 
         // Independent hard deadline 2026-08-01 is NOT pushed back by an outbound SMS on 2026-06-20.
         store.sims.get_mut(&sim).unwrap().hard_deadline = Some("2026-08-01".into());
@@ -1229,11 +1252,17 @@ mod tests {
     fn calendar_months_and_plan_expiry_mode() {
         // Aug 31 + 6 calendar months = Feb 28 (non-leap) or Feb 29 (leap).
         assert_eq!(
-            CivilDate::parse("2026-08-31").unwrap().add_months(6).format(),
+            CivilDate::parse("2026-08-31")
+                .unwrap()
+                .add_months(6)
+                .format(),
             "2027-02-28"
         );
         assert_eq!(
-            CivilDate::parse("2027-08-31").unwrap().add_months(6).format(),
+            CivilDate::parse("2027-08-31")
+                .unwrap()
+                .add_months(6)
+                .format(),
             "2028-02-29"
         );
 
@@ -1268,7 +1297,10 @@ mod tests {
         )
         .unwrap();
         assert!(notice.is_some());
-        assert_eq!(store.sims[&sim].plan_expiry_date.as_deref(), Some("2027-12-31"));
+        assert_eq!(
+            store.sims[&sim].plan_expiry_date.as_deref(),
+            Some("2027-12-31")
+        );
         // Double click with same request_id is deduplicated.
         assert!(apply_manual_reset(
             &mut store,
