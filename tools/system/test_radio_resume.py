@@ -91,7 +91,7 @@ class ResumeTests(unittest.TestCase):
         fake_pidof.chmod(0o755)
         fake_sleep=self.bin/'sleep'
         work=runtime/'working.test'
-        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\nmkdir -p {work}\nprintf "%s\\n" {work} > {runtime}/ready\n')
+        fake_sleep.write_text(f'#!/bin/sh\necho slept >> {sleep_log}\nmkdir -p {work}\nfor f in SHA256SUMS modem_fs1 modem_fs2 modem_fsc modem_fsg; do : > {work}/$f; done\nprintf "%s\\n" {work} > {runtime}/ready\n')
         fake_sleep.chmod(0o755)
         r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
         self.assertEqual(r.returncode,0,r.stderr)
@@ -106,6 +106,25 @@ class ResumeTests(unittest.TestCase):
         marker=self.root/'carrier-voice.enabled';marker.write_text('RustSimHub.Ufi001c.Unicom.VoLTE.v1\n')
         fake_pidof=self.bin/'pidof';fake_pidof.write_text('#!/bin/sh\necho 1234\n');fake_pidof.chmod(0o755)
         fake_sleep=self.bin/'sleep';fake_sleep.write_text('#!/bin/sh\ntrue\n');fake_sleep.chmod(0o755)
+        r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(a.read_text(),'offline');self.assertEqual(b.read_text(),'offline')
+
+    def test_ufi001c_rejects_empty_dir_or_dead_rmtfs_pid(self):
+        a=self.proc(0,'4080000.remoteproc','offline');b=self.proc(1,'a204000.remoteproc','offline')
+        compat=self.root/'compatible';compat.write_bytes(b'thwc,ufi001c\0qcom,msm8916\0')
+        runtime=self.root/'rmtfs-run';runtime.mkdir()
+        work=runtime/'working.empty';work.mkdir()
+        (runtime/'ready').write_text(str(work)+'\n')
+        marker=self.root/'carrier-voice.enabled';marker.write_text('RustSimHub.Ufi001c.Unicom.VoLTE.v1\n')
+        fake_pidof=self.bin/'pidof';fake_pidof.write_text('#!/bin/sh\necho 1234\n');fake_pidof.chmod(0o755)
+        fake_sleep=self.bin/'sleep';fake_sleep.write_text('#!/bin/sh\ntrue\n');fake_sleep.chmod(0o755)
+        r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
+        self.assertNotEqual(r.returncode,0)
+        self.assertEqual(a.read_text(),'offline');self.assertEqual(b.read_text(),'offline')
+        for f in ('SHA256SUMS','modem_fs1','modem_fs2','modem_fsc','modem_fsg'):
+            (work/f).write_text('x')
+        (runtime/'ready.pid').write_text('999999\n')
         r=self.run_script(compatible=compat,runtime=runtime,marker=marker)
         self.assertNotEqual(r.returncode,0)
         self.assertEqual(a.read_text(),'offline');self.assertEqual(b.read_text(),'offline')

@@ -7,6 +7,40 @@ sys=/sys/class/remoteproc
 test -e "$bundle" || exit 0
 /usr/local/libexec/rustsimhub-device-firmware --check
 (cd /usr/lib/firmware && sha256sum --status -c "$bundle/SHA256SUMS")
+rmtfs_ready() {
+ work=$1
+ [ -n "$work" ] && [ -d "$work" ] && [ ! -L "$work" ] || return 1
+ case "$work" in /run/rustsimhub-rmtfs/working.*) ;; *) return 1;; esac
+ for f in SHA256SUMS modem_fs1 modem_fs2 modem_fsc modem_fsg; do
+  [ -f "$work/$f" ] && [ ! -L "$work/$f" ] || return 1
+ done
+ if [ -f /run/rustsimhub-rmtfs/ready.pid ] && [ ! -L /run/rustsimhub-rmtfs/ready.pid ]; then
+  rpid=$(cat /run/rustsimhub-rmtfs/ready.pid 2>/dev/null || true)
+  case "$rpid" in ''|*[!0-9]*) return 1;; esac
+  kill -0 "$rpid" 2>/dev/null || return 1
+  if [ -r "/proc/$rpid/cmdline" ]; then
+   tr '\000' '\n' < "/proc/$rpid/cmdline" | grep -Fqx -- "$work" || return 1
+  fi
+  return 0
+ fi
+ if command -v pidof >/dev/null 2>&1; then
+  pids=$(pidof rmtfs 2>/dev/null || true)
+  [ -n "$pids" ] || return 1
+  for p in $pids; do
+   if [ -r "/proc/$p/cmdline" ]; then
+    tr '\000' '\n' < "/proc/$p/cmdline" | grep -Fqx -- "$work" && return 0
+   else
+    return 0
+   fi
+  done
+  return 1
+ fi
+ for cmd in /proc/[0-9]*/cmdline; do
+  [ -r "$cmd" ] || continue
+  tr '\000' '\n' < "$cmd" | grep -Fqx -- "$work" && tr '\000' '\n' < "$cmd" | grep -Fq 'rmtfs' && return 0
+ done
+ return 1
+}
 budget=60
 if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/compatible | grep -Fqx thwc,ufi001c && [ -f /var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled ]; then
  wait_rmtfs=20
@@ -16,11 +50,9 @@ if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/com
   if [ -f /run/rustsimhub-rmtfs/ready ] && [ ! -L /run/rustsimhub-rmtfs/ready ]; then
    work=$(cat /run/rustsimhub-rmtfs/ready 2>/dev/null || true)
   fi
-  if [ -n "$work" ] && [ -d "$work" ]; then
-   if ! command -v pidof >/dev/null 2>&1 || pidof rmtfs >/dev/null 2>&1; then
-    ready_ok=yes
-    break
-   fi
+  if rmtfs_ready "$work"; then
+   ready_ok=yes
+   break
   fi
   wait_rmtfs=$((wait_rmtfs - 1))
   budget=$((budget - 1))

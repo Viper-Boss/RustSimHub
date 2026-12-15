@@ -44,6 +44,12 @@ reverify_before_mutation() {
  calls_idle || return 1
  return 0
 }
+mark_unconfirmed_if_active() {
+ if [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ] || [ "$effective_reported" = active ]; then
+  write_effective unconfirmed
+  effective_reported=unconfirmed
+ fi
+}
 sample() {
  state=
  if [ -e "$owned" ] || [ -L "$owned" ]; then
@@ -52,23 +58,23 @@ sample() {
   state=$(cat "$owned")
   case "$state" in RustSimHub.CarrierVoice.Intent.v1.ps|RustSimHub.CarrierVoice.Intent.v1.cs) ;; *) return 0;; esac
  fi
- modem=$(mmcli --timeout=3 -m any -K 2>/dev/null) || return 0
+ modem=$(mmcli --timeout=3 -m any -K 2>/dev/null) || { mark_unconfirmed_if_active; return 0; }
  sim=$(printf '%s\n' "$modem" | awk '$1 == "modem.generic.sim" && $2 == ":" { print $3; exit }')
- printf '%s\n' "$sim" | grep -Eq '^/org/freedesktop/ModemManager1/SIM/[0-9]+$' || return 0
- report=$(mmcli --timeout=3 -i "$sim" -K 2>/dev/null) || return 0
+ printf '%s\n' "$sim" | grep -Eq '^/org/freedesktop/ModemManager1/SIM/[0-9]+$' || { mark_unconfirmed_if_active; return 0; }
+ report=$(mmcli --timeout=3 -i "$sim" -K 2>/dev/null) || { mark_unconfirmed_if_active; return 0; }
  operator=$(printf '%s\n' "$report" | awk '$1 == "sim.properties.operator-code" && $2 == ":" { print $3; exit }')
- printf '%s\n' "$operator" | grep -Eq '^[0-9]{5,6}$' || return 0
+ printf '%s\n' "$operator" | grep -Eq '^[0-9]{5,6}$' || { mark_unconfirmed_if_active; return 0; }
  case "$operator" in 46001|46009) action=--voice-domain-ps-preferred;; *) action=--voice-domain-cs-preferred;; esac
  if [ "$action" = --voice-domain-cs-preferred ] && [ -z "$state" ]; then write_effective baseline; return 0; fi
  if [ "$profile" = RustSimHub.Ufi001c.Unicom.VoLTE.v1 ] && [ "$action" = --voice-domain-ps-preferred ]; then
   # On this board, let the modem rejoin its LTE home network before changing voice preference.
-  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.registration-state +: home$' || return 0
-  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.operator-code +: (46001|46009)$' || return 0
-  printf '%s\n' "$modem" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || return 0
+  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.registration-state +: home$' || { mark_unconfirmed_if_active; return 0; }
+  printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.operator-code +: (46001|46009)$' || { mark_unconfirmed_if_active; return 0; }
+  printf '%s\n' "$modem" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || { mark_unconfirmed_if_active; return 0; }
  fi
  # Retained terminal objects are history; any other object/state blocks changes.
  calls_idle || return 0
- current=$("$helper" --voice-domain-get 2>/dev/null) || return 0
+ current=$("$helper" --voice-domain-get 2>/dev/null) || { mark_unconfirmed_if_active; return 0; }
  if [ "$action" = --voice-domain-ps-preferred ]; then
   if [ "$current" = voice-domain=3 ]; then
    write_effective active
@@ -94,8 +100,10 @@ sample() {
    effective_reported=active
    echo 'carrier voice: Unicom runtime PS preference read back'
   else
+   rc=$?
    write_effective unconfirmed
-   echo "carrier voice: $action failed (exit $?)" >&2
+   effective_reported=unconfirmed
+   echo "carrier voice: $action failed (exit $rc)" >&2
   fi
  else
   if [ "$current" = voice-domain=2 ]; then rm -- "$owned"; write_effective baseline; effective_reported=baseline; return 0; fi
@@ -111,8 +119,10 @@ sample() {
    effective_reported=baseline
    echo 'carrier voice: restored own previous CS preference after carrier change'
   else
+   rc=$?
    write_effective unconfirmed
-   echo "carrier voice: $action failed (exit $?)" >&2
+   effective_reported=unconfirmed
+   echo "carrier voice: $action failed (exit $rc)" >&2
   fi
  fi
 }
