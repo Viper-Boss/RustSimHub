@@ -1085,25 +1085,32 @@ export class DeviceIntegration {
 
   startPolling() {
     this.stopPolling();
+    const gen = (this.pollGeneration = (this.pollGeneration || 0) + 1);
+    const epoch = this.viewEpoch;
     // The phone controller observes the active call itself. Avoid competing
     // with its lease renewal and hangup while the modem is ringing.
     const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
+    const active = () => this.real && this.pollGeneration === gen && this.viewEpoch === epoch;
     this.statusBackoffMs = 5000;
     const scheduleStatus = () => {
+      if (!active()) return;
       this.poll = setTimeout(async () => {
-        if (!this.real) return;
-        if (!defer() && !this.statusPending) await this.refreshStatus();
-        if (this.real) scheduleStatus();
+        this.poll = null;
+        if (!active()) return;
+        if (!defer() && !this.statusPending) {
+          try { await this.refreshStatus(); } catch {}
+        }
+        if (active()) scheduleStatus();
       }, this.statusBackoffMs);
     };
     scheduleStatus();
     this.listPoll = setInterval(() => {
-      if (defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
+      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
       void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
     }, 12000);
   }
-  stopPolling() { clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
+  stopPolling() { this.pollGeneration = (this.pollGeneration || 0) + 1; clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
 
   onPage(page) {
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {

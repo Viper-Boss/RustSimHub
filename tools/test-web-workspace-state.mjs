@@ -719,29 +719,50 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
 console.log('PASS trend cursor follows the selected reading, expires and clears on gaps, reboot or clock change');
 
 {
-  const ticks = new Set(), reads = [];
+  const intervals = new Set(), timeouts = new Set(), reads = [];
   const {ui} = fixture(null, Date, {
-    setInterval(fn) { ticks.add(fn); return fn; },
-    clearInterval(fn) { ticks.delete(fn); }
+    setInterval(fn) { intervals.add(fn); return fn; },
+    clearInterval(fn) { intervals.delete(fn); },
+    setTimeout(fn) { timeouts.add(fn); return fn; },
+    clearTimeout(fn) { timeouts.delete(fn); }
   });
   delete ui.startPolling;
-  ui.refreshStatus = () => reads.push('status');
-  ui.refreshLists = () => reads.push('lists');
+  ui.refreshStatus = () => { reads.push('status'); return Promise.resolve(); };
+  ui.refreshLists = () => { reads.push('lists'); return Promise.resolve(); };
   ui.callTest = {running:true};
   ui.startPolling();
-  const tick = () => ticks.forEach(fn => fn());
-  tick();
+  const tick = async () => {
+    const pendingTimeouts = [...timeouts];
+    timeouts.clear();
+    for (const fn of pendingTimeouts) await fn();
+    for (const fn of [...intervals]) fn();
+  };
+  await tick();
   ui.callTest.running = false;
   ui.phone.working = true;
-  tick();
+  await tick();
   ui.phone.working = false;
   ui.phone.managing = true;
-  tick();
+  await tick();
   assert.deepEqual(reads, []);
   ui.phone.managing = false;
-  tick();
+  await tick();
   assert.deepEqual(reads, ['status','lists']);
+  // Verify an in-flight refreshStatus returning after stopPolling + startPolling
+  // does not leak a second overlapping status timer.
+  let releaseStale;
+  ui.refreshStatus = () => new Promise(resolve => { releaseStale = resolve; });
+  const inFlight = [...timeouts][0];
+  timeouts.clear();
+  const running = inFlight();
   ui.stopPolling();
-  assert.equal(ticks.size, 0);
+  ui.startPolling();
+  assert.equal(timeouts.size, 1);
+  releaseStale();
+  await running;
+  assert.equal(timeouts.size, 1, 'stale refreshStatus must not schedule a duplicate timer');
+  ui.stopPolling();
+  assert.equal(intervals.size, 0);
+  assert.equal(timeouts.size, 0);
   console.log('PASS background lists and status yield to active calls and resume on release');
 }
