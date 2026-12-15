@@ -88,18 +88,66 @@ class StatusLedInstallerTests(unittest.TestCase):
     def test_preserves_explicit_off_config(self):
         self.set_board(b'thwc,ufi001c\0qcom,msm8916\0')
         conf_dst = self.root / 'etc/rustsimhub/status-led.conf'
-        conf_dst.write_text('off\n')
+        conf_dst.write_text('off')  # no trailing newline must still be preserved as off
         conf_dst.chmod(0o644)
         backup = pathlib.Path(self.tmp.name) / 'backup-off'
         res = self.run_installer(
             '--binary', str(self.binary),
             '--sha256', self.sha,
+            '--unit', str(UNIT),
             '--backup-dir', str(backup),
             '--skip-elf-check',
         )
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(conf_dst.read_text(), 'off\n')
+        self.assertEqual(conf_dst.read_text(), 'off')
         self.assertIn('mode=off', res.stdout)
+
+    def test_rejects_invalid_mode_missing_unit_ambiguous_board_and_incomplete_rollback(self):
+        # 1. Invalid mode must fail BEFORE replacing binary.
+        self.set_board(b'thwc,ufi001c\0qcom,msm8916\0')
+        conf_dst = self.root / 'etc/rustsimhub/status-led.conf'
+        conf_dst.write_text('bogus\n')
+        bin_dst = self.root / 'usr/libexec/rustsimhub/rustsimhub-status-led'
+        bin_dst.parent.mkdir(parents=True, exist_ok=True)
+        bin_dst.write_bytes(b'original-binary')
+        res = self.run_installer(
+            '--binary', str(self.binary), '--sha256', self.sha,
+            '--unit', str(UNIT), '--backup-dir', str(pathlib.Path(self.tmp.name) / 'b-bad-mode'),
+            '--skip-elf-check',
+        )
+        self.assertNotEqual(res.returncode, 0)
+        self.assertEqual(bin_dst.read_bytes(), b'original-binary')
+        conf_dst.unlink()
+
+        # 2. Missing unit (neither --unit nor installed unit) must fail.
+        res = self.run_installer(
+            '--binary', str(self.binary), '--sha256', self.sha,
+            '--backup-dir', str(pathlib.Path(self.tmp.name) / 'b-no-unit'),
+            '--skip-elf-check',
+        )
+        self.assertNotEqual(res.returncode, 0)
+
+        # 3. Ambiguous board matching both ufi003 and ufi001c must fail.
+        self.set_board(b'thwc,ufi003\0thwc,ufi001c\0')
+        res = self.run_installer(
+            '--binary', str(self.binary), '--sha256', self.sha,
+            '--unit', str(UNIT), '--backup-dir', str(pathlib.Path(self.tmp.name) / 'b-both-boards'),
+            '--skip-elf-check',
+        )
+        self.assertNotEqual(res.returncode, 0)
+
+        # 4. Rollback refuses when manifest says binary=present but backup binary is missing.
+        self.set_board(b'thwc,ufi003\0qcom,msm8916\0')
+        backup = pathlib.Path(self.tmp.name) / 'b-incomplete'
+        ok = self.run_installer(
+            '--binary', str(self.binary), '--sha256', self.sha,
+            '--unit', str(UNIT), '--backup-dir', str(backup),
+            '--skip-elf-check',
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        (backup / 'rustsimhub-status-led').unlink()
+        rb = self.run_installer('--rollback', str(backup))
+        self.assertNotEqual(rb.returncode, 0)
 
     def test_rejects_bad_digest_and_unknown_board(self):
         self.set_board(b'thwc,ufi003\0qcom,msm8916\0')

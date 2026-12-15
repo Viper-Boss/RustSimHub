@@ -49,9 +49,16 @@ sha256_of() {
 check_board() {
   compat="$root/sys/firmware/devicetree/base/compatible"
   [ -r "$compat" ] || { echo "status-led install: missing $compat" >&2; exit 1; }
-  if tr '\000' '\n' < "$compat" | grep -Fxq 'thwc,ufi003'; then
+  has_003=no
+  has_001c=no
+  if tr '\000' '\n' < "$compat" | grep -Fxq 'thwc,ufi003'; then has_003=yes; fi
+  if tr '\000' '\n' < "$compat" | grep -Fxq 'thwc,ufi001c'; then has_001c=yes; fi
+  if [ "$has_003" = yes ] && [ "$has_001c" = yes ]; then
+    echo "status-led install: ambiguous board compatible matches both ufi003 and ufi001c" >&2
+    exit 1
+  elif [ "$has_003" = yes ]; then
     echo "thwc,ufi003"
-  elif tr '\000' '\n' < "$compat" | grep -Fxq 'thwc,ufi001c'; then
+  elif [ "$has_001c" = yes ]; then
     echo "thwc,ufi001c"
   else
     echo "status-led install: unsupported board compatible" >&2
@@ -66,20 +73,39 @@ conf_dst="$root/etc/rustsimhub/status-led.conf"
 
 if [ "$mode" = rollback ]; then
   [ -d "$backup_dir" ] && [ -f "$backup_dir/manifest" ] || { echo "status-led rollback: invalid backup dir" >&2; exit 1; }
-  if [ -f "$backup_dir/rustsimhub-status-led" ]; then
+  # Pre-validate all required backup files before modifying any target path.
+  if grep -Fxq 'binary=present' "$backup_dir/manifest"; then
+    [ -f "$backup_dir/rustsimhub-status-led" ] && [ ! -L "$backup_dir/rustsimhub-status-led" ] || { echo "status-led rollback: missing binary backup" >&2; exit 1; }
+  elif ! grep -Fxq 'binary=absent' "$backup_dir/manifest"; then
+    echo "status-led rollback: malformed binary manifest entry" >&2; exit 1
+  fi
+  if grep -Fxq 'unit=present' "$backup_dir/manifest"; then
+    [ -f "$backup_dir/rustsimhub-status-led.service" ] && [ ! -L "$backup_dir/rustsimhub-status-led.service" ] || { echo "status-led rollback: missing unit backup" >&2; exit 1; }
+  elif ! grep -Fxq 'unit=absent' "$backup_dir/manifest"; then
+    echo "status-led rollback: malformed unit manifest entry" >&2; exit 1
+  fi
+  if grep -Fxq 'conf=present' "$backup_dir/manifest"; then
+    [ -f "$backup_dir/status-led.conf" ] && [ ! -L "$backup_dir/status-led.conf" ] || { echo "status-led rollback: missing conf backup" >&2; exit 1; }
+  elif ! grep -Fxq 'conf=absent' "$backup_dir/manifest"; then
+    echo "status-led rollback: malformed conf manifest entry" >&2; exit 1
+  fi
+
+  if grep -Fxq 'binary=present' "$backup_dir/manifest"; then
     mkdir -p "$(dirname "$bin_dst")"
     cp -p "$backup_dir/rustsimhub-status-led" "$bin_dst.rollback"
     chmod 0555 "$bin_dst.rollback"
     mv -f "$bin_dst.rollback" "$bin_dst"
-  elif grep -Fxq 'binary=absent' "$backup_dir/manifest"; then
+    [ "$(sha256_of "$bin_dst")" = "$(sha256_of "$backup_dir/rustsimhub-status-led")" ] || { echo "status-led rollback: restored binary verification failed" >&2; exit 1; }
+  else
     rm -f "$bin_dst"
   fi
-  if [ -f "$backup_dir/rustsimhub-status-led.service" ]; then
+  if grep -Fxq 'unit=present' "$backup_dir/manifest"; then
     mkdir -p "$(dirname "$unit_dst")"
     cp -p "$backup_dir/rustsimhub-status-led.service" "$unit_dst.rollback"
     chmod 0644 "$unit_dst.rollback"
     mv -f "$unit_dst.rollback" "$unit_dst"
-  elif grep -Fxq 'unit=absent' "$backup_dir/manifest"; then
+    [ "$(sha256_of "$unit_dst")" = "$(sha256_of "$backup_dir/rustsimhub-status-led.service")" ] || { echo "status-led rollback: restored unit verification failed" >&2; exit 1; }
+  else
     rm -f "$unit_dst"
   fi
   if grep -Fxq 'wants=present' "$backup_dir/manifest"; then
@@ -88,12 +114,13 @@ if [ "$mode" = rollback ]; then
   elif grep -Fxq 'wants=absent' "$backup_dir/manifest"; then
     rm -f "$wants_dst"
   fi
-  if [ -f "$backup_dir/status-led.conf" ]; then
+  if grep -Fxq 'conf=present' "$backup_dir/manifest"; then
     mkdir -p "$(dirname "$conf_dst")"
     cp -p "$backup_dir/status-led.conf" "$conf_dst.rollback"
     chmod 0644 "$conf_dst.rollback"
     mv -f "$conf_dst.rollback" "$conf_dst"
-  elif grep -Fxq 'conf=absent' "$backup_dir/manifest"; then
+    [ "$(sha256_of "$conf_dst")" = "$(sha256_of "$backup_dir/status-led.conf")" ] || { echo "status-led rollback: restored conf verification failed" >&2; exit 1; }
+  else
     rm -f "$conf_dst"
   fi
   if [ "$use_systemctl" = yes ]; then
@@ -118,8 +145,23 @@ if [ "$check_elf" = yes ] && command -v readelf >/dev/null 2>&1; then
 fi
 if [ -n "$unit_src" ]; then
   [ -f "$unit_src" ] && [ ! -L "$unit_src" ] || { echo "status-led install: missing regular unit $unit_src" >&2; exit 1; }
+else
+  [ -f "$unit_dst" ] && [ ! -L "$unit_dst" ] || { echo "status-led install: missing unit file (provide --unit or install unit first)" >&2; exit 1; }
 fi
 board=$(check_board)
+
+# Validate existing configuration BEFORE touching any destination or backup.
+conf_mode="auto"
+conf_exists=no
+if [ -e "$conf_dst" ] || [ -L "$conf_dst" ]; then
+  [ -f "$conf_dst" ] && [ ! -L "$conf_dst" ] || { echo "status-led install: invalid status-led.conf file type" >&2; exit 1; }
+  conf_exists=yes
+  conf_mode=$(cat "$conf_dst")
+  case "$conf_mode" in
+    auto|off) ;;
+    *) echo "status-led install: invalid existing status-led.conf mode" >&2; exit 1 ;;
+  esac
+fi
 
 [ ! -e "$backup_dir" ] || { echo "status-led install: backup dir already exists: $backup_dir" >&2; exit 1; }
 mkdir -p "$backup_dir"
@@ -160,15 +202,7 @@ if [ -n "$unit_src" ]; then
   mv -f "$unit_dst.pending" "$unit_dst"
 fi
 
-# Preserve explicit `off` configuration; only initialize `auto` when absent.
-conf_mode="auto"
-if [ -f "$conf_dst" ]; then
-  read -r conf_mode < "$conf_dst" || conf_mode="auto"
-  case "$conf_mode" in
-    auto|off) ;;
-    *) echo "status-led install: invalid existing status-led.conf mode" >&2; exit 1 ;;
-  esac
-else
+if [ "$conf_exists" = no ]; then
   printf 'auto\n' > "$conf_dst.pending"
   chmod 0644 "$conf_dst.pending"
   mv -f "$conf_dst.pending" "$conf_dst"

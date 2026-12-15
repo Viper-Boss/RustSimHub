@@ -1136,10 +1136,10 @@ export class DeviceIntegration {
       void this.roaming.read();
       void this.readSimPin();
     }
-    if (this.activePage === 'settings' && page !== 'settings') {
-      this.usbShare.suspend();
-      if (this.configurationEnabled) void this.setConfiguration(false);
+    if (this.activePage === 'account' && page !== 'account' && this.configurationEnabled) {
+      void this.setConfiguration(false);
     }
+    if (this.activePage === 'settings' && page !== 'settings') this.usbShare.suspend();
     if (page === 'settings') void this.usbShare.read();
     if (this.activePage === 'forwarding' && page !== 'forwarding') {
       this.forwardPanel.suspend();
