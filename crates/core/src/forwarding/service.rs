@@ -404,7 +404,7 @@ impl Coordinator {
                 let auth_revoke = auth.clone();
                 let token_revoke = token.clone();
                 let before_revoke = before.clone();
-                let still_eligible = tokio::task::spawn_blocking(move || {
+                let still_eligible = tokio::task::spawn_blocking(move || -> Result<bool> {
                     let mut a = auth_revoke.lock().map_err(|_| Error::Io)?;
                     let mut s = state.lock().map_err(|_| Error::Io)?;
                     let (current, _) = Snapshot::new(&mut a, &mut s, &token_revoke)?;
