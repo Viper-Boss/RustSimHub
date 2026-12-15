@@ -315,6 +315,33 @@
         </article>
       </div>
 
+      <article class="card prepaid-card" id="prepaidCountdownCard" hidden aria-labelledby="prepaidOverviewTitle">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">预付费卡激活倒计时</span>
+            <h3 id="prepaidOverviewTitle"><span id="prepaidAliasLabel">当前 SIM 卡</span></h3>
+          </div>
+          <span class="pill neutral" id="prepaidStatusPill">待读取</span>
+        </div>
+        <div class="prepaid-summary">
+          <div class="prepaid-metric">
+            <strong id="prepaidRemainingDays">—</strong>
+            <small id="prepaidRemainingCaption">剩余天数</small>
+          </div>
+          <div class="info-list prepaid-details">
+            <div><span>预计到期日</span><strong id="prepaidDeadlineValue">—</strong></div>
+            <div id="prepaidHardDeadlineRow" hidden><span>独立硬截止日</span><strong id="prepaidHardDeadlineValue">—</strong></div>
+            <div><span>上次重计</span><strong id="prepaidLastResetValue">—</strong></div>
+            <div><span>下次提醒日</span><strong id="prepaidNextReminderValue">—</strong></div>
+          </div>
+        </div>
+        <p class="muted-copy prepaid-note" id="prepaidOverviewNote" role="status"></p>
+        <div class="inline-actions">
+          <button type="button" class="button primary" id="prepaidQuickReset">重新计时</button>
+          <a class="button secondary" href="#settings">倒计时设置</a>
+        </div>
+      </article>
+
       <div class="dashboard-bottom">
         <article class="card connection-card"><div class="card-head"><h3>连接路径</h3><a href="#network" class="text-link">管理网络 <svg class="i"><use href="#i-arrow"/></svg></a></div><div class="connection-flow"><div class="flow-node active"><span><svg class="i"><use href="#i-globe"/></svg></span><div><strong>浏览器</strong><small>当前设备</small></div></div><div class="flow-line"><i></i><span id="flowProtocol">—</span></div><div class="flow-node active"><span><svg class="i"><use href="#i-cpu"/></svg></span><div><strong>RustSimHub</strong><small>等待登录</small></div></div><div class="flow-line"><i></i><span id="flowRadio">—</span></div><div class="flow-node"><span><svg class="i"><use href="#i-signal"/></svg></span><div><strong>运营商</strong><small>—</small></div></div></div></article>
         <article class="card extensions-card"><div class="card-head"><h3>快捷操作</h3></div><div class="quick-actions"><a href="#phone"><span class="quick-icon"><svg class="i"><use href="#i-phone"/></svg></span><strong>拨打电话</strong><small>打开拨号盘</small></a><a href="#network"><span class="quick-icon"><svg class="i"><use href="#i-wifi"/></svg></span><strong>Wi-Fi 设置</strong><small>管理无线网络</small></a><a href="#forwarding"><span class="quick-icon"><svg class="i"><use href="#i-forward"/></svg></span><strong>短信转发</strong><small>配置通知渠道</small></a></div></article>
@@ -1011,6 +1038,56 @@
           <article class="card">
             <div class="card-head"><h3>设备信息</h3><span class="pill neutral" id="settingsDeviceReading">待读取</span></div>
             <div class="info-list"><div><span>设备型号</span><strong>—</strong></div><div><span>在线核心</span><strong>—</strong></div><div><span>操作系统</span><strong>—</strong></div><div><span>内核版本</span><strong>—</strong></div><div><span>运行时间</span><strong>—</strong></div></div>
+          </article>
+          <article class="card prepaid-settings-card" id="prepaidSettingsCard" aria-labelledby="prepaidSettingsTitle">
+            <div class="card-head">
+              <div>
+                <h3 id="prepaidSettingsTitle">预付费卡激活倒计时</h3>
+                <p>按本机稳定 SIM 身份独立开关，默认关闭；复用已有转发渠道，绝不自动发短信、拨号或开流量。</p>
+              </div>
+              <span class="pill neutral" id="prepaidSettingsPill">已关闭</span>
+            </div>
+            <label class="switch-row">
+              <span><strong>为当前 SIM 启用倒计时</strong><small>关闭时不发提醒且不占首页整卡空间</small></span>
+              <input type="checkbox" id="prepaidEnabled">
+            </label>
+            <div class="prepaid-form-grid">
+              <label class="field-label">卡别名或尾号提示<input id="prepaidAlias" maxlength="48" autocomplete="off" placeholder="例如：香港 Club SIM · 尾号 8821"></label>
+              <label class="field-label">保守预设参考<select id="prepaidPreset">
+                <option value="180d">180 天通信周期（常用参考）</option>
+                <option value="6m">6 个自然月通信周期</option>
+                <option value="clubsim_365d">香港 Club SIM（365 天服务组合参考）</option>
+                <option value="vodafone_easy_180d">葡萄牙 Vodafone Easy（180 天非免费通信参考）</option>
+                <option value="custom">自定义</option>
+              </select></label>
+              <label class="field-label">计时方式<select id="prepaidMode">
+                <option value="days">按通信天数重计</option>
+                <option value="months">按自然月重计</option>
+                <option value="plan_expiry">按套餐截止日管理</option>
+              </select></label>
+              <label class="field-label" id="prepaidDaysRow">有效天数（1–3650）<input id="prepaidDays" type="number" min="1" max="3650" value="180"></label>
+              <label class="field-label" id="prepaidMonthsRow" hidden>有效自然月（1–60）<input id="prepaidMonths" type="number" min="1" max="60" value="6"></label>
+              <label class="field-label" id="prepaidLastDateRow">上次有效通信日期<input id="prepaidLastDate" type="date"></label>
+              <label class="field-label" id="prepaidPlanExpiryRow" hidden>套餐截止日<input id="prepaidPlanExpiry" type="date"></label>
+              <label class="field-label">独立硬截止日（可选，不被普通通信推迟）<input id="prepaidHardDeadline" type="date"></label>
+              <label class="field-label">本地提醒时区<select id="prepaidTimezone">
+                <option value="480">UTC+08:00（中国/香港/新加坡）</option>
+                <option value="0">UTC+00:00（英国/葡萄牙标准时）</option>
+                <option value="60">UTC+01:00（中欧/葡夏令时）</option>
+                <option value="540">UTC+09:00（日本/韩国）</option>
+                <option value="-300">UTC-05:00（美东标准时）</option>
+                <option value="-480">UTC-08:00（美西标准时）</option>
+              </select></label>
+              <label class="field-label">提醒推送渠道（复用已有转发目标）<select id="prepaidTargetId"><option value="">未选择推送渠道</option></select></label>
+            </div>
+            <label class="field-label">到期前提醒所需操作说明<input id="prepaidActionHint" maxlength="160" autocomplete="off" placeholder="例如：发送一条计费短信或拨打并接通一通非免费电话"></label>
+            <p class="muted-copy" id="prepaidPresetNote"></p>
+            <p class="muted-copy" id="prepaidTargetWarning" hidden></p>
+            <div class="inline-actions">
+              <button type="button" class="button primary" id="prepaidSave">保存设置</button>
+              <button type="button" class="button secondary" id="prepaidSettingsReset">立即重新计时</button>
+            </div>
+            <p class="muted-copy" id="prepaidSettingsStatus" role="status">登录后读取当前 SIM 卡配置。</p>
           </article>
         </div>
         <div>

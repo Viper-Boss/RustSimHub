@@ -1251,3 +1251,51 @@ a.performance-tile:hover { border-color:var(--tone) }
   #page-events .event-toolbar button { white-space: normal; height: auto; min-height: 44px; }
   #page-events .device-event-columns li span { max-width: 6em; }
 }
+
+
+/* Prepaid SIM activation countdown card & settings */
+.prepaid-card {
+  margin-bottom: 18px;
+}
+.prepaid-card[data-prepaid-state="warning"] {
+  border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border, currentColor));
+  box-shadow: inset 3px 0 0 var(--warning, #d97706);
+}
+.prepaid-card[data-prepaid-state="expired"] {
+  border-color: color-mix(in srgb, var(--danger, #dc2626) 60%, var(--border, currentColor));
+  box-shadow: inset 3px 0 0 var(--danger, #dc2626);
+}
+.prepaid-summary {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+.prepaid-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+}
+.prepaid-metric strong {
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.prepaid-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  margin: 10px 0;
+}
+.prepaid-note {
+  margin: 6px 0 12px;
+}
+@media (max-width: 720px) {
+  .prepaid-summary,
+  .prepaid-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

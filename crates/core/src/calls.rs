@@ -741,8 +741,15 @@ impl Worker {
         let summary = self.while_servicing_media(observe).await?;
         if summary.modem_state == 4 {
             let id = summary.id.clone();
-            let notification =
-                tokio::task::spawn_blocking(move || crate::status_led::connected(&id));
+            let outbound = summary.direction == 2;
+            let fp = b.context.fingerprint;
+            let line = summary.line;
+            let notification = tokio::task::spawn_blocking(move || {
+                crate::status_led::connected(&id);
+                if outbound {
+                    crate::prepaid::record_outbound_call_answered(fp, line, &id);
+                }
+            });
             let _ = self.while_servicing_media(notification).await;
         }
         let id = summary.id.clone();

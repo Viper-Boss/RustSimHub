@@ -255,6 +255,11 @@ impl Auth {
         self.authorize(token, Scope::StatusRead)?;
         Ok(self.store.line_status()?)
     }
+    pub fn current_sim_fingerprint(
+        &self,
+    ) -> Result<(rustsimhub_domain::LineEpoch, String, Option<[u8; 32]>)> {
+        Ok(self.store.current_sim_fingerprint()?)
+    }
     pub fn inbox(
         &mut self,
         token: &str,

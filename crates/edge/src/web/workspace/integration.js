@@ -535,6 +535,11 @@ export class DeviceIntegration {
     click('accountCopyBrowser', () => this.copyText(this.browserKey(),'浏览器公钥已复制'));
     click('configurationStart', () => this.setConfiguration(true));
     click('configurationStop', () => this.setConfiguration(false));
+    click('prepaidQuickReset', () => this.resetPrepaid());
+    click('prepaidSettingsReset', () => this.resetPrepaid());
+    click('prepaidSave', () => this.savePrepaid());
+    $('prepaidMode')?.addEventListener('change', () => this.syncPrepaidModeFields());
+    $('prepaidPreset')?.addEventListener('change', () => this.applyPrepaidPreset());
     click('connectDevice', () => this.real ? location.hash = 'account' : this.openLogin());
     click('checkUpdate', () => {
       this.requireLogin();
@@ -830,6 +835,184 @@ export class DeviceIntegration {
     if (this.configurationEnabled) void this.configurationIndicator.set(false);
     this.api.logout();
   }
+  syncPrepaidModeFields() {
+    const mode = $('prepaidMode')?.value || 'days';
+    if ($('prepaidDaysRow')) $('prepaidDaysRow').hidden = mode !== 'days';
+    if ($('prepaidMonthsRow')) $('prepaidMonthsRow').hidden = mode !== 'months';
+    if ($('prepaidLastDateRow')) $('prepaidLastDateRow').hidden = mode === 'plan_expiry';
+    if ($('prepaidPlanExpiryRow')) $('prepaidPlanExpiryRow').hidden = mode !== 'plan_expiry';
+  }
+  applyPrepaidPreset() {
+    const preset = $('prepaidPreset')?.value || 'custom';
+    const notes = {
+      '180d': '保守参考：每 180 天记录一次有效通信。实际保号规则请以运营商官方说明为准。',
+      '6m': '保守参考：按 6 个自然月推算截止日，月末日期自动对齐目标月末。',
+      'clubsim_365d': '香港 Club SIM 官方说明：最后一个服务组合结束后 365 天内再订服务组合。请核对套餐并续订，普通通信不会自动推迟套餐截止日。',
+      'vodafone_easy_180d': '葡萄牙 Vodafone Easy 官方说明：每 6 个月一次非免费通信或充值。此预设仅供参考，不会套用到其他葡萄牙卡。',
+      'custom': '自定义周期或套餐截止日，可独立设置不被普通通信推迟的硬截止日。',
+    };
+    if ($('prepaidPresetNote')) $('prepaidPresetNote').textContent = notes[preset] || '';
+    if (preset === '180d' || preset === 'vodafone_easy_180d') {
+      $('prepaidMode').value = 'days';
+      $('prepaidDays').value = '180';
+      if (preset === 'vodafone_easy_180d') $('prepaidActionHint').value = '完成一次非免费通信或充值（请核对计费状态）';
+    } else if (preset === '6m') {
+      $('prepaidMode').value = 'months';
+      $('prepaidMonths').value = '6';
+    } else if (preset === 'clubsim_365d') {
+      $('prepaidMode').value = 'plan_expiry';
+      $('prepaidActionHint').value = '核对 Club SIM 服务组合并在 365 天期限内续订新组合';
+    }
+    this.syncPrepaidModeFields();
+  }
+  async readPrepaid() {
+    if (!this.real) return;
+    const epoch = this.viewEpoch;
+    try {
+      const data = await this.api.auth({ op: 'prepaid_status' });
+      if (!this.current(epoch)) return;
+      this.renderPrepaid(data);
+    } catch {
+      if (this.current(epoch) && $('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
+    }
+  }
+  renderPrepaid(data) {
+    if (!data || !$('prepaidCountdownCard')) return;
+    this.prepaidData = data;
+    const card = $('prepaidCountdownCard');
+    card.hidden = !data.enabled;
+    card.dataset.prepaidState = data.status || 'disabled';
+    if ($('prepaidAliasLabel')) $('prepaidAliasLabel').textContent = data.alias || (data.sim_tag ? `SIM-${data.sim_tag.slice(0, 6)}` : '当前 SIM 卡');
+    const pillMap = {
+      ok: ['正常', 'success'],
+      warning: ['15 天内临期提醒', 'warning'],
+      expired: ['已到期 · 需核实', 'danger'],
+      needs_setup: ['请设置起点日期', 'neutral'],
+      disabled: ['已关闭', 'neutral'],
+    };
+    const [pillText, pillCls] = pillMap[data.status] || ['待读取', 'neutral'];
+    for (const id of ['prepaidStatusPill', 'prepaidSettingsPill']) {
+      const el = $(id);
+      if (!el) continue;
+      el.textContent = pillText;
+      el.className = `pill ${pillCls}`;
+    }
+    if ($('prepaidRemainingDays')) {
+      if (data.status === 'expired') $('prepaidRemainingDays').textContent = '已到期';
+      else if (typeof data.remaining_days === 'number') $('prepaidRemainingDays').textContent = `${data.remaining_days} 天`;
+      else $('prepaidRemainingDays').textContent = '待设置';
+    }
+    if ($('prepaidDeadlineValue')) $('prepaidDeadlineValue').textContent = data.effective_deadline || '未设置';
+    if ($('prepaidHardDeadlineRow')) {
+      $('prepaidHardDeadlineRow').hidden = !data.hard_deadline;
+      if (data.hard_deadline && $('prepaidHardDeadlineValue')) $('prepaidHardDeadlineValue').textContent = data.hard_deadline;
+    }
+    if ($('prepaidLastResetValue')) {
+      const when = data.last_activity_date || '尚未记录';
+      $('prepaidLastResetValue').textContent = data.last_reason_label ? `${when} · ${data.last_reason_label}` : when;
+    }
+    if ($('prepaidNextReminderValue')) $('prepaidNextReminderValue').textContent = data.next_reminder_date || '无';
+    if ($('prepaidOverviewNote')) {
+      if (data.status === 'needs_setup') $('prepaidOverviewNote').textContent = '尚未录入有效起点或截止日，请先在设置中录入上次有效日期（不以开机或首次开启时间冒充）。';
+      else if (data.status === 'expired') $('prepaidOverviewNote').textContent = '预计截止日已到，请核实运营商实际状态（本设备不推断已停机）。';
+      else if (data.last_notice && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = `最近一次推送未送达（${data.last_notice.error || '通道不可用'}），本地重计状态已保留。`;
+      else $('prepaidOverviewNote').textContent = '';
+    }
+    if ($('prepaidEnabled')) $('prepaidEnabled').checked = Boolean(data.enabled);
+    if ($('prepaidAlias')) $('prepaidAlias').value = data.alias || '';
+    if ($('prepaidPreset')) $('prepaidPreset').value = data.preset || '180d';
+    if ($('prepaidMode')) $('prepaidMode').value = data.mode || 'days';
+    if ($('prepaidDays') && data.days) $('prepaidDays').value = String(data.days);
+    if ($('prepaidMonths') && data.months) $('prepaidMonths').value = String(data.months);
+    if ($('prepaidLastDate')) $('prepaidLastDate').value = data.last_activity_date || '';
+    if ($('prepaidPlanExpiry')) $('prepaidPlanExpiry').value = data.plan_expiry_date || '';
+    if ($('prepaidHardDeadline')) $('prepaidHardDeadline').value = data.hard_deadline || '';
+    if ($('prepaidTimezone') && typeof data.timezone_offset_minutes === 'number') $('prepaidTimezone').value = String(data.timezone_offset_minutes);
+    if ($('prepaidActionHint')) $('prepaidActionHint').value = data.action_hint || '';
+    const select = $('prepaidTargetId');
+    if (select) {
+      const targets = Array.isArray(data.targets) ? data.targets : [];
+      select.replaceChildren();
+      const empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = targets.length ? '不推送（仅页面显示）' : '暂无可用转发目标';
+      select.append(empty);
+      for (const t of targets) {
+        const opt = document.createElement('option');
+        opt.value = t.id;
+        opt.textContent = `${t.kind} · ${t.id.slice(0, 8)}`;
+        select.append(opt);
+      }
+      select.value = data.target_id || '';
+      if ($('prepaidTargetWarning')) {
+        const missing = data.enabled && (!data.forwarding_enabled || !targets.length || !select.value);
+        $('prepaidTargetWarning').hidden = !missing;
+        if (missing) {
+          $('prepaidTargetWarning').textContent = !targets.length
+            ? '当前尚未配置转发目标，请先在「短信转发」中配置钉钉等现有渠道。'
+            : !data.forwarding_enabled
+              ? '转发服务当前处于关闭状态，提醒推送将无法发出。'
+              : '未选择推送渠道：到期提醒与重计推送将不会发送。';
+        }
+      }
+    }
+    this.syncPrepaidModeFields();
+    if ($('prepaidSettingsStatus')) {
+      $('prepaidSettingsStatus').textContent = data.sim_ready ? '已按本机稳定 SIM 身份加载配置。' : '当前未检测到就绪 SIM 卡。';
+    }
+  }
+  async savePrepaid() {
+    this.requireLogin();
+    const button = $('prepaidSave');
+    if (button.disabled) return;
+    button.disabled = true;
+    try {
+      const mode = $('prepaidMode').value;
+      const config = {
+        enabled: $('prepaidEnabled').checked,
+        alias: $('prepaidAlias').value.trim(),
+        preset: $('prepaidPreset').value,
+        mode,
+        days: Number($('prepaidDays').value) || 180,
+        months: Number($('prepaidMonths').value) || 6,
+        last_activity_date: $('prepaidLastDate').value || null,
+        plan_expiry_date: $('prepaidPlanExpiry').value || null,
+        hard_deadline: $('prepaidHardDeadline').value || null,
+        timezone_offset_minutes: Number($('prepaidTimezone').value) || 0,
+        target_id: $('prepaidTargetId').value || null,
+        action_hint: $('prepaidActionHint').value.trim(),
+      };
+      const data = await this.api.auth({ op: 'prepaid_configure', config });
+      this.renderPrepaid(data);
+      $('prepaidSettingsStatus').textContent = '预付费卡倒计时设置已保存。';
+    } catch (error) {
+      $('prepaidSettingsStatus').textContent = `保存失败：${error.message}`;
+    } finally {
+      button.disabled = false;
+    }
+  }
+  async resetPrepaid() {
+    this.requireLogin();
+    if (this.prepaidResetting) return;
+    this.prepaidResetting = true;
+    const buttons = [$('prepaidQuickReset'), $('prepaidSettingsReset')].filter(Boolean);
+    for (const b of buttons) b.disabled = true;
+    try {
+      const planExpiry = $('prepaidMode')?.value === 'plan_expiry' ? ($('prepaidPlanExpiry')?.value || null) : null;
+      const data = await this.api.auth({
+        op: 'prepaid_reset',
+        request_id: crypto.randomUUID(),
+        plan_expiry_date: planExpiry,
+      });
+      this.renderPrepaid(data);
+      if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = '已完成重新计时并尝试推送通知。';
+    } catch (error) {
+      if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = `重新计时失败：${error.message}`;
+    } finally {
+      this.prepaidResetting = false;
+      for (const b of buttons) b.disabled = false;
+    }
+  }
   async readConfiguration({signal}) {
     const epoch = this.viewEpoch, token = this.api.token, started = performance.now();
     if (document.hidden || this.phoneBusy() || this.callTest.running || this.wifiBusy) throw Error('当前无法查询配置状态');
@@ -1124,7 +1307,11 @@ export class DeviceIntegration {
       void this.readSimPin();
     }
     if (this.activePage === 'settings' && page !== 'settings') this.usbShare.suspend();
-    if (page === 'settings') void this.usbShare.read();
+    if (page === 'settings') {
+      void this.usbShare.read();
+      void this.readPrepaid();
+    }
+    if (page === 'overview') void this.readPrepaid();
     if (this.activePage === 'forwarding' && page !== 'forwarding') {
       this.forwardPanel.suspend();
       this.forwardHistory.reset();

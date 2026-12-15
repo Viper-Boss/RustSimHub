@@ -908,6 +908,89 @@ pub fn prepare_test(
     Ok(delivery)
 }
 
+/// Prepare a metadata-only notice (e.g. prepaid SIM activation countdown) for an
+/// existing forwarding target without altering SMS/call forwarding rules or scope.
+pub fn prepare_notice(
+    target: &Target,
+    request_id: &str,
+    title: &str,
+    text: &str,
+    event: &str,
+    line: LineEpoch,
+) -> Result<PreparedDelivery> {
+    target.destination.validate()?;
+    if !uuid(&target.id)
+        || !uuid(request_id)
+        || title.trim().is_empty()
+        || title.len() > 128
+        || text.trim().is_empty()
+        || text.len() > 1024
+        || event.trim().is_empty()
+        || event.len() > 64
+    {
+        return Err(Error::Invalid);
+    }
+    let message = Message {
+        id: request_id.into(),
+        line,
+        sender: title.into(),
+        timestamp: String::new(),
+        body: text.into(),
+        duplicate_candidate: false,
+        binary: false,
+    };
+    let rule = Rule {
+        id: "00000000-0000-4000-8000-000000000297".into(),
+        targets: vec![target.id.clone()],
+        sender_equals: None,
+        body_contains: None,
+        line: None,
+        share: Share::FullText,
+        conditions: None,
+    };
+    #[cfg(feature = "smtp-production-candidate")]
+    if matches!(target.destination, Destination::Email { .. }) {
+        return crate::smtp_candidate::prepare_email(
+            &target.destination,
+            &message,
+            Share::FullText,
+            request_id,
+            time::OffsetDateTime::now_utc(),
+        );
+    }
+    let mut delivery = prepare(target, &rule, &message, request_id)?;
+    #[cfg(feature = "smtp-production-candidate")]
+    let request = match &mut delivery {
+        PreparedDelivery::Https { request } => request,
+        _ => return Err(Error::Invalid),
+    };
+    #[cfg(not(feature = "smtp-production-candidate"))]
+    let request = &mut delivery;
+    let mut value: serde_json::Value = serde_json::from_str(request.body.expose())?;
+    match target.destination {
+        Destination::Webhook { .. } => {
+            value = serde_json::json!({"format":1,"event":event,"delivery_id":request_id,"title":title,"text":text});
+        }
+        Destination::Bark { .. } => {
+            value["title"] = title.into();
+            value["body"] = text.into();
+        }
+        Destination::Telegram { .. } => {
+            value["text"] = format!("{title}\n{text}").into();
+        }
+        Destination::Dingtalk { .. }
+        | Destination::Wecom { .. }
+        | Destination::Feishu { .. }
+        | Destination::Serverchan { .. }
+        | Destination::Pushplus { .. }
+        | Destination::Gotify { .. } => {}
+        #[cfg(feature = "smtp-production-candidate")]
+        Destination::Email { .. } => return Err(Error::Invalid),
+    }
+    request.body = Secret::new(serde_json::to_string(&value)?);
+    Ok(delivery)
+}
+
 #[cfg(test)]
 pub(crate) fn test_https(request: &PreparedDelivery) -> &PreparedRequest {
     https_request(request).expect("HTTPS fixture")
