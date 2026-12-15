@@ -72,8 +72,8 @@ sample() {
   printf '%s\n' "$modem" | grep -Eq '^modem.3gpp.operator-code +: (46001|46009)$' || { mark_unconfirmed_if_active; return 0; }
   printf '%s\n' "$modem" | grep -Eq '^modem.generic.access-technologies.value\[[0-9]+\] +: lte$' || { mark_unconfirmed_if_active; return 0; }
  fi
- # Retained terminal objects are history; any other object/state blocks changes.
- calls_idle || return 0
+ # Read current voice domain first (read-only) so stale/drifted state is always detected
+ # even when calls cannot be confirmed idle; mutations still strictly require calls_idle.
  current=$("$helper" --voice-domain-get 2>/dev/null) || { mark_unconfirmed_if_active; return 0; }
  if [ "$action" = --voice-domain-ps-preferred ]; then
   if [ "$current" = voice-domain=3 ]; then
@@ -81,14 +81,16 @@ sample() {
    effective_reported=active
    return 0
   fi
-  if [ "$current" = voice-domain=2 ] && [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ]; then
+  if [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ]; then
    write_effective stale-after-attempt
    if [ "$effective_reported" != stale ]; then
-    echo 'carrier voice: previous PS intent is no longer active (readback voice-domain=2); manual review or restart required' >&2
+    echo "carrier voice: previous PS intent is no longer active (readback $current); manual review or restart required" >&2
     effective_reported=stale
    fi
    return 0
   fi
+  # Retained terminal objects are history; any other object/state blocks changes.
+  calls_idle || return 0
   # Persist intent BEFORE the only mutation. Even a lost response or a service
   # restart cannot silently repeat it. A preexisting PS preference is not ours.
   [ "$current" = voice-domain=2 ] && [ -z "$state" ] || return 0
@@ -107,6 +109,7 @@ sample() {
   fi
  else
   if [ "$current" = voice-domain=2 ]; then rm -- "$owned"; write_effective baseline; effective_reported=baseline; return 0; fi
+  calls_idle || return 0
   [ "$current" = voice-domain=3 ] && [ "$state" = RustSimHub.CarrierVoice.Intent.v1.ps ] || return 0
   reverify_before_mutation || return 0
   (set -C; printf 'RustSimHub.CarrierVoice.Intent.v1.cs\n' > "$owned.pending") || return 0

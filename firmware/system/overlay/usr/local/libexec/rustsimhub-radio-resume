@@ -7,6 +7,17 @@ sys=/sys/class/remoteproc
 test -e "$bundle" || exit 0
 /usr/local/libexec/rustsimhub-device-firmware --check
 (cd /usr/lib/firmware && sha256sum --status -c "$bundle/SHA256SUMS")
+rmtfs_pid_matches() {
+ pid=$1
+ work=$2
+ case "$pid" in ''|*[!0-9]*) return 1;; esac
+ kill -0 "$pid" 2>/dev/null || return 1
+ if [ -d /proc ]; then
+  [ -r "/proc/$pid/cmdline" ] || return 1
+  tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fqx -- "$work" || return 1
+ fi
+ return 0
+}
 rmtfs_ready() {
  work=$1
  [ -n "$work" ] && [ -d "$work" ] && [ ! -L "$work" ] || return 1
@@ -16,33 +27,30 @@ rmtfs_ready() {
  done
  if [ -f /run/rustsimhub-rmtfs/ready.pid ] && [ ! -L /run/rustsimhub-rmtfs/ready.pid ]; then
   rpid=$(cat /run/rustsimhub-rmtfs/ready.pid 2>/dev/null || true)
-  case "$rpid" in ''|*[!0-9]*) return 1;; esac
-  kill -0 "$rpid" 2>/dev/null || return 1
-  if [ -r "/proc/$rpid/cmdline" ]; then
-   tr '\000' '\n' < "/proc/$rpid/cmdline" | grep -Fqx -- "$work" || return 1
-  fi
-  return 0
+  rmtfs_pid_matches "$rpid" "$work" && return 0
+  return 1
  fi
  if command -v pidof >/dev/null 2>&1; then
   pids=$(pidof rmtfs 2>/dev/null || true)
   [ -n "$pids" ] || return 1
   for p in $pids; do
-   if [ -r "/proc/$p/cmdline" ]; then
-    tr '\000' '\n' < "/proc/$p/cmdline" | grep -Fqx -- "$work" && return 0
-   else
-    return 0
-   fi
+   rmtfs_pid_matches "$p" "$work" && return 0
   done
   return 1
  fi
- for cmd in /proc/[0-9]*/cmdline; do
-  [ -r "$cmd" ] || continue
-  tr '\000' '\n' < "$cmd" | grep -Fqx -- "$work" && tr '\000' '\n' < "$cmd" | grep -Fq 'rmtfs' && return 0
- done
+ if [ -d /proc ]; then
+  for cmd in /proc/[0-9]*/cmdline; do
+   [ -r "$cmd" ] || continue
+   tr '\000' '\n' < "$cmd" | grep -Fqx -- "$work" && tr '\000' '\n' < "$cmd" | grep -Fq 'rmtfs' && return 0
+  done
+ fi
  return 1
 }
 budget=60
+ufi001c_voice=no
+rmtfs_work=
 if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/compatible | grep -Fqx thwc,ufi001c && [ -f /var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled ]; then
+ ufi001c_voice=yes
  wait_rmtfs=20
  ready_ok=no
  while [ "$wait_rmtfs" -gt 0 ] && [ "$budget" -gt 0 ]; do
@@ -51,6 +59,7 @@ if [ -r /proc/device-tree/compatible ] && tr '\000' '\n' < /proc/device-tree/com
    work=$(cat /run/rustsimhub-rmtfs/ready 2>/dev/null || true)
   fi
   if rmtfs_ready "$work"; then
+   rmtfs_work=$work
    ready_ok=yes
    break
   fi
@@ -69,7 +78,12 @@ for p in "$sys"/*; do
  state=$(cat "$p/state")
  case "$state" in
   running) continue;;
-  offline) printf start > "$p/state";;
+  offline)
+   if [ "$ufi001c_voice" = yes ]; then
+    rmtfs_ready "$rmtfs_work" || { echo "radio resume: rmtfs exited before starting $name" >&2; exit 1; }
+   fi
+   printf start > "$p/state"
+   ;;
   *) echo "radio resume: $name state $state requires manual review" >&2; exit 1;;
  esac
  while [ "$(cat "$p/state")" != running ]; do
