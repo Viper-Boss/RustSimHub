@@ -2655,9 +2655,24 @@ export class DeviceIntegration {
     $('phoneActivity').hidden = !phase || this.callTest.running;
     $('phoneActivity').textContent = label+' · 打开电话';
     const phoneLayout = $('#page-phone .phone-layout');
-    if (phoneLayout?.dataset) phoneLayout.dataset.activeCall = phase ? 'true' : 'false';
+    const wasActive = phoneLayout?.dataset?.activeCall === 'true';
+    const isActive = !!phase;
+    const phaseCode = phase ? phase[0] : null;
+    const enteredLiveControl = isActive && (!wasActive || (this.lastCallPhaseCode !== phaseCode && (phaseCode === 4 || phaseCode === 1 || phaseCode === 2)));
+    this.lastCallPhaseCode = phaseCode;
+    if (phoneLayout?.dataset) phoneLayout.dataset.activeCall = isActive ? 'true' : 'false';
     this.lastCallMetaArgs = [calls, phase];
     this.renderCallMeta(calls, phase);
+    if (enteredLiveControl && this.activePage === 'phone' && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      const target = $('phone-hangup') || $('#page-phone .live-phone-card');
+      const rect = target?.getBoundingClientRect?.();
+      if (rect && (rect.height > 0 || rect.width > 0)) {
+        const bottomLimit = Math.max(200, (window.innerHeight || 640) - 72);
+        if (rect.top < 56 || rect.bottom > bottomLimit) {
+          window.scrollTo({ top: Math.max(0, (window.scrollY || 0) + rect.top - 84), behavior: 'instant' });
+        }
+      }
+    }
   }
   renderCallMeta(calls, phase) {
     const meta = $('phoneCallMeta');
