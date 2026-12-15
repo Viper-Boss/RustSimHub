@@ -60,6 +60,8 @@ mod airsim;
 #[cfg(target_os = "linux")]
 mod observer;
 #[cfg(target_os = "linux")]
+mod opensource_notice;
+#[cfg(target_os = "linux")]
 mod prepaid;
 #[cfg(target_os = "linux")]
 mod recovery_authorization;
