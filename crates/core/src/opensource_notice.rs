@@ -14,10 +14,13 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-pub const NOTICE_TITLE: &str = "RustSimHub 免费开源声明";
+pub const NOTICE_TITLE: &str = "RustSimHub 免费开源声明 / Free Open-Source Notice";
 pub const NOTICE_TEXT: &str = "您当前使用的是完全免费开源的 RustSimHub 项目，由 Viper Boss \
     免费制作并基于 AGPL-3.0 协议开源在 GitHub。如果您是付费购买的此软件，说明您可能被骗了。\
-    欢迎支持我们的开源项目：https://github.com/Viper-Boss/RustSimHub";
+    欢迎支持我们的开源项目：https://github.com/Viper-Boss/RustSimHub\n\
+    You are using RustSimHub, a completely free and open-source project created by Viper Boss \
+    under the AGPL-3.0 license on GitHub. If you paid for this software, you may have been \
+    scammed. Please support our open-source project: https://github.com/Viper-Boss/RustSimHub";
 pub const NOTICE_EVENT: &str = "opensource_notice";
 pub const STATE_FILE_NAME: &str = "forwarding_opensource_notice.json";
 pub const MIN_VALID_UNIX_SECS: i64 = 1_700_000_000;
@@ -348,16 +351,10 @@ mod tests {
         assert_eq!(state.first_enabled_at, None);
 
         let t0 = MIN_VALID_UNIX_SECS + 5_000;
-        assert_eq!(
-            evaluate_tick(&mut state, false, true, t0),
-            TickAction::Noop
-        );
+        assert_eq!(evaluate_tick(&mut state, false, true, t0), TickAction::Noop);
         assert_eq!(state.first_enabled_at, None);
 
-        assert_eq!(
-            evaluate_tick(&mut state, true, false, t0),
-            TickAction::Noop
-        );
+        assert_eq!(evaluate_tick(&mut state, true, false, t0), TickAction::Noop);
         assert_eq!(state.first_enabled_at, None);
 
         // Anchor once enabled with target, deliver #1, then toggle off & back on.
@@ -429,7 +426,12 @@ mod tests {
         // Minimum gap before 3rd push is 60 days.
         let send2 = wake1 + MIN_GAP_BEFORE_SECOND_SECS;
         assert_eq!(
-            evaluate_tick(&mut state, true, true, send2 + MIN_GAP_BEFORE_THIRD_SECS - 1),
+            evaluate_tick(
+                &mut state,
+                true,
+                true,
+                send2 + MIN_GAP_BEFORE_THIRD_SECS - 1
+            ),
             TickAction::Noop
         );
         assert_eq!(
@@ -449,6 +451,8 @@ mod tests {
         assert!(NOTICE_TEXT.contains("RustSimHub"));
         assert!(NOTICE_TEXT.contains("Viper Boss"));
         assert!(NOTICE_TEXT.contains("AGPL-3.0"));
+        assert!(NOTICE_TEXT.contains("You are using RustSimHub"));
+        assert!(NOTICE_TEXT.contains("AGPL-3.0 license"));
         assert!(NOTICE_TEXT.contains("https://github.com/Viper-Boss/RustSimHub"));
 
         let dir = tempfile::tempdir().unwrap();
@@ -466,7 +470,10 @@ mod tests {
             last_sent_at: Some(MIN_VALID_UNIX_SECS + 123 + SECOND_DELAY_SECS),
         };
         save_state(&path, &state).unwrap();
-        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
         assert_eq!(load_state(&path), state);
     }
 }
