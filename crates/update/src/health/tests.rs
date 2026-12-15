@@ -313,7 +313,8 @@ fn kernel_probe_refuses_an_executable_above_the_application_bound() {
     use std::os::unix::fs::PermissionsExt;
 
     let directory = tempfile::tempdir().unwrap();
-    let executable = directory.path().join("oversized-probe");
+    // Multi-call coreutils dispatches on argv[0]. Preserve the applet name.
+    let executable = directory.path().join("sleep");
     std::fs::copy("/bin/sleep", &executable).unwrap();
     std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
     // Trailing bytes keep the real ELF executable while crossing the bound.
