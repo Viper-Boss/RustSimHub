@@ -46,6 +46,17 @@ sha256_of() {
   fi
 }
 
+size_of() {
+  wc -c < "$1" | tr -d '[:space:]'
+}
+
+manifest_get_unique() {
+  key=$1
+  file=$2
+  matches=$(awk -F= -v k="$key" '$1 == k { count++; val = substr($0, length(k) + 2) } END { if (count == 1) print val; else exit 1 }' "$file") || return 1
+  printf '%s' "$matches"
+}
+
 check_board() {
   compat="$root/sys/firmware/devicetree/base/compatible"
   [ -r "$compat" ] || { echo "status-led install: missing $compat" >&2; exit 1; }
@@ -72,54 +83,76 @@ wants_dst="$root/etc/systemd/system/multi-user.target.wants/rustsimhub-status-le
 conf_dst="$root/etc/rustsimhub/status-led.conf"
 
 if [ "$mode" = rollback ]; then
-  [ -d "$backup_dir" ] && [ -f "$backup_dir/manifest" ] || { echo "status-led rollback: invalid backup dir" >&2; exit 1; }
-  # Pre-validate all required backup files before modifying any target path.
-  if grep -Fxq 'binary=present' "$backup_dir/manifest"; then
-    [ -f "$backup_dir/rustsimhub-status-led" ] && [ ! -L "$backup_dir/rustsimhub-status-led" ] || { echo "status-led rollback: missing binary backup" >&2; exit 1; }
-  elif ! grep -Fxq 'binary=absent' "$backup_dir/manifest"; then
-    echo "status-led rollback: malformed binary manifest entry" >&2; exit 1
-  fi
-  if grep -Fxq 'unit=present' "$backup_dir/manifest"; then
-    [ -f "$backup_dir/rustsimhub-status-led.service" ] && [ ! -L "$backup_dir/rustsimhub-status-led.service" ] || { echo "status-led rollback: missing unit backup" >&2; exit 1; }
-  elif ! grep -Fxq 'unit=absent' "$backup_dir/manifest"; then
-    echo "status-led rollback: malformed unit manifest entry" >&2; exit 1
-  fi
-  if grep -Fxq 'conf=present' "$backup_dir/manifest"; then
-    [ -f "$backup_dir/status-led.conf" ] && [ ! -L "$backup_dir/status-led.conf" ] || { echo "status-led rollback: missing conf backup" >&2; exit 1; }
-  elif ! grep -Fxq 'conf=absent' "$backup_dir/manifest"; then
-    echo "status-led rollback: malformed conf manifest entry" >&2; exit 1
-  fi
+  [ -d "$backup_dir" ] && [ -f "$backup_dir/manifest" ] && [ ! -L "$backup_dir/manifest" ] || { echo "status-led rollback: invalid backup dir" >&2; exit 1; }
+  manifest="$backup_dir/manifest"
+  # Validate manifest syntax, uniqueness of every key, and exact required entries before touching any file.
+  awk -F= '
+    /^[a-z0-9_]+=[A-Za-z0-9_]+$/ {
+      if (seen[$1]++) exit 1
+      next
+    }
+    { exit 1 }
+  ' "$manifest" || { echo "status-led rollback: malformed or duplicate entries in manifest" >&2; exit 1; }
 
-  if grep -Fxq 'binary=present' "$backup_dir/manifest"; then
+  bin_state=$(manifest_get_unique binary "$manifest") || { echo "status-led rollback: missing binary entry" >&2; exit 1; }
+  unit_state=$(manifest_get_unique unit "$manifest") || { echo "status-led rollback: missing unit entry" >&2; exit 1; }
+  wants_state=$(manifest_get_unique wants "$manifest") || { echo "status-led rollback: missing wants entry" >&2; exit 1; }
+  conf_state=$(manifest_get_unique conf "$manifest") || { echo "status-led rollback: missing conf entry" >&2; exit 1; }
+
+  for st in "$bin_state" "$unit_state" "$wants_state" "$conf_state"; do
+    case "$st" in present|absent) ;; *) echo "status-led rollback: invalid manifest state $st" >&2; exit 1 ;; esac
+  done
+
+  verify_backup_file() {
+    key=$1
+    fname=$2
+    min_size=$3
+    bpath="$backup_dir/$fname"
+    [ -f "$bpath" ] && [ ! -L "$bpath" ] || { echo "status-led rollback: missing backup $fname" >&2; exit 1; }
+    exp_size=$(manifest_get_unique "${key}_size" "$manifest") || { echo "status-led rollback: missing ${key}_size" >&2; exit 1; }
+    exp_sha=$(manifest_get_unique "${key}_sha256" "$manifest") || { echo "status-led rollback: missing ${key}_sha256" >&2; exit 1; }
+    printf '%s\n' "$exp_size" | grep -Eq '^[0-9]+$' || { echo "status-led rollback: invalid ${key}_size" >&2; exit 1; }
+    printf '%s\n' "$exp_sha" | grep -Eq '^[a-f0-9]{64}$' || { echo "status-led rollback: invalid ${key}_sha256" >&2; exit 1; }
+    [ "$exp_size" -ge "$min_size" ] || { echo "status-led rollback: ${key}_size below minimum" >&2; exit 1; }
+    act_size=$(size_of "$bpath")
+    act_sha=$(sha256_of "$bpath")
+    [ "$act_size" = "$exp_size" ] && [ "$act_sha" = "$exp_sha" ] || { echo "status-led rollback: backup $fname integrity mismatch" >&2; exit 1; }
+  }
+
+  if [ "$bin_state" = present ]; then verify_backup_file binary rustsimhub-status-led 1; fi
+  if [ "$unit_state" = present ]; then verify_backup_file unit rustsimhub-status-led.service 1; fi
+  if [ "$conf_state" = present ]; then verify_backup_file conf status-led.conf 1; fi
+
+  if [ "$bin_state" = present ]; then
     mkdir -p "$(dirname "$bin_dst")"
     cp -p "$backup_dir/rustsimhub-status-led" "$bin_dst.rollback"
     chmod 0555 "$bin_dst.rollback"
     mv -f "$bin_dst.rollback" "$bin_dst"
-    [ "$(sha256_of "$bin_dst")" = "$(sha256_of "$backup_dir/rustsimhub-status-led")" ] || { echo "status-led rollback: restored binary verification failed" >&2; exit 1; }
+    [ "$(sha256_of "$bin_dst")" = "$(manifest_get_unique binary_sha256 "$manifest")" ] || { echo "status-led rollback: restored binary verification failed" >&2; exit 1; }
   else
     rm -f "$bin_dst"
   fi
-  if grep -Fxq 'unit=present' "$backup_dir/manifest"; then
+  if [ "$unit_state" = present ]; then
     mkdir -p "$(dirname "$unit_dst")"
     cp -p "$backup_dir/rustsimhub-status-led.service" "$unit_dst.rollback"
     chmod 0644 "$unit_dst.rollback"
     mv -f "$unit_dst.rollback" "$unit_dst"
-    [ "$(sha256_of "$unit_dst")" = "$(sha256_of "$backup_dir/rustsimhub-status-led.service")" ] || { echo "status-led rollback: restored unit verification failed" >&2; exit 1; }
+    [ "$(sha256_of "$unit_dst")" = "$(manifest_get_unique unit_sha256 "$manifest")" ] || { echo "status-led rollback: restored unit verification failed" >&2; exit 1; }
   else
     rm -f "$unit_dst"
   fi
-  if grep -Fxq 'wants=present' "$backup_dir/manifest"; then
+  if [ "$wants_state" = present ]; then
     mkdir -p "$(dirname "$wants_dst")"
     ln -snf '../rustsimhub-status-led.service' "$wants_dst"
-  elif grep -Fxq 'wants=absent' "$backup_dir/manifest"; then
+  else
     rm -f "$wants_dst"
   fi
-  if grep -Fxq 'conf=present' "$backup_dir/manifest"; then
+  if [ "$conf_state" = present ]; then
     mkdir -p "$(dirname "$conf_dst")"
     cp -p "$backup_dir/status-led.conf" "$conf_dst.rollback"
     chmod 0644 "$conf_dst.rollback"
     mv -f "$conf_dst.rollback" "$conf_dst"
-    [ "$(sha256_of "$conf_dst")" = "$(sha256_of "$backup_dir/status-led.conf")" ] || { echo "status-led rollback: restored conf verification failed" >&2; exit 1; }
+    [ "$(sha256_of "$conf_dst")" = "$(manifest_get_unique conf_sha256 "$manifest")" ] || { echo "status-led rollback: restored conf verification failed" >&2; exit 1; }
   else
     rm -f "$conf_dst"
   fi
@@ -170,12 +203,16 @@ chmod 0700 "$backup_dir"
 if [ -f "$bin_dst" ]; then
   cp -p "$bin_dst" "$backup_dir/rustsimhub-status-led"
   echo 'binary=present' >> "$backup_dir/manifest"
+  echo "binary_size=$(size_of "$backup_dir/rustsimhub-status-led")" >> "$backup_dir/manifest"
+  echo "binary_sha256=$(sha256_of "$backup_dir/rustsimhub-status-led")" >> "$backup_dir/manifest"
 else
   echo 'binary=absent' >> "$backup_dir/manifest"
 fi
 if [ -f "$unit_dst" ]; then
   cp -p "$unit_dst" "$backup_dir/rustsimhub-status-led.service"
   echo 'unit=present' >> "$backup_dir/manifest"
+  echo "unit_size=$(size_of "$backup_dir/rustsimhub-status-led.service")" >> "$backup_dir/manifest"
+  echo "unit_sha256=$(sha256_of "$backup_dir/rustsimhub-status-led.service")" >> "$backup_dir/manifest"
 else
   echo 'unit=absent' >> "$backup_dir/manifest"
 fi
@@ -187,6 +224,8 @@ fi
 if [ -f "$conf_dst" ]; then
   cp -p "$conf_dst" "$backup_dir/status-led.conf"
   echo 'conf=present' >> "$backup_dir/manifest"
+  echo "conf_size=$(size_of "$backup_dir/status-led.conf")" >> "$backup_dir/manifest"
+  echo "conf_sha256=$(sha256_of "$backup_dir/status-led.conf")" >> "$backup_dir/manifest"
 else
   echo 'conf=absent' >> "$backup_dir/manifest"
 fi

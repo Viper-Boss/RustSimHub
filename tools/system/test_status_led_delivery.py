@@ -149,6 +149,29 @@ class StatusLedInstallerTests(unittest.TestCase):
         rb = self.run_installer('--rollback', str(backup))
         self.assertNotEqual(rb.returncode, 0)
 
+        # 5. Truncating backup binary to 0 bytes must refuse rollback and keep installed binary intact.
+        backup_trunc = pathlib.Path(self.tmp.name) / 'b-trunc'
+        ok = self.run_installer(
+            '--binary', str(self.binary), '--sha256', self.sha,
+            '--unit', str(UNIT), '--backup-dir', str(backup_trunc),
+            '--skip-elf-check',
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        (backup_trunc / 'rustsimhub-status-led').chmod(0o644)
+        (backup_trunc / 'rustsimhub-status-led').write_bytes(b'')
+        rb_trunc = self.run_installer('--rollback', str(backup_trunc))
+        self.assertNotEqual(rb_trunc.returncode, 0)
+        self.assertEqual(bin_dst.read_bytes(), self.binary.read_bytes())
+
+        # 6. Deleting wants= line from manifest must refuse rollback without changing target.
+        manifest_path = backup_trunc / 'manifest'
+        (backup_trunc / 'rustsimhub-status-led').write_bytes(self.binary.read_bytes())
+        lines = [l for l in manifest_path.read_text().splitlines() if not l.startswith('wants=')]
+        manifest_path.write_text('\n'.join(lines) + '\n')
+        rb_wants = self.run_installer('--rollback', str(backup_trunc))
+        self.assertNotEqual(rb_wants.returncode, 0)
+        self.assertEqual(bin_dst.read_bytes(), self.binary.read_bytes())
+
     def test_rejects_bad_digest_and_unknown_board(self):
         self.set_board(b'thwc,ufi003\0qcom,msm8916\0')
         bad_sha = self.run_installer(
