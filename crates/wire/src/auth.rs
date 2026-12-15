@@ -911,7 +911,8 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
     if body.is_empty() || body.len() > MAX_FRAME {
         return Err(invalid());
     }
-    let req: AuthRequest = serde_json::from_slice(body).map_err(|_| invalid())?;
+    let text = std::str::from_utf8(body).map_err(|_| invalid())?;
+    let req: AuthRequest = serde_json::from_str(text).map_err(|_| invalid())?;
     if req.protocol != AUTH_PROTOCOL || !crate::valid_request_id(&req.id) {
         return Err(invalid());
     }

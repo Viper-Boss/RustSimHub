@@ -94,11 +94,10 @@ fn decode<const N: usize>(text: &str) -> Result<[u8; N]> {
     {
         return Err(Error::InvalidInput);
     }
-    let mut result = [0; N];
-    for (i, byte) in result.iter_mut().enumerate() {
-        *byte = u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| Error::InvalidInput)?;
-    }
-    Ok(result)
+    let bytes: Vec<u8> = (0..N)
+        .map(|i| u8::from_str_radix(&text[2 * i..2 * i + 2], 16).map_err(|_| Error::InvalidInput))
+        .collect::<Result<Vec<_>>>()?;
+    bytes.try_into().map_err(|_| Error::InvalidInput)
 }
 
 fn key_bytes(text: &str) -> Result<VerifyingKey> {
@@ -214,17 +213,22 @@ mod tests {
     use rustsimhub_storage::Store;
     use std::os::unix::fs::PermissionsExt;
 
-    fn signed(auth: &Auth, key: &SigningKey, gen: u32, operation: u8) -> Proof {
+    fn random_nonce() -> [u8; 32] {
+        let mut nonce = [0u8; 32];
+        getrandom::fill(&mut nonce).unwrap();
+        nonce
+    }
+
+    fn signed(auth: &Auth, key: &SigningKey, gen: u32, operation: u8, nonce: &[u8; 32]) -> Proof {
         let device = auth.public_key();
         let nas = key.verifying_key().to_bytes();
-        let nonce = [19; 32];
         Proof {
             device_key: hex(&device),
             generation: gen,
             nas_key: hex(&nas),
-            nonce: hex(&nonce),
+            nonce: hex(nonce),
             signature: hex(&key
-                .sign(&transcript(operation, &device, gen, &nas, &nonce, b""))
+                .sign(&transcript(operation, &device, gen, &nas, nonce, b""))
                 .to_bytes()),
         }
     }
@@ -241,13 +245,14 @@ mod tests {
         let path = state.path();
         let first = SigningKey::from_bytes(&[7; 32]);
         let second = SigningKey::from_bytes(&[8; 32]);
+        let nonce = random_nonce();
         let unpaired = auth
             .usb_nas(path, Request::Info, || unreachable!())
             .unwrap();
         assert!(unpaired.nas_key.is_none());
         assert_eq!(unpaired.generation, 0);
 
-        let mut altered = signed(&auth, &first, 0, 1);
+        let mut altered = signed(&auth, &first, 0, 1, &nonce);
         altered.signature.replace_range(..2, "ff");
         assert!(matches!(
             auth.usb_nas(path, Request::Bind { proof: altered }, || unreachable!()),
@@ -258,7 +263,7 @@ mod tests {
             .usb_nas(
                 path,
                 Request::Bind {
-                    proof: signed(&auth, &first, 0, 1),
+                    proof: signed(&auth, &first, 0, 1, &nonce),
                 },
                 || unreachable!(),
             )
@@ -268,7 +273,7 @@ mod tests {
             auth.usb_nas(
                 path,
                 Request::Bind {
-                    proof: signed(&auth, &first, 0, 1)
+                    proof: signed(&auth, &first, 0, 1, &nonce)
                 },
                 || unreachable!(),
             ),
@@ -278,7 +283,7 @@ mod tests {
             auth.usb_nas(
                 path,
                 Request::Bind {
-                    proof: signed(&auth, &first, 1, 1)
+                    proof: signed(&auth, &first, 1, 1, &nonce)
                 },
                 || unreachable!(),
             )
@@ -291,7 +296,7 @@ mod tests {
             .usb_nas(
                 path,
                 Request::Bind {
-                    proof: signed(&auth, &second, 1, 1),
+                    proof: signed(&auth, &second, 1, 1, &nonce),
                 },
                 || unreachable!(),
             )
@@ -301,17 +306,18 @@ mod tests {
             auth.usb_nas(
                 path,
                 Request::Verify {
-                    proof: signed(&auth, &first, 2, 2)
+                    proof: signed(&auth, &first, 2, 2, &nonce)
                 },
                 || unreachable!(),
             ),
             Err(Error::Forbidden)
         ));
+        let verify_nonce = random_nonce();
         let verify = auth
             .usb_nas(
                 path,
                 Request::Verify {
-                    proof: signed(&auth, &second, 2, 2),
+                    proof: signed(&auth, &second, 2, 2, &verify_nonce),
                 },
                 || unreachable!(),
             )
@@ -321,7 +327,7 @@ mod tests {
             &auth.public_key(),
             2,
             &second.verifying_key().to_bytes(),
-            &[19; 32],
+            &verify_nonce,
             verify.status.unwrap().as_bytes(),
         );
         let sig = Signature::from_bytes(&decode(&verify.signature.unwrap()).unwrap());
@@ -339,17 +345,18 @@ mod tests {
             auth.usb_nas(
                 path,
                 Request::Telemetry {
-                    proof: signed(&auth, &first, 2, 3)
+                    proof: signed(&auth, &first, 2, 3, &nonce)
                 },
                 || unreachable!(),
             ),
             Err(Error::Forbidden)
         ));
+        let telemetry_nonce = random_nonce();
         let reading = auth
             .usb_nas(
                 path,
                 Request::Telemetry {
-                    proof: signed(&auth, &second, 2, 3),
+                    proof: signed(&auth, &second, 2, 3, &telemetry_nonce),
                 },
                 || serde_json::json!({"schema":1,"firmware_epoch":139}),
             )
@@ -363,7 +370,7 @@ mod tests {
                 &auth.public_key(),
                 2,
                 &second.verifying_key().to_bytes(),
-                &[19; 32],
+                &telemetry_nonce,
                 payload,
             )
         };

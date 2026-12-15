@@ -396,6 +396,31 @@ impl Database {
             }
             return Ok(s);
         }
+        // If this exact (sim_fingerprint, content_hash) with a non-empty timestamp was already
+        // deleted or purged and no visible copy remains, honor the user's deletion across SIM
+        // re-insertion and dual storage (ME/SM) without restoring erased payload or emitting a
+        // new sms_received event. When timestamp is empty we cannot prove a different source is
+        // the same old message, so preserve it to avoid silently dropping a real new SMS.
+        if !input.timestamp.trim().is_empty() {
+            let has_visible: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM inbox i WHERE i.sim_fingerprint=? AND i.content_hash=? AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id))",
+                params![key, hash.as_slice()],
+                |r| r.get(0),
+            )?;
+            if !has_visible {
+                let deleted: Option<SmsSummary> = tx
+                    .query_row(
+                        "SELECT i.id,i.line_epoch,length(i.data)>0,i.duplicate_candidate FROM inbox i WHERE i.sim_fingerprint=? AND i.content_hash=? AND (EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id) OR EXISTS(SELECT 1 FROM inbox_purged p WHERE p.sms_id=i.id)) ORDER BY i.seq DESC LIMIT 1",
+                        params![key, hash.as_slice()],
+                        summary,
+                    )
+                    .optional()?;
+                if let Some(mut suppressed) = deleted {
+                    suppressed.binary = !input.data.is_empty();
+                    return Ok(suppressed);
+                }
+            }
+        }
         // Preserve every new source, including equal content. Candidate is an annotation, not a dedup decision.
         let candidate:Option<String>=tx.query_row("SELECT id FROM inbox WHERE sim_fingerprint=? AND content_hash=? AND NOT EXISTS(SELECT 1 FROM inbox_purged p WHERE p.sms_id=inbox.id) ORDER BY seq DESC LIMIT 1",params![key,hash.as_slice()],|r|r.get(0)).optional()?;
         let id = Uuid::new_v4().to_string();

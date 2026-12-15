@@ -252,9 +252,13 @@ function button(action,id,...children) {
   node.dataset[action]=id;
   return node;
 }
+function safeHref(url) {
+  const value = String(url ?? '');
+  return /^(?:https?:\/\/|#|\.{0,2}\/)/i.test(value) ? value : '#';
+}
 function link(url,label,className) {
   const node=element('a',className,label);
-  node.href=url;
+  node.setAttribute('href',safeHref(url));
   node.target='_blank';
   node.rel='noopener';
   return node;
