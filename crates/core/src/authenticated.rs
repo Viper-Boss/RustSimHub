@@ -1447,9 +1447,11 @@ async fn serve_inner_media(
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
         update_upload.clone(),
     ));
-    let mut forwarding_recovery = Box::pin(async {
-        if let Some(controller) = forwarding.clone() {
-            controller.run_recovery(auth.clone()).await;
+    let recovery_forwarding = forwarding.clone();
+    let recovery_auth = auth.clone();
+    let mut forwarding_recovery = Box::pin(async move {
+        if let Some(controller) = recovery_forwarding {
+            controller.run_recovery(recovery_auth).await;
         }
         std::future::pending::<()>().await
     });

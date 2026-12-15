@@ -469,11 +469,11 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if !m.enabled {
             return Ok(false);
         }
-        let queued: i64 = self.conn.query_row(
-            "SELECT count(*) FROM jobs WHERE state='queued'",
-            [],
-            |r| r.get(0),
-        )?;
+        let queued: i64 =
+            self.conn
+                .query_row("SELECT count(*) FROM jobs WHERE state='queued'", [], |r| {
+                    r.get(0)
+                })?;
         if queued > 0 {
             return Ok(true);
         }
