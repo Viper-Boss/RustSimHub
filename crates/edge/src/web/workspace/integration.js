@@ -808,10 +808,23 @@ export class DeviceIntegration {
       });
       const value = await response.json();
       if (!response.ok || value?.protocol !== 2 || value.id !== id || value.result?.ok !== true ||
-          value.result.expires_in_seconds !== 25) throw Error('设备未确认配置提示');
+          value.result.expires_in_seconds !== 25) {
+        const unavailable = value?.protocol === 2 && value.id === id && value.result?.available === false;
+        throw Object.assign(Error('设备未确认配置提示'), { unavailable });
+      }
       if (this.current(epoch) && !document.hidden) $('accountIndicator').textContent = command.active ? '当前标签页已开启配置提示。' : '当前标签页已结束配置。';
-    } catch {
-      if (this.current(epoch) && !document.hidden) $('accountIndicator').textContent = '设备暂未确认配置提示。';
+    } catch (error) {
+      if (this.current(epoch)) {
+        if (command.active) {
+          clearInterval(this.configurationTimer);
+          this.configurationEnabled = false;
+          $('configurationStart').disabled = false;
+          $('configurationStop').disabled = true;
+        }
+        if (!document.hidden) {
+          $('accountIndicator').textContent = error?.unavailable ? '当前设备未启用指示灯服务，配置提示未生效。' : '设备暂未确认配置提示。';
+        }
+      }
     }
   }
   setConfiguration(enabled) {
@@ -1123,7 +1136,10 @@ export class DeviceIntegration {
       void this.roaming.read();
       void this.readSimPin();
     }
-    if (this.activePage === 'settings' && page !== 'settings') this.usbShare.suspend();
+    if (this.activePage === 'settings' && page !== 'settings') {
+      this.usbShare.suspend();
+      if (this.configurationEnabled) void this.setConfiguration(false);
+    }
     if (page === 'settings') void this.usbShare.read();
     if (this.activePage === 'forwarding' && page !== 'forwarding') {
       this.forwardPanel.suspend();

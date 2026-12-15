@@ -1250,6 +1250,10 @@ impl Worker {
             },
         };
         if sent.is_ok() {
+            if rejecting {
+                let dismissed = target.clone();
+                tokio::task::spawn_blocking(move || crate::status_led::dismissed(&dismissed));
+            }
             if intent.action == CallAction::Dtmf {
                 let _ = self.confirm(id, token, p, &b, &target).await;
             } else {

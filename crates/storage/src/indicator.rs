@@ -8,15 +8,21 @@ pub struct IndicatorSnapshot {
     pub calls: Vec<(String, i32, i32)>,
 }
 impl Handle {
-    pub fn indicator_version(&self) -> Result<(i64, i64, i64)> {
-        self.call(|db|Ok(db.connection.query_row("SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM call_events) FROM meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?))
+    pub fn indicator_version(&self) -> Result<(i64, i64, i64, i64)> {
+        self.call(|db| {
+            Ok(db.connection.query_row(
+                "SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM call_events),(SELECT COUNT(*) FROM call_history_hidden) FROM meta WHERE singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?)
+        })
     }
     pub fn indicator_snapshot(&self) -> Result<IndicatorSnapshot> {
         self.call(|db| {
             let mut value = IndicatorSnapshot::default();
             let mut s = db.connection.prepare("SELECT id FROM inbox WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| r.get::<_, String>(0))? { value.sms.push(row?); }
-            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND availability='observed' ORDER BY seq LIMIT 32769")?;
+            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND availability='observed' AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,i32>(2)?)))? { value.calls.push(row?); }
             if value.sms.len()>32768 || value.calls.len()>32768 { return Err(Error::Full); }
             Ok(value)
@@ -66,6 +72,17 @@ mod tests {
         .unwrap();
         let s = h.indicator_snapshot().unwrap();
         assert_eq!(s.calls[0].0, "call-two");
+        let before_hide = h.indicator_version().unwrap();
+        h.call(|db| {
+            db.connection.execute(
+                "INSERT INTO call_history_hidden(id) VALUES('call-two')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(h.indicator_version().unwrap(), before_hide);
+        assert!(h.indicator_snapshot().unwrap().calls.is_empty());
         h.call(|db| {
             let version: i64 = db
                 .connection

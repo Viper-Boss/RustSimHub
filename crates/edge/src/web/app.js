@@ -46,7 +46,7 @@ let testWorking=false,testGeneration=0,testTask=null,testResult=null;
 let testCenterComponent=null,testCenterActive=true,supportPanels=null;
 let supportConfigurationToken=null,supportConfigurationReading=false;
 let configurationOpen=false;
-function configurationVisible(){return Array.from(document.querySelectorAll('details[data-configuration]')).some(panel=>panel.open);}
+function configurationVisible(){return Array.from(document.querySelectorAll('details[data-configuration]')).some(panel=>panel.open&&!panel.hidden&&!panel.closest('[hidden]'));}
 const configurationIndicator=new ConfigurationIndicator(command=>{
  const authToken=token;
  return async()=>{
@@ -124,7 +124,7 @@ function showOwnerSetup(setup){
  $('login-description').hidden=setup;
  $('password-login').disabled=busy||!!lease;
 }
-const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
+const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;if(configurationOpen){configurationOpen=false;void configurationIndicator.set(false);}}});
 const networkPanel=new NetworkPanel({document,request:command=>auth(command),getToken:()=>token,transientReadError,onSample:sample=>dashboard.network(sample),getDevicePin:()=>authenticatedDevicePin,
  loadPolicyJournal:pin=>stored('network-policy-journal:'+pin),savePolicyJournal:(value,expected,pin,guard)=>atomicStored('network-policy-journal:'+pin,saved=>{guard();if(JSON.stringify(policyJournalInput(saved,pin))!==JSON.stringify(expected))throw Error('限额回执已由另一页面更新');return policyJournalInput(value,pin);}),confirm:message=>confirm(message),runTest:async command=>{
  const epoch=viewEpoch,authToken=token;if(!authToken)throw Error('请先登录');
@@ -800,7 +800,7 @@ const audioPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{void call
 addEventListener('pagehide',()=>{void callTest.stop(false);void audioLink.stop();});
 const indicatorPreviousLogout=$('logout').onclick;
 $('logout').onclick=()=>{configurationOpen=false;void configurationIndicator.set(false);indicatorPreviousLogout();};
-bind('configuration-done',async()=>{configurationOpen=false;await configurationIndicator.set(false);notice('已结束本页配置');});
+bind('configuration-done',async()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;configurationOpen=false;await configurationIndicator.set(false);notice('已结束本页配置');});
 for(const panel of document.querySelectorAll('details[data-configuration]'))panel.addEventListener('toggle',()=>{if(token){configurationOpen=configurationVisible();void configurationIndicator.set(configurationOpen&&!document.hidden);}});
 setInterval(()=>{if(token&&configurationOpen&&!document.hidden)void configurationIndicator.set(true);},10000);
 document.addEventListener('visibilitychange',()=>{if(token)void configurationIndicator.set(configurationOpen&&!document.hidden);});

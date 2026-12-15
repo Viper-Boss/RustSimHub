@@ -4,8 +4,8 @@ use rustsimhub_status_led::{BusinessInput, Color, Inputs, Policy, UpdateInput};
 use std::process::{Command, Stdio};
 use std::{
     fs::{self, OpenOptions},
-    io::Read,
-    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    io::{Read, Write},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
     sync::{Arc, Mutex},
     thread,
@@ -19,7 +19,23 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[cfg(test)]
 #[path = "linux_input_boundary_tests.rs"]
 mod input_boundary_tests;
-const LEDS: [&str; 3] = ["red:", "green:wan", "blue:"];
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Board {
+    name: &'static str,
+    leds: [&'static str; 3],
+}
+const BOARDS: [Board; 2] = [
+    Board {
+        name: "thwc,ufi003",
+        leds: ["red:", "green:wan", "blue:"],
+    },
+    Board {
+        name: "thwc,ufi001c",
+        leds: ["red:power", "green:wlan", "blue:wan"],
+    },
+];
+const ACTIVE_DIR: &str = "/run/rustsimhub-status-led";
+const ACTIVE_FILE: &str = "/run/rustsimhub-status-led/active.json";
 fn checked(path: &Path, uid: u32, mode: u32, limit: u64) -> Result<Vec<u8>> {
     checked_owned(path, uid, None, mode, limit)
 }
@@ -62,14 +78,21 @@ fn uptime() -> Result<u64> {
         .checked_mul(1000)
         .ok_or("uptime")?)
 }
-fn validate_board() -> Result<()> {
-    if !fs::read("/sys/firmware/devicetree/base/compatible")?
-        .split(|b| *b == 0)
-        .any(|s| s == b"thwc,ufi003")
-    {
-        return Err("board mismatch".into());
+fn match_board(compatible: &[u8]) -> Result<Board> {
+    let mut matched = None;
+    for token in compatible.split(|b| *b == 0) {
+        if let Some(board) = BOARDS.iter().copied().find(|b| b.name.as_bytes() == token) {
+            if matched.is_some_and(|prev: Board| prev != board) {
+                return Err("ambiguous board compatible".into());
+            }
+            matched = Some(board);
+        }
     }
-    for name in LEDS {
+    matched.ok_or_else(|| "board mismatch".into())
+}
+fn validate_board() -> Result<Board> {
+    let board = match_board(&fs::read("/sys/firmware/devicetree/base/compatible")?)?;
+    for name in board.leds {
         let path = Path::new("/sys/class/leds").join(name);
         if fs::canonicalize(&path)? != Path::new("/sys/devices/platform/leds/leds").join(name)
             || fs::canonicalize(path.join("device/driver"))?
@@ -79,16 +102,52 @@ fn validate_board() -> Result<()> {
             return Err("LED identity mismatch".into());
         }
     }
-    Ok(())
+    Ok(board)
 }
-fn apply(color: Color) -> Result<()> {
-    for (name, on) in LEDS.iter().zip(color.channels()) {
+fn apply(leds: [&str; 3], color: Color) -> Result<()> {
+    for (name, on) in leds.iter().zip(color.channels()) {
         fs::write(
             Path::new("/sys/class/leds").join(name).join("brightness"),
             if on { b"1\n" } else { b"0\n" },
         )?;
     }
     Ok(())
+}
+fn clear_active() {
+    let _ = fs::remove_file(ACTIVE_FILE);
+}
+fn publish_active(board: Board, now: u64) {
+    let Ok(dir) = fs::symlink_metadata(ACTIVE_DIR) else {
+        return;
+    };
+    if !dir.is_dir() || dir.uid() != 0 || dir.gid() != 0 || dir.mode() & 0o7777 != 0o755 {
+        return;
+    }
+    let Ok(bytes) = serde_json::to_vec(&serde_json::json!({
+        "expires_ms": now.saturating_add(10_000),
+        "board": board.name,
+    })) else {
+        return;
+    };
+    let temp = Path::new(ACTIVE_DIR).join(".active.pending");
+    let _ = fs::remove_file(&temp);
+    let Ok(mut file) = OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o644)
+        .open(&temp)
+    else {
+        return;
+    };
+    if file
+        .set_permissions(fs::Permissions::from_mode(0o644))
+        .is_ok()
+        && file.write_all(&bytes).is_ok()
+    {
+        let _ = fs::rename(&temp, ACTIVE_FILE);
+    } else {
+        let _ = fs::remove_file(&temp);
+    }
 }
 const BASE_UNITS: [&str; 8] = [
     "rustsimhub-firstboot.service",
@@ -201,31 +260,36 @@ pub fn run() -> Result<()> {
     if args == ["--build-info"] {
         println!(
             "{}",
-            serde_json::json!({"component":"status-led","source_archive_sha256":option_env!("RUSTSIMHUB_BUILD_SOURCE_SHA256"),"board":"thwc,ufi003","policy":1,"cellular_probes":false,"status_state_source":"system-bus-cached-readonly","status_snapshot_seconds":15,"status_snapshot_budget_ms":3000,"status_snapshot_max_age_ms":snapshot::MAX_AGE_MS,"status_readonly_probe":true,"smooth_breathing":false})
+            serde_json::json!({"component":"status-led","source_archive_sha256":option_env!("RUSTSIMHUB_BUILD_SOURCE_SHA256"),"board":"thwc,ufi003","boards":["thwc,ufi003","thwc,ufi001c"],"policy":1,"cellular_probes":false,"per_link_internet":true,"status_state_source":"system-bus-cached-readonly","status_snapshot_seconds":15,"status_snapshot_budget_ms":3000,"status_snapshot_max_age_ms":snapshot::MAX_AGE_MS,"status_readonly_probe":true,"smooth_breathing":false})
         );
         return Ok(());
     }
     if args == ["--probe-readonly"] {
+        let board = fs::read("/sys/firmware/devicetree/base/compatible")
+            .ok()
+            .and_then(|bytes| match_board(&bytes).ok())
+            .map(|b| b.name);
         let runtime = bus::runtime()?;
         let input = refresh(&runtime)?;
         println!(
             "{}",
-            serde_json::json!({"schema":1,"read_only":true,"scope":"service-network-snapshot","business_hint_included":false,"error":input.error,"configuring":input.configuring,"cellular_connected":input.cellular_connected,"wifi_connected":input.wifi_connected,"internet":input.internet})
+            serde_json::json!({"schema":1,"read_only":true,"scope":"service-network-snapshot","board":board,"business_hint_included":false,"error":input.error,"configuring":input.configuring,"cellular_connected":input.cellular_connected,"cellular_internet":input.cellular_internet,"wifi_connected":input.wifi_connected,"wifi_internet":input.wifi_internet,"internet":input.internet})
         );
         return Ok(());
     }
     if !args.is_empty() && args != ["--off"] {
         return Err("invalid action".into());
     }
-    validate_board()?;
-    for name in LEDS {
+    let board = validate_board()?;
+    for name in board.leds {
         fs::write(
             Path::new("/sys/class/leds").join(name).join("trigger"),
             b"none\n",
         )?;
     }
     if args == ["--off"] {
-        return apply(Color::Off);
+        clear_active();
+        return apply(board.leds, Color::Off);
     }
     let mode = checked(Path::new("/etc/rustsimhub/status-led.conf"), 0, 0o644, 16)?;
     let disabled = match mode.as_slice() {
@@ -233,6 +297,9 @@ pub fn run() -> Result<()> {
         b"off\n" | b"off" => true,
         _ => return Err("invalid mode".into()),
     };
+    if disabled {
+        clear_active();
+    }
     let runtime = bus::runtime()?;
     let mut policy = Policy::default();
     let snapshot = Arc::new(Mutex::new(Snapshot::new(
@@ -261,6 +328,7 @@ pub fn run() -> Result<()> {
     let start = Instant::now();
     let boot = uptime()?;
     let mut io_next = Instant::now();
+    let mut active_next = Instant::now();
     let mut count = None;
     let mut business_hint = None;
     let mut update_hint = None;
@@ -271,6 +339,10 @@ pub fn run() -> Result<()> {
             .map_err(|_| "snapshot lock")?
             .current(Instant::now());
         input.disabled = disabled;
+        if !disabled && Instant::now() >= active_next {
+            publish_active(board, now);
+            active_next = Instant::now() + Duration::from_secs(2);
+        }
         if Instant::now() >= io_next {
             count = io_count();
             business_hint = business(now);
@@ -289,7 +361,7 @@ pub fn run() -> Result<()> {
         }
         let color = policy.frame(input, now, count);
         if previous != Some(color) {
-            apply(color)?;
+            apply(board.leds, color)?;
             previous = Some(color);
         }
         thread::sleep(Duration::from_millis(20));
@@ -299,7 +371,6 @@ pub fn run() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     /// Unit state text in argument order, as `systemctl show` prints it.
     fn with(id: &str, state: &str) -> String {
         BASE_UNITS
@@ -408,5 +479,16 @@ ActiveState=active
         let hard = dir.path().join("hard");
         fs::hard_link(&file, &hard).unwrap();
         assert!(checked(&file, uid, 0o600, 4).is_err());
+    }
+    #[test]
+    fn board_whitelist_matches_only_ufi003_and_ufi001c() {
+        let ufi003 = match_board(b"thwc,ufi003\0qcom,msm8916\0").unwrap();
+        assert_eq!(ufi003.name, "thwc,ufi003");
+        assert_eq!(ufi003.leds, ["red:", "green:wan", "blue:"]);
+        let ufi001c = match_board(b"thwc,ufi001c\0qcom,msm8916\0").unwrap();
+        assert_eq!(ufi001c.name, "thwc,ufi001c");
+        assert_eq!(ufi001c.leds, ["red:power", "green:wlan", "blue:wan"]);
+        assert!(match_board(b"qcom,msm8916\0").is_err());
+        assert!(match_board(b"thwc,ufi003\0thwc,ufi001c\0").is_err());
     }
 }
