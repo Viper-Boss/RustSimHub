@@ -89,6 +89,9 @@ function currentRadio(line,sample,cachedSignal=null) {
   } else if (monitor?.signal_recent === false || (passive && monitorSignal !== null && monitor?.signal_recent !== true)) {
     signal_percent = monitorSignal ?? validSignalPercent(cachedSignal);
     signal_recent = false;
+  } else if (passive && passive.signal_percent == null && monitor?.signal_percent == null && cachedSignal !== null) {
+    signal_percent = cachedSignal;
+    signal_recent = false;
   } else if (!passive && monitorSignal !== null) {
     signal_percent = monitorSignal;
     signal_recent = true;
@@ -96,6 +99,7 @@ function currentRadio(line,sample,cachedSignal=null) {
   return {...monitor,...passive,signal_percent,signal_recent,operator:networkView({cellular:{operator}}).operator};
 }
 
+const homeStates = new Set(['home','home-sms-only','home-csfb-not-preferred']);
 const roamingStates = new Set(['roaming','roaming-sms-only','roaming-csfb-not-preferred']);
 const registrationLabels = new Map([
   ['idle','未注册'], ['home','已注册'], ['searching','搜索中'], ['denied','注册被拒绝'],
@@ -758,6 +762,7 @@ export class DeviceIntegration {
       this.smsRead.clear();
       document.documentElement.dataset.session = 'signed-out';
       this.line = null;
+      this.lastSignalCache = null;
       this.network = null;
       this.priorLineSample = null;
       this.traffic = new TrafficSamples();
@@ -2108,7 +2113,7 @@ export class DeviceIntegration {
         }
       }
     } else if (line.status === 'ready') {
-      const radio = currentRadio(line,this.networkForLine(this.network));
+      const radio = currentRadio(line,this.networkForLine(this.network),this.cachedSignal());
       this.renderRadioIndicators(radio);
       this.renderRegistration(radio);
     }
@@ -2185,7 +2190,10 @@ export class DeviceIntegration {
     const rounded = Number.isFinite(percent) && percent >= 0 && percent <= 100 ? Math.round(percent) : null;
     const gauge = $('.gauge-number strong'); if (gauge) gauge.textContent = rounded === null ? '—' : String(rounded);
     const unit = $('.gauge-number span'); if (unit) unit.hidden = rounded === null;
-    const arc = $('.signal-card .gauge-value'); if (arc) arc.style.strokeDasharray = rounded === null || stale ? '0 100' : `${rounded} 100`;
+    const arc = $('.signal-card .gauge-value'); if (arc) {
+      arc.style.strokeDasharray = rounded === null || stale ? '0 100' : `${rounded} 100`;
+      arc.style.opacity = rounded && !stale ? '1' : '0';
+    }
     const bars = $$('.signal-bars i');
     const active = rounded === null || rounded === 0 || stale ? 0 : Math.max(1, Math.round(rounded / 100 * bars.length));
     bars.forEach((bar, i) => bar.classList.toggle('on', i < active));
@@ -2381,8 +2389,23 @@ export class DeviceIntegration {
   }
 
   currentLineCacheKey(line = this.line) {
-    if (line?.status !== 'ready') return null;
+    if (line?.status !== 'ready' || !Number.isSafeInteger(line.line) || line.line <= 0) return null;
     return `${line.line ?? ''}|${line.line_epoch ?? ''}|${line.sim_tag ?? ''}`;
+  }
+
+  cachedSignal() {
+    const last = this.lastSignalCache;
+    const radio = this.line?.radio;
+    const registered = homeStates.has(radio?.registration) || roamingStates.has(radio?.registration);
+    if (!last) return null;
+    const age = Date.now() - last.at;
+    if (last.lineKey !== this.currentLineCacheKey() ||
+        !last.operator || last.operator !== radio?.operator_code ||
+        !registered || age < 0 || age > 60_000) {
+      this.lastSignalCache = null;
+      return null;
+    }
+    return last.percent;
   }
 
   renderRadioIndicators(radio) {
@@ -2392,8 +2415,14 @@ export class DeviceIntegration {
     }
     const signal = validSignalPercent(radio.signal_percent);
     const stale = radio.signal_recent === false;
-    if (lineKey && signal !== null && !stale) {
-      this.lastSignalCache = { lineKey, percent: signal };
+    // A modem-provided previous value supersedes an older local fallback,
+    // but must never renew the fresh sample's lifetime.
+    if (stale && signal !== null && this.lastSignalCache) {
+      this.lastSignalCache.percent = signal;
+    }
+    const {registration: state, operator_code: operator} = this.line?.radio ?? {};
+    if (lineKey && operator && (homeStates.has(state) || roamingStates.has(state)) && signal !== null && !stale) {
+      this.lastSignalCache = { lineKey, operator, percent: signal, at: Date.now() };
     }
     const registration = registrationLabels.get(radio.registration) || text(radio.registration);
     $('simRegistration').textContent = registration;
@@ -2405,12 +2434,7 @@ export class DeviceIntegration {
   }
 
   renderCellular(sample,basic) {
-    const lineKey = this.currentLineCacheKey();
-    if (!lineKey || (this.lastSignalCache && this.lastSignalCache.lineKey !== lineKey)) {
-      this.lastSignalCache = null;
-    }
-    const cachedSignal = lineKey && this.lastSignalCache?.lineKey === lineKey ? this.lastSignalCache.percent : null;
-    const c = currentRadio(this.line,sample,cachedSignal);
+    const c = currentRadio(this.line,sample,this.cachedSignal());
     const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
     const tech = networkTechnology(c);
     const { signal, stale } = this.renderRadioIndicators(c);
@@ -2418,6 +2442,7 @@ export class DeviceIntegration {
     this.renderOverviewCell(state,c,tech,signal,stale);
     $('flowRadio').textContent = tech.split(' / ')[0] || '—';
     $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
+    $('.signal-meta>div:nth-child(2) span').textContent = roamingStates.has(c.registration) ? '漫游网络' : '运营商';
     $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
     $('.signal-meta>div:first-child strong').textContent = tech || '—';
     const frequencies=servingFrequencies(cell);

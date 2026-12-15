@@ -336,6 +336,41 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  ui.renderLine({...club,radio:{...club.radio,signal_percent:62}});
  assert.equal(get('simPercent').textContent,'62%');
  assert.equal(get('.gauge-number strong').textContent,'62');
+ // A temporary loss of both samples must not erase a registered roaming line's last reading.
+ const gap={...club,radio:{...club.radio,signal_percent:null}};
+ const missing=()=>render({available:false},{schema:1,cellular_enabled:false});
+ ui.renderLine(gap);
+ assert.equal(get('simPercent').textContent,'上次读数 62%');
+ missing();
+ assert.equal(get('.gauge-number strong').textContent,'62');
+ assert.equal(get('simQuality').textContent,'上次读数');
+ assert.equal(get('.signal-card .gauge-value').style.strokeDasharray,'0 100');
+ assert.match(get('overviewCellDetail').textContent,/上次信号 62%/);
+ assert.equal(get('.signal-meta>div:nth-child(2) span').textContent,'漫游网络');
+ const sampledAt=ui.lastSignalCache.at;
+ render({...reading,cellular:{...reading.cellular,signal_percent:58,signal_recent:false}});
+ missing();
+ assert.equal(get('simPercent').textContent,'上次读数 58%');
+ assert.equal(ui.lastSignalCache.at,sampledAt);
+ ui.lastSignalCache.at-=61000;
+ missing();
+ assert.equal(get('simPercent').textContent,'—');
+ for(const change of [{operator_code:'46000'},{registration:'searching'},{registration:'denied'}]){
+   ui.renderLine(club);
+   ui.renderLine({...gap,radio:{...gap.radio,...change}});
+   missing();
+   assert.equal(get('simPercent').textContent,'—');
+ }
+ ui.renderLine({...club,radio:{...club.radio,registration:'searching'}});
+ ui.renderLine(gap);
+ missing();
+ assert.equal(get('simPercent').textContent,'—');
+ ui.renderLine({...club,radio:{...club.radio,signal_percent:0}});
+ ui.renderLine(gap);
+ missing();
+ assert.equal(get('simPercent').textContent,'上次读数 0%');
+ ui.renderLine(club);
+ assert.equal(get('simPercent').textContent,'76%');
  ui.renderLine({...club,line:4,radio:{operator_code:'46001',access_technologies:['lte']}});
  assert.equal(get('simPercent').textContent,'—');
  assert.equal(get('simRegistration').textContent,'—');
