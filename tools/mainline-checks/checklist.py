@@ -44,6 +44,7 @@ for name, directory, pattern in [('rootfs', 'tools/rootfs/scripts', 'test_rootfs
     add(name, 'ordinary', ['python3', '-m', 'unittest', 'discover', '-s', directory, '-p', pattern], kind='unittest', files=(directory,))
 add('offline-delivery', 'ordinary', ['python3', '-m', 'unittest', 'tools.offline_delivery.test_delivery', '-v'], kind='unittest', files=('tools/offline_delivery/test_delivery.py',))
 add('kernel-artifact-audit', 'ordinary', ['python3', '-m', 'unittest', 'discover', '-s', 'tools/kernel-artifact-audit', '-p', 'test*.py'], kind='unittest', files=('tools/kernel-artifact-audit',))
+add('source-privacy-audit', 'ordinary', ['python3', 'tools/audit-source.py', '--revision', 'HEAD'], files=('tools/audit-source.py',))
 
 # Only these two reviewed stages receive fixed environment overrides. This is
 # not a generic environment field, CLI assignment, or external command manifest.

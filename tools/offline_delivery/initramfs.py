@@ -2,7 +2,7 @@
 """C27: reproducible external newc initramfs, no unpacking or execution."""
 import stat
 import re
-from .common import MAX_FILE, MAX_TOTAL, canonical, digest, exact, need, number, relative, write_bundle, audit
+from .common import MAX_FILE, MAX_TOTAL, canonical, digest, exact, hexadecimal, need, number, relative, write_bundle, audit
 
 MAX_ENTRIES = 2048
 
@@ -27,7 +27,8 @@ def build(manifest, source):
         parts = relative(entry['path'])
         relative(entry['source'])
         need(entry['path'] != 'TRAILER!!!' and entry['path'] not in nodes, 'duplicate_path')
-        need(entry['mode'] in ('0644', '0755'), 'mode')
+        need(type(entry['mode']) is str and entry['mode'] in ('0644', '0755'), 'mode')
+        hexadecimal(entry['sha256'])
         data = source.read(entry['source'], MAX_FILE)
         total += len(data)
         need(total <= MAX_TOTAL and digest(data) == entry['sha256'], 'integrity')
@@ -97,6 +98,9 @@ def inspect(data):
 
 
 def compose(manifest, source, output, kernel_manifest=None, kernel_source=None):
+    need((kernel_manifest is None) == (kernel_source is None), 'kernel_pair')
+    if kernel_manifest is not None:
+        need(type(kernel_manifest) is dict, 'kernel_manifest')
     data, entries = build(manifest, source)
     report = {'schema': 1, 'kind': 'external-initramfs-candidate', 'sha256': digest(data),
               'entries': entries, 'authorization_verified': False, 'boot_verified': False,
@@ -104,9 +108,23 @@ def compose(manifest, source, output, kernel_manifest=None, kernel_source=None):
     if kernel_manifest is not None:
         # Existing UPD-07 checker owns its locked kernel/DTB/module semantics.
         cohort, code = audit.inspect(kernel_manifest, kernel_source)
-        need(code == 0 and cohort['byte_checks_complete'], 'kernel_cohort_incomplete')
-        report['kernel_cohort_verified'] = cohort.get('mode') == 'pinned' and cohort.get('source_trust') == 'recorded_source_locks'
+        need(type(cohort) is dict, 'kernel_cohort_invalid')
+        need(code == 0 and cohort.get('exit_code') == 0 and cohort.get('byte_checks_complete') is True, 'kernel_cohort_incomplete')
+        need(cohort.get('authorization_verified') is False, 'kernel_cohort_authorization')
+        need(cohort.get('gaps') == [] and cohort.get('dependency_cycle') is False, 'kernel_cohort_gaps')
+        need(cohort.get('source_reference') == audit.REFERENCE, 'kernel_source_reference')
+        mode = cohort.get('mode')
+        need(mode in ('pinned', 'synthetic') and mode == kernel_manifest.get('mode'), 'kernel_mode')
+        expected_trust = 'recorded_source_locks' if mode == 'pinned' else 'synthetic_only'
+        need(cohort.get('source_trust') == expected_trust, 'kernel_source_trust')
+        if mode == 'pinned':
+            need(kernel_manifest.get('source_commit') == audit.REFERENCE, 'kernel_source_commit')
+        observations = cohort.get('observations')
+        need(type(observations) is list and len(observations) > 0, 'kernel_observations')
+        for row in observations:
+            need(type(row) is dict and row.get('status') == 'observed' and row.get('reasons') == [], 'kernel_observation_status')
+        report['kernel_cohort_verified'] = mode == 'pinned'
         report['kernel_byte_checks_complete'] = True
-        report['kernel_source_trust'] = cohort['source_trust']
+        report['kernel_source_trust'] = expected_trust
         report['kernel_audit_sha256'] = digest(canonical(cohort))
     return write_bundle(output, [('initramfs.cpio', data, 0o600)], report)

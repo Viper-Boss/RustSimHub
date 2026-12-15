@@ -391,7 +391,9 @@
 .firmware-panel input[type=file] { width: 100%; min-width: 0; }
 .firmware-panel ul { display: grid; gap: 8px; list-style: none; padding: 0; }
 .firmware-panel li { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
-.firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; }
+.firmware-panel .pg-btn { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+.firmware-panel .pg-btn.danger { color: var(--danger, #e5534b); border-color: color-mix(in srgb, var(--danger, #e5534b) 45%, var(--border)); }
+.firmware-panel .pg-btn:disabled { opacity: .45; cursor: not-allowed; }
 .firmware-panel [hidden] { display: none; }
 
 .app-shell[hidden], .mobile-nav[hidden], .login-page[hidden] { display: none; }
@@ -416,6 +418,8 @@
 .usb-share-card .field-label { max-width: 26rem; }
 .usb-share-card .inline-actions { margin: 16px 0 0; }
 #usb-share-state { color: var(--text-2); font-size: var(--font-control); line-height: 1.6; margin: 8px 0 0; }
+#usb-share-toggle[aria-checked="true"] { background: var(--lime); color: var(--surface); border-color: var(--lime); }
+#usb-share-toggle:disabled { opacity: .45; cursor: not-allowed; }
 
 /* Forwarding management shares the workspace palette in every theme. */
 .forwarding-workspace { display: grid; gap: 16px; min-width: 0; }
@@ -995,15 +999,16 @@ a.performance-tile:hover { border-color:var(--tone) }
   .traffic-heading .chart-legend { flex-basis:100%; gap:.4rem }
   .traffic-heading :is(.pill,.segmented) { order:-1 }
 }
-.hardware-metrics .metric-card { min-width:0; gap:.6rem }
+.hardware-metrics .metric-card { display:grid; grid-template-rows:auto minmax(2.5rem,auto) minmax(3em,1fr); align-content:start; min-width:0; gap:.6rem }
 .hardware-metrics .metric-top { justify-content:flex-start; gap:.6rem; margin-bottom:0 }
+.hardware-metrics .metric-bottom { margin-top:0; align-items:center }
 .hardware-metrics .metric-value { color:var(--text); margin:0; font-size:.95rem; font-weight:550 }
 .hardware-metrics .mini-progress { min-width:20px; height:6px; margin-left:.4rem }
 .hardware-metrics .mini-progress i { background:var(--lime) }
 .hardware-metrics #hwMemoryBar { background:var(--teal) }
 .hardware-metrics #hwStorageBar { background:var(--blue) }
 .hardware-metrics #hwDataBar { background:var(--orange) }
-.hardware-metrics small { font-variant-numeric:tabular-nums; white-space:pre-line; overflow-wrap:anywhere }
+.hardware-metrics small { align-self:start; min-height:3em; font-variant-numeric:tabular-nums; white-space:pre-line; overflow-wrap:anywhere }
 .hardware-metrics .sparkline { min-width:0; flex:1 }
 .hardware-metrics .metric-bottom strong { white-space:nowrap }
 .hardware-metrics #hwTempState { color:var(--text-2) }

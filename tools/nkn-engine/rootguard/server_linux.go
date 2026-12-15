@@ -324,7 +324,11 @@ func socketGroup(gid uint32) (int, error) {
 	if gid == 0 || gid == math.MaxUint32 || uint64(gid) > uint64(math.MaxInt) {
 		return 0, ErrDenied
 	}
-	return int(gid), nil
+	v := int(gid)
+	if v <= 0 {
+		return 0, ErrDenied
+	}
+	return v, nil
 }
 
 // Serve is explicit candidate activation by an already installed Root unit.

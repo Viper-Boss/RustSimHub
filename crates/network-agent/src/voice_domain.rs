@@ -202,9 +202,20 @@ pub(crate) fn run(operation: &str) -> Result<()> {
         println!("voice-domain={current}");
         if let Some(desired) = desired {
             if let Some(body) = setting(current, desired)? {
-                // One mutation only. An uncertain response is never retried.
+                // One mutation only. An uncertain response is never retried;
+                // only the read-only 0x34 readback polls briefly for modem settle.
                 transport.request(NAS, client, 0x33, &body)?;
-                if domain(&transport.request(NAS, client, 0x34, &[])?)? != desired {
+                let mut settled = false;
+                for attempt in 0..5 {
+                    if attempt > 0 {
+                        std::thread::sleep(Duration::from_millis(200));
+                    }
+                    if domain(&transport.request(NAS, client, 0x34, &[])?)? == desired {
+                        settled = true;
+                        break;
+                    }
+                }
+                if !settled {
                     return Err("voice domain readback failed".into());
                 }
                 println!("runtime voice domain requested={desired}");

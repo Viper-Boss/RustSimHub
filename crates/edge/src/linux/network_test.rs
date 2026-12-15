@@ -285,7 +285,8 @@ fn parse_test_request(body: &[u8]) -> Option<TestRequest> {
     if body.is_empty() || body.len() > 1024 {
         return None;
     }
-    let request: TestRequest = serde_json::from_slice(body).ok()?;
+    let text = std::str::from_utf8(body).ok()?;
+    let request: TestRequest = serde_json::from_str(text).ok()?;
     (hex64(&request.token) && valid_interface(&request.interface)).then_some(request)
 }
 async fn auth_snapshot(app: &App, token: String) -> Result<serde_json::Value> {

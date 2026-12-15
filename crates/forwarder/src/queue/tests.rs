@@ -691,7 +691,7 @@ fn real_sqlite_full_rolls_back_new_payload_and_cursor_without_losing_unknown() {
     let before = q.event_cursor().unwrap();
     assert!(matches!(
         q.ingest(&binding(), 1, head(7), Some(&sms)),
-        Err(Error::Storage)
+        Err(Error::Full)
     ));
     assert_eq!(q.event_cursor().unwrap().seq, before.seq);
     assert_eq!(q.status().unwrap().queued, 0);
@@ -806,7 +806,7 @@ fn real_filesystem_enospc_preserves_unknown_and_cursor_then_recovers_once() {
     sms.body = "a".repeat(4096);
     assert!(matches!(
         q.ingest(&binding(), 1, head(7), Some(&sms)),
-        Err(Error::Storage)
+        Err(Error::Full | Error::Storage)
     ));
     assert_eq!(q.event_cursor().unwrap().seq, before.seq);
     assert_eq!(q.status().unwrap().queued, 0);

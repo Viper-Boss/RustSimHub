@@ -52,12 +52,14 @@ fn project(system: &Value, network: &Value) -> Value {
         "system": fields(system, &[
             "firmware_version", "os", "kernel", "cpu_cores", "cpu_busy_ticks", "cpu_total_ticks",
             "load_1m", "memory_total_bytes", "memory_available_bytes", "storage_total_bytes",
-            "storage_free_bytes", "data_storage_total_bytes", "data_storage_free_bytes",
+            "storage_free_bytes", "storage_used_bytes", "storage_reserved_bytes",
+            "data_storage_total_bytes", "data_storage_free_bytes",
+            "data_storage_used_bytes", "data_storage_reserved_bytes",
             "temperature_c", "uptime_seconds",
         ]),
         "wifi": wifi_status,
         "cellular": (cellular["available"] == true).then(|| json!({
-            "radio": fields(cellular, &["operator", "operator_code", "registration", "state", "signal_percent"]),
+            "radio": fields(cellular, &["operator", "operator_code", "registration", "state", "signal_percent", "signal_recent"]),
             "signal": fields(&cellular["serving_cell"], &["technology", "rsrp", "rsrq", "sinr", "rssi"]),
             "usage": fields(&network["usage"], &["total_bytes", "period_start", "period_end", "uncertain"]),
         })),
