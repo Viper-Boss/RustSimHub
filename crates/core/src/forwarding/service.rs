@@ -371,6 +371,7 @@ impl Coordinator {
         .map_err(|_| Error::Forbidden)??;
 
         let digest = before.digest()?;
+        let before_generation = before.generation;
         let running = value["state"] == "running" && value["process_state_verified"] == true;
         if running && before.enabled {
             if let Ok(mut sched) = self.recovery.lock() {
@@ -475,7 +476,7 @@ impl Coordinator {
         let attempts = self
             .recovery
             .lock()
-            .map(|sched| sched.attempts_for(before.generation, digest))
+            .map(|sched| sched.attempts_for(before_generation, digest))
             .unwrap_or(0);
         value["recovery_attempts"] = attempts.into();
         value["recovery_max_attempts"] = AUTO_RECOVERY_MAX_ATTEMPTS.into();
