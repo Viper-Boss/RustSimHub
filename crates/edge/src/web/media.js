@@ -5,7 +5,15 @@ const MEDIA_STAGES={
  activate:'启用通话声音',stop:'关闭声音',
 };
 export class AudioLink {
- constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;}
+ constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;
+  const sync=()=>{if(this.state==='active'&&audio.srcObject)this.say('active',this.playbackMessage());};
+  audio.addEventListener?.('pause',sync);
+  audio.addEventListener?.('playing',sync);
+ }
+ playbackMessage(){
+  if(!this.audio.srcObject)return '已连接，等待对方声音';
+  return this.audio.paused?'浏览器暂停了播放，请点击“播放声音”':'声音已连接';
+ }
  current(g){if(g!==this.generation)throw Error('声音连接已取消');}
  say(state,text){this.state=state;this.lastMessage=text;this.notify(text,state);}
  async send(context,session,command,g,cleanup=false){
@@ -65,7 +73,7 @@ export class AudioLink {
    const codecs=this.env.RTCRtpSender.getCapabilities('audio')?.codecs?.filter(c=>c.mimeType.toLowerCase()==='audio/opus')||[];
    if(!codecs.length||typeof transceiver.setCodecPreferences!=='function')throw Error('此浏览器暂不能协商所需的音频格式');transceiver.setCodecPreferences(codecs);
    tracks[0].onended=()=>{if(g===this.generation){void this.stop();this.say('closed','麦克风已关闭');}};
-   pc.ontrack=event=>{if(g!==this.generation)return;this.audio.srcObject=event.streams[0]||new this.env.MediaStream([event.track]);this.audio.play().catch(()=>{if(g===this.generation)this.say(this.state,'浏览器暂停了播放，请点击“播放声音”');});};
+   pc.ontrack=event=>{if(g!==this.generation)return;this.audio.srcObject=event.streams[0]||new this.env.MediaStream([event.track]);this.audio.play().catch(()=>{if(g===this.generation&&this.audio.paused)this.say(this.state,this.playbackMessage());});};
    pc.onconnectionstatechange=()=>{if(g===this.generation&&['failed','closed','disconnected'].includes(pc.connectionState)){void this.stop();this.say('closed','声音连接已断开；可检查网络后手动重连');}};
    const offer=await pc.createOffer();this.current(g);await pc.setLocalDescription(offer);this.current(g);await this.ice(pc,g);this.current(g);
    const sdp=pc.localDescription?.sdp;if(!sdp||sdp.length>16384)throw Error('声音协商信息无效');
@@ -125,7 +133,7 @@ export class AudioLink {
    while(snapshot.phase==='authorizing'){await this.wait(200,g);snapshot=await this.poll(g);if(now()>=end)throw Error('声音授权未完成；没有自动重试');}
    if(snapshot.phase!=='active'||snapshot.pcm_opened!==true)throw Error('当前通话的声音未就绪');
    for(const track of stream.getAudioTracks())track.enabled=!this.muted;
-   this.say('active','声音已连接');void this.monitor(g);return snapshot;
+   this.say('active',this.playbackMessage());void this.monitor(g);return snapshot;
   }catch(error){if(provided)for(const track of provided.getTracks())track.stop();if(g===this.generation){void this.stop();this.say('closed',error.message||'声音连接失败');}throw error;}
  }
  async monitor(g){

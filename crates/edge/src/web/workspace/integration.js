@@ -373,6 +373,7 @@ export class DeviceIntegration {
     this.audio = new AudioLink($('callAudio'), (message, state) => {
       $('phone-audio-state').textContent = message;
       $('phone-audio-state').classList.toggle('call-audio-status',state === 'active');
+      if (state === 'active' || state === 'closed') this.phone?.render();
     });
     this.roaming = bindDataRoaming({
       $, auth:command => this.api.auth(command), signedIn:() => this.real, sessionEpoch:() => this.viewEpoch,
@@ -2667,9 +2668,12 @@ export class DeviceIntegration {
       const target = $('phone-hangup') || $('#page-phone .live-phone-card');
       const rect = target?.getBoundingClientRect?.();
       if (rect && (rect.height > 0 || rect.width > 0)) {
-        const bottomLimit = Math.max(200, (window.innerHeight || 640) - 72);
-        if (rect.top < 56 || rect.bottom > bottomLimit) {
-          window.scrollTo({ top: Math.max(0, (window.scrollY || 0) + rect.top - 84), behavior: 'instant' });
+        // On narrow screens the sticky header wraps to several rows.
+        const top = Math.max(0, $('.topbar')?.getBoundingClientRect?.().bottom || 0) + 12;
+        const nav = $('.mobile-nav')?.getBoundingClientRect?.();
+        const bottom = (nav?.height ? nav.top : window.innerHeight) - 12;
+        if (rect.top < top || rect.bottom > bottom) {
+          window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - top), behavior: 'instant' });
         }
       }
     }
@@ -2709,7 +2713,7 @@ export class DeviceIntegration {
       audioDown = '不可用';
     } else if (audioState === 'active') {
       audioUp = (muted || !micOn) ? '已静音' : '已连接';
-      audioDown = (audioEl && !audioEl.paused && !audioEl.muted) ? '播放中' : '已连接';
+      audioDown = !audioEl?.srcObject ? '等待声音' : audioEl.paused ? '待播放' : audioEl.muted ? '已静音' : '播放中';
     } else if (['ready', 'primed', 'connecting', 'handshaking', 'opening', 'priming'].includes(audioState)) {
       audioUp = '准备中';
       audioDown = '待建立';

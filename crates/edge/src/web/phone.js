@@ -533,7 +533,7 @@ export class DailyPhone {
    if(!this.hasLiveLease()||stream.getAudioTracks().some(track=>track.readyState==='ended'||track.stopped===true)){
     throw Error('通话控制权或麦克风已失效，已取消声音连接');
    }
-   await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.scheduleLeaseRenewal();this.say('声音已连接');
+   await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.scheduleLeaseRenewal();this.say('通话声音通道已建立');
   }
   catch(error){if(g===this.generation&&a===this.action)void this.closeMedia();throw error;}
  }
@@ -580,7 +580,7 @@ export class DailyPhone {
    const row=this.document.createElement('div');row.className='phone-call';const label=this.document.createElement('p');
    const number=this.number?.id===call.id?this.number.value:'未读取号码';label.textContent=`${call.direction===1?'来电':'呼出'} · ${number||'未知号码'} · ${names[call.state]}`;row.append(label);
    if(call.direction===1&&call.modem_state===3){for(const [action,text] of [['accept','接听'],['reject','拒接']]){const button=this.document.createElement('button');button.textContent=text;button.disabled=!online||!!this.controlHold||blocked||this.working||this.managing;button.onclick=()=>this.run(()=>this.begin(action,call.id));row.append(button);}}
-   if(this.lease?.call_id===call.id){const sound=this.document.createElement('p');sound.textContent=this.audio.state==='active'?'声音已连接':this.audio.state==='closed'?(connected?'请点击「连接声音」':'等待运营商接通'):this.audio.lastMessage||'正在准备声音';row.append(sound);}
+   if(this.lease?.call_id===call.id){const sound=this.document.createElement('p');sound.textContent=this.audio.state==='active'?(this.audio.playbackMessage?.()||'声音已连接'):this.audio.state==='closed'?(connected?'请点击「连接声音」':'等待运营商接通'):this.audio.lastMessage||'正在准备声音';row.append(sound);}
    list.append(row);
   }
   this.onRender?.();
