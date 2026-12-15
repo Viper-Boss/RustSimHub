@@ -1,3 +1,5 @@
+//go:build compat_golden
+
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run against the pinned, unmodified AirSimHub proto module; every key is synthetic.
 package main
