@@ -1436,9 +1436,9 @@ mod tests {
         for i in 0..9 {
             let notice = OutboundNotice {
                 dedup_key: format!("prepaid-reset:sim:{i}"),
-                target_id: None,
+                target_id: "test-channel".into(),
                 title: format!("t-{i}"),
-                body: format!("b-{i}"),
+                text: format!("b-{i}"),
                 event: "outbound_sms".into(),
             };
             if queue_pending_notice(&mut cfg, notice) {
