@@ -1098,12 +1098,12 @@ export class DeviceIntegration {
     };
     scheduleStatus();
     this.listPoll = setInterval(() => {
-      if (defer() || this.listsBusy) return;
+      if (defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
       void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
     }, 12000);
   }
-  stopPolling() { clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; }
+  stopPolling() { clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
 
   onPage(page) {
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
@@ -1434,8 +1434,15 @@ export class DeviceIntegration {
   }
   async loadMoreMessages() {
     this.requireLogin();
+    if ($('moreMessages').disabled) return;
+    if (this.listsInFlight) {
+      const waitEpoch = this.viewEpoch;
+      await this.listsInFlight.catch(() => {});
+      if (!this.current(waitEpoch)) return;
+    }
     if (!this.inboxCursor || this.listsBusy || $('moreMessages').disabled) return;
     const epoch = this.viewEpoch, generation = this.listGeneration;
+    this.loadingMessages = true;
     $('moreMessages').disabled = true; $('moreMessages').textContent = '加载中…';
     try {
       const page = await this.api.auth({ op:'inbox_recent', before:this.inboxCursor, limit:16 }); this.requireCurrent(epoch);
@@ -1450,7 +1457,7 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('sms',error);
     }
-    finally { $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
+    finally { this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
   }
   syncCallPaging() {
     const done = !this.callsCursor || this.getCalls().length >= this.callsTotal;
