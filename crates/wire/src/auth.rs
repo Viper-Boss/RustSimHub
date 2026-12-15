@@ -1296,9 +1296,9 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 || plan_expiry_date.as_ref().is_some_and(|d| {
                     d.len() != 10 || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-')
                 })
-                || expected_sim_tag.as_ref().is_some_and(|t| {
-                    t.len() != 8 || !t.bytes().all(|b| b.is_ascii_hexdigit())
-                })
+                || expected_sim_tag
+                    .as_ref()
+                    .is_some_and(|t| t.len() != 8 || !t.bytes().all(|b| b.is_ascii_hexdigit()))
             {
                 return Err(invalid());
             }
