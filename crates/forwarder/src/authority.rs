@@ -186,6 +186,33 @@ impl Queue {
     }
     /// The worker MUST call this via its Core IPC before any application write;
     /// a locally cached Binding or boolean cannot stand in for this result.
+    pub fn notice_targets_current(&self, auth: &Auth) -> Result<(bool, Vec<(String, String)>)> {
+        self.binding().check_current(auth)?;
+        self.notice_targets(self.binding())
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_notice_current(
+        &mut self,
+        auth: &Auth,
+        request_id: &str,
+        dedup_key: &str,
+        target_id: &str,
+        line: rustsimhub_domain::LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> Result<Receipt> {
+        let binding = self.binding().clone();
+        binding.check_current(auth)?;
+        self.enqueue_notice(
+            &binding, request_id, dedup_key, target_id, line, title, text, event,
+        )
+    }
+    pub fn cancel_queued_notices_current(&mut self, auth: &Auth, prefix: &str) -> Result<usize> {
+        let binding = self.binding().clone();
+        binding.check_current(auth)?;
+        self.cancel_queued_notices(&binding, prefix)
+    }
     pub fn check_current_claim(&self, auth: &Auth, reader: &Handle, claim: &Claim) -> Result<()> {
         self.binding().check_current(auth)?;
         if reader

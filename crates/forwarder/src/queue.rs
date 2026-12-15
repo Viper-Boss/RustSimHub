@@ -1088,6 +1088,114 @@ impl Queue {
         self.test_receipt(binding, request_id)?
             .ok_or(Error::Storage)
     }
+    pub fn notice_targets(&self, binding: &Binding) -> Result<(bool, Vec<(String, String)>)> {
+        self.require_binding(binding)?;
+        let meta = self.meta()?;
+        let targets = meta
+            .policy
+            .view()
+            .targets
+            .into_iter()
+            .map(|t| (t.id, t.kind.to_owned()))
+            .collect();
+        Ok((meta.enabled, targets))
+    }
+    /// Enqueue a deduplicated metadata-only notice (such as prepaid SIM activation
+    /// reset or daily reminder) onto an existing forwarding target using the normal
+    /// forwarding queue, receipts, and retry semantics without altering SMS/call rules.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_notice(
+        &mut self,
+        binding: &Binding,
+        request_id: &str,
+        dedup_key: &str,
+        target_id: &str,
+        line: LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> Result<Receipt> {
+        self.require_binding(binding)?;
+        let meta = self.meta()?;
+        if !meta.enabled {
+            return Err(Error::Disabled);
+        }
+        if !model::uuid(request_id)
+            || !model::uuid(target_id)
+            || dedup_key.is_empty()
+            || dedup_key.len() > 128
+        {
+            return Err(Error::Invalid);
+        }
+        if let Some(seq) = self
+            .conn
+            .query_row(
+                "SELECT seq FROM jobs WHERE message_id=? AND target_id=? AND generation=?",
+                params![dedup_key, target_id, meta.generation],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            return self
+                .receipts(seq - 1, 1)?
+                .into_iter()
+                .next()
+                .ok_or(Error::Storage);
+        }
+        let target = meta
+            .policy
+            .targets
+            .iter()
+            .find(|t| t.id == target_id)
+            .ok_or(Error::Invalid)?;
+        let request = zeroize::Zeroizing::new(serde_json::to_string(&model::prepare_notice(
+            target, request_id, title, text, event, line,
+        )?)?);
+        let (pending, total): (i64, i64) = self.conn.query_row(
+            "SELECT coalesce(sum(state IN('queued','in_flight','unknown')),0),count(*) FROM jobs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if pending >= MAX_PENDING as i64 || total >= MAX_RECEIPTS as i64 {
+            return Err(Error::Full);
+        }
+        self.conn.execute(
+            "INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request,purpose) VALUES(?,?,?,?,?,?,'queued',?,'sms')",
+            params![
+                request_id,
+                dedup_key,
+                target_id,
+                "00000000-0000-4000-8000-000000000297",
+                meta.generation,
+                line.0 as i64,
+                request.as_str(),
+            ],
+        )?;
+        let seq: i64 =
+            self.conn
+                .query_row("SELECT seq FROM jobs WHERE id=?", [request_id], |r| {
+                    r.get(0)
+                })?;
+        self.receipts(seq - 1, 1)?
+            .into_iter()
+            .next()
+            .ok_or(Error::Storage)
+    }
+    /// Cancel still-queued notice jobs matching a dedup prefix (e.g. stale
+    /// prepaid-daily reminders after a reset or disable), leaving ordinary
+    /// SMS/call jobs and reset notices untouched.
+    pub fn cancel_queued_notices(&mut self, binding: &Binding, prefix: &str) -> Result<usize> {
+        self.require_binding(binding)?;
+        if prefix.is_empty() || prefix.len() > 96 || prefix.contains('%') || prefix.contains('_') {
+            return Err(Error::Invalid);
+        }
+        let pattern = format!("{prefix}%");
+        let changed = self.conn.execute(
+            "UPDATE jobs SET state='cancelled' WHERE state='queued' AND rule_id='00000000-0000-4000-8000-000000000297' AND message_id LIKE ?",
+            [pattern],
+        )?;
+        Ok(changed)
+    }
     pub fn test_receipt(&self, binding: &Binding, request_id: &str) -> Result<Option<Receipt>> {
         self.require_binding(binding)?;
         if !model::uuid(request_id) {

@@ -355,6 +355,21 @@ pub enum AuthCommand {
         entity: String,
         record_id: String,
     },
+    PrepaidStatus {
+        token: String,
+    },
+    PrepaidConfigure {
+        token: String,
+        config: serde_json::Value,
+    },
+    PrepaidReset {
+        token: String,
+        request_id: String,
+        #[serde(default)]
+        plan_expiry_date: Option<String>,
+        #[serde(default)]
+        expected_sim_tag: Option<String>,
+    },
     BindLegacy {
         token: String,
         core_id: String,
@@ -1254,6 +1269,37 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             if token.len() != 64
                 || view_id.len() != 36
                 || !view_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::PrepaidStatus { token } => {
+            if token.len() != 64 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::PrepaidConfigure { token, config } => {
+            if token.len() != 64 || !config.is_object() {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::PrepaidReset {
+            token,
+            request_id,
+            plan_expiry_date,
+            expected_sim_tag,
+        } => {
+            if token.len() != 64
+                || request_id.len() != 36
+                || !request_id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() || b == b'-')
+                || plan_expiry_date.as_ref().is_some_and(|d| {
+                    d.len() != 10 || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                })
+                || expected_sim_tag
+                    .as_ref()
+                    .is_some_and(|t| t.len() != 8 || !t.bytes().all(|b| b.is_ascii_hexdigit()))
             {
                 return Err(invalid());
             }

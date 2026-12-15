@@ -68,7 +68,12 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             crate::status_led::read(&record_id, entity == "sms")?;
             json!({"ok":true})
         }
-        SimPinStatus { .. } | UnlockSimPin { .. } | SetSimPinAuto { .. } => {
+        SimPinStatus { .. }
+        | UnlockSimPin { .. }
+        | SetSimPinAuto { .. }
+        | PrepaidStatus { .. }
+        | PrepaidConfigure { .. }
+        | PrepaidReset { .. } => {
             return Err(rustsimhub_auth::Error::Forbidden);
         }
         SetupChallenge { .. }
@@ -598,6 +603,40 @@ pub(crate) async fn handle(
     {
         tokio::task::spawn_blocking(move || {
             crate::bluetooth_mode::set(&auth, &token, &expected, &mode)
+        })
+        .await?
+    } else if matches!(
+        request.command,
+        AuthCommand::PrepaidStatus { .. }
+            | AuthCommand::PrepaidConfigure { .. }
+            | AuthCommand::PrepaidReset { .. }
+    ) {
+        let fw = forwarding.clone();
+        let command = request.command;
+        tokio::task::spawn_blocking(move || {
+            let mut a = auth.try_lock().map_err(|_| rustsimhub_auth::Error::Busy)?;
+            match command {
+                AuthCommand::PrepaidStatus { token } => {
+                    crate::prepaid::api_status(&mut a, &token, fw.as_ref())
+                }
+                AuthCommand::PrepaidConfigure { token, config } => {
+                    crate::prepaid::api_configure(&mut a, &token, fw.as_ref(), config)
+                }
+                AuthCommand::PrepaidReset {
+                    token,
+                    request_id,
+                    plan_expiry_date,
+                    expected_sim_tag,
+                } => crate::prepaid::api_reset(
+                    &mut a,
+                    &token,
+                    fw.as_ref(),
+                    request_id,
+                    plan_expiry_date,
+                    expected_sim_tag,
+                ),
+                _ => Err(rustsimhub_auth::Error::Forbidden),
+            }
         })
         .await?
     } else if matches!(
@@ -1442,6 +1481,11 @@ async fn serve_inner_media(
     });
     let mut tasks = tokio::task::JoinSet::new();
     let mut indicator = Box::pin(crate::status_led::run(store.handle()));
+    let mut prepaid_scheduler = Box::pin(crate::prepaid::run(
+        store.handle(),
+        auth.clone(),
+        forwarding.clone(),
+    ));
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
         update_upload.clone(),
     ));
@@ -1455,6 +1499,7 @@ async fn serve_inner_media(
             _=&mut usb_nas=>unreachable!(),
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
+            _=&mut prepaid_scheduler=>break Err("prepaid scheduler stopped".into()),
             _=&mut upload_cleanup=>break Err("update upload cleanup stopped".into()),
             _=&mut observer=>break Err("observer stopped".into()),
             _=&mut sending=>break Err("sender stopped".into()),

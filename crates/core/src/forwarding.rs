@@ -55,6 +55,98 @@ impl Controller {
     pub fn service_management(&self) -> bool {
         self.1.is_some()
     }
+    pub(crate) fn notice_targets(&self, auth: &Auth) -> (bool, Vec<(String, String)>) {
+        let Ok(mut state) = self.0.try_lock() else {
+            return (false, Vec::new());
+        };
+        if state.queue.is_none() {
+            if fs::symlink_metadata(&state.directory).is_err() {
+                return (false, Vec::new());
+            }
+            match Queue::open_current(&state.directory, auth) {
+                Ok(queue) => state.queue = Some(queue),
+                Err(_) => return (false, Vec::new()),
+            }
+        }
+        state
+            .queue
+            .as_ref()
+            .and_then(|queue| queue.notice_targets_current(auth).ok())
+            .unwrap_or((false, Vec::new()))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enqueue_prepaid_notice(
+        &self,
+        auth: &Auth,
+        target_id: &str,
+        dedup_key: &str,
+        line: rustsimhub_domain::LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> std::result::Result<String, &'static str> {
+        let mut state = self.0.try_lock().map_err(|_| "forwarding_busy")?;
+        if state.queue.is_none() {
+            match fs::symlink_metadata(&state.directory) {
+                Ok(_) => {
+                    let queue = Queue::open_current(&state.directory, auth)
+                        .map_err(|_| "forwarding_unavailable")?;
+                    state.queue = Some(queue);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err("forwarding_not_configured");
+                }
+                Err(_) => return Err("forwarding_unavailable"),
+            }
+        }
+        let queue = state.queue.as_mut().ok_or("forwarding_unavailable")?;
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).map_err(|_| "forwarding_unavailable")?;
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let hex: String = b.iter().map(|v| format!("{v:02x}")).collect();
+        let request_id = format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
+        match queue.enqueue_notice_current(
+            auth,
+            &request_id,
+            dedup_key,
+            target_id,
+            line,
+            title,
+            text,
+            event,
+        ) {
+            Ok(receipt) => Ok(receipt.id),
+            Err(rustsimhub_forwarder::Error::Disabled) => Err("forwarding_disabled"),
+            Err(rustsimhub_forwarder::Error::Invalid) => Err("target_unavailable"),
+            Err(rustsimhub_forwarder::Error::Full) => Err("queue_full"),
+            Err(_) => Err("forwarding_failed"),
+        }
+    }
+    pub(crate) fn cancel_prepaid_notices(&self, auth: &Auth, prefix: &str) {
+        let Ok(mut state) = self.0.try_lock() else {
+            return;
+        };
+        if state.queue.is_none() {
+            if fs::symlink_metadata(&state.directory).is_err() {
+                return;
+            }
+            match Queue::open_current(&state.directory, auth) {
+                Ok(queue) => state.queue = Some(queue),
+                Err(_) => return,
+            }
+        }
+        if let Some(queue) = state.queue.as_mut() {
+            let _ = queue.cancel_queued_notices_current(auth, prefix);
+        }
+    }
     #[cfg(feature = "dev-fixtures")]
     pub(crate) fn with_fixture_management(mut self, path: &Path) -> Result<Self> {
         self.1 = Some(Arc::new(service::Coordinator::fixture(path)?));
