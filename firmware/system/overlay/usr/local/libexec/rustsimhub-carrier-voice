@@ -89,6 +89,9 @@ sample() {
    fi
    return 0
   fi
+  # An unowned preexisting PS preference may also drift while calls block changes.
+  write_effective unconfirmed
+  effective_reported=unconfirmed
   # Retained terminal objects are history; any other object/state blocks changes.
   calls_idle || return 0
   # Persist intent BEFORE the only mutation. Even a lost response or a service

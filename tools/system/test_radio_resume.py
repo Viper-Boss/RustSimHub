@@ -99,6 +99,31 @@ class ResumeTests(unittest.TestCase):
         finally:
             worker.terminate(); worker.wait(timeout=5)
 
+    def test_ufi001c_legacy_pidof_keeps_both_processor_paths(self):
+        states = [self.proc(i, name, 'offline') for i, name in
+                  enumerate(('4080000.remoteproc', 'a204000.remoteproc'))]
+        compat = self.root/'compatible'
+        compat.write_bytes(b'thwc,ufi001c\0qcom,msm8916\0')
+        marker = self.root/'carrier-voice.enabled'
+        marker.write_text('RustSimHub.Ufi001c.Unicom.VoLTE.v1\n')
+        runtime = self.root/'rmtfs-run'
+        work = runtime/'working.test'
+        work.mkdir(parents=True)
+        for name in ('SHA256SUMS', 'modem_fs1', 'modem_fs2', 'modem_fsc', 'modem_fsg'):
+            (work/name).write_text('fixture')
+        (runtime/'ready').write_text(str(work)+'\n')
+        worker = subprocess.Popen(['python3', '-c', 'import time; time.sleep(30)', str(work)])
+        try:
+            pidof = self.bin/'pidof'
+            pidof.write_text(f'#!/bin/sh\necho {worker.pid}\n')
+            pidof.chmod(0o755)
+            result = self.run_script(compatible=compat, runtime=runtime, marker=marker)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([p.read_text() for p in states], ['start', 'start'])
+        finally:
+            worker.terminate()
+            worker.wait(timeout=5)
+
     def test_ufi001c_rejects_stale_ready_dir_without_starting_radio(self):
         a=self.proc(0,'4080000.remoteproc','offline');b=self.proc(1,'a204000.remoteproc','offline')
         compat=self.root/'compatible';compat.write_bytes(b'thwc,ufi001c\0qcom,msm8916\0')

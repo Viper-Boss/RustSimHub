@@ -33,8 +33,8 @@ rmtfs_ready() {
  if command -v pidof >/dev/null 2>&1; then
   pids=$(pidof rmtfs 2>/dev/null || true)
   [ -n "$pids" ] || return 1
-  for p in $pids; do
-   rmtfs_pid_matches "$p" "$work" && return 0
+  for candidate_pid in $pids; do
+   rmtfs_pid_matches "$candidate_pid" "$work" && return 0
   done
   return 1
  fi

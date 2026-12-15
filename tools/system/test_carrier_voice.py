@@ -136,6 +136,21 @@ print('runtime voice domain requested='+('3' if suffix=='ps' else '2'))
         self.assertEqual(self.state.read_text(),'3')
     def test_preexisting_ps_and_other_carrier_are_not_owned(self):
         self.state.write_text('3');self.once();self.home.write_text('46000');self.once();self.assertEqual(self.mutations(),[]);self.assertFalse(self.owned.exists())
+    def test_preexisting_ps_drift_invalidates_active_without_ownership(self):
+        effective = self.root/'effective'
+        for domain in ('0', '1', '2'):
+            with self.subTest(domain=domain):
+                self.state.write_text('3')
+                self.assertEqual(self.once().returncode, 0)
+                self.assertEqual(effective.read_text().strip(), 'active')
+                if domain == '2':
+                    self.calls.write_text('/org/freedesktop/ModemManager1/Call/1 incoming (ringing-in)\n')
+                self.state.write_text(domain)
+                self.assertEqual(self.once().returncode, 0)
+                self.assertEqual(effective.read_text().strip(), 'unconfirmed')
+                self.assertEqual(self.mutations(), [])
+                self.assertFalse(self.owned.exists())
+
     def test_own_baseline_restored_on_carrier_change(self):
         self.once();self.home.write_text('46000');self.once();self.assertEqual(self.state.read_text(),'2');self.assertFalse(self.owned.exists());self.assertEqual(len(self.mutations()),2)
     def test_lost_restore_is_observed_not_repeated(self):
