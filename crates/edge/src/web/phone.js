@@ -2,6 +2,8 @@
 // Daily controls use the same durable operation journal, lease and AudioLink.
 // Polling only observes/renews this client's lease; it never dials or answers.
 const POLL_MS=4000;
+const ANSWER_CHECK_MS=350;
+const FAST_ANSWER_MS=10500;
 const HOLD_MS=8000;
 const PREFLIGHT_MS=25000;
 const NUMBER_MS=8000;
@@ -125,7 +127,41 @@ export class DailyPhone {
  say(text){this.$('phone-state').textContent=text;}
  token(){return this.context(null)?.token;}
  hasLiveLease(){return !!this.lease&&this.now()-this.lastRenew<this.lease.expires_in_seconds*1000;}
- closeMedia(){if(this.stream)for(const track of this.stream.getTracks())track.stop();this.stream=null;this.preflightUntil=null;
+ stopAnswerWatch(){
+  if(this.answerTimer!=null)this.env.clearInterval(this.answerTimer);
+  this.answerTimer=null;
+ }
+ watchAnswer(){
+  this.stopAnswerWatch();
+  if(this.audioAttempted||!this.stream||!this.confirmedControl)return;
+  const {call_id,line}=this.lease,started=this.now();
+  const until=this.preflightUntil??started+PREFLIGHT_MS;
+  let reading=false,next=started;
+  const waiting=()=>this.answerTimer===timer&&this.enabled&&this.token()&&this.confirmedControl&&
+   this.lease?.call_id===call_id&&this.lease.line===line&&this.hasLiveLease()&&
+   this.stream&&!this.audioAttempted&&this.now()<until;
+  // Keep the normal line, lease and media checks on their own cadence. A
+  // read-only hint can wake refresh sooner, never authorize audio by itself.
+  const timer=this.env.setInterval(async()=>{
+   if(this.answerTimer!==timer)return;
+   if(!waiting()){this.stopAnswerWatch();return;}
+   const now=this.now();
+   if(reading||this.polling||this.working||this.blocked()||this.pollWhen?.()===false||now<this.nextPollAt||now<next)return;
+   reading=true;
+   next=now+(now-started>=FAST_ANSWER_MS?3*ANSWER_CHECK_MS:0);
+   try{
+    const status=await this.request({op:'call_status'});
+    if(!waiting()||this.now()<this.nextPollAt)return;
+    const own=Array.isArray(status?.live_calls)&&status.live_calls.find(call=>call?.id===call_id&&call.line===line);
+    if(status?.available===true&&own?.availability==='observed'&&
+       (own.modem_state===4&&own.state==='active'||own.modem_state===7))await this.refresh();
+   }catch(error){
+    if(waiting())this.backoff(error);
+   }finally{reading=false;}
+  },ANSWER_CHECK_MS);
+  this.answerTimer=timer;
+ }
+ closeMedia(){this.stopAnswerWatch();if(this.stream)for(const track of this.stream.getTracks())track.stop();this.stream=null;this.preflightUntil=null;
   const banner=this.$('phone-audio-state');
   if(banner){banner.textContent='';banner.classList?.remove('call-audio-status');}
   return this.audio.stop();}
@@ -227,7 +263,7 @@ export class DailyPhone {
      if(own.modem_state===4&&own.state==='active')this.connectedCall=own.id;
      this.expirePreflight();
      if(this.confirmedControl&&own.state==='active'&&own.modem_state===4&&!this.audioAttempted){
-      this.audioAttempted=true;
+      this.audioAttempted=true;this.stopAnswerWatch();
       try{await this.audio.start(this.context(this.lease),{stream:this.stream});this.current(g,a);}
       catch(error){this.current(g,a);this.say('电话已接通，声音未连接：'+error.message+'；可手动连接声音');}
      }else if(this.audio.state==='ready'&&this.now()>=this.nextHold){
@@ -383,7 +419,8 @@ export class DailyPhone {
   const lease=boundLease(result.lease,submitted.call_id,line);
   pending={...started,state:submitted.state,call_id:submitted.call_id};await this.persist(pending,g,a);
   if(['dial','accept'].includes(action)&&lease){
-   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!!pending.manual||!this.confirmedControl;this.scheduleLeaseRenewal();
+   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=submitted.state==='submitted';this.audioAttempted=!!pending.manual||!this.confirmedControl;
+   this.watchAnswer();this.scheduleLeaseRenewal();
    if(submitted.state==='submitted')await this.saveActiveCall({...pending,state:'submitted',call_id:submitted.call_id,line},g,a);
   }
   if(submitted.state!=='submitted'){if(action!=='dtmf')void this.closeMedia();throw Error('本次电话操作结果未确认，请查询；不会自动重试');}

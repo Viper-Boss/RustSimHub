@@ -37,7 +37,7 @@ function fixture(options={}){
  const elements=new Map(),sent=[],saved=[],receipts=[],uncertain=[],tracks=[],audioSteps=[];
  const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const document={getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}};
- let pending=options.pending||null,lease=null,now=0,next=10,owned=false,interval=null,intervalMs=null;
+ let pending=options.pending||null,lease=null,now=0,next=10,owned=false,intervals=new Set();
  const records=new Map();let calls=options.incoming?[{id:callId,line,direction:1,state:'ringing_in',modem_state:3,availability:'observed',number:'<img src=x> 合成号码'}]:[];
  const grant=()=>({call_id:callId,line,boot:'a'.repeat(64),generation:1,expires_in_seconds:30});
  const audio={state:'closed',muted:false,
@@ -77,7 +77,7 @@ function fixture(options={}){
   }
  }
  const phone=new DailyPhone({document,env:{crypto:webcrypto,setTimeout:options.delay||((fn)=>fn()),performance:{now:()=>now},
-  setInterval(fn,ms){interval=fn;intervalMs=ms;return 1;},clearInterval(){interval=null;}},audio,ensureSession:options.ensureSession,
+  setInterval(fn,ms){const timer={fn,ms};intervals.add(timer);return timer;},clearInterval(timer){intervals.delete(timer);}},audio,ensureSession:options.ensureSession,
   ...(options.manual||options.reviewContext?{reviewContext:options.reviewContext||(()=>1),confirmManual:options.confirmManual||(()=>true)}:{}),
   audioReady:()=>true,context:value=>({token:'synthetic-session',lease:value}),blocked:()=>options.blocked===true,
   getPending:()=>pending,setPending:async value=>{pending=structuredClone(value);await options.onSave?.(value);saved.push(structuredClone(value));},
@@ -86,7 +86,7 @@ function fixture(options={}){
  });
  phone.enabled=true;$('phone-number').value='12025550123';phone.render();
  return {phone,document,backend,$,sent,saved,receipts,uncertain,tracks,audio,audioSteps,records,pending:()=>pending,lease:()=>lease,
-  advance:value=>{now+=value;},scheduledDelay:()=>intervalMs,poll:()=>interval?.(),setCalls:value=>{calls=value;},setOwned:value=>{owned=value;}};
+  advance:value=>{now+=value;},intervals,poll:()=>[...intervals].find(t=>t.ms===4000)?.fn(),setCalls:value=>{calls=value;},setOwned:value=>{owned=value;}};
 }
 {
  const f=fixture({manual:true});
@@ -336,9 +336,72 @@ for(const stage of ['prepare_call','submit_call']){
  f.setCalls([{id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'}]);await f.phone.refresh();
  assert.equal(f.audioSteps.filter(x=>x==='start').length,0,'Expired preconnection never automatically reconnects');await f.$('phone-connect').onclick();assert.equal(f.audio.state,'active');
 }
+// Answer observation must be faster than the ordinary poll without granting
+// audio to an unverified call, retaining a stale timer or submitting twice.
+const answerTimer=f=>[...f.intervals].find(t=>t.ms<4000);
+const liveAnswer={id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'};
+for(const incoming of [false,true]){
+ const f=fixture({ringing:true,incoming});
+ f.phone.start();await turn();assert(!answerTimer(f));
+ if(incoming)await f.$('phone-live').children[0].children[1].onclick();
+ else await f.$('phone-dial').onclick();
+ const check=answerTimer(f);assert(check.ms>0&&check.ms<=500);
+ if(!incoming){
+  const before=f.sent.length;
+  f.advance(check.ms);await check.fn();
+  assert.deepEqual(f.sent.slice(before).map(c=>c.op),['call_status']);
+  assert(!f.audioSteps.includes('start'));
+  f.setCalls([liveAnswer]);
+ }
+ f.advance(check.ms);await check.fn();
+ assert.equal(f.audio.state,'active');assert(!answerTimer(f));
+ f.poll();await turn();await check.fn();
+ assert.equal(f.audioSteps.filter(x=>x==='start').length,1);
+ assert.equal(f.sent.filter(x=>x.op==='submit_call').length,1);
+ assert.equal(f.intervals.size,1);
+}
+{
+ const read=deferred();let interrupt=false;
+ const f=fixture({ringing:true,respond:c=>{
+  if(interrupt&&c.op==='call_status'){interrupt=false;return read.promise;}
+ }});
+ await f.$('phone-dial').onclick();
+ const check=answerTimer(f);interrupt=true;
+ const probe=check.fn(),count=f.sent.length;
+ await check.fn();assert.equal(f.sent.length,count,'Only one answer read in flight');
+ await f.$('phone-hangup').onclick();assert(!answerTimer(f));
+ read.resolve({available:true,active_calls:1,live_calls:[liveAnswer]});await probe;
+ assert(!f.audioSteps.includes('start'));assert.equal(f.lease(),null);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
+}
+{
+ let swap=false;
+ const f=fixture({ringing:true,respond:c=>swap&&c.op==='line_status'?{status:'ready',line:line+1}:undefined});
+ await f.$('phone-dial').onclick();swap=true;f.setCalls([liveAnswer]);
+ await answerTimer(f).fn();
+ assert(!f.audioSteps.includes('start'),'The fast hint cannot bypass a fresh line check');
+ assert.equal(f.lease(),null);assert(!answerTimer(f));
+}
+{
+ let limited=false;
+ const f=fixture({ringing:true,respond:c=>{
+  if(limited&&c.op==='call_status')throw Object.assign(Error('limited'),{httpStatus:429});
+ }});
+ await f.$('phone-dial').onclick();limited=true;
+ const check=answerTimer(f);await check.fn();const count=f.sent.length;
+ f.advance(9900);await check.fn();assert.equal(f.sent.length,count);
+ f.phone.reset();assert(!answerTimer(f));await check.fn();assert.equal(f.sent.length,count);
+}
+{
+ const f=fixture({ringing:true});await f.$('phone-dial').onclick();
+ const check=answerTimer(f),count=f.sent.length;
+ for(let elapsed=0;elapsed<26000;elapsed+=check.ms){f.advance(check.ms);await check.fn();}
+ assert(f.sent.length-count<=44,'Answer checks must stay within the device request budget');
+ assert(!answerTimer(f));assert(!f.audioSteps.includes('start'));
+}
 {
  const f=fixture({ringing:true});
- f.phone.start();await turn();assert.equal(f.scheduledDelay(),4000);
+ f.phone.start();await turn();assert.deepEqual([...f.intervals].map(t=>t.ms),[4000]);
  await f.$('phone-dial').onclick();
  const ordinaryStart=f.sent.length;
  for(let i=0;i<7;i++){f.advance(4000);f.poll();await turn();}

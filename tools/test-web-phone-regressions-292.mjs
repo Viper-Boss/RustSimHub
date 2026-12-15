@@ -157,7 +157,7 @@ function makeHarness(opts = {}) {
   assert(h.phone.managing);
   h.advance(9000);
   h.phone.working = true; // Simulate in-flight DTMF colliding with 4s poll
-  h.timers.at(-1).fn();
+  h.timers.find(t => !t.cleared && t.ms === 4000).fn();
   await Promise.resolve();
   await Promise.resolve();
   assert(h.sent.filter(c => c.op === 'renew_call').length >= 1, 'renew_call must run even when working=true');
