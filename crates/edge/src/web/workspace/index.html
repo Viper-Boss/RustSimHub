@@ -415,7 +415,6 @@
               <button class="dial-secondary dial-plus" type="button" data-key="+" aria-label="添加国际区号加号">+</button>
               <div class="dialer-primary">
                 <button class="call-button" id="phone-dial" type="button" aria-label="拨号"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>拨号</button>
-                <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
               </div>
               <button class="dial-secondary" id="c-ph-back" type="button" aria-label="删除一位" title="删除一位"><svg class="i" aria-hidden="true"><use href="#i-backspace"/></svg></button>
               <button class="dial-secondary" id="dialClear" type="button" aria-label="清空" title="清空"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
@@ -425,16 +424,26 @@
         </article>
         <div class="phone-side">
           <article class="card live-phone-card">
-            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div></div>
-            <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
-            <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
+            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
             <div class="inline-actions phone-audio-actions">
+              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
               <button class="button secondary" id="phone-connect" type="button">连接声音</button><button class="button secondary" id="phone-play" type="button">播放声音</button>
               <label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label>
             </div>
+            <dl class="phone-call-meta" id="phoneCallMeta" hidden>
+              <div><dt>号码</dt><dd id="phoneMetaNumber">—</dd></div>
+              <div><dt>方向</dt><dd id="phoneMetaDirection">—</dd></div>
+              <div><dt>阶段</dt><dd id="phoneMetaStage">—</dd></div>
+              <div><dt>接通时长</dt><dd id="phoneMetaDuration">—</dd></div>
+              <div><dt>麦克风</dt><dd id="phoneMetaMic">未启用</dd></div>
+              <div><dt>上下行音频</dt><dd id="phoneMetaAudio">未建立</dd></div>
+            </dl>
+            <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
+            <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
             <section class="phone-receipt" id="phoneReceipt" aria-labelledby="phoneReceiptTitle" hidden>
               <h4 id="phoneReceiptTitle">操作回执</h4>
               <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
+              <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
             </section>
             <details class="phone-disclosure phone-tone-options">
               <summary>手动发送按键<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>

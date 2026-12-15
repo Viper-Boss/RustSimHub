@@ -12,6 +12,12 @@ function setup(options={}){
  const input={enabled:true,stopped:false,readyState:'live',stop(){this.stopped=true;this.readyState='ended';}};
  const output={stopped:false,stop(){this.stopped=true;}};
  const stream={getTracks:()=>[input],getAudioTracks:()=>[input]};const audio={srcObject:null,paused:false,play:async()=>{},pause(){this.paused=true;}};
+ const events=new EventTarget();
+ audio.addEventListener=events.addEventListener.bind(events);
+ if(options.blockPlayback){
+  audio.paused=true;
+  audio.play=async()=>{throw new DOMException('blocked','NotAllowedError');};
+ }
  const calls=[],peers=[],requests=[];let getMedia=0,pollBusy=options.pollBusy||0,monitorBusy=options.monitorBusy||0,activated=false,forcedPhase=null;
  class Peer {
   constructor(config){assert.deepEqual(config.iceServers,[]);this.iceGatheringState=options.slowIce?'gathering':'complete';this.connectionState='new';this.localDescription=null;this.closed=false;this.stopped=false;this.listeners=new Set();peers.push(this);}
@@ -40,7 +46,20 @@ function setup(options={}){
   return{ok:true,json:async()=>({protocol:1,id:options.wrongId?'wrong':body.id,result:{session:body.command.session,phase,answer:['prepare','connect'].includes(body.command.op)?'synthetic_answer':null,pcm_opened:phase==='active',failure:null}})};
  };
  const states=[];const link=new AudioLink(audio,(text,state)=>states.push(state),env);
- return{link,input,output,stream,audio,calls,peers,env,requests,phase:value=>{forcedPhase=value;},getMedia:()=>getMedia,states};
+ return{link,input,output,stream,audio,events,calls,peers,env,requests,phase:value=>{forcedPhase=value;},getMedia:()=>getMedia,states};
+}
+{
+ const f=setup({blockPlayback:true});
+ await f.link.start(context,{stream:f.stream});
+ assert.equal(f.link.state,'active');
+ assert.match(f.link.lastMessage,/点击“播放声音”/);
+ f.audio.paused=false;f.events.dispatchEvent(new Event('playing'));
+ assert.equal(f.link.lastMessage,'声音已连接');
+ f.audio.paused=true;f.events.dispatchEvent(new Event('pause'));
+ assert.match(f.link.lastMessage,/点击“播放声音”/);
+ await f.link.stop();
+ f.events.dispatchEvent(new Event('pause'));
+ assert.equal(f.link.state,'closed');
 }
 {
  const f=setup();await f.link.connect({token:context.token,lease:null},{stream:f.stream});assert.equal(f.link.state,'ready');assert.equal(f.input.enabled,false);f.link.mute(false);assert.equal(f.input.enabled,false);await f.link.hold();assert(f.requests.every(r=>r.lease===null));assert.equal(f.calls.filter(c=>c==='activate').length,0);

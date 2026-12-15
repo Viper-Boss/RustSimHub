@@ -44,7 +44,7 @@ function fixture(hold, Clock=Date, globals={}) {
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
     viewEpoch:0, real:true, activePage:'overview',
-    api:{pin:'fixture',loadOperation:() => phase('operation')},
+    api:{pin:'fixture',loadOperation:key => key === 'active-call' ? Promise.resolve(null) : phase('operation')},
     nknPanel:resettable, firmware:resettable, clientsPanel:resettable, bluetoothPanel:resettable,
     forwardPanel:resettable, forwardHistory:resettable, refreshNknTopbar:noop,
     getMessages:() => [], getCalls:() => [], getWifiNetworks:() => [],

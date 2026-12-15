@@ -540,6 +540,8 @@
   }
 
   .phone-layout { grid-template-columns: minmax(0,1fr); }
+  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
+  .phone-layout[data-active-call="true"] > .phone-side > .live-phone-card { order: -1; }
 
   .dialer-display,
   .dialer-grid,
