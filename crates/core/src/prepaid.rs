@@ -44,6 +44,7 @@ impl Default for Mode {
 pub struct NoticeStatus {
     pub kind: String,
     pub at: i64,
+    pub queued: bool,
     pub delivered: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
@@ -80,6 +81,8 @@ pub struct SimConfig {
     #[serde(default)]
     pub seen_events: Vec<String>,
     #[serde(default)]
+    pub pending_notices: Vec<OutboundNotice>,
+    #[serde(default)]
     pub last_notice: Option<NoticeStatus>,
 }
 
@@ -110,6 +113,7 @@ impl Default for SimConfig {
             action_hint: default_action_hint(),
             last_daily_reminder_date: None,
             seen_events: Vec::new(),
+            pending_notices: Vec::new(),
             last_notice: None,
         }
     }
@@ -127,7 +131,7 @@ fn default_version() -> u8 {
     1
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutboundNotice {
     pub target_id: String,
     pub dedup_key: String,
@@ -435,10 +439,9 @@ fn build_daily_notice(
     Some(OutboundNotice {
         target_id: target_id.to_owned(),
         dedup_key: format!(
-            "prepaid-daily:{}:{}:{}",
+            "prepaid-daily:{}:{}",
             &sim_id[..16.min(sim_id.len())],
-            today.format(),
-            deadline.format()
+            today.format()
         ),
         title: "预付费卡激活提醒".into(),
         text,
@@ -469,8 +472,8 @@ pub fn apply_communication_event(
     cfg.last_activity_at = Some(now_unix);
     cfg.last_activity_date = Some(today.format());
     cfg.last_reason = Some(reason.to_owned());
-    // Invalidate any stale daily reminder marker since the deadline moved.
-    cfg.last_daily_reminder_date = None;
+    // Keep last_daily_reminder_date intact so a same-day reset never causes a
+    // second daily reminder on the same local calendar day.
     build_reset_notice(sim_id, cfg, reason, event_id, now_unix)
 }
 
@@ -486,11 +489,6 @@ pub fn apply_manual_reset(
     if !cfg.enabled {
         return Err("prepaid_disabled");
     }
-    let event_id = format!("manual:{request_id}");
-    if !push_seen(cfg, &event_id) {
-        return Ok(None);
-    }
-    let today = local_date(now_unix, cfg.timezone_offset_minutes);
     let reason = if matches!(cfg.mode, Mode::PlanExpiry) {
         let Some(ref exp) = plan_expiry_date else {
             return Err("plan_expiry_required");
@@ -498,21 +496,26 @@ pub fn apply_manual_reset(
         if CivilDate::parse(exp).is_none() {
             return Err("invalid_date");
         }
-        cfg.plan_expiry_date = plan_expiry_date;
         "plan_confirmed"
     } else {
         if let Some(ref exp) = plan_expiry_date {
             if CivilDate::parse(exp).is_none() {
                 return Err("invalid_date");
             }
-            cfg.plan_expiry_date = plan_expiry_date;
         }
         "manual_reset"
     };
+    let event_id = format!("manual:{request_id}");
+    if !push_seen(cfg, &event_id) {
+        return Ok(None);
+    }
+    if plan_expiry_date.is_some() {
+        cfg.plan_expiry_date = plan_expiry_date;
+    }
+    let today = local_date(now_unix, cfg.timezone_offset_minutes);
     cfg.last_activity_at = Some(now_unix);
     cfg.last_activity_date = Some(today.format());
     cfg.last_reason = Some(reason.to_owned());
-    cfg.last_daily_reminder_date = None;
     Ok(build_reset_notice(sim_id, cfg, reason, &event_id, now_unix))
 }
 
@@ -631,6 +634,7 @@ fn deliver_notice(
         return NoticeStatus {
             kind: notice.event.clone(),
             at,
+            queued: false,
             delivered: false,
             error: Some("forwarding_unavailable".into()),
         };
@@ -647,16 +651,36 @@ fn deliver_notice(
         Ok(_) => NoticeStatus {
             kind: notice.event.clone(),
             at,
-            delivered: true,
+            queued: true,
+            delivered: false,
             error: None,
         },
         Err(err) => NoticeStatus {
             kind: notice.event.clone(),
             at,
+            queued: false,
             delivered: false,
             error: Some(err.into()),
         },
     }
+}
+
+fn queue_pending_notice(cfg: &mut SimConfig, notice: OutboundNotice) {
+    if !cfg
+        .pending_notices
+        .iter()
+        .any(|n| n.dedup_key == notice.dedup_key)
+    {
+        cfg.pending_notices.push(notice);
+        if cfg.pending_notices.len() > 8 {
+            let drop = cfg.pending_notices.len() - 8;
+            cfg.pending_notices.drain(0..drop);
+        }
+    }
+}
+
+fn daily_prefix(sim_id: &str) -> String {
+    format!("prepaid-daily:{}:", &sim_id[..16.min(sim_id.len())])
 }
 
 pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) {
@@ -683,11 +707,15 @@ pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) 
     if let Some(notice) = notice {
         let status = if let Some(auth_arc) = auth_arc {
             if let Ok(auth) = auth_arc.try_lock() {
+                if let Some(f) = fw.as_ref() {
+                    f.cancel_prepaid_notices(&auth, &daily_prefix(&sim_id));
+                }
                 deliver_notice(fw.as_ref(), Some(&auth), line, &notice, now)
             } else {
                 NoticeStatus {
                     kind: notice.event.clone(),
                     at: now,
+                    queued: false,
                     delivered: false,
                     error: Some("auth_busy".into()),
                 }
@@ -697,6 +725,9 @@ pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) 
         };
         if let Ok(mut rt) = runtime().lock() {
             if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
+                if !status.queued {
+                    queue_pending_notice(cfg, notice);
+                }
                 cfg.last_notice = Some(status);
                 let _ = save_file(&rt.path, &rt.store);
             }
@@ -728,11 +759,15 @@ pub fn record_outbound_call_answered(fingerprint: [u8; 32], line: LineEpoch, cal
     if let Some(notice) = notice {
         let status = if let Some(auth_arc) = auth_arc {
             if let Ok(auth) = auth_arc.try_lock() {
+                if let Some(f) = fw.as_ref() {
+                    f.cancel_prepaid_notices(&auth, &daily_prefix(&sim_id));
+                }
                 deliver_notice(fw.as_ref(), Some(&auth), line, &notice, now)
             } else {
                 NoticeStatus {
                     kind: notice.event.clone(),
                     at: now,
+                    queued: false,
                     delivered: false,
                     error: Some("auth_busy".into()),
                 }
@@ -742,6 +777,9 @@ pub fn record_outbound_call_answered(fingerprint: [u8; 32], line: LineEpoch, cal
         };
         if let Ok(mut rt) = runtime().lock() {
             if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
+                if !status.queued {
+                    queue_pending_notice(cfg, notice);
+                }
                 cfg.last_notice = Some(status);
                 let _ = save_file(&rt.path, &rt.store);
             }
@@ -840,17 +878,28 @@ pub fn api_configure(
     let Some(fp) = fp else {
         return Err(Error::Forbidden);
     };
+    if line_status != "ready" {
+        return Err(Error::Forbidden);
+    }
     let sim_id = sim_id_hex(&fp);
+    let current_tag = &sim_id[..8.min(sim_id.len())];
     let obj = input.as_object().ok_or(Error::InvalidInput)?;
+    if let Some(expected) = obj.get("expected_sim_tag").and_then(Value::as_str) {
+        if !expected.is_empty() && expected != current_tag {
+            return Err(Error::Forbidden);
+        }
+    }
     let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
     if rt.store.sims.len() >= MAX_SIMS && !rt.store.sims.contains_key(&sim_id) {
         return Err(Error::Busy);
     }
-    let cfg = rt.store.sims.entry(sim_id.clone()).or_default();
+    // Validate and persist into a staged copy before mutating runtime state.
+    let mut next_cfg = rt.store.sims.get(&sim_id).cloned().unwrap_or_default();
+    let mut cancel_daily = false;
     if let Some(enabled) = obj.get("enabled").and_then(Value::as_bool) {
-        cfg.enabled = enabled;
+        next_cfg.enabled = enabled;
         if !enabled {
-            cfg.last_daily_reminder_date = None;
+            cancel_daily = true;
         }
     }
     if let Some(alias) = obj.get("alias").and_then(Value::as_str) {
@@ -858,7 +907,7 @@ pub fn api_configure(
         if trimmed.len() > 48 || trimmed.chars().any(char::is_control) {
             return Err(Error::InvalidInput);
         }
-        cfg.alias = trimmed.to_owned();
+        next_cfg.alias = trimmed.to_owned();
     }
     if let Some(preset) = obj.get("preset").and_then(Value::as_str) {
         if !matches!(
@@ -867,10 +916,10 @@ pub fn api_configure(
         ) {
             return Err(Error::InvalidInput);
         }
-        cfg.preset = preset.to_owned();
+        next_cfg.preset = preset.to_owned();
     }
     if let Some(mode) = obj.get("mode").and_then(Value::as_str) {
-        cfg.mode = match mode {
+        next_cfg.mode = match mode {
             "days" => {
                 let d = obj.get("days").and_then(Value::as_u64).unwrap_or(180);
                 if !(1..=3650).contains(&d) {
@@ -891,41 +940,38 @@ pub fn api_configure(
     }
     if let Some(val) = obj.get("last_activity_date") {
         if val.is_null() || val.as_str() == Some("") {
-            cfg.last_activity_date = None;
-            cfg.last_activity_at = None;
+            next_cfg.last_activity_date = None;
+            next_cfg.last_activity_at = None;
         } else if let Some(s) = val.as_str() {
             if CivilDate::parse(s).is_none() {
                 return Err(Error::InvalidInput);
             }
-            cfg.last_activity_date = Some(s.to_owned());
-            cfg.last_reason = Some("manual_date".into());
-            cfg.last_daily_reminder_date = None;
+            next_cfg.last_activity_date = Some(s.to_owned());
+            next_cfg.last_reason = Some("manual_date".into());
         } else {
             return Err(Error::InvalidInput);
         }
     }
     if let Some(val) = obj.get("plan_expiry_date") {
         if val.is_null() || val.as_str() == Some("") {
-            cfg.plan_expiry_date = None;
+            next_cfg.plan_expiry_date = None;
         } else if let Some(s) = val.as_str() {
             if CivilDate::parse(s).is_none() {
                 return Err(Error::InvalidInput);
             }
-            cfg.plan_expiry_date = Some(s.to_owned());
-            cfg.last_daily_reminder_date = None;
+            next_cfg.plan_expiry_date = Some(s.to_owned());
         } else {
             return Err(Error::InvalidInput);
         }
     }
     if let Some(val) = obj.get("hard_deadline") {
         if val.is_null() || val.as_str() == Some("") {
-            cfg.hard_deadline = None;
+            next_cfg.hard_deadline = None;
         } else if let Some(s) = val.as_str() {
             if CivilDate::parse(s).is_none() {
                 return Err(Error::InvalidInput);
             }
-            cfg.hard_deadline = Some(s.to_owned());
-            cfg.last_daily_reminder_date = None;
+            next_cfg.hard_deadline = Some(s.to_owned());
         } else {
             return Err(Error::InvalidInput);
         }
@@ -934,16 +980,16 @@ pub fn api_configure(
         if !(-720..=840).contains(&tz) {
             return Err(Error::InvalidInput);
         }
-        cfg.timezone_offset_minutes = tz as i16;
+        next_cfg.timezone_offset_minutes = tz as i16;
     }
     if let Some(val) = obj.get("target_id") {
         if val.is_null() || val.as_str() == Some("") {
-            cfg.target_id = None;
+            next_cfg.target_id = None;
         } else if let Some(s) = val.as_str() {
             if s.len() != 36 || !s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
                 return Err(Error::InvalidInput);
             }
-            cfg.target_id = Some(s.to_owned());
+            next_cfg.target_id = Some(s.to_owned());
         } else {
             return Err(Error::InvalidInput);
         }
@@ -953,18 +999,25 @@ pub fn api_configure(
         if trimmed.len() > 160 || trimmed.chars().any(char::is_control) {
             return Err(Error::InvalidInput);
         }
-        cfg.action_hint = trimmed.to_owned();
+        next_cfg.action_hint = trimmed.to_owned();
     }
-    let snapshot = cfg.clone();
-    save_file(&rt.path, &rt.store)?;
+    let mut staged = rt.store.clone();
+    staged.sims.insert(sim_id.clone(), next_cfg.clone());
+    save_file(&rt.path, &staged)?;
+    rt.store = staged;
     drop(rt);
+    if cancel_daily {
+        if let Some(f) = forwarding {
+            f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
+        }
+    }
     let (fw_enabled, targets) = forwarding
         .map(|f| f.notice_targets(auth))
         .unwrap_or((false, Vec::new()));
     Ok(status_json(
         Some(&sim_id),
         &line_status,
-        &snapshot,
+        &next_cfg,
         now_unix(),
         fw_enabled,
         &targets,
@@ -977,25 +1030,43 @@ pub fn api_reset(
     forwarding: Option<&crate::forwarding::Controller>,
     request_id: String,
     plan_expiry_date: Option<String>,
+    expected_sim_tag: Option<String>,
 ) -> Result<Value> {
     auth.authorize(token, Scope::NetworkManage)?;
     let (line, line_status, fp) = auth.current_sim_fingerprint()?;
     let Some(fp) = fp else {
         return Err(Error::Forbidden);
     };
+    if line_status != "ready" {
+        return Err(Error::Forbidden);
+    }
     let sim_id = sim_id_hex(&fp);
+    let current_tag = &sim_id[..8.min(sim_id.len())];
+    if let Some(ref expected) = expected_sim_tag {
+        if !expected.is_empty() && expected != current_tag {
+            return Err(Error::Forbidden);
+        }
+    }
     let now = now_unix();
     let notice = {
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-        let notice = apply_manual_reset(&mut rt.store, &sim_id, &request_id, plan_expiry_date, now)
+        let mut staged = rt.store.clone();
+        let notice = apply_manual_reset(&mut staged, &sim_id, &request_id, plan_expiry_date, now)
             .map_err(|_| Error::InvalidInput)?;
-        save_file(&rt.path, &rt.store)?;
+        save_file(&rt.path, &staged)?;
+        rt.store = staged;
         notice
     };
+    if let Some(f) = forwarding {
+        f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
+    }
     if let Some(notice) = notice {
         let status = deliver_notice(forwarding, Some(auth), line, &notice, now);
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
         if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
+            if !status.queued {
+                queue_pending_notice(cfg, notice);
+            }
             cfg.last_notice = Some(status);
             let _ = save_file(&rt.path, &rt.store);
         }
@@ -1038,6 +1109,40 @@ pub async fn run(
             }
             let sim_id = sim_id_hex(&fp);
             let now = now_unix();
+            // 1. Retry any pending undelivered reset notices first.
+            let pending_list = {
+                let Ok(rt) = runtime().lock() else {
+                    return;
+                };
+                rt.store
+                    .sims
+                    .get(&sim_id)
+                    .map(|c| c.pending_notices.clone())
+                    .unwrap_or_default()
+            };
+            if !pending_list.is_empty() {
+                if let Ok(guard) = a.try_lock() {
+                    let mut remaining = Vec::new();
+                    let mut last_status = None;
+                    for notice in pending_list {
+                        let st = deliver_notice(fw.as_ref(), Some(&guard), line, &notice, now);
+                        if !st.queued {
+                            remaining.push(notice);
+                        }
+                        last_status = Some(st);
+                    }
+                    if let Ok(mut rt) = runtime().lock() {
+                        if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
+                            cfg.pending_notices = remaining;
+                            if last_status.is_some() {
+                                cfg.last_notice = last_status;
+                            }
+                            let _ = save_file(&rt.path, &rt.store);
+                        }
+                    }
+                }
+            }
+            // 2. Check if today's daily reminder is due.
             let due = {
                 let Ok(rt) = runtime().lock() else {
                     return;
@@ -1054,7 +1159,7 @@ pub async fn run(
             };
             if let Ok(mut rt) = runtime().lock() {
                 if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                    if delivery.delivered {
+                    if delivery.queued {
                         cfg.last_daily_reminder_date = Some(today.format());
                     }
                     cfg.last_notice = Some(delivery);

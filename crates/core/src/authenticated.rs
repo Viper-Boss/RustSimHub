@@ -622,12 +622,14 @@ pub(crate) async fn handle(
                     token,
                     request_id,
                     plan_expiry_date,
+                    expected_sim_tag,
                 } => crate::prepaid::api_reset(
                     &mut a,
                     &token,
                     fw.as_ref(),
                     request_id,
                     plan_expiry_date,
+                    expected_sim_tag,
                 ),
                 _ => Err(rustsimhub_auth::Error::Forbidden),
             }

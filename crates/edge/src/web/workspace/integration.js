@@ -867,13 +867,13 @@ export class DeviceIntegration {
   }
   async readPrepaid() {
     if (!this.real) return;
-    const epoch = this.viewEpoch;
+    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
     try {
       const data = await this.api.auth({ op: 'prepaid_status' });
-      if (!this.current(epoch)) return;
+      if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
       this.renderPrepaid(data);
     } catch {
-      if (this.current(epoch) && $('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
+      if (this.current(epoch) && gen === this.prepaidGeneration && $('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
     }
   }
   renderPrepaid(data) {
@@ -915,7 +915,8 @@ export class DeviceIntegration {
     if ($('prepaidOverviewNote')) {
       if (data.status === 'needs_setup') $('prepaidOverviewNote').textContent = '尚未录入有效起点或截止日，请先在设置中录入上次有效日期（不以开机或首次开启时间冒充）。';
       else if (data.status === 'expired') $('prepaidOverviewNote').textContent = '预计截止日已到，请核实运营商实际状态（本设备不推断已停机）。';
-      else if (data.last_notice && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = `最近一次推送未送达（${data.last_notice.error || '通道不可用'}），本地重计状态已保留。`;
+      else if (data.last_notice && !data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = `最近一次推送未入队（${data.last_notice.error || '通道不可用'}），本地重计状态已保留。`;
+      else if (data.last_notice && data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = '最近一次推送已入转发队列，等待投递回执。';
       else $('prepaidOverviewNote').textContent = '';
     }
     if ($('prepaidEnabled')) $('prepaidEnabled').checked = Boolean(data.enabled);
@@ -966,9 +967,11 @@ export class DeviceIntegration {
     const button = $('prepaidSave');
     if (button.disabled) return;
     button.disabled = true;
+    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
     try {
       const mode = $('prepaidMode').value;
       const config = {
+        expected_sim_tag: this.prepaidData?.sim_tag || null,
         enabled: $('prepaidEnabled').checked,
         alias: $('prepaidAlias').value.trim(),
         preset: $('prepaidPreset').value,
@@ -983,10 +986,12 @@ export class DeviceIntegration {
         action_hint: $('prepaidActionHint').value.trim(),
       };
       const data = await this.api.auth({ op: 'prepaid_configure', config });
+      if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
+      this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
       $('prepaidSettingsStatus').textContent = '预付费卡倒计时设置已保存。';
     } catch (error) {
-      $('prepaidSettingsStatus').textContent = `保存失败：${error.message}`;
+      if (this.current(epoch)) $('prepaidSettingsStatus').textContent = `保存失败：${error.message}`;
     } finally {
       button.disabled = false;
     }
@@ -995,19 +1000,29 @@ export class DeviceIntegration {
     this.requireLogin();
     if (this.prepaidResetting) return;
     this.prepaidResetting = true;
+    const epoch = this.viewEpoch, gen = ++this.prepaidGeneration;
+    const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
+    this.pendingPrepaidResetId = requestId;
     const buttons = [$('prepaidQuickReset'), $('prepaidSettingsReset')].filter(Boolean);
     for (const b of buttons) b.disabled = true;
     try {
       const planExpiry = $('prepaidMode')?.value === 'plan_expiry' ? ($('prepaidPlanExpiry')?.value || null) : null;
       const data = await this.api.auth({
         op: 'prepaid_reset',
-        request_id: crypto.randomUUID(),
+        request_id: requestId,
         plan_expiry_date: planExpiry,
+        expected_sim_tag: this.prepaidData?.sim_tag || null,
       });
+      if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
+      this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
       if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = '已完成重新计时并尝试推送通知。';
     } catch (error) {
-      if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = `重新计时失败：${error.message}`;
+      if (this.current(epoch)) {
+        const msg = `重计结果待核对（${error.message}），请刷新或重试（将沿用原请求编号不重复推送）。`;
+        if ($('prepaidOverviewNote')) $('prepaidOverviewNote').textContent = msg;
+        if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = msg;
+      }
     } finally {
       this.prepaidResetting = false;
       for (const b of buttons) b.disabled = false;

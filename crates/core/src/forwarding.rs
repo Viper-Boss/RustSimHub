@@ -130,6 +130,23 @@ impl Controller {
             Err(_) => Err("forwarding_failed"),
         }
     }
+    pub(crate) fn cancel_prepaid_notices(&self, auth: &Auth, prefix: &str) {
+        let Ok(mut state) = self.0.try_lock() else {
+            return;
+        };
+        if state.queue.is_none() {
+            if fs::symlink_metadata(&state.directory).is_err() {
+                return;
+            }
+            match Queue::open_current(&state.directory, auth) {
+                Ok(queue) => state.queue = Some(queue),
+                Err(_) => return,
+            }
+        }
+        if let Some(queue) = state.queue.as_mut() {
+            let _ = queue.cancel_queued_notices_current(auth, prefix);
+        }
+    }
     #[cfg(feature = "dev-fixtures")]
     pub(crate) fn with_fixture_management(mut self, path: &Path) -> Result<Self> {
         self.1 = Some(Arc::new(service::Coordinator::fixture(path)?));

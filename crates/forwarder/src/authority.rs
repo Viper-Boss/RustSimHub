@@ -208,6 +208,11 @@ impl Queue {
             &binding, request_id, dedup_key, target_id, line, title, text, event,
         )
     }
+    pub fn cancel_queued_notices_current(&mut self, auth: &Auth, prefix: &str) -> Result<usize> {
+        let binding = self.binding().clone();
+        binding.check_current(auth)?;
+        self.cancel_queued_notices(&binding, prefix)
+    }
     pub fn check_current_claim(&self, auth: &Auth, reader: &Handle, claim: &Claim) -> Result<()> {
         self.binding().check_current(auth)?;
         if reader

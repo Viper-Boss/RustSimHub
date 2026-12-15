@@ -1181,6 +1181,21 @@ impl Queue {
             .next()
             .ok_or(Error::Storage)
     }
+    /// Cancel still-queued notice jobs matching a dedup prefix (e.g. stale
+    /// prepaid-daily reminders after a reset or disable), leaving ordinary
+    /// SMS/call jobs and reset notices untouched.
+    pub fn cancel_queued_notices(&mut self, binding: &Binding, prefix: &str) -> Result<usize> {
+        self.require_binding(binding)?;
+        if prefix.is_empty() || prefix.len() > 96 || prefix.contains('%') || prefix.contains('_') {
+            return Err(Error::Invalid);
+        }
+        let pattern = format!("{prefix}%");
+        let changed = self.conn.execute(
+            "UPDATE jobs SET state='cancelled' WHERE state='queued' AND rule_id='00000000-0000-4000-8000-000000000297' AND message_id LIKE ?",
+            [pattern],
+        )?;
+        Ok(changed)
+    }
     pub fn test_receipt(&self, binding: &Binding, request_id: &str) -> Result<Option<Receipt>> {
         self.require_binding(binding)?;
         if !model::uuid(request_id) {

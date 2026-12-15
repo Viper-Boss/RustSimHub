@@ -978,12 +978,24 @@ pub fn prepare_notice(
         Destination::Telegram { .. } => {
             value["text"] = format!("{title}\n{text}").into();
         }
-        Destination::Dingtalk { .. }
-        | Destination::Wecom { .. }
-        | Destination::Feishu { .. }
-        | Destination::Serverchan { .. }
-        | Destination::Pushplus { .. }
-        | Destination::Gotify { .. } => {}
+        Destination::Dingtalk { .. } | Destination::Wecom { .. } => {
+            value["text"]["content"] = format!("{title}\n{text}").into();
+        }
+        Destination::Feishu { .. } => {
+            value["content"]["text"] = format!("{title}\n{text}").into();
+        }
+        Destination::Serverchan { .. } => {
+            value["title"] = title.into();
+            value["desp"] = text.into();
+        }
+        Destination::Pushplus { .. } => {
+            value["title"] = title.into();
+            value["content"] = text.into();
+        }
+        Destination::Gotify { .. } => {
+            value["title"] = title.into();
+            value["message"] = text.into();
+        }
         #[cfg(feature = "smtp-production-candidate")]
         Destination::Email { .. } => return Err(Error::Invalid),
     }
