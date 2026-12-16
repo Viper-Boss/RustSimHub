@@ -1368,10 +1368,10 @@ def verify_topbar_device(page, width):
         why=page.locator('#dataUnavailable')
         expect(why).to_have_text('漫游受限')
         expect(switch).to_be_disabled()
-        if mode=='topbar-roam-off':
-            assert '没有可用' in why.get_attribute('title')
-        if mode=='topbar-roam-profile':
-            page.wait_for_function("!document.querySelector('#dataUnavailable').title.includes('没有可用')")
+        missing_profile='设备也没有可用的普通蜂窝数据配置。' if mode=='topbar-roam-off' else ''
+        expect(why).to_have_attribute('title',
+            '当前 SIM 卡正在漫游。此版本仅支持在归属网络开启普通蜂窝数据。' +
+            missing_profile + '接收短信不需要打开流量，转发可使用 Wi-Fi。')
         why.click()
         expect(modal).to_be_visible()
         expect(confirm).to_be_hidden()
