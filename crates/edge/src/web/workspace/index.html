@@ -126,6 +126,17 @@
     <div class="topbar-leading">
       <button class="icon-button menu-button" id="menuButton" aria-controls="sidebar" aria-expanded="false" aria-label="打开导航"><svg class="i"><use href="#i-menu"/></svg></button>
       <a class="pill success phone-activity" id="phoneActivity" href="#phone" hidden></a><div class="breadcrumb"><span>工作空间</span><svg class="i"><use href="#i-chevron"/></svg><strong id="breadcrumbCurrent">总览</strong></div>
+      <button class="timer-strip" id="prepaidStrip" type="button" hidden aria-controls="prepaidCountdownCard" aria-expanded="false">
+        <span class="timer-name"><strong><span>预付费卡</span>激活倒计时</strong><small id="prepaidStripAlias"></small></span>
+        <span class="timer-value"><small>剩余时间</small><strong id="prepaidStripDays"></strong></span>
+        <span class="timer-date"><small>预计到期</small><strong id="prepaidStripDeadline"></strong></span>
+        <span class="timer-reminder"><small>下次提醒</small><strong id="prepaidStripReminder"></strong></span>
+        <svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg>
+      </button>
+      <div id="prepaidReadWarning" hidden>
+        <span role="status" id="prepaidReadReason"></span>
+        <button type="button" class="button secondary" id="prepaidOverviewRetry">重新读取</button>
+      </div>
     </div>
     <div class="topbar-insights">
       <section class="nkn-topbar" id="nknTopbarCounts" aria-label="NKN 活跃安装估计">
@@ -146,7 +157,7 @@
         <div><dt id="topbarOperatorLabel">运营商</dt><dd id="topbarOperator">未知</dd></div>
         <div class="topbar-data">
           <dt id="topbarDataLabel">蜂窝数据</dt>
-          <dd><span id="topbarDataState">状态未知</span><span class="topbar-data-rates" id="topbarDataRates" hidden>
+          <dd><span id="topbarDataState">状态未知</span><button id="dataUnavailable" type="button" hidden aria-haspopup="dialog"></button><span class="topbar-data-rates" id="topbarDataRates" hidden>
             <span><span aria-hidden="true">↓</span><span class="topbar-rate-label">下载</span><span id="topbarDataRx">—</span></span>
             <span><span aria-hidden="true">↑</span><span class="topbar-rate-label">上传</span><span id="topbarDataTx">—</span></span>
           </span></dd>
@@ -172,6 +183,36 @@
         <div class="heading-actions"><span class="sync-time"><svg class="i"><use href="#i-clock"/></svg><time id="syncTime">等待登录</time></span><button class="button primary" id="quickSmsButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div>
       </div>
 
+      <article class="card prepaid-card" id="prepaidCountdownCard" hidden aria-labelledby="prepaidOverviewTitle">
+        <div class="prepaid-head">
+          <div>
+            <span class="eyebrow">预付费卡激活倒计时</span>
+            <h3 id="prepaidOverviewTitle"><span id="prepaidAliasLabel">当前 SIM 卡</span></h3>
+          </div>
+          <span class="pill neutral" id="prepaidStatusPill">待读取</span>
+        </div>
+        <div class="prepaid-summary">
+          <div class="prepaid-metric">
+            <strong id="prepaidRemainingDays">—</strong>
+            <small id="prepaidRemainingCaption">剩余时间</small>
+          </div>
+          <div class="prepaid-details">
+            <div><span>预计到期日</span><strong id="prepaidDeadlineValue">—</strong></div>
+            <div id="prepaidHardDeadlineRow" hidden><span>独立硬截止日</span><strong id="prepaidHardDeadlineValue">—</strong></div>
+            <div><span>上次重计</span><strong id="prepaidLastResetValue">—</strong></div>
+            <div><span>下次提醒日</span><strong id="prepaidNextReminderValue">—</strong></div>
+          </div>
+        </div>
+        <p class="muted-copy prepaid-note" id="prepaidOverviewNote" role="status"></p>
+        <div class="prepaid-receipt" id="prepaidOverviewReceipt" hidden>
+          <div role="status"><span id="prepaidOverviewEvent"></span><strong id="prepaidOverviewResult"></strong></div>
+          <button type="button" class="button secondary" id="prepaidOverviewCheck">刷新回执</button>
+        </div>
+        <div class="inline-actions prepaid-controls">
+          <button type="button" class="button primary" id="prepaidQuickReset">重新计时</button>
+          <a class="button secondary" href="#settings">倒计时设置</a>
+        </div>
+      </article>
       <div class="hero-grid">
         <article class="device-hero card">
           <div class="hero-grid-bg"></div>
@@ -209,7 +250,7 @@
         </article>
 
         <article class="signal-card card">
-          <div class="card-head"><h3>蜂窝信号</h3><span class="pill neutral">未知</span></div>
+          <div class="card-head"><h3>蜂窝信号</h3><div class="radio-status"><span class="pill neutral" id="overviewRegistration">驻网待确认</span><span id="overviewQuality" class="pill neutral">未知</span></div></div>
           <div class="signal-gauge"><svg viewBox="0 0 200 110" aria-hidden="true"><defs><linearGradient id="gaugeGrad" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#54713b"/><stop offset=".65" stop-color="#c8f56a"/><stop offset="1" stop-color="#e3ffa8"/></linearGradient></defs><path class="gauge-track" d="M22 94a78 78 0 0 1 156 0"/><path class="gauge-value" d="M22 94a78 78 0 0 1 156 0" pathLength="100" stroke-dasharray="0 100"/></svg><div class="gauge-number"><strong>—</strong><span>%</span></div></div>
           <div class="signal-bars"><span>弱</span><div><i></i><i></i><i></i><i></i><i></i><i></i></div><span>强</span></div>
           <div class="signal-meta"><div><span>网络制式</span><strong>—</strong></div><div><span>运营商</span><strong>—</strong></div></div>
@@ -227,17 +268,27 @@
           <div><h3>蜂窝数据</h3><strong id="overviewCellState">等待设备状态</strong><small id="overviewCellDetail">—</small></div>
           <svg class="i overview-link-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
         </a>
+        <div class="card overview-link" id="overviewForward" data-state="unknown">
+          <span class="metric-icon lime"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg></span>
+          <a href="#forwarding" aria-label="查看转发记录与设置">
+            <h3>转发服务</h3>
+            <span role="status"><strong id="overviewForwardState">待刷新</strong><small id="overviewForwardDetail">查看投递队列与服务状态</small></span>
+          </a>
+          <button type="button" class="icon-button" id="overviewForwardCheck" aria-label="刷新转发状态" title="刷新转发状态">
+            <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>
+          </button>
+        </div>
       </section>
 
       <div class="metrics-grid">
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon lime"><svg class="i"><use href="#i-message"/></svg></span><span class="metric-change">等待登录</span></div><div class="metric-value">收件箱短信</div><div class="metric-bottom"><strong>—</strong><span>条</span><a href="#messages" aria-label="查看短信"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><span class="pill neutral">等待登录</span></div><div class="metric-value">通话状态</div><div class="metric-bottom"><strong class="word-value">—</strong><a href="#phone" aria-label="打开电话"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon orange"><svg class="i"><use href="#i-globe"/></svg></span><span class="metric-change neutral-text">本月</span></div><div class="metric-value">蜂窝流量</div><div class="metric-bottom"><strong>—</strong><span></span><div class="mini-progress"><i></i></div></div></article>
-        <article class="metric-card card" id="overviewTemperature">
+        <a class="metric-card card" href="#hardware" id="overviewTemperature">
           <div class="metric-top"><span class="metric-icon blue"><svg class="i" aria-hidden="true"><use href="#i-temp"/></svg></span><span class="pill neutral">未读取</span></div>
           <div class="metric-value">设备温度</div>
           <div class="metric-bottom"><strong>—</strong><span hidden>°C</span><svg class="sparkline" viewBox="0 0 100 30" aria-hidden="true"><path id="overviewTempLine"/></svg></div>
-        </article>
+        </a>
       </div>
 
       <div class="dashboard-lower">
@@ -284,6 +335,13 @@
                 <span class="performance-usage" hidden></span><small>等待采样</small>
               </a>
             </div>
+            <a href="#settings" class="app-summary" id="perfApp" hidden>
+              <span class="performance-label"><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>应用区可用</span>
+              <strong id="perfAppFree"></strong>
+              <span class="app-space-meter" aria-hidden="true"><i id="perfAppUsage"></i><i id="perfAppReserved"></i></span>
+              <span id="perfAppBudget"></span>
+              <svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg>
+            </a>
             <div class="telemetry-footer"><span id="perfTime">等待设备采样</span><a class="text-link" href="#processes">进程管理 <svg class="i"><use href="#i-arrow"/></svg></a></div>
           </div>
           <div id="trafficPanel" hidden>
@@ -315,32 +373,6 @@
         </article>
       </div>
 
-      <article class="card prepaid-card" id="prepaidCountdownCard" hidden aria-labelledby="prepaidOverviewTitle">
-        <div class="card-head">
-          <div>
-            <span class="eyebrow">预付费卡激活倒计时</span>
-            <h3 id="prepaidOverviewTitle"><span id="prepaidAliasLabel">当前 SIM 卡</span></h3>
-          </div>
-          <span class="pill neutral" id="prepaidStatusPill">待读取</span>
-        </div>
-        <div class="prepaid-summary">
-          <div class="prepaid-metric">
-            <strong id="prepaidRemainingDays">—</strong>
-            <small id="prepaidRemainingCaption">剩余天数</small>
-          </div>
-          <div class="info-list prepaid-details">
-            <div><span>预计到期日</span><strong id="prepaidDeadlineValue">—</strong></div>
-            <div id="prepaidHardDeadlineRow" hidden><span>独立硬截止日</span><strong id="prepaidHardDeadlineValue">—</strong></div>
-            <div><span>上次重计</span><strong id="prepaidLastResetValue">—</strong></div>
-            <div><span>下次提醒日</span><strong id="prepaidNextReminderValue">—</strong></div>
-          </div>
-        </div>
-        <p class="muted-copy prepaid-note" id="prepaidOverviewNote" role="status"></p>
-        <div class="inline-actions">
-          <button type="button" class="button primary" id="prepaidQuickReset">重新计时</button>
-          <a class="button secondary" href="#settings">倒计时设置</a>
-        </div>
-      </article>
 
       <div class="dashboard-bottom">
         <article class="card connection-card"><div class="card-head"><h3>连接路径</h3><a href="#network" class="text-link">管理网络 <svg class="i"><use href="#i-arrow"/></svg></a></div><div class="connection-flow"><div class="flow-node active"><span><svg class="i"><use href="#i-globe"/></svg></span><div><strong>浏览器</strong><small>当前设备</small></div></div><div class="flow-line"><i></i><span id="flowProtocol">—</span></div><div class="flow-node active"><span><svg class="i"><use href="#i-cpu"/></svg></span><div><strong>RustSimHub</strong><small>等待登录</small></div></div><div class="flow-line"><i></i><span id="flowRadio">—</span></div><div class="flow-node"><span><svg class="i"><use href="#i-signal"/></svg></span><div><strong>运营商</strong><small>—</small></div></div></div></article>
@@ -425,7 +457,7 @@
       <div class="phone-layout">
         <article class="card dialer-card">
           <label class="dialer-display" for="phone-number">
-            <span id="c-ph-keypad-title">拨号</span>
+            <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
             <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
           </label>
           <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘" role="group">
@@ -450,28 +482,37 @@
           <p id="phone-media" class="dialer-note">正在读取设备音频能力</p>
         </article>
         <div class="phone-side">
-          <article class="card live-phone-card">
+          <article class="card live-phone-card" tabindex="-1" aria-label="通话控制">
             <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
-            <div class="inline-actions phone-audio-actions">
-              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
-              <button class="button secondary" id="phone-connect" type="button">连接声音</button><button class="button secondary" id="phone-play" type="button">播放声音</button>
-              <label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label>
+            <div class="phone-call-meta" id="phoneCallMeta" hidden>
+              <div class="phone-session">
+                <span class="phone-session-icon" aria-hidden="true"><svg class="i"><use href="#i-phone"/></svg></span>
+                <div class="phone-peer">
+                  <div class="phone-phase"><span id="phoneMetaDirection"></span><span id="phoneMetaStage"></span></div>
+                  <strong id="phoneMetaNumber" dir="ltr"></strong>
+                </div>
+                <span id="phoneMetaDuration" aria-label="接通时长"></span>
+              </div>
+              <div class="phone-streams">
+                <span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>麦克风 <b id="phoneMetaMic">未启用</b></span>
+                <span id="phoneMetaAudio"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg><span id="phoneAudioUp"></span><span id="phoneAudioDown"></span></span>
+              </div>
             </div>
-            <dl class="phone-call-meta" id="phoneCallMeta" hidden>
-              <div><dt>号码</dt><dd id="phoneMetaNumber">—</dd></div>
-              <div><dt>方向</dt><dd id="phoneMetaDirection">—</dd></div>
-              <div><dt>阶段</dt><dd id="phoneMetaStage">—</dd></div>
-              <div><dt>接通时长</dt><dd id="phoneMetaDuration">—</dd></div>
-              <div><dt>麦克风</dt><dd id="phoneMetaMic">未启用</dd></div>
-              <div><dt>上下行音频</dt><dd id="phoneMetaAudio">未建立</dd></div>
-            </dl>
             <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
+            <div class="phone-audio-actions">
+              <label class="phone-mute"><input type="checkbox" id="phone-muted" aria-label="麦克风静音"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg><span>静音</span></label>
+              <button class="button secondary" id="phone-connect" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>连接声音</button>
+              <button class="button secondary" id="phone-play" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>播放声音</button>
+              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>挂断</span><span>停止准备</span></button>
+            </div>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
-            <section class="phone-receipt" id="phoneReceipt" aria-labelledby="phoneReceiptTitle" hidden>
-              <h4 id="phoneReceiptTitle">操作回执</h4>
-              <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
-              <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
-            </section>
+            <details class="phone-disclosure phone-receipt" id="phoneReceipt" hidden>
+              <summary><span id="phoneReceiptTitle">操作回执</span><svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+              <div class="phone-tool-body">
+                <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
+                <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
+              </div>
+            </details>
             <details class="phone-disclosure phone-tone-options">
               <summary>手动发送按键<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="inline-actions phone-tone phone-tool-body"><label class="field-label">通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send" type="button">发送按键</button></div>
@@ -545,7 +586,7 @@
   <button type="button" id="fw-nav-rules"><svg class="i" aria-hidden="true"><use href="#i-list"/></svg>转发规则</button>
   <button type="button" id="fw-nav-settings"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>设置与补发</button>
  </nav>
- <div class="fw-session"><span class="fw-status" id="forwarding-status-badge">未读取</span></div>
+ <div class="fw-session"><span id="fw-scope" hidden></span><span class="fw-status" id="forwarding-status-badge">未读取</span></div>
 </header>
 <p id="forwarding-state" class="fw-feedback" role="status" aria-live="polite"></p>
 <div class="fw-recovery" id="fw-recovery" hidden>
@@ -559,7 +600,7 @@
  </div></div>
  <div class="fw-log-filters">
   <label class="fw-filter"><span class="fw-sr-only">筛选记录状态</span><select id="fw-record-filter"><option value="all">全部状态</option><option value="confirmed">已确认</option><option value="failed">失败</option><option value="pending">待核对</option><option value="cancelled">已取消</option></select></label>
-  <label class="fw-filter"><span class="fw-sr-only">筛选记录类型</span><select id="fw-log-kind"><option value="all">全部类型</option><option value="sms">短信转发</option><option value="test">合成测试</option></select></label>
+  <label class="fw-filter"><span class="fw-sr-only">筛选记录类型</span><select id="fw-log-kind"><option value="all">全部类型</option><option value="sms">短信转发</option><option value="notice">系统提醒</option><option value="test">合成测试</option></select></label>
   <label class="fw-filter"><span class="fw-sr-only">筛选发送通道</span><select id="fw-log-target"><option value="all">全部通道</option></select></label>
   <button type="button" id="fw-log-reset" hidden>重置筛选</button>
  </div>
@@ -580,7 +621,7 @@
 <div class="fw-page card" id="fw-page-settings" aria-labelledby="fw-settings-title" hidden>
  <div class="fw-page-head"><h2 id="fw-settings-title">转发设置</h2><button type="button" id="forwarding-refresh">刷新配置</button></div>
  <div class="fw-setting"><div><h3>转发总开关</h3><p id="fw-toggle-hint">请先读取转发配置。</p></div><div class="fw-actions"><button type="button" id="forwarding-recover" hidden disabled>恢复投递服务</button><button type="button" class="fw-primary" id="forwarding-toggle" disabled>开启转发</button></div></div>
- <div class="fw-setting" id="fw-status-breakdown"><div><h3>运行与队列摘要</h3><p>策略：<strong id="fw-policy-state">未读取</strong> · 服务：<strong id="fw-service-state">尚未读取转发状态</strong></p><p>积压：<span id="fw-queue-state">—</span> · 最近失败：<span id="fw-last-failure">无</span></p></div></div>
+ <div class="fw-setting" id="fw-status-breakdown"><div><h3>运行与队列摘要</h3><p>转发状态<span><strong id="fw-policy-state">未读取</strong> · <span id="fw-service-state">尚未读取转发状态</span></span></p><p>投递记录<span id="fw-queue-state">—</span></p><p>最近异常<span id="fw-last-failure">未读取</span></p></div></div>
  <div id="fw-calls" hidden>
   <h3>通话通知</h3>
   <p>通话结束后，把对方号码和时间发到对应通道。仅通知新通话，不补发历史记录。</p>
@@ -744,21 +785,21 @@
           <small id="hwTempState">等待采样</small>
         </article>
       </div>
-      <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>运行应用</span><strong id="hwVersion">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
+      <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>当前固件</span><strong id="hwVersion">—</strong></div><div><span>应用分区</span><strong id="hwAppSpace">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
         <div class="resource-chart">
           <div class="resource-window" role="group" aria-label="资源趋势采样范围">
             <button type="button" data-trend-window="12" aria-pressed="false">近 12 次</button>
             <button type="button" data-trend-window="30" aria-pressed="false">近 30 次</button>
             <button type="button" data-trend-window="60" aria-pressed="true">近 60 次</button>
           </div>
-          <div class="resource-readings">
-            <span><i class="legend-dot lime-bg"></i>CPU <strong id="trendCpu">—</strong></span>
-            <span><i class="legend-dot teal-bg"></i>内存 <strong id="trendMemory">—</strong></span>
-            <span>温度 <strong id="trendTemp">—</strong></span>
+          <div class="resource-readings" role="group" aria-label="单独查看指标，再次选择返回 CPU 和内存对比">
+            <button type="button" data-trend-metric="cpu" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot lime-bg"></i>CPU</span><strong id="trendCpu">—</strong></button>
+            <button type="button" data-trend-metric="memory" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot teal-bg"></i>内存</span><strong id="trendMemory">—</strong></button>
+            <button type="button" data-trend-metric="temp" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot"></i>温度</span><strong id="trendTemp">—</strong></button>
           </div>
-          <div class="resource-plot"><div class="chart-y" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class="trend-canvas">
-            <svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="按采样顺序显示 CPU 与内存占用百分比"><defs><linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".2"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 6h600M0 43h600M0 80h600M0 117h600M0 154h600"/></g><path id="hwAreaPath" fill="url(#hwArea)"/><path id="hwTrendPath" fill="none"/><path id="hwMemoryTrendPath" fill="none"/></svg>
-            <div class="trend-guide" id="trendGuide" aria-hidden="true" hidden><i id="trendCpuDot"></i><i id="trendMemoryDot"></i></div>
+          <div class="resource-plot"><div class="chart-y" id="trendAxis" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class="trend-canvas">
+            <svg id="trendGraph" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="按采样顺序显示 CPU 与内存占用百分比"><defs><linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".2"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 6h600M0 43h600M0 80h600M0 117h600M0 154h600"/></g><path id="hwAreaPath" fill="url(#hwArea)"/><path id="hwTrendPath" fill="none"/><path id="hwMemoryTrendPath" fill="none"/><path id="hwTempTrendPath" fill="none"/></svg>
+            <div class="trend-guide" id="trendGuide" aria-hidden="true" hidden><i id="trendCpuDot"></i><i id="trendMemoryDot"></i><i id="trendTempDot"></i></div>
             <input type="range" id="trendCursor" aria-label="查看各次采样的资源占用" min="0" max="1" value="1" disabled>
           </div></div>
           <div class="chart-x"><span id="trendStart">最早采样</span><span id="trendEnd">最新采样</span></div>
@@ -792,7 +833,7 @@
         </form>
         <p class="muted" id="sim-pin-feedback" role="status"></p>
       </article>
-      <div class="sim-layout"><article class="card sim-profile"><div class="sim-chip-large"><span></span></div><div><span class="eyebrow">当前 SIM</span><h2 id="simOperator">—</h2><p id="simTech">—</p></div><span class="pill success" id="simRegistration">—</span></article><article class="card signal-card"><div class="card-head"><h3>信号质量</h3><span class="pill success" id="simQuality">未知</span></div><div class="radio-metrics"><div><span>RSRP</span><strong id="simRsrp">—</strong><small>信号强度</small></div><div><span>RSRQ</span><strong id="simRsrq">—</strong><small>信号质量</small></div><div><span>SINR</span><strong id="simSinr">—</strong><small>信噪比</small></div></div></article></div>
+      <div class="sim-layout"><article class="card sim-profile"><div class="sim-chip-large"><span></span></div><div><span class="eyebrow">当前 SIM</span><h2 id="simOperator">—</h2><p id="simTech">—</p></div><span class="pill neutral" id="simRegistration">—</span></article><article class="card signal-card"><div class="card-head"><h3>信号质量</h3><span class="pill neutral" id="simQuality">未知</span></div><div class="radio-metrics"><div><span>RSRP</span><strong id="simRsrp">—</strong><small>信号强度</small></div><div><span>RSRQ</span><strong id="simRsrq">—</strong><small>信号质量</small></div><div><span>SINR</span><strong id="simSinr">—</strong><small>信噪比</small></div></div></article></div>
       <div class="settings-grid sim-details"><article class="card"><div class="card-head"><h3>当前小区</h3></div><div class="info-list"><div><span>频段</span><strong id="simBand">—</strong></div><div><span>EARFCN</span><strong id="simEarfcn">—</strong></div><div><span>下行频率</span><strong id="simDownlink">—</strong></div><div><span>上行频率</span><strong id="simUplink">—</strong></div><div><span>当前带宽</span><strong id="simBandwidth">—</strong></div><div><span>物理小区 ID</span><strong id="simPci">—</strong></div><div><span>小区 ID</span><strong id="simCell">—</strong></div><div><span>TAC</span><strong id="simTac">—</strong></div><div><span>注册状态</span><strong id="simReg">—</strong></div></div></article><article class="card"><div class="card-head"><h3>调制解调器</h3></div><div class="info-list"><div><span>状态</span><strong id="simModem">—</strong></div><div><span>运营商代码</span><strong id="simPlmn">—</strong></div><div><span>信号百分比</span><strong id="simPercent">—</strong></div><div><span>允许频段</span><strong id="simBands">—</strong></div><div><span>移动数据</span><strong id="simData">—</strong></div><div><span>线路代次</span><strong id="simEpoch">—</strong></div></div></article></div>
           <article class="card access-panel roaming-card">
         <div class="card-head"><div><h3 id="roaming-heading">数据漫游</h3><p>设置普通蜂窝配置是否允许漫游。此操作不会启动数据连接。</p></div>
@@ -914,10 +955,10 @@
         </details>
       </article>
       <article class="card service-health-card" id="serviceHealthCard">
-        <div class="card-head"><div><h3>分项健康度</h3><p>按模块独立呈现最新读取状态，互不混同。</p></div></div>
+        <div class="card-head"><div><h3>服务状态</h3><p>通话控制与转发服务可单独核对。实际接通和送达请查看对应记录。</p></div></div>
         <dl class="service-health-grid">
           <div><dt>API</dt><dd><span class="pill neutral" id="healthApi">待读取</span></dd></div>
-          <div><dt>SIM</dt><dd><span class="pill neutral" id="healthSim">待读取</span></dd></div>
+          <div><dt>驻网</dt><dd><span class="pill neutral" id="healthSim">待读取</span></dd></div>
           <div><dt>网络</dt><dd><span class="pill neutral" id="healthNetwork">待读取</span></dd></div>
           <div><dt>短信</dt><dd><span class="pill neutral" id="healthSms">待读取</span></dd></div>
           <div><dt>通话</dt><dd><span class="pill neutral" id="healthCall">待读取</span></dd></div>
@@ -1010,7 +1051,7 @@
 
     <!-- SETTINGS -->
     <section class="page" id="page-settings">
-      <div class="page-heading"><div><div class="eyebrow">设备管理</div><h1>系统设置</h1><p>查看设备资源、应用版本和 USB 供网。</p></div><span class="pill neutral large-pill" id="settingsRelease">版本待读取</span></div>
+      <div class="page-heading"><div><div class="eyebrow">设备管理</div><h1>系统设置</h1><p>查看设备资源、固件版本和 USB 供网。</p></div><span class="pill neutral large-pill" id="settingsRelease">固件待读取</span></div>
       <div class="settings-grid">
         <div>
           <article class="card settings-resources" aria-labelledby="settingsResourceTitle">
@@ -1067,7 +1108,7 @@
                 <h3 id="prepaidSettingsTitle">预付费卡激活倒计时</h3>
                 <p>按本机稳定 SIM 身份独立开关，默认关闭；复用已有转发渠道，绝不自动发短信、拨号或开流量。</p>
               </div>
-              <span class="pill neutral" id="prepaidSettingsPill">已关闭</span>
+              <span class="pill neutral" id="prepaidSettingsPill">待读取</span>
             </div>
             <label class="switch-row">
               <span><strong>为当前 SIM 启用倒计时</strong><small>关闭时不发提醒且不占首页整卡空间</small></span>
@@ -1105,15 +1146,26 @@
             <label class="field-label">到期前提醒所需操作说明<input id="prepaidActionHint" maxlength="160" autocomplete="off" placeholder="例如：发送一条计费短信或拨打并接通一通非免费电话"></label>
             <p class="muted-copy" id="prepaidPresetNote"></p>
             <p class="muted-copy" id="prepaidTargetWarning" hidden></p>
+            <div class="prepaid-receipt" id="prepaidSettingsReceipt" hidden>
+              <div role="status"><span id="prepaidSettingsEvent"></span><strong id="prepaidSettingsResult"></strong></div>
+              <button type="button" class="button secondary" id="prepaidSettingsCheck">刷新回执</button>
+            </div>
             <div class="inline-actions">
-              <button type="button" class="button primary" id="prepaidSave">保存设置</button>
-              <button type="button" class="button secondary" id="prepaidSettingsReset">立即重新计时</button>
+              <button type="button" class="button primary" id="prepaidSave" disabled>保存设置</button>
+              <button type="button" class="button secondary" id="prepaidSettingsReset" disabled>立即重新计时</button>
+              <button type="button" class="button secondary" id="prepaidRetry" hidden>重新读取</button>
             </div>
             <p class="muted-copy" id="prepaidSettingsStatus" role="status">登录后读取当前 SIM 卡配置。</p>
           </article>
         </div>
         <div>
-          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div><button class="button secondary full-width" id="checkUpdate">管理应用更新</button></article>
+          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div>
+            <div class="app-space" id="appSpace" hidden>
+              <div><span>应用区可用</span><strong id="appSpaceFree"></strong></div>
+              <div class="app-space-meter" aria-hidden="true"><i id="appSpaceUsage"></i><i id="appSpaceReserved"></i></div>
+              <div><span id="appSpaceTotal"></span><span id="appSpaceBudget"></span></div>
+            </div>
+            <button class="button secondary full-width" id="checkUpdate">管理固件更新</button></article>
 <article class="card usb-share-card" aria-labelledby="usb-share-heading"><div class="card-head"><div><h3 id="usb-share-heading">USB 供网</h3><p>通过 USB 共享设备的 Wi-Fi 连接</p></div><button class="button secondary" id="usb-share-read" disabled>刷新状态</button></div>
         <div class="info-list"><div><span>IPv4 网关</span><strong>10.55.0.2</strong></div><div><span>IPv6</span><strong id="usb-share-ipv6">—</strong></div></div>
         <label class="field-label">下发 DNS<select id="usb-share-dns" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select></label>
@@ -1140,7 +1192,7 @@
 
 <div class="modal-backdrop" id="firmwareModal" role="dialog" aria-modal="true" aria-labelledby="firmwareTitle">
   <div class="modal firmware-panel">
-    <div class="modal-head"><div><span class="eyebrow">系统设置</span><h2 id="firmwareTitle">签名应用更新</h2></div><button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div>
+    <div class="modal-head"><div><span class="eyebrow">系统设置</span><h2 id="firmwareTitle">固件更新</h2></div><button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div>
     <label class="field-label">选择设备适用的 .rshapp 文件<input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled></label>
     <p id="update-package-state" role="status"></p>
     <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>

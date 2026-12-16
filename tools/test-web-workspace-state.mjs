@@ -24,6 +24,33 @@ const controller = new vm.Script(source.replace(/^import .*;$/gm, '').replace(/^
   assert.deepEqual(scrolls,[43], 'uncover the call outcome once, without moving on subsequent polls');
 }
 
+{
+  const scrolls=[];
+  const {ui,get}=fixture(null,Date,{window:{scrollY:0,innerHeight:780,visualViewport:{height:355,offsetTop:0},scrollTo:pos=>scrolls.push(pos.top)}});
+  const incoming={id:'fixture',line:1,direction:1,modem_state:3,availability:'observed',state:'ringing_in'};
+  const phase=[3,'ringing_in','有来电',1];
+  Object.assign(ui,{activePage:'phone',line:{status:'ready',line:1},lastCallPhaseCode:3,phone:{calls:[incoming]}});
+  const meta=get('phoneCallMeta');
+  ui.renderCallMeta([incoming],phase);
+  assert.equal(meta.dataset.incoming,'true');
+  ui.renderCallMeta([incoming,{...incoming,id:'other'}],phase);
+  assert.equal(meta.dataset.incoming,'false','multi-call rows keep identification');
+  ui.phone.calls=[{...incoming,line:2}];
+  ui.renderCallMeta([incoming],phase);
+  assert.equal(meta.dataset.incoming,'false','a previous SIM must not hide the incoming row');
+  get('.topbar').getBoundingClientRect=()=>({bottom:60});
+  get('.mobile-nav').getBoundingClientRect=()=>({height:60,top:720});
+  meta.getBoundingClientRect=()=>({height:120,top:300,bottom:420});
+  const answer=get('#phone-live .phone-call button');
+  answer.getClientRects=()=>[{}];
+  answer.getBoundingClientRect=()=>({height:46,top:440,bottom:486});
+  ui.revealCallControls();
+  assert.deepEqual(scrolls,[228],'account for keyboard reducing the visual viewport');
+  assert.equal(ui.pendingCallReveal,false);
+  answer.getClientRects=()=>[];
+  ui.revealCallControls(false,false);
+  assert.equal(ui.pendingCallReveal,false,'do not follow later polls when control belongs to another client');
+}
 const turn = () => new Promise(resolve => setImmediate(resolve));
 function deferred() {
   let resolve, reject;
@@ -37,7 +64,7 @@ function fixture(hold, Clock=Date, globals={}) {
   const node = () => ({
     id:'page-overview', value:'', textContent:'', children:[], dataset:{},
     classList:{add:noop,toggle:noop}, style:{setProperty:noop}, setAttribute:noop, closest:() => table,
-    querySelector:selector=>get(selector),
+    querySelector:selector=>get(selector), querySelectorAll:()=>[],
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children=items; }
   });
@@ -378,16 +405,95 @@ console.log('PASS header IP, own-number and modem observations; ordinary data ex
   ui.refreshStatus=ui.refreshLists=()=>{};
   ui.activePage='forwarding';
   let reads=0;
-  ui.forwardPanel={enter:()=>{reads++;}};
+  ui.forwardPanel={view:{},refresh:()=>{reads++;}};
   await ui.refreshAll();
-  for(const key of ['view','draft','openReceipt','pending']){
-    ui.forwardPanel[key]={};
-    await ui.refreshAll();
-    delete ui.forwardPanel[key];
-  }
   assert.equal(reads,1);
 }
 console.log('PASS slow refresh cannot override phone state or discard a forwarding draft');
+
+{
+  const timers = new Map();
+  let time = 0, reads = 0;
+  const {ui,get,gate}=fixture(null,Date,{setTimeout:(cb,ms)=>{timers.set(++time,{cb,ms});return time;},clearTimeout:id=>timers.delete(id)});
+  const good={available:true,configuration_api:true,service_management_api:true,service_action:'completed',
+    process_state_verified:true,enabled:true,state:'running',delivery_api:true,generation:2,queued:0,in_flight:0,unknown:0,failed:0};
+  ui.forwardPanel.view={enabled:false};
+  ui.api.token='fixture';
+  let response=good;
+  ui.api.auth=async ({op})=>{reads++;assert.equal(op,'forwarding_status');return response;};
+  const state=()=>get('overviewForwardState').textContent;
+  const detail=()=>get('overviewForwardDetail').textContent;
+  const healthy=()=>get('overviewForward').dataset.state==='online';
+  await ui.readForwardingHealth();
+  assert.equal(reads,1);
+  assert.equal(healthy(),true);
+  assert.equal(state(),'运行中');
+  assert.match(detail(),/队列为空/);
+  assert.doesNotMatch(detail(),/送达/);
+  assert.equal(get('healthForwarding').textContent,state());
+  assert.equal(timers.size,1);
+  const expiry=[...timers.values()][0];
+  assert.ok(expiry.ms<=30000);
+  expiry.cb();
+  assert.equal(healthy(),false);
+  assert.equal(state(),'待刷新');
+  assert.equal(reads,1);
+  for(const partial of [{available:false},{delivery_api:false},{service_action:'failed'},{process_state_verified:false},
+    {enabled:null},{state:'awaiting_service'},{generation:-1},{quick_test_active:true},{service_management_api:false}]){
+    response={...good,...partial};
+    await ui.readForwardingHealth();
+    assert.equal(healthy(),false,JSON.stringify(partial));
+    assert.doesNotMatch(state(),/运行中|已关闭/);
+  }
+  response={...good,failed:2,unknown:1};
+  await ui.readForwardingHealth();
+  assert.equal(state(),'待核对');
+  assert.match(detail(),/失败 2.*结果不明 1/);
+  response={...good,queued:2,in_flight:1};
+  await ui.readForwardingHealth();
+  assert.match(detail(),/待发 2.*递送中 1/);
+  response={...good,queued:null};
+  await ui.readForwardingHealth();
+  assert.doesNotMatch(detail(),/队列为空/);
+  response={...good,enabled:false,delivery_api:false,state:'disabled'};
+  await ui.readForwardingHealth();
+  assert.equal(state(),'已关闭');
+  response=gate.promise;
+  const delayed=ui.readForwardingHealth();
+  ui.resetForwardingHealth();
+  response={available:false};
+  await ui.readForwardingHealth();
+  gate.resolve(good);
+  await delayed;
+  assert.equal(state(),'读取失败');
+  assert.equal(healthy(),false);
+  const previous=reads;
+  ui.phone.managing=true;
+  await ui.readForwardingHealth();
+  assert.equal(reads,previous);
+  ui.phone.managing=false;
+  ui.api.auth=()=>{throw Error('private diagnostic');};
+  await ui.readForwardingHealth();
+  assert.equal(state(),'读取失败');
+  assert.doesNotMatch(detail(),/private/);
+}
+console.log('PASS manual forwarding check distinguishes verified service, unknown receipts and expiry');
+
+{
+  const {ui,get}=fixture(null);
+  Object.assign(ui,{statusGeneration:0,renderSystem(){},renderDeviceNetwork(){},renderCallStatus(){},
+    renderLine(line){this.line=line;},renderNetwork(sample){this.registration=sample.registration;}});
+  for(const [registration,control_api,label] of [
+    ['home',true,'可控制'],['roaming',undefined,'待确认'],['roaming-sms-only',true,'仅短信'],
+    ['searching',true,'待确认'],['denied',true,'待确认'],['home',false,'仅只读']]){
+    ui.api.auth=async ({op})=>({system_status:{schema:1},line_status:{status:'ready',line:1},
+      network_diagnostics:{available:true,registration},call_status:{available:true,control_api}})[op];
+    await ui.refreshStatus();
+    assert.equal(get('healthCall').textContent,label);
+  }
+}
+console.log('PASS registered, SMS-only, denied and missing call control evidence are distinguished');
+
 // Simulate an otherwise successful refresh whose network diagnostics lag behind.
 const start = Date.UTC(2026,1,1,6,0,10);
 let now = start;
@@ -425,9 +531,9 @@ const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
   assert.equal(boot.textContent,new Date(start-60000).toLocaleString('zh-CN'));
   for (const id of ['perfTime','settingsSample']) assert.equal(get(id).textContent,'采样于 '+time(start));
   assert.equal(get('hwKernel').textContent,'fixture-kernel');
-  assert.equal(get('settingsRelease').textContent,'应用 171');
-  assert.equal(get('settingsVersion').textContent,'正在运行应用 171 · 软件 v0.1.0');
-  assert.equal(get('hwVersion').textContent,'应用 171');
+  assert.equal(get('settingsRelease').textContent,'固件 171');
+  assert.equal(get('settingsVersion').textContent,'固件 171 · 软件 v0.1.0');
+  assert.equal(get('hwVersion').textContent,'固件 171');
   assert.equal(get('settingsDeviceReading').textContent,'已读取');
   assert.equal(get('settingsTemperature').textContent,'39 °C');
   for(const [name,value] of [['Cpu','采样中'],['Memory','—'],['Storage','0%'],['Data','25%']]){
@@ -446,7 +552,7 @@ const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
   assert.equal(get('hwUptime').textContent,'—');
   assert.equal(get('perfTime').textContent,'设备读数更新失败');
   for(const id of ['hwModel','hwKernel','hwOs','hwVersion'])assert.equal(get(id).textContent,'—');
-  assert.equal(get('settingsRelease').textContent,'版本待读取');
+  assert.equal(get('settingsRelease').textContent,'固件待读取');
   assert.equal(get('topbarAddress').textContent,'modem.example');
   assert.equal(get('settingsVersion').textContent,'暂未读取到版本。');
   assert.equal(get('settingsDeviceReading').textContent,'读数不可用');
@@ -595,6 +701,118 @@ for (const loading of [false,true]) {
 }
 console.log('PASS inbox refresh exits mobile detail when a selected or loading message disappears');
 
+{
+  const {ui,get,gate}=fixture();
+  const $=selector=>get(selector.replace(/^#/,''));
+  const messages=[], reads=[];
+  const id=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');
+  const row=n=>({id:id(n),from:'Fixture',preview:'',body:'',read:true});
+  const inbox=(version,head=20,db='store')=>({messages:Array.from({length:16},(_,i)=>row(head-i)),
+    total:head,visibility_seq:version,cursor:{db_epoch:db,seq:String(head-15)}});
+  const otp=(version,n,db='store')=>({messages:[{...row(n),otp_code:'123456'}],
+    cursor:{db_epoch:db,seq:String(n)},has_more:true,visibility_seq:version});
+  let page=inbox('7'), codes=otp('7',4);
+  const view={$,messages,integration:ui,activeMessageId:null,messageFilter:'otp',summaryFilter:'sms',
+    escapeHtml:String,icon:()=>'',document:{createElement:()=>get('notice')}};
+  get('trashCard').hidden=true;
+  get('messagesWorkspace').classList.remove=()=>{};
+  for (const name of ['messageList','recentMessages','smsOtpList']) get(name).prepend=()=>{};
+  Object.assign(ui,inboxView.runInNewContext(view),{
+    activePage:'messages',messageDetailGeneration:0,listGeneration:0,listNotice:{sms:''},smsRead:new Set(),
+    smsManager:{otpFolderApi:true,permissions:async()=>true,select(v){this.selected=v;}},
+    getMessages:()=>messages,mapMessage:m=>m,renderRecordActions:()=>ui.renderMessages(),
+    applyCalls(){},renderServiceHealth(){}
+  });
+  ui.api.auth=async c=>{
+    if(c.op==='inbox_recent') return page;
+    if(c.op==='calls_recent') return {calls:[],total:0};
+    assert.equal(c.op,'sms_otp_recent');
+    reads.push(c);
+    return c.before?gate.promise:codes;
+  };
+  await ui.refreshLists();
+  assert.equal(reads.length,1);
+  assert.match(get('smsOtpList').innerHTML,/123456/);
+  view.activeMessageId=id(4);
+  ui.smsManager.select(id(4));
+  get('messageDetail').innerHTML='old detail';
+  const pending=ui.readSmsOtp(true);
+  await turn();
+  const count=reads.length;
+  // A delete and restore outside page one keep the total, head and cursor unchanged.
+  page=inbox('9');
+  codes=otp('9',3);
+  await ui.refreshLists();
+  await turn();
+  assert.equal(view.activeMessageId,null,'removed OTP detail remained visible');
+  assert.equal(ui.smsManager.selected,null);
+  assert.doesNotMatch(get('messageDetail').innerHTML,/old detail/);
+  assert.match(get('smsOtpList').innerHTML,new RegExp(id(3)));
+  assert.doesNotMatch(get('messageList').innerHTML,new RegExp(id(4)));
+  gate.resolve(otp('7',2));
+  await pending;
+  assert.equal(reads.length,count+1);
+  assert.equal(get('moreOtpMessages').disabled,false);
+  await ui.refreshLists();
+  assert.equal(reads.length,count+1,'unchanged poll reloaded OTP');
+  page=inbox('9',21);
+  codes=otp('9',21);
+  await ui.refreshLists();
+  await turn();
+  assert.equal(ui.smsOtp.rows[0].id,id(21));
+  page=inbox('9',21,'replaced');
+  codes=otp('9',1,'replaced');
+  await ui.refreshLists();
+  await turn();
+  assert.equal(ui.smsOtp.rows[0].id,id(1));
+  const late=deferred();
+  codes=late.promise;
+  const old=ui.readSmsOtp();
+  await turn();
+  ui.listReadFailed('sms',{httpStatus:403});
+  late.resolve(otp('9',1,'replaced'));
+  await old;
+  assert.equal(ui.smsOtp,null);
+  assert.equal(ui.smsOtpJob,null);
+  assert.equal(get('moreOtpMessages').hidden,true);
+  assert.equal(messages.length,0);
+  assert.doesNotMatch(get('smsOtpList').innerHTML,/123456/);
+  ui.listNotice.sms='';
+  codes=otp('9',1,'replaced');
+  await ui.refreshLists();
+  await turn();
+  assert.equal(ui.smsOtp.rows[0].id,id(1));
+  codes=otp('7',2,'replaced');
+  await ui.readSmsOtp();
+  assert.equal(ui.smsOtp,null,'mismatched inbox and OTP snapshots were mixed');
+  codes=otp('9',5,'replaced');
+  await ui.refreshLists();
+  assert.equal(ui.smsOtp.rows[0].id,id(5),'failed OTP read should recover on next poll');
+  const overlap=deferred();
+  page=overlap.promise;
+  const poll=ui.refreshLists();
+  page=inbox('9',22,'replaced');
+  codes=otp('9',22,'replaced');
+  const manual=ui.refreshLists(false,true);
+  const repeated=ui.refreshLists(false,true);
+  const before=reads.length;
+  overlap.resolve(inbox('9',21,'replaced'));
+  await Promise.all([poll,manual,repeated]);
+  assert.equal(messages[0].id,id(22),'manual refresh must fetch a newer inbox after an older poll');
+  assert.equal(ui.smsOtp.rows[0].id,id(22));
+  assert.equal(reads.length,before+1,'manual refresh during poll should read OTP once');
+  ui.api.auth=async()=>{throw Object.assign(Error('denied'),{coreCode:'denied'});};
+  await ui.readSmsOtp();
+  assert.equal(ui.smsOtp,null);
+  assert.equal(messages.length,0);
+  assert.match(ui.listNotice.sms,/无权读取/);
+  assert.equal(get('moreOtpMessages').disabled,false);
+  assert.equal(get('moreOtpMessages').hidden,true);
+  await ui.readSmsOtp();
+  assert.equal(ui.smsOtp,null);
+}
+console.log('PASS SMS and OTP poll sync, equal totals, late pages, read denial, store replacement and recovery');
+
 // Exercise the same cumulative byte decoder and SVG gap logic as the workspace.
 {
   const {TrafficSamples,plot,rate} = new vm.Script(
@@ -685,6 +903,68 @@ console.log('PASS independent Wi-Fi and cellular rates, exact counters, reconnec
 console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source and contradictory masks');
 {
   const {ui,get}=fixture(null,TestClock);
+  ui.drawHardwareTrend=()=>{};
+  const mib=1048576;
+  const sample={build_epoch:191,app_storage_total_bytes:128*mib,app_storage_free_bytes:48*mib};
+  for(const [used,label] of [[0,'0%'],[1,'<1%'],[9,'<1%'],[10,'1%'],[990,'99%'],[991,'>99%'],[999,'>99%'],[1000,'100%']]){
+    ui.renderSystem({storage_total_bytes:1000,storage_free_bytes:1000-used,
+      data_storage_total_bytes:1000,data_storage_used_bytes:used,
+      data_storage_free_bytes:1000-used,data_storage_reserved_bytes:0});
+    for(const name of ['Storage','Data']){
+      assert.equal(get('hw'+name).textContent,label);
+      assert.equal(get('perf'+name+' strong').textContent,label);
+      assert.equal(get('settings'+name+' strong').textContent,label);
+      assert.ok(Math.abs(parseFloat(get('hw'+name+'Bar').style.width)-used/10)<1e-8);
+    }
+  }
+  ui.renderSystem(sample);
+  assert.equal(get('settingsRelease').textContent,'固件 191');
+  assert.equal(get('appSpaceFree').textContent,'48.0 MiB');
+  assert.equal(get('appSpaceUsage').style.width,'62.5%');
+  assert.equal(get('appSpaceTotal').textContent,'已用和系统预留合计 80.0 MiB / 128.0 MiB');
+  assert.equal(get('perfAppFree').textContent,'48.0 MiB');
+  assert.equal(get('perfAppBudget').textContent,'扣除 32 MiB 升级预留后剩余 16.0 MiB');
+  const exact={...sample,app_storage_used_bytes:64*mib,app_storage_reserved_bytes:16*mib};
+  ui.renderSystem(exact);
+  assert.equal(get('appSpaceTotal').textContent,'已用 64.0 MiB · 系统预留 16.0 MiB · 共 128.0 MiB');
+  for (const prefix of ['appSpace','perfApp']) {
+    assert.equal(get(prefix+'Usage').style.width,'50%');
+    assert.equal(get(prefix+'Reserved').style.width,'12.5%');
+  }
+  ui.clearSystemReadings();
+  assert.equal(get('perfApp').hidden,true);
+  assert.equal(get('settingsRelease').textContent,'固件待读取');
+  assert.equal(get('perfTime').textContent,'等待设备采样');
+  assert.equal(ui.resources.length,0);
+  ui.renderSystem({...exact,app_storage_reserved_bytes:17*mib});
+  assert.equal(get('appSpaceReserved').style.width,'0%');
+  assert.equal(get('perfAppUsage').style.width,'62.5%');
+  assert.match(get('appSpaceTotal').textContent,/合计/);
+  assert.equal(get('appSpace').hidden,false);
+  for(const free of [32*mib,32*mib-1,29*mib,0]){
+    ui.renderSystem({...sample,firmware_epoch:192,app_storage_free_bytes:free});
+    assert.equal(get('settingsRelease').textContent,'固件 192');
+    assert.match(get('appSpaceBudget').textContent,free===32*mib?/已达/:/还差/);
+    assert.equal(get('perfAppBudget').textContent,get('appSpaceBudget').textContent);
+    if(free===29*mib)assert.match(get('perfAppBudget').textContent,/还差 3.0 MiB/);
+  }
+  for(const free of [undefined,-1,129*mib,'0',1.2]){
+    ui.renderSystem({...sample,app_storage_free_bytes:free});
+    assert.equal(get('appSpace').hidden,true);
+    assert.equal(get('hwAppSpace').textContent,'—');
+  }
+  ui.renderSystem(sample);
+  ui.renderSystem(null);
+  assert.equal(get('appSpace').hidden,true);
+  assert.equal(get('appSpaceFree').textContent,'');
+  assert.equal(get('perfApp').hidden,true);
+  assert.equal(get('perfAppFree').textContent,'');
+  assert.equal(get('perfAppBudget').textContent,'');
+  assert.equal(get('appSpaceReserved').style.width,'0%');
+  assert.equal(get('appSpaceUsage').style.width,'0%');
+}
+{
+  const {ui,get}=fixture(null,TestClock);
   ui.resources=[];
   const temperaturePaths=new Map();
   for (const id of ['hwTempLine','overviewTempLine']) {
@@ -693,6 +973,16 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
   const read=(sec,uptime=sec)=>ui.renderSystem({cpu_busy_ticks:sec*5,cpu_total_ticks:sec*20,
     uptime_seconds:uptime,memory_total_bytes:100,memory_available_bytes:60,temperature_c:sec},start+sec*1000);
   read(1);
+  read(6);
+  ui.clearSystemReadings();
+  assert.equal(get('hwTemp').textContent,'—');
+  assert.equal(get('perfMemory strong').textContent,'—');
+  assert.equal(get('trendEnd').textContent,'');
+  assert.equal(get('trendCpu').textContent,'—');
+  assert.equal(get('hwMemoryState').textContent,'等待采样');
+  assert.equal(ui.resources.length,0);
+  read(1);
+  assert.equal(ui.resources.length,1);
   assert.equal(get('trendCursor').disabled,true);
   read(6);
   assert.equal(get('trendCpu').textContent,'25%');
@@ -751,6 +1041,45 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
   assert.equal(ui.resources.at(-1).temp,null);
 }
 console.log('PASS trend cursor follows the selected reading, expires and clears on gaps, reboot or clock change');
+{
+  const {ui,get}=fixture(null,TestClock);
+  const paths={};
+  for(const id of ['hwTrendPath','hwMemoryTrendPath','hwAreaPath','hwTempTrendPath']){
+    get(id).setAttribute=(key,value)=>{if(key==='d')paths[id]=value;};
+  }
+  const axis=get('trendAxis').children=Array.from({length:5},()=>({}));
+  const labels=()=>axis.map(tick=>tick.textContent);
+  ui.resources=[];
+  for(const temp of [-4,-4,null,3,3]){
+    ui.drawHardwareTrend(20,35,temp,start+1000*ui.resources.length,true);
+  }
+  ui.selectTrend(ui.resources[1]);ui.toggleTrendMetric('temp');
+  assert.equal(ui.trendSelection,ui.resources[1]);
+  assert.equal(get('trendTemp').textContent,'-4 °C');
+  assert.equal(paths.hwAreaPath+paths.hwTrendPath+paths.hwMemoryTrendPath,'');
+  assert.equal(paths.hwTempTrendPath.split('M').length,3,'no line across missing temperature');
+  assert.deepEqual(labels(),['6°C','3°C','0°C','-3°C','-6°C']);
+  assert(get('trendCpuDot').hidden&&get('trendMemoryDot').hidden&&!get('trendTempDot').hidden);
+  assert(Math.abs(parseFloat(get('trendTempDot').style.top)-80.83)<.01);
+  ui.selectTrend(ui.resources[2]);
+  assert(get('trendTempDot').hidden);
+  assert.match(get('hwTrendState').textContent,/缺失/);
+  ui.toggleTrendMetric('cpu');
+  assert.deepEqual(labels(),['100%','75%','50%','25%','0%']);
+  assert(paths.hwTrendPath&&paths.hwAreaPath&&!paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('memory');
+  assert(!paths.hwTrendPath&&!paths.hwAreaPath&&paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('memory');
+  assert(paths.hwTrendPath&&paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('temp');ui.setTrendWindow(12);
+  for(let i=0;i<12;i++)ui.drawHardwareTrend(30,40,40,start+1000*ui.resources.length,true);
+  assert.deepEqual(labels(),['42°C','41°C','40°C','39°C','38°C']);
+  assert.equal(get('trendTempDot').style.top,'50%');
+  for(let i=0;i<12;i++)ui.drawHardwareTrend(30,40,null,start+1000*ui.resources.length,true);
+  assert.equal(labels().join(''),'');
+  assert(!paths.hwTempTrendPath&&get('trendTempDot').hidden);
+}
+console.log('PASS resource chart metric toggles, cursor retention, dynamic temperature scale and missing data');
 
 {
   const intervals = new Set(), timeouts = new Set(), reads = [];
@@ -800,3 +1129,142 @@ console.log('PASS trend cursor follows the selected reading, expires and clears 
   assert.equal(timeouts.size, 0);
   console.log('PASS background lists and status yield to active calls and resume on release');
 }
+
+
+{
+  const {ui,get,gate}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto});
+  const sim={sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
+  let reads=0,writes=0;
+  ui.api.auth=async cmd=>{
+    if (cmd.op==='prepaid_status') {
+      if (++reads===1) throw Object.assign(Error('busy'),{coreCode:'busy'});
+      return sim;
+    }
+    assert.equal(cmd.op,'prepaid_configure');
+    assert.equal(cmd.config.expected_sim_tag,sim.sim_tag);
+    writes++;
+    return gate.promise;
+  };
+  await ui.readPrepaid();
+  assert.equal(reads,2);
+  assert.equal(get('prepaidSave').disabled,false);
+  get('prepaidEnabled').checked=true;
+  get('prepaidAlias').value='测试卡';
+  ui.editPrepaid();
+  assert.equal(get('prepaidSettingsReset').disabled,true);
+  const read=ui.api.auth;
+  ui.api.auth=async()=>{throw Error('offline');};
+  await ui.readPrepaid();
+  assert.match(get('prepaidSettingsStatus').textContent,/失败/);
+  assert.equal(get('prepaidSave').disabled,true);
+  ui.api.auth=read;
+  await ui.readPrepaid();
+  assert.equal(get('prepaidEnabled').checked,true);
+  assert.equal(get('prepaidAlias').value,'测试卡');
+  const saving=ui.savePrepaid();
+  await Promise.all([ui.readPrepaid(),ui.resetPrepaid(),ui.savePrepaid()]);
+  assert.equal(reads,3);
+  assert.equal(writes,1);
+  assert.equal(get('prepaidSave').disabled,true);
+  gate.resolve({...sim,enabled:true,status:'ok',alias:'测试卡'});
+  await saving;
+  assert.equal(get('prepaidSettingsReset').disabled,false);
+  get('prepaidAlias').value='旧卡草稿';
+  ui.editPrepaid();
+  ui.api.auth=async()=>({...sim,sim_tag:'55667788',alias:'新卡'});
+  await ui.readPrepaid();
+  assert.equal(get('prepaidAlias').value,'新卡');
+  assert.equal(get('prepaidEnabled').checked,false);
+  assert.equal(get('prepaidSettingsReset').disabled,true);
+  assert.equal(writes,1);
+  ui.clearPrepaid();
+  assert.equal(get('prepaidSave').disabled,true);
+  assert.equal(get('prepaidAlias').value,'');
+}
+console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM replacement and logout');
+
+{
+  const {ui,get}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto});
+  const sim={sim_ready:true,sim_tag:'11223344',enabled:true,status:'ok',targets:[]};
+  ui.renderPrepaid(sim);
+  let writes=0;
+  ui.api.auth=async cmd=>{writes++;return sim;};
+  for (const [mode,id,limit] of [['days','prepaidDays',3650],['months','prepaidMonths',60]]) {
+    get('prepaidMode').value=mode;
+    let focused=0;
+    get(id).focus=()=>focused++;
+    for (const value of ['',0,-1,1.5,limit+1]) {
+      get(id).value=String(value);
+      await ui.savePrepaid();
+      assert.match(get('prepaidSettingsStatus').textContent,/之间的整数/);
+      assert.equal(writes,0);
+    }
+    assert.equal(focused,5);
+  }
+  ui.renderPrepaid(sim);
+  await ui.resetPrepaid();
+  assert.match(get('prepaidSettingsStatus').textContent,/未设置推送渠道/);
+  ui.api.auth=async()=>({...sim,sim_tag:'55667788'});
+  await ui.resetPrepaid();
+  assert.match(get('prepaidSettingsStatus').textContent,/待核对/);
+  assert.equal(ui.prepaidData.sim_tag,sim.sim_tag);
+  console.log('PASS prepaid invalid periods never save, reset requires the same SIM and reports local-only success');
+}
+
+{
+  const {ui,get}=fixture(null);
+  const sim={sim_ready:true,sim_tag:'1234abcd',enabled:true,status:'warning',targets:[],remaining_days:12};
+  const notice={kind:'prepaid_activation_reset',at:1781481600,queued:true,delivered:false};
+  for (const [state,expected] of [['queued','等待投递'],['in_flight','正在投递'],['confirmed','通道已确认接收'],
+    ['failed','投递失败'],['unknown','结果未知'],['cancelled','已取消'],['not_queued','尚未入队'],
+    ['unavailable','无法核实'],[undefined,'无法核实'],['constructor','无法核实']]) {
+    ui.renderPrepaid({...sim,last_notice:{...notice,state}});
+    for (const place of ['Overview','Settings']) {
+      assert.equal(get('prepaid'+place+'Receipt').hidden,false);
+      assert.ok(get('prepaid'+place+'Result').textContent.includes(expected),state);
+      assert.match(get('prepaid'+place+'Event').textContent,/重新计时通知/);
+    }
+  }
+  ui.renderPrepaid({...sim,status:'expired',last_notice:{...notice,kind:'prepaid_activation_daily_reminder',delivered:true}});
+  assert.match(get('prepaidOverviewNote').textContent,/截止日/);
+  assert.match(get('prepaidOverviewEvent').textContent,/到期提醒/);
+  assert.match(get('prepaidOverviewResult').textContent,/已确认/);
+  ui.renderPrepaid({...sim,sim_tag:'11223344',forwarding_available:false});
+  assert.match(get('prepaidTargetWarning').textContent,/暂时无法读取/);
+  assert.equal(get('prepaidSettingsReceipt').hidden,true);
+  assert.equal(get('prepaidOverviewResult').textContent,'');
+  console.log('PASS prepaid receipt states, legacy fallback, independent expiry warning and SIM isolation');
+}
+
+{
+  const {ui,get,gate}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto});
+  const sim={sim_ready:true,sim_tag:'11223344',enabled:true,status:'ok',days:180,
+    alias:'Fixture SIM',remaining_days:180,effective_deadline:'2026-06-30',targets:[]};
+  const noop=()=>{};
+  Object.assign(ui,{line:{status:'ready',line:7,sim_tag:sim.sim_tag},traffic:{},
+    renderDeviceLine:noop,renderDeviceNetwork:noop,renderCellular:noop,
+    renderCellularUsage:noop,renderTraffic:noop,renderNetworkTestLinks:noop});
+  ui.renderPrepaid(sim);
+  assert.equal(get('prepaidStrip').hidden,false);
+  assert.equal(get('prepaidStripAlias').textContent,sim.alias);
+  get('prepaidCountdownCard').hidden=false;
+  ui.readSnapshot=()=>gate.promise;
+  const stale=ui.readPrepaid();
+  const next={...sim,sim_tag:'55667788',enabled:false,status:'disabled',alias:'Second SIM'};
+  ui.readSnapshot=async()=>next;
+  ui.renderLine({status:'ready',line:7,sim_tag:next.sim_tag});
+  assert.equal(get('prepaidCountdownCard').hidden,true);
+  assert.equal(get('prepaidStrip').hidden,true);
+  gate.resolve(sim);
+  await stale;
+  assert.equal(ui.prepaidData.sim_tag,next.sim_tag);
+  assert.equal(get('prepaidStrip').title,'');
+  assert.equal(get('prepaidStripDeadline').textContent,'');
+  ui.renderPrepaid({...next,enabled:true,status:'expired'});
+  assert.equal(get('prepaidStripDays').textContent,'已到期');
+  ui.clearPrepaid();
+  assert.equal(get('prepaidStrip').hidden,true);
+  assert.equal(get('prepaidStripAlias').textContent,'');
+  assert.equal(get('prepaidStrip').title,'');
+}
+console.log('PASS overview countdown retires late reads across SIM changes and clears on logout');

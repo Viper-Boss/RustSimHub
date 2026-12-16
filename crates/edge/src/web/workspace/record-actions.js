@@ -88,7 +88,8 @@ export class RecordActions {
           `永久删除回收站的 ${amount} 条短信？这些短信无法从回收站恢复，SIM 存储保持原样。`:otp?
           `将收件箱识别到的 ${amount} 条验证码短信移到本地回收站？`:
           `将收件箱全部 ${amount} 条短信移到本地回收站？`;
-        if (!confirm(question) || !stillOpen()) return '';
+        const scopeNote=calls || trash ? '' : '\n范围包括历史 SIM 卡的本机短信，不受搜索和筛选限制。';
+        if (!confirm(question+scopeNote) || !stillOpen()) return '';
         wrote=true;
         const result=await this.request(calls?{op:'clear_call_history',through:version,expected:amount}:otp?
           {op:'apply_sms_otp_folder',version,head_seq:scope.head_seq,expected:amount}:

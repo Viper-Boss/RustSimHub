@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {installAppImports,appVmSource,assertNknAssembly} from './fixtures/web3-web/app-imports.mjs';
+import { displayOwnNumber } from '../crates/edge/src/web/console.js';
 import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput } from '../crates/edge/src/web/nas-bridge.js';
 // Production controller with synthetic IPC, durable writes, microphone and clock.
 import assert from 'node:assert/strict';
@@ -340,12 +341,41 @@ for(const stage of ['prepare_call','submit_call']){
 // audio to an unverified call, retaining a stale timer or submitting twice.
 const answerTimer=f=>[...f.intervals].find(t=>t.ms<4000);
 const liveAnswer={id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'};
-for(const incoming of [false,true]){
+for(const incoming of [true,false]){
+ const read=deferred();let stall=false;
+ const f=fixture({incoming,ringing:true,respond:c=>{
+  if(stall&&c.op==='call_status'){stall=false;return read.promise;}
+ }});
+ f.phone.start();await turn();
+ if(incoming)await f.$('phone-live').children[0].children[1].onclick();
+ else await f.$('phone-dial').onclick();
+ const watch=answerTimer(f);stall=true;
+ f.advance(24999);const pending=watch.fn();
+ assert(!stall);assert(!f.tracks[0].stopped);
+ // Expiry must still run while the status request is unresolved.
+ f.advance(2);await watch.fn();
+ assert.equal(f.audio.state,'closed','An unanswered call must release prepared audio at expiry');
+ assert(f.tracks[0].stopped);assert(!answerTimer(f));
+ assert.equal(f.lease().call_id,callId);
+ const live=[{...liveAnswer,direction:incoming?1:2}];f.setCalls(live);
+ read.resolve({available:true,active_calls:1,live_calls:live});await pending;
+ f.poll();await turn();
+ assert(!f.audioSteps.includes('start'),'A late answer must not activate expired audio');
+ assert(!f.$('phone-connect').disabled);
+ await f.$('phone-connect').onclick();assert.equal(f.audio.state,'active');
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ await f.$('phone-hangup').onclick();assert(f.tracks.every(t=>t.stopped));
+}
+for(const incoming of [false,true])for(const query of [false,true]){
  const f=fixture({ringing:true,incoming});
  f.phone.start();await turn();assert(!answerTimer(f));
  if(incoming)await f.$('phone-live').children[0].children[1].onclick();
  else await f.$('phone-dial').onclick();
  const check=answerTimer(f);assert(check.ms>0&&check.ms<=500);
+ if(query){
+  await f.$('phone-query').onclick();
+  assert.equal(answerTimer(f),check,'A receipt read must preserve the original answer watch');
+ }
  if(!incoming){
   const before=f.sent.length;
   f.advance(check.ms);await check.fn();
@@ -359,6 +389,26 @@ for(const incoming of [false,true]){
  assert.equal(f.audioSteps.filter(x=>x==='start').length,1);
  assert.equal(f.sent.filter(x=>x.op==='submit_call').length,1);
  assert.equal(f.intervals.size,1);
+}
+for(const change of ['lost','boot','generation','expired','uncertain']){
+ const f=fixture({ringing:true,respond:async (c,{backend})=>{
+  if(c.op!=='call_operation')return;
+  const result=await backend(c);
+  if(change==='lost')result.lease=null;
+  if(change==='boot')result.lease.boot='b'.repeat(64);
+  if(change==='generation')result.lease.generation++;
+  if(change==='uncertain')result.operation.state='unknown';
+  return result;
+ }});
+ await f.$('phone-dial').onclick();
+ const check=answerTimer(f);
+ if(change==='expired')f.advance(31000);
+ await f.$('phone-query').onclick();
+ assert(!answerTimer(f));assert(f.tracks[0].stopped);assert.equal(f.audio.state,'closed');
+ f.setCalls([liveAnswer]);await check.fn();await f.phone.refresh();
+ assert(!f.audioSteps.includes('start'),change);
+ assert.equal(f.audioSteps.filter(step=>step==='input').length,1);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
 }
 {
  const read=deferred();let interrupt=false;
@@ -431,7 +481,12 @@ for(const incoming of [false,true]){
  assert.match(f.$('phone-state').textContent,/挂断未提交/);
  assert.equal(f.lease().call_id,callId);
  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
- overloaded=false;await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
+ overloaded=false;f.setCalls([liveAnswer]);f.advance(11000);f.poll();await turn();
+ assert.equal(f.audio.state,'closed');assert(f.tracks[0].stopped);
+ assert(!f.audioSteps.includes('start'),'A failed hangup cannot reopen the microphone when the peer answers');
+ assert.equal(f.audioSteps.filter(step=>step==='input').length,1);
+ assert(!f.$('phone-hangup').disabled);assert(!f.$('phone-connect').disabled);
+ await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
 }
 {
@@ -493,7 +548,7 @@ const integrationSource=await readFile(new URL('../crates/edge/src/web/workspace
 function workspacePhone(f){
  const buttons=['outgoing','incoming','sms'].map(test=>({dataset:{test}}));
  const document={getElementById:f.$,querySelector:()=>({querySelector:f.$}),querySelectorAll:()=>buttons};
- const Controller=vm.runInNewContext(integrationSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,confirm:()=>true});
+ const Controller=vm.runInNewContext(integrationSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,displayOwnNumber,confirm:()=>true});
  const ui=Object.assign(Object.create(Controller.prototype),{phone:f.phone,line:{status:'ready',line},real:true,viewEpoch:1,
   callTest:{running:false},mediaAvailable:true,apWifi:{},wifiReceipt:()=>null,restorePendingOperation:async()=>{}});
  f.phone.onCallStatus=status=>ui.renderCallStatus(status);

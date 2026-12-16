@@ -206,7 +206,17 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (page === 'messages') renderMessages();
     if (page !== 'messages') $('#messagesWorkspace').classList.remove('show-detail');
     if (refresh) integration.onPage(page);
+    if (page === 'phone' && !$('#phoneActivity').hidden) integration.revealCallControls();
   }
+
+  // An anchor pointing to the current route produces no hashchange.
+  $('#phoneActivity').addEventListener('click', event => {
+    if (location.hash !== '#phone' || !integration.real || event.defaultPrevented ||
+        event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    $('#page-phone .live-phone-card').focus({preventScroll:true});
+    integration.revealCallControls();
+  });
 
   function navigate(refresh = true) {
     const route = location.hash.slice(1);

@@ -219,11 +219,11 @@ export class UpdatePackage {
     this.previewButton.disabled = this.file.disabled;
     this.submitButton.disabled = !signedIn || busy || !version || tooOld || !this.canSubmit ||
       spaceBlocked || !!this.journalError;
-    this.submitButton.textContent = version && !tooOld ? '安装 ' + version : '安装更新';
+    this.submitButton.textContent = version && !tooOld ? '安装固件 ' + version : '安装更新';
     this.queryButton.disabled = !signedIn || !!this.action || !!this.lookup;
     this.progress.hidden = !signedIn || !busy || (waiting && !this.lookup && this.now() >= this.watchUntil);
     this.result.hidden = !version;
-    this.epoch.textContent = version ? String(version) : '';
+    this.epoch.textContent = version ? '固件 ' + version : '';
     this.schema.textContent = version ? this.candidate.schema_min + '–' + this.candidate.schema_max : '';
     this.space.textContent = required === null ? '设备尚未报告' :
       '可用 ' + spaceLabel(available) + ' / 需要 ' + spaceLabel(required);
@@ -273,7 +273,7 @@ export class UpdatePackage {
     this.currentVersion.hidden = this.retentionPanel.hidden = !show;
     if (!show) return;
     const {current, backups, canDelete} = this.retention;
-    this.currentVersion.textContent = '当前 ' + current.epoch;
+    this.currentVersion.textContent = '当前固件 ' + current.epoch;
     const pending = this.backupDeletion;
     this.retentionState.textContent = pending ? '正在核对备用固件 ' + pending.epoch + ' 的删除结果。'
       : !backups.length ? '暂无备用固件。'

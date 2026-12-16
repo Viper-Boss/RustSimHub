@@ -17,6 +17,7 @@ export class AudioLink {
  current(g){if(g!==this.generation)throw Error('声音连接已取消');}
  say(state,text){this.state=state;this.lastMessage=text;this.notify(text,state);}
  async send(context,session,command,g,cleanup=false){
+  if(!cleanup)this.current(g);
   const controller=new this.env.AbortController();if(!cleanup)this.controllers.add(controller);
   const timer=this.env.setTimeout(()=>controller.abort(),cleanup?1500:7000);const id=this.env.crypto.randomUUID();
   try{
@@ -91,10 +92,10 @@ export class AudioLink {
  }
  async negotiate(prepared,g,op){
    const {pc,sdp}=prepared;
-   const answer=await this.send(this.context,this.session,{op,offer:sdp},g);if(typeof answer.answer!=='string'||!answer.answer.length)throw Error('声音协商未获得有效应答');
+   const answer=await this.send(this.context,this.session,{op,offer:sdp},g);this.current(g);if(typeof answer.answer!=='string'||!answer.answer.length)throw Error('声音协商未获得有效应答');
    await pc.setRemoteDescription({type:'answer',sdp:answer.answer});this.current(g);
    const now=()=>this.env.performance?.now()??Date.now();const end=now()+8000;
-   while(true){const snapshot=await this.poll(g);if(snapshot.phase==='verified'&&!snapshot.pcm_opened)return;if(snapshot.phase!=='handshaking'||now()>=end)throw Error('声音握手未完成；没有自动重试');await this.wait(200,g);}
+   while(true){const snapshot=await this.poll(g);this.current(g);if(snapshot.phase==='verified'&&!snapshot.pcm_opened)return;if(snapshot.phase!=='handshaking'||now()>=end)throw Error('声音握手未完成；没有自动重试');await this.wait(200,g);}
  }
  async connect(context,{stream}){
   const priming=this.prime(stream),g=this.generation;
@@ -109,7 +110,7 @@ export class AudioLink {
  }
  async hold(){
   const g=this.generation;
-  try{if(!this.prepared?.remote||this.state!=='ready')throw Error('声音预连接已结束');const snapshot=await this.poll(g);if(snapshot.phase!=='verified'||snapshot.pcm_opened)throw Error('声音预连接已过期；没有自动重连');}
+  try{if(!this.prepared?.remote||this.state!=='ready')throw Error('声音预连接已结束');const snapshot=await this.poll(g);this.current(g);if(snapshot.phase!=='verified'||snapshot.pcm_opened)throw Error('声音预连接已过期；没有自动重连');}
   catch(error){if(g===this.generation){void this.stop();this.say('closed',error.message||'声音预连接失去确认');}throw error;}
  }
  async start(context,{stream:provided=null}={}){
@@ -129,15 +130,15 @@ export class AudioLink {
    if(!prepared?.remote)await this.negotiate(local,g,'prepare');
    const now=()=>this.env.performance?.now()??Date.now();const end=now()+8000;let snapshot;
    // Exactly one activation. A lost reply is closed, never resubmitted.
-   snapshot=await this.send(this.context,this.session,{op:'activate'},g);
-   while(snapshot.phase==='authorizing'){await this.wait(200,g);snapshot=await this.poll(g);if(now()>=end)throw Error('声音授权未完成；没有自动重试');}
-   if(snapshot.phase!=='active'||snapshot.pcm_opened!==true)throw Error('当前通话的声音未就绪');
+   snapshot=await this.send(this.context,this.session,{op:'activate'},g);this.current(g);
+   while(snapshot.phase==='authorizing'){await this.wait(200,g);snapshot=await this.poll(g);this.current(g);if(now()>=end)throw Error('声音授权未完成；没有自动重试');}
+   if(snapshot.phase!=='active'||snapshot.pcm_opened!==true||snapshot.failure)throw Error('当前通话的声音未就绪');
    for(const track of stream.getAudioTracks())track.enabled=!this.muted;
    this.say('active',this.playbackMessage());void this.monitor(g);return snapshot;
   }catch(error){if(provided)for(const track of provided.getTracks())track.stop();if(g===this.generation){void this.stop();this.say('closed',error.message||'声音连接失败');}throw error;}
  }
  async monitor(g){
-  try{while(g===this.generation){await this.wait(1000,g);const snapshot=await this.poll(g);if(snapshot.phase!=='active'||snapshot.failure){void this.stop();this.say('closed','声音连接已结束；请检查当前通话后手动重连');return;}}}
+  try{while(g===this.generation){await this.wait(1000,g);const snapshot=await this.poll(g);this.current(g);if(snapshot.phase!=='active'||snapshot.pcm_opened!==true||snapshot.failure){void this.stop();this.say('closed','声音连接已结束；请检查当前通话后手动重连');return;}}}
   catch(error){if(g===this.generation){void this.stop();this.say('closed',`声音连接失去确认${Number.isInteger(error.status)?`（HTTP ${error.status}）`:''}，麦克风已关闭`);}}
  }
  stop(){

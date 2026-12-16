@@ -1077,3 +1077,225 @@ async fn an_unopened_disabled_outbox_has_a_health_lease_without_queue_recovery()
         .is_err());
     drop(writer);
 }
+
+#[tokio::test]
+async fn prepaid_notices_use_the_current_queue_and_cancel_only_stale_daily_jobs() {
+    let f = Fixture::new();
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    let before = f.store.handle().inbox_event_head().unwrap();
+    let auth = f.auth.lock().unwrap();
+    let daily = "prepaid-daily:1122334455667788:2026-06-15";
+    let reset = format!("prepaid-reset:1122334455667788:manual:{CHANGE}");
+    let send = |key: &str, kind: &str| {
+        f.control
+            .enqueue_prepaid_notice(&auth, TARGET, key, f.line, "提醒", "本次重新计时", kind)
+            .unwrap()
+    };
+    let id = send(daily, "prepaid_activation_daily_reminder");
+    assert_eq!(send(daily, "prepaid_activation_daily_reminder"), id);
+    let renewed = send(&reset, "prepaid_activation_reset");
+    assert_eq!(send(&reset, "prepaid_activation_reset"), renewed);
+    f.control
+        .cancel_prepaid_notices(&auth, "prepaid-daily:1122334455667788:");
+    let mut state = f.control.0.lock().unwrap();
+    let q = state.queue.as_mut().unwrap();
+    let receipts = q.receipts(0, 32).unwrap();
+    assert_eq!(receipts.len(), 2);
+    assert!(receipts.iter().all(|r| r.notice && r.message_id == r.id));
+    assert_eq!(receipts[0].state, rustsimhub_forwarder::State::Cancelled);
+    let claim = q
+        .claim_current(&auth, &f.store.handle(), 1)
+        .unwrap()
+        .unwrap();
+    q.check_current_claim(&auth, &f.store.handle(), &claim)
+        .unwrap();
+    assert_eq!(claim.id, renewed);
+    let body: Value = serde_json::from_str(claim.https_request().unwrap().body.expose()).unwrap();
+    assert_eq!(body["event"], "prepaid_activation_reset");
+    assert_eq!(body["text"], "本次重新计时");
+    q.finish(
+        &q.current_binding(&auth).unwrap(),
+        &claim,
+        rustsimhub_forwarder::State::Confirmed,
+    )
+    .unwrap();
+    assert_eq!(q.status().unwrap().queued, 0);
+    assert_eq!(q.event_cursor().unwrap().seq, before.seq);
+}
+
+#[tokio::test]
+async fn prepaid_bot_notices_keep_the_advertised_keyword_for_both_reminder_types() {
+    use crate::prepaid::{
+        apply_manual_reset, due_daily_reminder, sim_id_hex, CivilDate, Mode, SimConfig, StoreFile,
+    };
+    let mut store = StoreFile::default();
+    let sim = sim_id_hex(&[19; 32]);
+    store.sims.insert(
+        sim.clone(),
+        SimConfig {
+            enabled: true,
+            alias: "旅行卡".into(),
+            mode: Mode::Days { days: 180 },
+            last_activity_date: Some("2026-01-01".into()),
+            timezone_offset_minutes: 480,
+            target_id: Some(TARGET.into()),
+            ..SimConfig::default()
+        },
+    );
+    let now = CivilDate::parse("2026-06-15").unwrap().to_days() * 86400;
+    let (_, daily) = due_daily_reminder(&store, &sim, now).unwrap();
+    let reset = apply_manual_reset(&mut store, &sim, CHANGE, None, now)
+        .unwrap()
+        .unwrap();
+    assert!(daily.text.contains("剩余天数：15 天"));
+    assert!(reset.text.contains("2026-12-12"));
+    for destination in [
+        json!({"kind":"dingtalk","access_token":"example_token_00000001","secret":"example_secret_00000001"}),
+        json!({"kind":"wecom","key":"example_token_00000002"}),
+        json!({"kind":"feishu","hook":"example_token_00000003","secret":"example_secret_00000003"}),
+    ] {
+        let f = Fixture::new();
+        let mut edit = policy(true);
+        edit["targets"][0]["destination"] = destination.clone();
+        let command = AuthCommand::ForwardingConfigure {
+            token: f.token.clone(),
+            expected_generation: 0,
+            request_id: REQUEST.into(),
+            policy: edit,
+        };
+        assert_eq!(f.request(command).await["generation"], 1);
+        let auth = f.auth.lock().unwrap();
+        for notice in [&daily, &reset] {
+            let id = f
+                .control
+                .enqueue_prepaid_notice(
+                    &auth,
+                    &notice.target_id,
+                    &notice.dedup_key,
+                    f.line,
+                    &notice.title,
+                    &notice.text,
+                    &notice.event,
+                )
+                .unwrap();
+            let mut state = f.control.0.lock().unwrap();
+            let q = state.queue.as_mut().unwrap();
+            let claim = q
+                .claim_current(&auth, &f.store.handle(), 1)
+                .unwrap()
+                .unwrap();
+            q.check_current_claim(&auth, &f.store.handle(), &claim)
+                .unwrap();
+            assert_eq!(claim.id, id);
+            let request = claim.https_request().unwrap();
+            let body: Value = serde_json::from_str(request.body.expose()).unwrap();
+            let text = match destination["kind"].as_str().unwrap() {
+                "feishu" => {
+                    assert!(body["sign"].is_string());
+                    assert!(body["timestamp"].is_string());
+                    &body["content"]["text"]
+                }
+                _ => {
+                    assert_eq!(body["msgtype"], "text");
+                    &body["text"]["content"]
+                }
+            };
+            assert_eq!(
+                text,
+                &format!("RustSimHub {}\n{}", notice.title, notice.text)
+            );
+            assert!(!request.body.expose().contains(&sim[..16]));
+            q.finish(
+                &q.current_binding(&auth).unwrap(),
+                &claim,
+                rustsimhub_forwarder::State::Confirmed,
+            )
+            .unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn prepaid_receipt_is_scoped_to_the_notice_card_and_channel() {
+    use rustsimhub_forwarder::State;
+    let f = Fixture::new();
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    let auth = f.auth.lock().unwrap();
+    let prefix = "prepaid-daily:1122334455667788:";
+    let enqueue = |day| {
+        f.control
+            .enqueue_prepaid_notice(
+                &auth,
+                TARGET,
+                &format!("{prefix}2026-06-{day}"),
+                f.line,
+                "到期提醒",
+                "剩余 15 天",
+                "prepaid_activation_daily_reminder",
+            )
+            .unwrap()
+    };
+    let lookup = |id: &str, target: &str, card: &str| {
+        f.control.notice_snapshot(&auth, Some((id, target, card)))
+    };
+    for (day, result) in [
+        (15, State::Confirmed),
+        (16, State::Failed),
+        (17, State::Unknown),
+    ] {
+        let id = enqueue(day);
+        assert_eq!(lookup(&id, TARGET, prefix).state, Some(State::Queued));
+        assert_eq!(lookup(&id, CHANGE, prefix).state, None);
+        assert_eq!(
+            lookup(&id, TARGET, "prepaid-daily:1122334455667789:").state,
+            None
+        );
+        assert_eq!(
+            lookup(&id, TARGET, "prepaid-reset:1122334455667788:").state,
+            None
+        );
+        assert_eq!(lookup(CHANGE, TARGET, prefix).state, None);
+        let claim = {
+            let mut guard = f.control.0.lock().unwrap();
+            assert!(!lookup(&id, TARGET, prefix).available);
+            guard
+                .queue
+                .as_mut()
+                .unwrap()
+                .claim_current(&auth, &f.store.handle(), 1)
+                .unwrap()
+                .unwrap()
+        };
+        assert_eq!(lookup(&id, TARGET, prefix).state, Some(State::InFlight));
+        {
+            let mut guard = f.control.0.lock().unwrap();
+            let q = guard.queue.as_mut().unwrap();
+            q.finish(&q.current_binding(&auth).unwrap(), &claim, result)
+                .unwrap();
+        }
+        assert_eq!(lookup(&id, TARGET, prefix).state, Some(result));
+        assert_eq!(lookup(&id, TARGET, prefix).state, Some(result));
+    }
+    let id = enqueue(18);
+    f.control.cancel_prepaid_notices(&auth, prefix);
+    assert_eq!(lookup(&id, TARGET, prefix).state, Some(State::Cancelled));
+    assert_eq!(
+        f.control
+            .0
+            .lock()
+            .unwrap()
+            .queue
+            .as_ref()
+            .unwrap()
+            .receipts(0, 32)
+            .unwrap()
+            .len(),
+        4
+    );
+}

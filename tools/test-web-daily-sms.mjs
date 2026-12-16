@@ -353,6 +353,27 @@ console.log('PASS exact whole-inbox OTP count confirmation, atomic OTP command, 
 {
  const actionCode=await readFile(new URL('../crates/edge/src/web/workspace/record-actions.js',import.meta.url));
  const {RecordActions}=await import('data:text/javascript;base64,'+actionCode.toString('base64'));
+ const previous=globalThis.confirm, questions=[], reads=[];
+ globalThis.confirm=question=>{questions.push(question);return false;};
+ try {
+  const actions=new RecordActions({onChange(){},verifySms:async()=>true,currentView:()=>()=>true,
+   request:async command=>{
+    reads.push(command.op);
+    return {version:{db_epoch:'fixture',seq:'3'},head_seq:'52',inbox:37,otp_inbox:12};
+   }});
+  await actions.execute('sms',true);
+  await actions.execute('otp',true);
+  assert.deepEqual(reads,['sms_folder_status','sms_otp_status']);
+  assert.match(questions[0],/全部 37 条短信/);
+  assert.match(questions[1],/12 条验证码短信/);
+  for (const question of questions) assert.match(question,/历史 SIM 卡.*搜索和筛选/);
+ } finally { globalThis.confirm=previous; }
+}
+console.log('PASS whole-inbox confirmations explain historical SIM scope independent of search and filters');
+
+{
+ const actionCode=await readFile(new URL('../crates/edge/src/web/workspace/record-actions.js',import.meta.url));
+ const {RecordActions}=await import('data:text/javascript;base64,'+actionCode.toString('base64'));
  const through={db_epoch:'fixture',seq:'31'};
  const denial=coreCode=>Object.assign(Error(coreCode),{coreCode});
 

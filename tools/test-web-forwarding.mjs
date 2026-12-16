@@ -635,6 +635,19 @@ const callRow=(f,kind='missed_call')=>f.panel.callRows.find(row=>row.kind===kind
  assert.deepEqual(f.calls.at(-1).filter,{kind:'missed_call'});
  f.panel.reset();assert.equal(f.$('fw-calls').hidden,true);
 }
+{
+ const notice={seq:'5',id:other,message_id:other,target_id:id,synthetic:false,notice:true,state:'confirmed'};
+ const sms={seq:'4',id:rule,message_id:id,target_id:id,synthetic:false,state:'confirmed'};
+ const f=fixture({existing:true,onRequest:c=>c.op==='forwarding_log_page'?
+  {through:'5',removable:1,records:c.filter.kind==='notice'?[notice]:[notice,sms]}:undefined});
+ await f.read();
+ assert.deepEqual(f.panel.receiptRows.map(r=>r.notice),[true,false]);
+ assert.match(allText(f),/系统提醒/);
+ f.$('fw-log-kind').value='notice';await f.$('fw-log-kind').onchange();
+ assert.deepEqual(f.calls.at(-1).filter,{kind:'notice'});
+ assert.equal(f.panel.receiptRows.length,1);
+ assert.equal(f.panel.receiptRows[0].notice,true);
+}
 console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation, master switch, receipt filter and legacy rejection.');
 
 {
@@ -651,6 +664,9 @@ console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation
   assert.equal(f.view().enabled,false);assert.equal(f.view().rules.length,index+1);
  }
  assert.deepEqual(f.view().rules.map(r=>r.share),kinds);
+ assert.equal(f.$('fw-scope').textContent,'规则范围 · 未接来电、已接来电、主动拒接、主动呼叫');
+ assert.equal(f.$('fw-queue-state').textContent,'待发 — · 递送中 — · 结果不明 — · 失败 —');
+ assert.equal(f.$('fw-last-failure').textContent,'—');
  assert.deepEqual(f.view().rules.map(r=>r.targets),[[other],[id],[other],[id]]);
  assert.match(f.confirmations.at(-1),/主动呼叫.*所拨号码/);
  await f.$('forwarding-toggle').onclick();
@@ -660,6 +676,19 @@ console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation
   assert.equal(f.view().enabled,kind!=='outgoing_call');
  }
  assert.deepEqual(f.view().rules,[]);assert.match(f.confirmations.at(-1),/总开关也会关闭/);
+ assert.equal(f.$('fw-scope').hidden,true);
+ assert.equal(f.$('fw-scope').textContent,'');
+}
+{
+ const f=fixture({existing:true,onRequest:c=>c.op==='forwarding_status'?
+  {...f.status(),queued:1,in_flight:-1,unknown:0,failed:'2',last_failure_reason:'unexpected sensitive text'}:undefined});
+ await f.read();
+ assert.equal(f.$('fw-scope').textContent,'规则范围 · 短信通知');
+ assert.equal(f.$('fw-queue-state').textContent,'待发 1 · 递送中 — · 结果不明 0 · 失败 —');
+ assert.equal(f.$('fw-last-failure').textContent,'原因未报告');
+ f.panel.reset();
+ assert.equal(f.$('fw-scope').textContent,'');
+ assert.equal(f.$('fw-last-failure').textContent,'未读取');
 }
 console.log('PASS: independent missed, answered, rejected, outgoing switches and isolated destinations.');
 
@@ -825,11 +854,61 @@ console.log('PASS: forwarding deletion follows validated receipt filters and seq
  assert.equal(f.calls.filter(c=>c.op==='forwarding_recover').length,1);
  assert.match(f.$('forwarding-state').textContent,/设备拒绝了请求/);
 }
+for(const change of [{generation:2},{enabled:false},{quick_test_active:true}]){
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_status')return {...f.status(),state:'awaiting_service',process_state_verified:false};
+  if(c.op==='forwarding_recover')return {...f.status(),...change};
+ }});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ await f.$('forwarding-recover').onclick();
+ assert.equal(f.$('fw-scope').hidden,true);
+ assert.equal(f.$('fw-policy-state').textContent,'未读取');
+ assert.equal(f.$('forwarding-toggle').disabled,true);
+ assert.match(f.$('forwarding-state').textContent,/请刷新配置/);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_recover').length,1);
+}
 console.log('PASS: explicit forwarding recovery, status breakdown, duplicate-click lock, and concurrent-disable denial behave safely.');
 for(const htmlPath of ['../crates/edge/src/web/index.html','../crates/edge/src/web/workspace/index.html']){
  const html=await readFile(new URL(htmlPath,import.meta.url),'utf8');
- for(const domId of ['forwarding-recover','fw-policy-state','fw-service-state','fw-queue-state','fw-last-failure']){
+ for(const domId of ['forwarding-recover','fw-scope','fw-policy-state','fw-service-state','fw-queue-state','fw-last-failure']){
   assert.ok(html.includes(`id="${domId}"`),`${htmlPath} must include #${domId}`);
  }
 }
 console.log('PASS: both legacy and workspace consoles expose explicit forwarding recovery and status breakdown markup.');
+
+{
+ let running=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_status')return {...f.status(),process_state_verified:running,
+   state:running?'running':'awaiting_service',queued:running?0:2};
+ }});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ f.$('fw-log-target').value=id;
+ f.$('fw-log-kind').value='sms';
+ for(const up of [true,false]){
+  running=up;
+  await f.$('forwarding-receipts-refresh').onclick();
+  assert.equal(f.$('forwarding-status-badge').textContent,up?'转发已开启':'等待投递服务');
+  assert.equal(f.$('forwarding-recover').hidden,up);
+  assert.match(f.$('fw-queue-state').textContent,up?/待发 0/:/待发 2/);
+  assert.equal(f.panel.rowActions.find(a=>a.test).button.disabled,!up);
+  assert.deepEqual(f.calls.at(-1).filter,{target:id,kind:'sms'});
+ }
+ const count=f.calls.length;
+ for(const key of ['draft','openReceipt','pending']){
+  f.panel[key]={};
+  await f.panel.refresh();
+  f.panel[key]=null;
+ }
+ assert.equal(f.calls.length,count);
+ f.apply({enabled:false,targets:[],rules:[]},2);
+ await f.panel.refresh();
+ assert.equal(f.panel.sample.generation,2);
+ assert.equal(f.panel.receiptsLoaded,false);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ assert.match(f.$('forwarding-state').textContent,/筛选/);
+ assert.ok(f.calls.every(c=>['forwarding_rules','forwarding_status','forwarding_log_page'].includes(c.op)));
+}
+console.log('PASS: refreshing logs observes outages, service recovery and changed filters without writes.');

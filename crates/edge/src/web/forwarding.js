@@ -172,7 +172,7 @@ export class ForwardingPanel {
   for(const [id,fn] of [
    ['forwarding-refresh',g=>this.read(g)],['forwarding-toggle',g=>this.toggle(g)],
    ['forwarding-query',g=>this.query(g)],['forwarding-archive',g=>this.archiveUnknown(g)],
-   ['forwarding-receipts-refresh',g=>this.refreshRecords(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
+   ['forwarding-receipts-refresh',g=>this.read(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
   ])this.$(id).onclick=()=>this.action(fn);
   const recoverBtn=this.$('forwarding-recover');
   if(recoverBtn)recoverBtn.onclick=()=>this.action(g=>this.recover(g));
@@ -236,10 +236,17 @@ export class ForwardingPanel {
   const blocked=this.blocked,targets=this.view?.targets?.length??0,rules=this.view?.rules?.length??0;
   this.$('forwarding-toggle').disabled=blocked||this.sample?.service_management_api!==true||(!this.sample?.enabled&&(!targets||!rules));
   this.$('forwarding-toggle').textContent=this.sample?.enabled?'关闭转发':'开启转发';
-  const calls=this.view?.rules.filter(callRule).length??0,supported=callsSupported(this.sample);
-  const scope=calls?(rules>calls?'新短信和通话通知':'通话通知'):'新短信';
+  const supported=callsSupported(this.sample);
+  const shares=new Set(this.view?.rules.map(r=>r.share));
+  const sms=['notice','masked_text','full_text'].filter(key=>shares.has(key))
+    .map(key=>({notice:'短信通知',masked_text:'脱敏短信',full_text:'短信全文'})[key]);
+  const callLabels=Object.keys(callKinds).filter(key=>shares.has(key)).map(key=>callKinds[key]);
+  const scope=[...sms,...callLabels].join('、');
+  const summary=this.$('fw-scope');
+  summary.hidden=!scope;
+  summary.textContent=scope?'规则范围 · '+scope:'';
   this.$('fw-toggle-hint').textContent=!this.view?'请先读取转发配置。':this.sample.service_management_api!==true?'设备未提供投递服务，无法操作总开关。':
-   !targets?'先添加发送通道。':!rules?(supported?'请添加短信规则或设置通话通知。':'请添加短信规则。'):'开启后按规则处理'+scope+'。';
+   !targets?'先添加发送通道。':!rules?(supported?'请添加短信规则或设置通话通知。':'请添加短信规则。'):(this.sample.enabled?'按规则处理':'开启后按规则处理')+scope+'。';
   const badge=this.$('forwarding-status-badge');
   const running=this.sample?.state==='running'&&this.sample.enabled===true&&this.sample.process_state_verified===true;
   badge.textContent=!this.sample?'未读取':this.sample.quick_test_active?'正在测试':running?'转发已开启':this.sample.process_state_verified&&this.sample.state==='disabled'?'转发已关闭':this.sample.enabled===false?'转发策略已关闭':'等待投递服务';
@@ -255,11 +262,17 @@ export class ForwardingPanel {
   if(serviceEl)serviceEl.textContent=processText(this.sample);
   if(queueEl){
    if(!this.sample)queueEl.textContent='—';
-   else queueEl.textContent=`待发 ${this.sample.queued??0} · 递送中 ${this.sample.in_flight??0} · 结果不明 ${this.sample.unknown??0} · 失败 ${this.sample.failed??0}`;
+   else queueEl.textContent=['queued','in_flight','unknown','failed'].map((key,i)=>{
+    const n=this.sample[key];
+    return ['待发','递送中','结果不明','失败'][i]+' '+(generation(n)?n:'—');
+   }).join(' · ');
   }
   if(failureEl){
    const reason=this.sample?.last_failure_reason;
-   failureEl.textContent=typeof reason==='string'&&reason?(Object.hasOwn(failureHints,reason)?failureHints[reason]:reason):'无';
+   failureEl.setAttribute('data-attention',String(reason!=null||this.sample?.failed>0||this.sample?.unknown>0));
+   failureEl.textContent=!this.sample?'未读取':typeof reason==='string'&&Object.hasOwn(failureHints,reason)
+    ?failureHints[reason]:reason!=null||this.sample.failed>0||this.sample.unknown>0?'原因未报告'
+    :this.sample.failed===0&&this.sample.unknown===0?'无':'—';
   }
   this.$('fw-calls').hidden=!supported;
   for(const {kind,filter,toggle,hint,edit} of this.callRows){
@@ -338,17 +351,23 @@ export class ForwardingPanel {
  }
  async read(g){
   this.current(g);
+  const filter=this.logFilter();
   await this.load(g,true);
   this.message(!this.ready?'当前设备尚未启用完整的转发管理。':
    this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':
    this.sample.quick_test_route_ready===false?quickRouteHint:
    this.sample.enabled===true&&!(this.sample.state==='running'&&this.sample.process_state_verified===true)?serviceCheckHint:'');
   if(this.pending&&this.ready)await this.query(g);
-  if(this.page==='records')await this.receipts(g,true);
+  if(this.page==='records'){
+   // Never silently widen the log and its deletion boundary when a target
+   // disappeared or the refreshed service no longer supports a call filter.
+   requireValue(this.sameLogFilter(filter),'可用筛选项已变化，请核对筛选范围后刷新记录。');
+   await this.receipts(g,true);
+  }
  }
- async refreshRecords(g){
-  if(!this.view||this.pending){await this.read(g);return;}
-  await this.receipts(g,true);
+ refresh(){
+  if(this.draft||this.openReceipt||this.pending||!this.getToken())return;
+  return this.action(g=>this.read(g));
  }
  element(tag,text){const e=this.doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
  label(text,input,cls=''){const label=this.element('label',text);if(cls)label.className=cls;label.append(input);return label;}
@@ -636,8 +655,15 @@ export class ForwardingPanel {
  async recover(g){
   this.current(g);requireValue(this.ready&&this.sample&&!this.pending,'请先读取状态并核对上次保存');
   requireValue(this.sample.service_management_api===true&&this.sample.enabled===true&&this.sample.quick_test_active!==true,'当前状态无需或暂不能恢复投递服务。');
-  const result=this.status(await this.request({op:'forwarding_recover',expected_generation:this.sample.generation}));this.current(g);
-  this.sample=result;this.ready=this.manageable(result);this.render();
+  const result=await this.request({op:'forwarding_recover',expected_generation:this.sample.generation});
+  this.current(g);
+  // Another owner may have changed rules while the service was starting.
+  // Never pair the new service status with a previous set of destinations.
+  if(result?.generation!==this.view?.generation||result?.enabled!==true||result.quick_test_active===true){
+   this.clearView();
+   throw new FormError('恢复期间转发配置或状态已变化，请刷新配置后核对。');
+  }
+  this.sample=this.status(result);this.ready=this.manageable(result);this.render();
   const running=result.state==='running'&&result.process_state_verified===true;
   this.message(running?'投递服务已恢复运行，待发队列将继续投递。':'已尝试恢复投递服务，但尚未确认运行。请检查网络出口或稍后重试。');
  }
@@ -793,7 +819,7 @@ export class ForwardingPanel {
  }
  renderReceipts(){
   this.$('forwarding-receipts').replaceChildren(...this.receiptRows.map(r=>{
-   const {row,actions}=this.listRow(r.synthetic?'测':r.call_kind?'电':'信',r.synthetic?'合成测试':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
+   const {row,actions}=this.listRow(r.synthetic?'测':r.notice?'醒':r.call_kind?'电':'信',r.synthetic?'合成测试':r.notice?'系统提醒':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
    const badge=this.element('span',r.state==='unknown'?'待核对':states[r.state]);badge.className='fw-receipt-status fw-'+r.state;
    actions.append(badge,this.button('详情',event=>this.receiptDetails(r,event.currentTarget)));
    return row;
@@ -803,7 +829,7 @@ export class ForwardingPanel {
  receiptDetails(r,trigger){
   this.lastTrigger=trigger;this.openReceipt=r;
   this.$('fw-dialog-remove').disabled=this.blocked||!this.canClearLog(r);
-  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
+  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.notice?'系统提醒详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
   this.$('fw-dialog-remove').hidden=!this.terminalReceipt(r);this.$('fw-dialog-remove').textContent='删除记录';this.$('forwarding-save').hidden=true;this.$('fw-dialog-cancel').textContent='完成';
   const fields=this.element('dl');fields.className='fw-details';
   for(const [label,value] of [
@@ -834,11 +860,13 @@ export class ForwardingPanel {
     (cursor===null||BigInt(r.seq)<BigInt(cursor))&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));
    requireValue(BigInt(r.seq)<=BigInt(result.through));
    requireValue(r.call_kind==null||(!r.synthetic&&Object.hasOwn(callKinds,r.call_kind)));
-   const kind=r.synthetic?'test':r.call_kind??'sms';
+   requireValue(r.notice==null||typeof r.notice==='boolean');
+   if(r.notice)requireValue(!r.synthetic&&r.call_kind==null&&r.message_id===r.id);
+   const kind=r.synthetic?'test':r.notice?'notice':r.call_kind??'sms';
    requireValue((!filter.target||r.target_id===filter.target)&&(!filter.kind||kind===filter.kind)&&
     (!filter.state||(filter.state==='pending'?!this.terminalReceipt(r):r.state===filter.state)));
    cursor=r.seq;
-   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
+   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,notice:r.notice===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
   });
   // Publish the deletion boundary only once the entire first page validates.
   if(reset){

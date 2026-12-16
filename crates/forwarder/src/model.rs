@@ -978,11 +978,12 @@ pub fn prepare_notice(
         Destination::Telegram { .. } => {
             value["text"] = format!("{title}\n{text}").into();
         }
+        // Keep the robot keyword recommended by the channel editor for non-SMS notifications.
         Destination::Dingtalk { .. } | Destination::Wecom { .. } => {
-            value["text"]["content"] = format!("{title}\n{text}").into();
+            value["text"]["content"] = format!("RustSimHub {title}\n{text}").into();
         }
         Destination::Feishu { .. } => {
-            value["content"]["text"] = format!("{title}\n{text}").into();
+            value["content"]["text"] = format!("RustSimHub {title}\n{text}").into();
         }
         Destination::Serverchan { .. } => {
             value["title"] = title.into();

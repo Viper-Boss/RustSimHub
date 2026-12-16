@@ -851,7 +851,8 @@ html[data-page=login] .legacy #account-panel {
  padding:7px 9px;border:1px solid var(--line);border-radius:14px;background:var(--card);
 }
 .fw-nav,.fw-session,.fw-actions { display:flex;align-items:center;gap:6px; }
-.fw-session { gap:10px;padding-right:3px; }
+.fw-session { gap:10px;padding-right:3px;flex-wrap:wrap; }
+#fw-scope { font-size:13px;color:var(--ink-2);overflow-wrap:anywhere; }
 .legacy .fw-nav button {
  display:flex;align-items:center;justify-content:center;gap:7px;padding:9px 12px;
  margin:0;background:transparent;border-color:transparent;color:var(--ink-2);white-space:nowrap;font-weight:650;

@@ -356,6 +356,12 @@ async fn quick_probe_owns_start_and_cleanup_without_changing_the_saved_policy() 
     let accepted = f.request(command()).await;
     assert_eq!(accepted["accepted"], true);
     assert_eq!(accepted["receipt"]["state"], "in_flight");
+    assert!(matches!(
+        f.control.health_locked(&f.auth.lock().unwrap(), &mut |_| {
+            panic!("active probe must block update health")
+        }),
+        Err(rustsimhub_core::update_health::Error::Busy)
+    ));
     let duplicate = f.request(command()).await;
     // A concurrent Root snapshot may make the nonblocking Auth admission Busy;
     // either result must leave the one durable receipt and one start intact.
@@ -392,6 +398,13 @@ async fn quick_probe_owns_start_and_cleanup_without_changing_the_saved_policy() 
     .unwrap();
     assert_eq!(result["receipt"]["state"], "confirmed");
     assert_eq!(result["automatic_stop_verified"], true);
+    f.control
+        .health_locked(&f.auth.lock().unwrap(), &mut |lease| {
+            assert!(lease.queue_owned);
+            assert!(lease.admitted_generation.is_none());
+            Ok(())
+        })
+        .unwrap();
     assert_eq!(calls.load(Ordering::SeqCst), before + 2);
     let replay = f.request(command()).await;
     assert_eq!(replay["accepted"], true);
@@ -450,6 +463,12 @@ async fn failed_quick_start_still_retires_its_probe_and_never_claims_stop_succes
         .unwrap();
         assert_eq!(result["receipt"]["state"], "cancelled");
         assert_eq!(result["automatic_stop_verified"], false);
+        assert!(matches!(
+            f.control.health_locked(&f.auth.lock().unwrap(), &mut |_| {
+                panic!("unverified cleanup must block update health")
+            }),
+            Err(rustsimhub_core::update_health::Error::Busy)
+        ));
         assert_eq!(calls.load(Ordering::SeqCst), 2);
         assert!(
             !f.control

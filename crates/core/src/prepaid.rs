@@ -21,6 +21,7 @@ use std::{
 
 const STATE_FILE: &str = "/var/lib/rustsimhub-core/state/prepaid-activation.json";
 const MAX_SIMS: usize = 64;
+const MAX_STORE_BYTES: usize = 262_144;
 const MAX_SEEN_EVENTS: usize = 128;
 const REMINDER_WINDOW_DAYS: i32 = 15;
 
@@ -50,6 +51,9 @@ pub struct NoticeStatus {
     pub delivered: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    // Local lookup only. Never return the outbox identifier in a status response.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_id: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,7 +132,6 @@ impl Default for SimConfig {
 pub struct StoreFile {
     #[serde(default = "default_version")]
     pub format: u8,
-    #[serde(default)]
     pub sims: BTreeMap<String, SimConfig>,
 }
 
@@ -556,30 +559,49 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-fn load_file(path: &Path) -> StoreFile {
-    let Ok(file) = OpenOptions::new()
+fn load_file(path: &Path) -> Result<StoreFile> {
+    let file = match OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
         .open(path)
-    else {
-        return StoreFile::default();
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(StoreFile {
+                format: default_version(),
+                ..StoreFile::default()
+            })
+        }
+        Err(_) => return Err(Error::Io),
     };
-    let Ok(m) = file.metadata() else {
-        return StoreFile::default();
-    };
-    if !m.is_file() || m.nlink() != 1 || m.len() > 262_144 {
-        return StoreFile::default();
+    let m = file.metadata().map_err(|_| Error::Io)?;
+    if !m.is_file() || m.nlink() != 1 || m.len() > MAX_STORE_BYTES as u64 {
+        return Err(Error::Storage);
     }
     let mut bytes = Vec::new();
-    if file.take(262_145).read_to_end(&mut bytes).is_err() || bytes.len() > 262_144 {
-        return StoreFile::default();
+    file.take(MAX_STORE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| Error::Io)?;
+    if bytes.len() as u64 != m.len() {
+        return Err(Error::Storage);
     }
-    serde_json::from_slice(&bytes).unwrap_or_default()
+    let store: StoreFile = serde_json::from_slice(&bytes).map_err(|_| Error::Storage)?;
+    // Format 0 was emitted by the original derived Default.
+    if store.format > default_version() || store.sims.len() > MAX_SIMS {
+        return Err(Error::Storage);
+    }
+    Ok(store)
 }
 
 fn save_file(path: &Path, store: &StoreFile) -> Result<()> {
     let parent = path.parent().ok_or(Error::Io)?;
     let bytes = serde_json::to_vec(store).map_err(|_| Error::Io)?;
+    if bytes.len() > MAX_STORE_BYTES
+        || store.sims.len() > MAX_SIMS
+        || store.format > default_version()
+    {
+        return Err(Error::Storage);
+    }
     let mut nonce = [0u8; 16];
     getrandom::fill(&mut nonce).map_err(|_| Error::Io)?;
     let name: String = nonce.iter().map(|v| format!("{v:02x}")).collect();
@@ -590,20 +612,113 @@ fn save_file(path: &Path, store: &StoreFile) -> Result<()> {
         .mode(0o600)
         .open(&temp)
         .map_err(|_| Error::Io)?;
-    f.set_permissions(fs::Permissions::from_mode(0o600))
-        .map_err(|_| Error::Io)?;
-    f.write_all(&bytes).map_err(|_| Error::Io)?;
-    f.sync_all().map_err(|_| Error::Io)?;
-    fs::rename(&temp, path).map_err(|_| Error::Io)?;
+    let write = f
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .and_then(|_| f.write_all(&bytes))
+        .and_then(|_| f.sync_all())
+        .and_then(|_| fs::rename(&temp, path));
+    if write.is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err(Error::Io);
+    }
     let _ = fs::File::open(parent).and_then(|d| d.sync_all());
     Ok(())
 }
 
 struct Runtime {
     path: PathBuf,
-    store: StoreFile,
+    store: Option<StoreFile>,
     forwarding: Option<crate::forwarding::Controller>,
     auth: Option<Arc<Mutex<Auth>>>,
+}
+
+impl Runtime {
+    // A failed read must not authorize a later write from an empty snapshot.
+    // Keep the error retryable without restarting the device.
+    fn store(&mut self) -> Result<&StoreFile> {
+        if self.store.is_none() {
+            self.store = Some(load_file(&self.path)?);
+        }
+        self.store.as_ref().ok_or(Error::Storage)
+    }
+    fn commit(&mut self, next: StoreFile) -> Result<()> {
+        save_file(&self.path, &next)?;
+        self.store = Some(next);
+        Ok(())
+    }
+    fn edit_sim(&mut self, sim_id: &str, change: impl FnOnce(&mut SimConfig)) -> Result<()> {
+        let mut next = self.store()?.clone();
+        let cfg = next.sims.get_mut(sim_id).ok_or(Error::Storage)?;
+        change(cfg);
+        self.commit(next)
+    }
+    fn process_due(
+        &mut self,
+        sim_id: &str,
+        now: i64,
+        mut send: impl FnMut(&OutboundNotice) -> NoticeStatus,
+    ) -> Result<()> {
+        let store = self.store()?;
+        let Some(cfg) = store.sims.get(sim_id) else {
+            return Ok(());
+        };
+        if !cfg.enabled {
+            return Ok(());
+        }
+        let daily = due_daily_reminder(store, sim_id, now);
+        if cfg.pending_notices.is_empty() && daily.is_none() {
+            return Ok(());
+        }
+        let mut next = store.clone();
+        let current = next.sims.get_mut(sim_id).ok_or(Error::Storage)?;
+        let mut succeeded = std::collections::HashSet::new();
+        let mut last = None;
+        for notice in &cfg.pending_notices {
+            if Some(notice.target_id.as_str()) != cfg.target_id.as_deref() {
+                succeeded.insert(notice.dedup_key.clone());
+                continue;
+            }
+            let st = send(notice);
+            if st.queued {
+                succeeded.insert(notice.dedup_key.clone());
+            }
+            last = Some(st);
+        }
+        reconcile_pending_notices(current, &succeeded, last);
+        if let Some((today, notice)) = daily {
+            let status = send(&notice);
+            if status.queued {
+                current.last_daily_reminder_date = Some(today.format());
+            }
+            current.last_notice = Some(status);
+        }
+        if current != cfg {
+            self.commit(next)?;
+        }
+        Ok(())
+    }
+    fn record_activity(
+        &mut self,
+        sim_id: &str,
+        event_id: &str,
+        reason: &str,
+        now: i64,
+    ) -> Result<Option<OutboundNotice>> {
+        let store = self.store()?;
+        let Some(cfg) = store.sims.get(sim_id) else {
+            return Ok(None);
+        };
+        if !cfg.enabled || matches!(cfg.mode, Mode::PlanExpiry) {
+            return Ok(None);
+        }
+        let mut next = store.clone();
+        let notice = apply_communication_event(&mut next, sim_id, event_id, reason, now);
+        if next.sims[sim_id] != *cfg {
+            stage_reset(&mut next, sim_id, notice.as_ref())?;
+            self.commit(next)?;
+        }
+        Ok(notice)
+    }
 }
 
 static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
@@ -611,10 +726,9 @@ static RUNTIME: OnceLock<Mutex<Runtime>> = OnceLock::new();
 fn runtime() -> &'static Mutex<Runtime> {
     RUNTIME.get_or_init(|| {
         let path = PathBuf::from(STATE_FILE);
-        let store = load_file(&path);
         Mutex::new(Runtime {
             path,
-            store,
+            store: None,
             forwarding: None,
             auth: None,
         })
@@ -641,6 +755,7 @@ fn deliver_notice(
             at,
             queued: false,
             delivered: false,
+            receipt_id: None,
             error: Some("forwarding_unavailable".into()),
         };
     };
@@ -653,11 +768,12 @@ fn deliver_notice(
         &notice.text,
         &notice.event,
     ) {
-        Ok(_) => NoticeStatus {
+        Ok(id) => NoticeStatus {
             kind: notice.event.clone(),
             at,
             queued: true,
             delivered: false,
+            receipt_id: Some(id),
             error: None,
         },
         Err(err) => NoticeStatus {
@@ -665,6 +781,7 @@ fn deliver_notice(
             at,
             queued: false,
             delivered: false,
+            receipt_id: None,
             error: Some(err.into()),
         },
     }
@@ -712,109 +829,95 @@ fn daily_prefix(sim_id: &str) -> String {
 }
 
 pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) {
-    let sim_id = sim_id_hex(&fingerprint);
-    let now = now_unix();
-    let event_id = format!("sms:{op_id}");
-    let (notice, fw, auth_arc) = {
-        let Ok(mut rt) = runtime().lock() else {
-            return;
-        };
-        let notice =
-            apply_communication_event(&mut rt.store, &sim_id, &event_id, "outbound_sms", now);
-        if notice.is_some()
-            || rt
-                .store
-                .sims
-                .get(&sim_id)
-                .is_some_and(|c| c.last_activity_at == Some(now))
-        {
-            let _ = save_file(&rt.path, &rt.store);
-        }
-        (notice, rt.forwarding.clone(), rt.auth.clone())
-    };
-    if let Some(notice) = notice {
-        let status = if let Some(auth_arc) = auth_arc {
-            if let Ok(auth) = auth_arc.try_lock() {
-                if let Some(f) = fw.as_ref() {
-                    f.cancel_prepaid_notices(&auth, &daily_prefix(&sim_id));
-                }
-                deliver_notice(fw.as_ref(), Some(&auth), line, &notice, now)
-            } else {
-                NoticeStatus {
-                    kind: notice.event.clone(),
-                    at: now,
-                    queued: false,
-                    delivered: false,
-                    error: Some("auth_busy".into()),
-                }
-            }
-        } else {
-            deliver_notice(fw.as_ref(), None, line, &notice, now)
-        };
-        if let Ok(mut rt) = runtime().lock() {
-            if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                let mut status = status;
-                if !status.queued && queue_pending_notice(cfg, notice) {
-                    status.error = Some("pending_notice_backlog_overflow".into());
-                }
-                cfg.last_notice = Some(status);
-                let _ = save_file(&rt.path, &rt.store);
-            }
-        }
-    }
+    record_outbound(fingerprint, line, &format!("sms:{op_id}"), "outbound_sms");
 }
 
 pub fn record_outbound_call_answered(fingerprint: [u8; 32], line: LineEpoch, call_id: &str) {
+    record_outbound(
+        fingerprint,
+        line,
+        &format!("call:{call_id}"),
+        "outbound_call",
+    );
+}
+
+fn active_card(auth: &Auth, line: LineEpoch, fingerprint: [u8; 32]) -> bool {
+    matches!(
+        auth.current_sim_fingerprint(),
+        Ok((current, status, Some(card))) if current == line && status == "ready" && card == fingerprint
+    )
+}
+
+fn record_outbound(fingerprint: [u8; 32], line: LineEpoch, event_id: &str, reason: &str) {
     let sim_id = sim_id_hex(&fingerprint);
     let now = now_unix();
-    let event_id = format!("call:{call_id}");
     let (notice, fw, auth_arc) = {
         let Ok(mut rt) = runtime().lock() else {
             return;
         };
-        let notice =
-            apply_communication_event(&mut rt.store, &sim_id, &event_id, "outbound_call", now);
-        if notice.is_some()
-            || rt
-                .store
-                .sims
-                .get(&sim_id)
-                .is_some_and(|c| c.last_activity_at == Some(now))
-        {
-            let _ = save_file(&rt.path, &rt.store);
-        }
+        let Ok(notice) = rt.record_activity(&sim_id, event_id, reason, now) else {
+            eprintln!("prepaid activity could not be persisted");
+            return;
+        };
         (notice, rt.forwarding.clone(), rt.auth.clone())
     };
-    if let Some(notice) = notice {
-        let status = if let Some(auth_arc) = auth_arc {
-            if let Ok(auth) = auth_arc.try_lock() {
-                if let Some(f) = fw.as_ref() {
-                    f.cancel_prepaid_notices(&auth, &daily_prefix(&sim_id));
-                }
-                deliver_notice(fw.as_ref(), Some(&auth), line, &notice, now)
-            } else {
-                NoticeStatus {
-                    kind: notice.event.clone(),
-                    at: now,
-                    queued: false,
-                    delivered: false,
-                    error: Some("auth_busy".into()),
-                }
-            }
-        } else {
-            deliver_notice(fw.as_ref(), None, line, &notice, now)
-        };
-        if let Ok(mut rt) = runtime().lock() {
-            if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                let mut status = status;
-                if !status.queued && queue_pending_notice(cfg, notice) {
-                    status.error = Some("pending_notice_backlog_overflow".into());
-                }
-                cfg.last_notice = Some(status);
-                let _ = save_file(&rt.path, &rt.store);
-            }
-        }
+    let Some(notice) = notice else {
+        return;
+    };
+    let auth = auth_arc.as_ref().and_then(|arc| arc.try_lock().ok());
+    let Ok(mut rt) = runtime().lock() else {
+        return;
+    };
+    if !rt
+        .store()
+        .ok()
+        .and_then(|s| s.sims.get(&sim_id))
+        .is_some_and(|cfg| cfg.enabled && cfg.target_id.as_deref() == Some(&notice.target_id))
+    {
+        return;
     }
+    let Some(active) = auth
+        .as_deref()
+        .filter(|auth| active_card(auth, line, fingerprint))
+    else {
+        // The reset and its pending notice are already durable. Retry only
+        // when this SIM is active and the owner still allows this target.
+        return;
+    };
+    if let Some(f) = fw.as_ref() {
+        f.cancel_prepaid_notices(active, &daily_prefix(&sim_id));
+    }
+    let status = deliver_notice(fw.as_ref(), Some(active), line, &notice, now);
+    if rt
+        .edit_sim(&sim_id, |cfg| record_notice_result(cfg, notice, status))
+        .is_err()
+    {
+        eprintln!("prepaid notice status could not be persisted");
+    }
+}
+
+// Persist the reset and the retry intent together. The forwarding queue
+// deduplicates the same key if the process exits after enqueueing.
+fn stage_reset(store: &mut StoreFile, sim_id: &str, notice: Option<&OutboundNotice>) -> Result<()> {
+    if let Some(notice) = notice {
+        let cfg = store.sims.get_mut(sim_id).ok_or(Error::Storage)?;
+        queue_pending_notice(cfg, notice.clone());
+    }
+    Ok(())
+}
+
+fn record_notice_result(cfg: &mut SimConfig, notice: OutboundNotice, mut status: NoticeStatus) {
+    if !cfg.enabled || cfg.target_id.as_deref() != Some(&notice.target_id) {
+        return;
+    }
+    if status.queued {
+        cfg.pending_notices
+            .retain(|item| item.dedup_key != notice.dedup_key);
+    }
+    if cfg.dropped_pending_notices > 0 && status.error.is_none() {
+        status.error = Some("pending_notice_backlog_overflow".into());
+    }
+    cfg.last_notice = Some(status);
 }
 
 fn status_json(
@@ -822,9 +925,55 @@ fn status_json(
     line_status: &str,
     cfg: &SimConfig,
     now: i64,
-    forwarding_enabled: bool,
-    targets: &[(String, String)],
+    auth: &Auth,
+    forwarding: Option<&crate::forwarding::Controller>,
 ) -> Value {
+    use rustsimhub_forwarder::State;
+    let prefix = sim_id.and_then(|id| match cfg.last_notice.as_ref()?.kind.as_str() {
+        "prepaid_activation_daily_reminder" => Some(daily_prefix(id)),
+        "prepaid_activation_reset" => Some(format!("prepaid-reset:{}:", &id[..16.min(id.len())])),
+        _ => None,
+    });
+    let lookup = cfg
+        .last_notice
+        .as_ref()
+        .filter(|n| n.queued && !n.delivered)
+        .and_then(|n| {
+            Some((
+                n.receipt_id.as_deref()?,
+                cfg.target_id.as_deref()?,
+                prefix.as_deref()?,
+            ))
+        });
+    let snapshot = forwarding
+        .map(|f| f.notice_snapshot(auth, lookup))
+        .unwrap_or_default();
+    let last = cfg.last_notice.as_ref().map(|notice| {
+        let state = if notice.delivered {
+            "confirmed"
+        } else if !notice.queued {
+            "not_queued"
+        } else {
+            match snapshot.state {
+                Some(State::Queued) => "queued",
+                Some(State::InFlight) => "in_flight",
+                Some(State::Confirmed) => "confirmed",
+                Some(State::Failed) => "failed",
+                Some(State::Unknown) => "unknown",
+                Some(State::Cancelled) => "cancelled",
+                None => "unavailable",
+            }
+        };
+        let mut value = json!({
+            "kind":notice.kind, "at":notice.at, "state":state,
+            "queued":matches!(state,"queued"|"in_flight"),
+            "delivered":state=="confirmed",
+        });
+        if let Some(error) = &notice.error {
+            value["error"] = json!(error);
+        }
+        value
+    });
     let view = compute(cfg, now);
     let mode_str = match cfg.mode {
         Mode::Days { .. } => "days",
@@ -866,9 +1015,10 @@ fn status_json(
         "action_hint": cfg.action_hint,
         "pending_notices_count": cfg.pending_notices.len(),
         "dropped_pending_notices": cfg.dropped_pending_notices,
-        "last_notice": cfg.last_notice,
-        "forwarding_enabled": forwarding_enabled,
-        "targets": targets.iter().map(|(id, kind)| json!({"id": id, "kind": kind})).collect::<Vec<_>>(),
+        "last_notice": last,
+        "forwarding_enabled": snapshot.enabled,
+        "forwarding_available": snapshot.available,
+        "targets": snapshot.targets.iter().map(|(id, kind)| json!({"id": id, "kind": kind})).collect::<Vec<_>>(),
     })
 }
 
@@ -880,22 +1030,21 @@ pub fn api_status(
     auth.authorize(token, Scope::StatusRead)?;
     let (_, line_status, fp) = auth.current_sim_fingerprint()?;
     let sim_id = fp.as_ref().map(sim_id_hex);
-    let (fw_enabled, targets) = forwarding
-        .map(|f| f.notice_targets(auth))
-        .unwrap_or((false, Vec::new()));
-    let rt = runtime().lock().map_err(|_| Error::Busy)?;
+    let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
+    let store = rt.store()?;
     let cfg = sim_id
         .as_deref()
-        .and_then(|id| rt.store.sims.get(id))
+        .and_then(|id| store.sims.get(id))
         .cloned()
         .unwrap_or_default();
+    drop(rt);
     Ok(status_json(
         sim_id.as_deref(),
         &line_status,
         &cfg,
         now_unix(),
-        fw_enabled,
-        &targets,
+        auth,
+        forwarding,
     ))
 }
 
@@ -906,7 +1055,7 @@ pub fn api_configure(
     input: Value,
 ) -> Result<Value> {
     auth.authorize(token, Scope::NetworkManage)?;
-    let (_, line_status, fp) = auth.current_sim_fingerprint()?;
+    let (line, line_status, fp) = auth.current_sim_fingerprint()?;
     let Some(fp) = fp else {
         return Err(Error::Forbidden);
     };
@@ -916,23 +1065,17 @@ pub fn api_configure(
     let sim_id = sim_id_hex(&fp);
     let current_tag = &sim_id[..8.min(sim_id.len())];
     let obj = input.as_object().ok_or(Error::InvalidInput)?;
-    if let Some(expected) = obj.get("expected_sim_tag").and_then(Value::as_str) {
-        if !expected.is_empty() && expected != current_tag {
-            return Err(Error::Forbidden);
-        }
+    if obj.get("expected_sim_tag").and_then(Value::as_str) != Some(current_tag) {
+        return Err(Error::Forbidden);
     }
     let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-    if rt.store.sims.len() >= MAX_SIMS && !rt.store.sims.contains_key(&sim_id) {
+    let store = rt.store()?;
+    if store.sims.len() >= MAX_SIMS && !store.sims.contains_key(&sim_id) {
         return Err(Error::Busy);
     }
-    // Validate and persist into a staged copy before mutating runtime state.
-    let mut next_cfg = rt.store.sims.get(&sim_id).cloned().unwrap_or_default();
-    let mut cancel_daily = false;
-    if let Some(enabled) = obj.get("enabled").and_then(Value::as_bool) {
-        next_cfg.enabled = enabled;
-        if !enabled {
-            cancel_daily = true;
-        }
+    let mut next_cfg = store.sims.get(&sim_id).cloned().unwrap_or_default();
+    if let Some(enabled) = obj.get("enabled") {
+        next_cfg.enabled = enabled.as_bool().ok_or(Error::InvalidInput)?;
     }
     if let Some(alias) = obj.get("alias").and_then(Value::as_str) {
         let trimmed = alias.trim();
@@ -950,17 +1093,24 @@ pub fn api_configure(
         }
         next_cfg.preset = preset.to_owned();
     }
-    if let Some(mode) = obj.get("mode").and_then(Value::as_str) {
+    if let Some(mode) = obj.get("mode") {
+        let mode = mode.as_str().ok_or(Error::InvalidInput)?;
         next_cfg.mode = match mode {
             "days" => {
-                let d = obj.get("days").and_then(Value::as_u64).unwrap_or(180);
+                let d = obj
+                    .get("days")
+                    .and_then(Value::as_u64)
+                    .ok_or(Error::InvalidInput)?;
                 if !(1..=3650).contains(&d) {
                     return Err(Error::InvalidInput);
                 }
                 Mode::Days { days: d as u16 }
             }
             "months" => {
-                let m = obj.get("months").and_then(Value::as_u64).unwrap_or(6);
+                let m = obj
+                    .get("months")
+                    .and_then(Value::as_u64)
+                    .ok_or(Error::InvalidInput)?;
                 if !(1..=60).contains(&m) {
                     return Err(Error::InvalidInput);
                 }
@@ -974,12 +1124,16 @@ pub fn api_configure(
         if val.is_null() || val.as_str() == Some("") {
             next_cfg.last_activity_date = None;
             next_cfg.last_activity_at = None;
+            next_cfg.last_reason = None;
         } else if let Some(s) = val.as_str() {
             if CivilDate::parse(s).is_none() {
                 return Err(Error::InvalidInput);
             }
-            next_cfg.last_activity_date = Some(s.to_owned());
-            next_cfg.last_reason = Some("manual_date".into());
+            if next_cfg.last_activity_date.as_deref() != Some(s) {
+                next_cfg.last_activity_date = Some(s.to_owned());
+                next_cfg.last_activity_at = None;
+                next_cfg.last_reason = Some("manual_date".into());
+            }
         } else {
             return Err(Error::InvalidInput);
         }
@@ -1008,7 +1162,8 @@ pub fn api_configure(
             return Err(Error::InvalidInput);
         }
     }
-    if let Some(tz) = obj.get("timezone_offset_minutes").and_then(Value::as_i64) {
+    if let Some(value) = obj.get("timezone_offset_minutes") {
+        let tz = value.as_i64().ok_or(Error::InvalidInput)?;
         if !(-720..=840).contains(&tz) {
             return Err(Error::InvalidInput);
         }
@@ -1033,30 +1188,35 @@ pub fn api_configure(
         }
         next_cfg.action_hint = trimmed.to_owned();
     }
-    if !next_cfg.enabled {
+    let cancel_daily = !next_cfg.enabled
+        || store
+            .sims
+            .get(&sim_id)
+            .is_some_and(|previous| previous.target_id != next_cfg.target_id);
+    if cancel_daily {
+        next_cfg.last_notice = None;
         next_cfg.pending_notices.clear();
         next_cfg.dropped_pending_notices = 0;
     }
-    let mut staged = rt.store.clone();
+    let mut staged = store.clone();
     staged.sims.insert(sim_id.clone(), next_cfg.clone());
-    save_file(&rt.path, &staged)?;
-    rt.store = staged;
+    if !active_card(auth, line, fp) {
+        return Err(Error::Forbidden);
+    }
+    rt.commit(staged)?;
     drop(rt);
     if cancel_daily {
         if let Some(f) = forwarding {
             f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
         }
     }
-    let (fw_enabled, targets) = forwarding
-        .map(|f| f.notice_targets(auth))
-        .unwrap_or((false, Vec::new()));
     Ok(status_json(
         Some(&sim_id),
         &line_status,
         &next_cfg,
         now_unix(),
-        fw_enabled,
-        &targets,
+        auth,
+        forwarding,
     ))
 }
 
@@ -1082,42 +1242,41 @@ pub fn api_reset(
         return Err(Error::Forbidden);
     }
     let now = now_unix();
-    let notice = {
+    let (notice, changed) = {
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-        let mut staged = rt.store.clone();
+        let original = rt.store()?;
+        let mut staged = original.clone();
         let notice = apply_manual_reset(&mut staged, &sim_id, &request_id, plan_expiry_date, now)
             .map_err(|_| Error::InvalidInput)?;
-        save_file(&rt.path, &staged)?;
-        rt.store = staged;
-        notice
-    };
-    if let Some(f) = forwarding {
-        f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
-    }
-    if let Some(notice) = notice {
-        let status = deliver_notice(forwarding, Some(auth), line, &notice, now);
-        let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
-        if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-            let mut status = status;
-            if !status.queued && queue_pending_notice(cfg, notice) {
-                status.error = Some("pending_notice_backlog_overflow".into());
+        let changed = staged.sims.get(&sim_id) != original.sims.get(&sim_id);
+        if changed {
+            if !active_card(auth, line, fp) {
+                return Err(Error::Forbidden);
             }
-            cfg.last_notice = Some(status);
-            let _ = save_file(&rt.path, &rt.store);
+            stage_reset(&mut staged, &sim_id, notice.as_ref())?;
+            rt.commit(staged)?;
+        }
+        (notice, changed)
+    };
+    if changed {
+        if let Some(f) = forwarding {
+            f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
         }
     }
-    let (fw_enabled, targets) = forwarding
-        .map(|f| f.notice_targets(auth))
-        .unwrap_or((false, Vec::new()));
-    let rt = runtime().lock().map_err(|_| Error::Busy)?;
-    let cfg = rt.store.sims.get(&sim_id).cloned().unwrap_or_default();
+    if let Some(notice) = notice.filter(|_| active_card(auth, line, fp)) {
+        let status = deliver_notice(forwarding, Some(auth), line, &notice, now);
+        let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
+        rt.edit_sim(&sim_id, |cfg| record_notice_result(cfg, notice, status))?;
+    }
+    let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
+    let cfg = rt.store()?.sims.get(&sim_id).cloned().unwrap_or_default();
     Ok(status_json(
         Some(&sim_id),
         &line_status,
         &cfg,
         now,
-        fw_enabled,
-        &targets,
+        auth,
+        forwarding,
     ))
 }
 
@@ -1135,71 +1294,60 @@ pub async fn run(
         let h = store.clone();
         let a = auth.clone();
         let fw = forwarding.clone();
-        let _ = tokio::task::spawn_blocking(move || {
-            let Ok((line, status, Some(fp))) = h.current_sim_fingerprint() else {
-                return;
-            };
-            if status != "ready" {
-                return;
-            }
-            let sim_id = sim_id_hex(&fp);
-            let now = now_unix();
-            // 1. Retry any pending undelivered reset notices first.
-            let pending_list = {
-                let Ok(rt) = runtime().lock() else {
-                    return;
-                };
-                rt.store
-                    .sims
-                    .get(&sim_id)
-                    .map(|c| c.pending_notices.clone())
-                    .unwrap_or_default()
-            };
-            if !pending_list.is_empty() {
-                if let Ok(guard) = a.try_lock() {
-                    let mut succeeded_keys = std::collections::HashSet::new();
-                    let mut last_status = None;
-                    for notice in pending_list {
-                        let st = deliver_notice(fw.as_ref(), Some(&guard), line, &notice, now);
-                        if st.queued {
-                            succeeded_keys.insert(notice.dedup_key);
-                        }
-                        last_status = Some(st);
-                    }
-                    if let Ok(mut rt) = runtime().lock() {
-                        if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                            reconcile_pending_notices(cfg, &succeeded_keys, last_status);
-                            let _ = save_file(&rt.path, &rt.store);
-                        }
-                    }
-                }
-            }
-            // 2. Check if today's daily reminder is due.
-            let due = {
-                let Ok(rt) = runtime().lock() else {
-                    return;
-                };
-                due_daily_reminder(&rt.store, &sim_id, now)
-            };
-            let Some((today, notice)) = due else {
-                return;
-            };
-            let delivery = if let Ok(guard) = a.try_lock() {
-                deliver_notice(fw.as_ref(), Some(&guard), line, &notice, now)
-            } else {
-                return;
-            };
-            if let Ok(mut rt) = runtime().lock() {
-                if let Some(cfg) = rt.store.sims.get_mut(&sim_id) {
-                    if delivery.queued {
-                        cfg.last_daily_reminder_date = Some(today.format());
-                    }
-                    cfg.last_notice = Some(delivery);
-                    let _ = save_file(&rt.path, &rt.store);
-                }
-            }
+        let _ = tokio::task::spawn_blocking(move || process_tick(&h, &a, fw.as_ref())).await;
+    }
+}
+
+fn process_tick(
+    store: &rustsimhub_storage::Handle,
+    auth: &Mutex<Auth>,
+    forwarding: Option<&crate::forwarding::Controller>,
+) {
+    let Ok((line, status, Some(fp))) = store.current_sim_fingerprint() else {
+        return;
+    };
+    if status != "ready" {
+        return;
+    }
+    let sim_id = sim_id_hex(&fp);
+    let now = now_unix();
+    // The queue write uses the same lock order as an owner edit. Never send
+    // a snapshot taken before a disable, target change or SIM replacement.
+    let Ok(guard) = auth.try_lock() else {
+        return;
+    };
+    let Ok(mut rt) = runtime().lock() else {
+        return;
+    };
+    let Ok(snapshot) = rt.store() else {
+        return;
+    };
+    let Some(cfg) = snapshot.sims.get(&sim_id) else {
+        return;
+    };
+    if !cfg.enabled
+        || (cfg.pending_notices.is_empty() && due_daily_reminder(snapshot, &sim_id, now).is_none())
+    {
+        return;
+    }
+    if !active_card(&guard, line, fp) {
+        return;
+    }
+    if !cfg.pending_notices.is_empty()
+        && due_daily_reminder(snapshot, &sim_id, now).is_none()
+        && compute(cfg, now).status != "warning"
+    {
+        if let Some(f) = forwarding {
+            f.cancel_prepaid_notices(&guard, &daily_prefix(&sim_id));
+        }
+    }
+    if rt
+        .process_due(&sim_id, now, |notice| {
+            deliver_notice(forwarding, Some(&guard), line, notice, now)
         })
-        .await;
+        .is_err()
+    {
+        eprintln!("prepaid reminder status could not be persisted");
     }
 }
 
@@ -1281,7 +1429,7 @@ mod tests {
         // SIM B is absent -> defaults to disabled.
         assert!(!store.sims.get(&sim_b).cloned().unwrap_or_default().enabled);
         save_file(&path, &store).unwrap();
-        let reloaded = load_file(&path);
+        let reloaded = load_file(&path).unwrap();
         assert!(reloaded.sims[&sim_a].enabled);
         assert!(!reloaded.sims.contains_key(&sim_b));
         assert_eq!(
@@ -1500,6 +1648,7 @@ mod tests {
                 at: 1_700_000_010,
                 queued: true,
                 delivered: false,
+                receipt_id: None,
                 error: None,
             }),
         );
@@ -1534,5 +1683,206 @@ mod tests {
         assert!(!legacy.queued);
         assert!(legacy.delivered);
         assert!(legacy.error.is_none());
+    }
+
+    fn isolated(path: &Path) -> Runtime {
+        Runtime {
+            path: path.to_owned(),
+            store: None,
+            auth: None,
+            forwarding: None,
+        }
+    }
+    #[test]
+    fn broken_store_is_not_equivalent_to_an_unconfigured_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        for bad in [
+            b"{".as_slice(),
+            br#"{}"#,
+            br#"{"format":9,"sims":{}}"#,
+            &vec![b' '; MAX_STORE_BYTES + 1],
+        ] {
+            fs::write(&path, bad).unwrap();
+            assert!(rt.store().is_err());
+            assert!(rt
+                .record_activity("abc", "sms:1", "outbound_sms", 1)
+                .is_err());
+            assert_eq!(fs::read(&path).unwrap(), bad);
+        }
+        fs::write(&path, br#"{"format":0,"sims":{"abc":{"alias":"legacy"}}}"#).unwrap();
+        assert_eq!(rt.store().unwrap().sims["abc"].alias, "legacy");
+    }
+
+    #[test]
+    fn failed_activity_commit_does_not_announce_or_mutate_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        let mut store = rt.store().unwrap().clone();
+        let cfg = enabled_sim(180, "2026-01-01", 480);
+        store.sims.insert("abc".to_owned(), cfg.clone());
+        rt.commit(store).unwrap();
+        rt.path = dir.path().to_owned();
+        assert!(rt
+            .record_activity("abc", "sms:1", "outbound_sms", ts(2026, 6, 1, 0))
+            .is_err());
+        assert_eq!(rt.store().unwrap().sims["abc"], cfg);
+        assert_eq!(load_file(&path).unwrap().sims["abc"], cfg);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn never_commit_a_file_too_large_to_reload() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut store = StoreFile::default();
+        save_file(&path, &store).unwrap();
+        let original = fs::read(&path).unwrap();
+        for i in 0..64 {
+            let mut cfg = enabled_sim(180, "2026-01-01", 480);
+            cfg.seen_events = (0..128)
+                .map(|n| format!("sms:00000000-0000-4000-8000-{n:012}"))
+                .collect();
+            store.sims.insert(format!("{i:064x}"), cfg);
+        }
+        assert!(save_file(&path, &store).is_err());
+        assert_eq!(original, fs::read(&path).unwrap());
+    }
+
+    #[test]
+    fn retries_stay_with_the_enabled_card_and_destination_across_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        let mut store = rt.store().unwrap().clone();
+        let id = "a".repeat(64);
+        let now = ts(2026, 6, 1, 0);
+        let mut cfg = enabled_sim(180, "2026-01-01", 480);
+        let old = build_reset_notice(&id, &cfg, "manual_reset", "manual:old", now).unwrap();
+        queue_pending_notice(&mut cfg, old);
+        cfg.target_id = Some("22222222-2222-4222-8222-222222222222".into());
+        let fresh = build_reset_notice(&id, &cfg, "manual_reset", "manual:new", now).unwrap();
+        queue_pending_notice(&mut cfg, fresh.clone());
+        store.sims.insert(id.clone(), cfg.clone());
+        rt.commit(store).unwrap();
+        rt.process_due("another", now, |_| panic!("wrong SIM"))
+            .unwrap();
+        let mut calls = 0;
+        let mut send = |n: &OutboundNotice| {
+            calls += 1;
+            assert_eq!(n, &fresh);
+            NoticeStatus {
+                kind: n.event.clone(),
+                at: now,
+                queued: calls == 2,
+                delivered: false,
+                receipt_id: None,
+                error: None,
+            }
+        };
+        rt.process_due(&id, now, &mut send).unwrap();
+        let mut reboot = isolated(&path);
+        assert_eq!(
+            reboot.store().unwrap().sims[&id].pending_notices,
+            vec![fresh.clone()]
+        );
+        reboot.process_due(&id, now + 60, &mut send).unwrap();
+        assert_eq!(calls, 2);
+        let mut done = isolated(&path);
+        done.process_due(&id, now + 120, |_| panic!("duplicate"))
+            .unwrap();
+        assert!(done.store().unwrap().sims[&id].pending_notices.is_empty());
+        done.edit_sim(&id, |cfg| {
+            cfg.enabled = false;
+            queue_pending_notice(cfg, fresh);
+        })
+        .unwrap();
+        done.process_due(&id, now + 180, |_| panic!("disabled"))
+            .unwrap();
+    }
+    #[test]
+    fn daily_confirmation_survives_restart_and_failed_enqueue_retries_today_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        let mut store = rt.store().unwrap().clone();
+        let id = "b".repeat(64);
+        let now = ts(2026, 6, 15, 0);
+        store
+            .sims
+            .insert(id.clone(), enabled_sim(180, "2026-01-01", 480));
+        rt.commit(store).unwrap();
+        let mut attempts = vec![];
+        let mut send = |n: &OutboundNotice| {
+            attempts.push(n.dedup_key.clone());
+            NoticeStatus {
+                kind: n.event.clone(),
+                at: now,
+                queued: attempts.len() > 1,
+                delivered: false,
+                receipt_id: None,
+                error: None,
+            }
+        };
+        rt.process_due(&id, now, &mut send).unwrap();
+        let mut reboot = isolated(&path);
+        reboot.process_due(&id, now + 60, &mut send).unwrap();
+        let mut again = isolated(&path);
+        again
+            .process_due(&id, now + 90, |_| panic!("same day"))
+            .unwrap();
+        again.process_due(&id, now + 4 * 86400, &mut send).unwrap();
+        assert_eq!(attempts.len(), 3);
+        assert_eq!(attempts[0], attempts[1]);
+        assert!(attempts[2].ends_with("2026-06-19"));
+    }
+
+    #[test]
+    fn outbound_reset_survives_exit_between_commit_and_queue_write() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        let mut store = rt.store().unwrap().clone();
+        let id = "c".repeat(64);
+        store
+            .sims
+            .insert(id.clone(), enabled_sim(180, "2026-01-01", 480));
+        rt.commit(store).unwrap();
+        let now = ts(2026, 6, 15, 0);
+        for (event, reason) in [("sms:one", "outbound_sms"), ("call:two", "outbound_call")] {
+            let notice = rt
+                .record_activity(&id, event, reason, now)
+                .unwrap()
+                .unwrap();
+            rt = isolated(&path);
+            assert!(rt
+                .record_activity(&id, event, reason, now + 1)
+                .unwrap()
+                .is_none());
+            assert_eq!(
+                rt.store().unwrap().sims[&id].pending_notices,
+                vec![notice.clone()]
+            );
+            let mut sent = 0;
+            rt.process_due(&id, now + 60, |n| {
+                assert_eq!(n, &notice);
+                sent += 1;
+                NoticeStatus {
+                    kind: n.event.clone(),
+                    at: now + 60,
+                    queued: true,
+                    delivered: false,
+                    receipt_id: None,
+                    error: None,
+                }
+            })
+            .unwrap();
+            assert_eq!(sent, 1);
+            let after = load_file(&path).unwrap();
+            assert!(after.sims[&id].pending_notices.is_empty());
+            assert_eq!(after.sims[&id].last_reason.as_deref(), Some(reason));
+        }
     }
 }

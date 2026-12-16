@@ -432,6 +432,31 @@
 .fw-nav button { display: inline-flex; align-items: center; gap: 6px; border-color: transparent; background: transparent; }
 .fw-nav button[aria-current], .fw-status.is-on { color: var(--lime); background: var(--lime-dim); }
 .forwarding-workspace :is(.fw-primary, #forwarding-history-commit) { background: var(--lime); color: var(--on-accent); border-color: var(--lime); }
+.fw-session { display:flex;flex-wrap:wrap;align-items:center;gap:.65rem;min-width:0 }
+#fw-scope { color:var(--text-2);font-size:var(--font-secondary);line-height:1.6 }
+#fw-page-settings .fw-setting > .fw-actions { flex:0 1 auto }
+#fw-status-breakdown {
+  border:1px solid var(--border-soft);
+  background:var(--surface-2);
+  padding:1rem;
+  border-radius:.9rem;
+  container-type:inline-size;
+}
+#fw-status-breakdown > div { display:grid;gap:.7rem;align-items:start }
+#fw-status-breakdown h3 { grid-column:1/-1;margin:0;font-size:var(--font-body) }
+#fw-status-breakdown p { display:grid;gap:.2rem;font-size:var(--font-secondary) }
+#fw-status-breakdown p > span { color:var(--text);font-variant-numeric:tabular-nums;text-wrap:pretty }
+#fw-queue-state { text-wrap:balance }
+#fw-status-breakdown p > span[data-attention="true"] { color:var(--orange) }
+@container (min-width:760px) {
+  #fw-status-breakdown > div { grid-template-columns:1fr 1.25fr 1fr }
+  #fw-status-breakdown p + p { border-inline-start:1px solid var(--border);padding-inline-start:1rem }
+}
+@media (max-width:600px) {
+  #fw-page-settings .fw-setting > .fw-actions { flex:1 1 100% }
+  #fw-page-settings .fw-actions > button { flex:1 }
+  #fw-scope { text-wrap:balance }
+}
 .fw-status { color: var(--text-2); background: var(--surface-2); font-size: var(--font-secondary); border-radius: 8px; padding: 6px 10px; }
 .fw-page, .fw-recovery { padding: clamp(16px, 2.2vw, 28px); min-width: 0; }
 .fw-page-head { padding-bottom: 16px; border-bottom: 1px solid var(--border-soft); }
@@ -697,20 +722,37 @@ html { scroll-padding-block: 5rem; }
 #callDetailCard { margin:.8rem 0 }
 
 /* Live resource and network series. */
-.resource-plot { display:grid; grid-template-columns:3.2rem minmax(0,1fr); align-items:stretch }
-.resource-plot .chart-y { font-size:.875rem; padding-block:.15rem; color:var(--text-2) }
+.resource-plot { display:grid; grid-template-columns:3.65rem minmax(0,1fr); align-items:stretch }
+.resource-plot .chart-y { font-size:.875rem; line-height:1; padding-block:max(0px,3.75%); color:var(--text-2); white-space:nowrap }
 .resource-plot svg { min-width:0; width:100% }
-.resource-plot~.chart-x { margin-left:3.2rem }
-#hwTrendPath,#hwMemoryTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
+.resource-plot~.chart-x { margin-left:3.65rem }
+#hwTrendPath,#hwMemoryTrendPath,#hwTempTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
 #hwMemoryTrendPath { stroke:var(--blue); stroke-dasharray:7 3 }
-.resource-readings,.resource-readings span,.trend-foot {
+#hwTempTrendPath { stroke:var(--orange) }
+#trendTempDot,.resource-readings [data-trend-metric="temp"] .legend-dot { background:var(--orange) }
+.resource-readings span,.trend-foot {
   display:flex; align-items:center; gap:.45rem; flex-wrap:wrap;
   color:var(--text-2); font-size:.9375rem; font-variant-numeric:tabular-nums;
 }
-.resource-readings { gap:.65rem 1rem; margin-bottom:1.1rem }
-.resource-readings span { flex-wrap:nowrap }
+.resource-readings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(4px,.5vw,10px); margin-bottom:1.1rem }
+.resource-readings button {
+  --metric:var(--lime);
+  min-width:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:.15rem .4rem; padding:.55rem clamp(.38rem,1vw,.85rem); border-radius:12px;
+  border:1px solid var(--border); background:var(--surface-2); font-variant-numeric:tabular-nums;
+}
+.resource-readings [data-trend-metric="memory"] { --metric:var(--blue) }
+.resource-readings [data-trend-metric="temp"] { --metric:var(--orange) }
+.resource-readings button:is(:hover,:focus-visible,[aria-pressed="true"]) { border-color:var(--metric) }
+.resource-readings button[aria-pressed="true"] { background:color-mix(in srgb,var(--metric) 10%,var(--surface)); box-shadow:inset 0 -2px var(--metric) }
+.resource-readings span { flex-wrap:nowrap; gap:.35rem; font-size:.875rem }
 #hwTrendState { font-size:.9rem }
-.resource-readings strong { color:var(--text); font-size:1.08rem; font-weight:650 }
+.resource-readings strong { color:var(--text); font-size:1.08rem; font-weight:650; white-space:nowrap }
+.resource-chart { container-type:inline-size }
+@container (max-width:440px) {
+  .resource-readings button { flex-direction:column; justify-content:center; padding:.5rem .1rem }
+  .resource-readings strong { font-size:1rem }
+}
 .trend-canvas { position:relative; min-width:0 }
 .trend-canvas svg { display:block }
 .trend-canvas:focus-within { outline:2px solid var(--lime); outline-offset:4px; border-radius:5px }
@@ -1067,9 +1109,11 @@ a.performance-tile:hover { border-color:var(--tone) }
   overflow-wrap: anywhere;
 }
 #heroSystem { max-width: none; font-size: .95rem; line-height: 1.55; overflow-wrap: anywhere; }
+.radio-status { display: flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+.radio-status .pill { white-space: nowrap; }
 .overview-links {
   display: grid;
-  grid-template-columns: repeat(2,minmax(0,1fr));
+  grid-template-columns: repeat(3,minmax(0,1fr));
   gap: 1rem;
   margin-bottom: 1rem;
 }
@@ -1088,8 +1132,28 @@ a.performance-tile:hover { border-color:var(--tone) }
 .overview-link h3 { margin: 0 0 .2rem; font-size: .94rem; color: var(--text-2); }
 .overview-link strong { font-size: 1.18rem; overflow-wrap: anywhere; }
 .overview-link small { display: block; margin-top: .24rem; color: var(--text-2); font-size: .9rem; overflow-wrap: anywhere; }
+#overviewCellDetail { text-wrap: pretty; word-break: keep-all; }
+@media (min-width: 1181px) and (max-width: 1535px), (max-width: 360px) {
+  #overviewCellDetail { font-size: .82rem; }
+  #overviewCell { column-gap: .55rem; }
+}
 .overview-link[data-state="online"] strong { color: var(--teal); }
 .overview-link-arrow { color: var(--text-2); }
+#overviewForward { position: relative; }
+#overviewForward a { color: inherit; text-decoration: none; }
+#overviewForward a::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
+#overviewForward a:focus-visible::after { outline: 2px solid var(--lime); outline-offset: 3px; }
+#overviewForwardCheck { position: relative; width: 44px; height: 44px; background: var(--surface-2); }
+#overviewForward[data-state="attention"] strong { color: var(--orange); }
+.service-health-grid > div { flex-wrap: wrap; }
+@media (max-width: 1180px) {
+  .overview-links { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #overviewForward { grid-column: 1 / -1; }
+}
+@media (max-width: 390px) {
+  #page-overview .radio-status { gap: .25rem; }
+  #page-overview .radio-status .pill { font-size: .75rem; padding-inline: .4rem; }
+}
 @media (max-width: 760px) {
   #page-overview .device-copy { width: 100%; padding-bottom: .4rem; }
   #page-overview .device-visual { position: relative; inset: auto; width: 72%; height: 126px; align-self: center; }
@@ -1098,7 +1162,8 @@ a.performance-tile:hover { border-color:var(--tone) }
 }
 @media (max-width: 560px) {
   .overview-links { grid-template-columns: 1fr; gap: .65rem; }
-  .overview-link>div { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; column-gap: .5rem; }
+  .overview-link>div, #overviewForward a { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: baseline; column-gap: .5rem; }
+  #overviewForward a > span { display: contents; }
   .overview-link small { grid-column: 1 / -1; }
   .overview-link strong { font-size: 1.05rem; }
 }
@@ -1297,33 +1362,137 @@ a.performance-tile:hover { border-color:var(--tone) }
 /* Prepaid SIM activation countdown card & settings */
 .prepaid-card {
   margin-bottom: 18px;
+  padding: clamp(.9rem,1.5vw,1.35rem);
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.prepaid-card[data-prepaid-state="warning"] {
-  border-color: color-mix(in srgb, var(--warning, #d97706) 55%, var(--border, currentColor));
-  box-shadow: inset 3px 0 0 var(--warning, #d97706);
+.prepaid-card:not([hidden]) {
+  display:grid;
+  grid-template-columns:minmax(10rem,1fr) minmax(0,3.6fr) auto;
+  gap:1rem;
+  align-items:center;
+  --timer-color:var(--lime);
+  background:linear-gradient(105deg,var(--lime-dim),transparent 48%),var(--surface);
 }
-.prepaid-card[data-prepaid-state="expired"] {
-  border-color: color-mix(in srgb, var(--danger, #dc2626) 60%, var(--border, currentColor));
-  box-shadow: inset 3px 0 0 var(--danger, #dc2626);
+.prepaid-card[data-prepaid-state="warning"] { --timer-color:var(--orange); box-shadow:inset 3px 0 var(--orange) }
+.prepaid-card[data-prepaid-state="expired"] { --timer-color:var(--red); box-shadow:inset 3px 0 var(--red) }
+.prepaid-head { display:flex;align-items:center;gap:.4rem .75rem;flex-wrap:wrap }
+.prepaid-head h3 { margin:.25rem 0 0;font-size:1.04rem }
+.prepaid-head .eyebrow { margin:0 }
+.prepaid-summary { display:flex;gap:1rem;align-items:center;font-variant-numeric:tabular-nums }
+.prepaid-metric { display:grid;gap:.25rem;flex:none }
+.prepaid-metric strong { color:var(--timer-color);font-size:1.75rem;line-height:1.15 }
+.prepaid-metric small,.prepaid-details span { font-size:var(--font-caption);color:var(--text-2) }
+.prepaid-details { display:grid;flex:1;grid-template-columns:repeat(auto-fit,minmax(min(100%,8rem),1fr));gap:.75rem }
+.prepaid-details > div { padding-inline-start:.85rem;border-inline-start:1px solid var(--border);display:grid;gap:.25rem;align-content:start }
+.prepaid-details strong { font-size:.9rem;font-weight:600 }
+.prepaid-card .prepaid-controls { margin:0;display:grid;grid-column:3;grid-row:1;gap:.4rem }
+.prepaid-card .prepaid-controls .button { min-height:2.6rem;padding:.4rem .9rem;font-size:.875rem }
+.prepaid-card .prepaid-receipt:not([hidden]),.prepaid-card .prepaid-note { grid-column:1/-1;margin:0 }
+.prepaid-card .prepaid-note:empty { display:none }
+/* The leading track ends before NKN, whose center stays on the workspace axis. */
+.main:not(:has(#page-overview.active)) :is(#prepaidStrip,#prepaidReadWarning) { display:none }
+@media (min-width:761px) {
+  .main:has(#page-overview.active) .topbar-leading:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) { container:leading / inline-size }
 }
-.prepaid-summary {
-  display: grid;
-  grid-template-columns: minmax(120px, 160px) minmax(0, 1fr);
-  gap: 16px;
-  align-items: center;
-  margin-bottom: 10px;
+.timer-strip, #prepaidReadWarning {
+  flex:0 1 29rem;
+  min-width:0;
+  margin-inline:auto;
+  background:var(--surface);
+  color:var(--text);
+  border:1px solid var(--border);
+  border-radius:.85rem;
+  padding:.35rem .65rem;
+  text-align:left;
+  font-variant-numeric:tabular-nums;
 }
-.prepaid-metric {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 12px;
-  border-radius: 12px;
-  background: var(--surface-2, rgba(127, 127, 127, 0.08));
+.timer-strip {
+  display:flex;
+  gap:.7rem;
+  align-items:center;
+  --accent:var(--lime);
 }
-.prepaid-metric strong {
-  font-size: 1.75rem;
-  line-height: 1.1;
+.timer-strip[data-state="warning"] { --accent:var(--orange) }
+.timer-strip[data-state="expired"] { --accent:var(--red) }
+.timer-strip:hover,.timer-strip[aria-expanded="true"] { border-color:var(--accent) }
+.timer-strip > span { display:grid;align-content:center;gap:.1rem;white-space:nowrap }
+.timer-strip span+span { padding-inline-start:.7rem;border-inline-start:1px solid var(--border-soft) }
+.timer-strip .timer-name { flex:1;min-width:0 }
+.timer-name strong,.timer-name small { overflow:hidden;text-overflow:ellipsis }
+.timer-strip small { color:var(--text-2);font-size:var(--font-caption) }
+.timer-strip strong { font-size:var(--font-secondary);font-weight:650 }
+.timer-strip .timer-name strong { font-size:var(--font-control) }
+.timer-strip .timer-value strong { color:var(--accent);font-size:1.05rem;line-height:1.25 }
+.timer-strip .i { width:.85rem;height:.85rem;color:var(--text-2);flex:none }
+.timer-strip[aria-expanded="true"] .i { transform:rotate(90deg) }
+#prepaidReadWarning { display:flex;align-items:center;justify-content:space-between;gap:.45rem;font-size:.86rem }
+#prepaidReadWarning button { flex:none;font-size:.85rem;min-height:2.5rem;padding:.3rem .65rem }
+@container leading (max-width:44rem) {
+  .timer-strip { flex-basis:22rem }
+  .timer-strip .timer-reminder { display:none }
+}
+@container leading (max-width:36rem) {
+  .timer-strip { flex-basis:16rem }
+  .timer-strip .timer-date { display:none }
+}
+@container leading (max-width:28rem) {
+  .timer-strip { flex-basis:11rem;gap:.35rem;min-height:2.75rem }
+  .timer-strip .timer-name strong { font-size:.82rem }
+  .timer-strip .timer-name strong span { display:none }
+  .timer-strip .timer-value small,.timer-strip .timer-name small,.timer-strip .i { display:none }
+  .timer-strip .timer-value strong { font-size:.9rem }
+  .timer-strip span+span { padding-inline-start:.35rem }
+}
+@media (min-width:1721px) and (max-width:2249px) {
+  .main:has(#page-overview.active) .topbar:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) {
+    grid-template-columns:minmax(0,1fr) minmax(0,57rem) max-content;
+  }
+}
+@media (max-width:2249px) {
+  .main:has(#page-overview.active) .topbar-leading:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) .breadcrumb { display:none }
+}
+@media (max-width:1100px), (min-width:1721px) and (max-width:1920px) {
+  .main:has(#page-overview.active) .topbar:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) {
+    grid-template-columns:minmax(0,1fr) auto;
+    row-gap:.4rem;
+    padding-block:.5rem;
+  }
+  .main:has(#page-overview.active) .topbar:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) .topbar-insights {
+    grid-area:2 / 1 / 3 / -1;width:min(100%,61rem);justify-self:center;
+  }
+}
+@media (max-width:1100px), (min-width:1721px) and (max-width:2249px) {
+  .main:has(#page-overview.active) .topbar-leading:has(.phone-activity:not([hidden])) :is(#prepaidStrip,#prepaidReadWarning) { display:none }
+}
+@media (max-width:760px) {
+  .main:has(#page-overview.active) .topbar-leading:not(:has(.phone-activity:not([hidden]))):has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) { display:contents }
+  .timer-strip,#prepaidReadWarning { grid-area:2/1/3/-1;width:100%;min-height:2.6rem }
+  .main:has(#page-overview.active) .topbar:has(:is(#prepaidStrip,#prepaidReadWarning):not([hidden])) .topbar-insights { grid-row:3 }
+  .timer-strip .timer-reminder,.timer-strip .timer-name small,.timer-strip .timer-value small { display:none }
+  .timer-strip .timer-name strong { font-size:.875rem }
+  .timer-strip .timer-value strong { font-size:1rem }
+  .timer-strip .i { width:.75rem }
+  .timer-strip .timer-date small { font-size:.7rem }
+  .timer-strip { gap:.45rem }
+  .timer-strip span+span { padding-inline-start:.45rem }
+}
+@media (max-width:365px) {
+  .timer-strip .timer-date { display:none }
+}
+#dataUnavailable:not([hidden]) { display:block;background:none;padding:0;color:var(--lime);font-size:var(--font-caption);text-decoration:underline;text-underline-offset:.2em }
+@media (max-width:1250px) {
+  .prepaid-card:not([hidden]) { grid-template-columns:minmax(0,1fr) auto }
+  .prepaid-summary { grid-row:2;grid-column:1/-1 }
+  .prepaid-card .prepaid-controls { grid-column:2;grid-template-columns:auto auto }
+}
+@media (max-width:650px) {
+  .prepaid-card:not([hidden]) { grid-template-columns:minmax(0,1fr);gap:.85rem }
+  .prepaid-head { justify-content:space-between }
+  .prepaid-summary { flex-wrap:wrap;gap:.8rem }
+  .prepaid-details { flex-basis:100%;grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .prepaid-details > div { border:0;padding:0 }
+  .prepaid-card .prepaid-controls { grid-row:auto;grid-column:1;grid-template-columns:repeat(2,minmax(0,1fr)) }
 }
 .prepaid-form-grid {
   display: grid;
@@ -1334,8 +1503,26 @@ a.performance-tile:hover { border-color:var(--tone) }
 .prepaid-note {
   margin: 6px 0 12px;
 }
+.prepaid-receipt:not([hidden]) {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 12px 0 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.prepaid-receipt > div { display: grid; gap: 3px; }
+.prepaid-receipt span { color: var(--text-2); font-size: .82rem; }
+.prepaid-receipt strong { color: var(--text); font-size: .94rem; }
+.prepaid-receipt[data-tone="success"] strong { color: var(--teal); }
+.prepaid-receipt[data-tone="warning"] strong { color: var(--orange); }
+.prepaid-receipt[data-tone="danger"] strong { color: var(--red); }
+.prepaid-receipt .button { min-height: 38px; padding: 6px 12px; font-size: .85rem; }
 @media (max-width: 720px) {
-  .prepaid-summary,
   .prepaid-form-grid {
     grid-template-columns: minmax(0, 1fr);
   }

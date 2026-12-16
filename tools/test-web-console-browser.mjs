@@ -14,6 +14,18 @@ replace("case 'nkn_status':return report();", "case 'nkn_status':return mode.sta
 const assemblyNetwork = fixture.match(/^ case 'set_network_policy':[^\n]*\n case 'network_diagnostics':\{[\s\S]+?^ \}\n(?= case 'network_status':)/m);
 assert.ok(assemblyNetwork, 'base fixture network policy and diagnostics cases');
 replace(assemblyNetwork[0], '');
+replace("case 'prepaid_status':return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};",`case 'prepaid_status':
+  if(mode==='prepaid-read-failed')return {error:'denied'};
+  return {available:true,sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[],
+   ...(mode==='network-samples'?consoleData.prepaid?.saved:null)};
+ case 'prepaid_configure':{
+  assert.equal(mode,'network-samples');assert.ok(consoleData.prepaid);
+  const {expected_sim_tag,...config}=c.config;
+  assert.equal(expected_sim_tag,'11223344');assert.equal(config.enabled,true);
+  assert.equal(config.mode,'days');assert.equal(config.days,180);
+  consoleData.prepaid.saved={...config,status:'ok',remaining_days:180,effective_deadline:'2026-06-30',next_reminder_date:'2026-06-15'};
+  return {available:true,sim_ready:true,sim_tag:expected_sim_tag,targets:[],...consoleData.prepaid.saved};
+ }`);
 replace("case 'network_status':case 'sms_management_status':return {available:false};", `case 'network_status':{
   const devices=[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}];
   if(mode==='topbar-basic-down')devices.push({kind:'cellular',managed:true,state:30,local_ipv4:[]});
@@ -24,11 +36,11 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
  case 'sms_otp_recent':{
   assert(mode.startsWith('records-otp'));assert.equal(c.limit,16);
   const rows=otpFixtureIds().filter(n=>!c.before||n<Number(c.before.seq));
-  if(c.before)assert.equal(c.before.db_epoch,fwId(1));
+  if(c.before)assert.equal(c.before.db_epoch,consoleData.realm);
   const shown=rows.slice(0,c.limit);
   return {messages:shown.map(n=>({id:fwId(n),otp_code:String(410000+n),
     display:{sender:'测试通知',timestamp:'2026-12-11 12:00:00',preview:'验证码 '+(410000+n)}})),
-    cursor:{db_epoch:fwId(1),seq:String(shown.at(-1)??c.before?.seq??0)},has_more:rows.length>shown.length,visibility_seq:consoleData.visibility};
+    cursor:{db_epoch:consoleData.realm,seq:String(shown.at(-1)??c.before?.seq??0)},has_more:rows.length>shown.length,visibility_seq:consoleData.visibility};
  }
  case 'sms_otp_status':
   assert.equal(mode,'records-otp');
@@ -131,6 +143,10 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {request_id:mobileData.request_id,state:'pending'};
  }
  case 'network_diagnostics':{
+  if(mode==='topbar-roam-off'||mode==='topbar-roam-profile')return {schema:1,available:true,
+    devices:[{kind:'cellular',state:'30 (disconnected)'}],cellular:{registration:'roaming'},
+    mobile_data:mode==='topbar-roam-profile'?{available:true,enabled:false,version:'c'.repeat(64)}:
+      {available:false,reason:'需要唯一、停用自动连接且能确认状态的普通蜂窝数据配置'}};
   if(['topbar-active','topbar-local','topbar-cn-prefix','topbar-cn-plus','topbar-hk','topbar-pt','topbar-control'].includes(mode)){
    const control=mode==='topbar-control';
    const band=mode==='topbar-local'?3:mode==='topbar-cn-prefix'?41:null;
@@ -157,12 +173,12 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   const applied=mode==='network-applied'&&policyWrite;
   const report=mode==='network-samples'||mode==='network-dual';
   if(mode==='network-bad-signal'||mode==='network-zero-signal')return {available:true,schema:1,devices:[],
-    cellular:{available:true,signal_percent:mode==='network-zero-signal'?0:139,access_technologies:[],configured_bands:[]}};
+    cellular:{available:true,signal_recent:true,signal_percent:mode==='network-zero-signal'?0:139,access_technologies:[],configured_bands:[]}};
   if(mode==='network-disconnected')return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'30 (disconnected)',ipv4:[]}],policy:{enabled:true,limit_bytes:500000000,reset_day:1},usage:{total_bytes:200000000}};
   const mobile=mode==='network-test-links'?[{interface:'wwan2',kind:'cellular',state:'100 (connected)',ipv4:['10.0.0.5/30'],dns_ipv4:['192.0.2.53']},{interface:'wifi-new',kind:'wifi',state:'30 (disconnected)',ipv4:['192.168.1.7/24'],dns_ipv4:['192.168.1.1']}]:[];
   return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']},...mobile],
     wifi_counters,rx_bytes_per_second:report?1250000:-1,tx_bytes_per_second:report?625000:null,
-    cellular:report?{signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
+    cellular:report?{signal_recent:true,signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
       serving_cell:{bandwidth_mhz:10,earfcn:1650,channel_derived:{band:3,downlink_mhz:1850,uplink_mhz:1755}}}:null,
     policy:applied?policyWrite:{enabled:false,limit_bytes:5000000000,reset_day:1},
     usage:{uncertain:!applied,period_start:'2026-12-01',period_end:'2027-01-01',total_bytes:1000,rx_bytes:700,tx_bytes:300,remaining_bytes:1000000},
@@ -247,7 +263,10 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   if(c.request.op==='airsim_open_pairing')return {code:'000042',expires_at:Math.floor(Date.now()/1000)+119};
   throw Error('Unexpected NAS Bluetooth fixture operation');
  case 'forwarding_status':
+  if(mode==='topbar-hk'||mode==='topbar-pt')return {available:true,configuration_api:true,service_management_api:true,service_action:'completed',
+    process_state_verified:true,generation:2,enabled:true,state:'running',delivery_api:true,queued:0,in_flight:0,failed:mode==='topbar-hk'?0:2,unknown:0};
   if(mode==='forward-denied')return {error:'denied'};
+  if(mode==='forward-combined')return {available:true,configuration_api:true,service_management_api:true,request_receipt_api:true,retained_credentials_api:true,missed_call_supported:true,rules_revision:2,generation:7,enabled:true,state:'running',process_state_verified:true,queued:0,in_flight:0,failed:0,unknown:0};
   return {service_action:mode==='configuration-evidence'?'completed':null,quick_test_api:mode==='quick-test',quick_test_active:false,available:true,configuration_api:true,service_management_api:mode!=='forward-config',request_receipt_api:true,retained_credentials_api:true,history_api:true,history_revision:2,history_realm:fwId(1),rules_revision:2,generation:1,enabled:false,state:'disabled',process_state_verified:true};
  case 'forwarding_log_page':return {records:[],through:'0',removable:0};
  case 'forwarding_history_prepare':assert.deepEqual(c.range.targets,[fwId(2)]);historyPlan={state:'prepared',expires_in_seconds:300,receipts:[],missing_receipts:false,not_found_is_not_proof:true,preview:{id:c.request_id,confirmation_id:fwId(4),generation:1,line:1,range:c.range,cursor:{db_epoch:fwId(1),seq:'1'},scanned:1,skipped_messages:0,already_queued_or_recorded:0,deliveries:[{id:fwId(5),message_id:fwId(6),target_id:fwId(2),rule_id:fwId(3),share:'notice'}]}};return historyPlan;
@@ -255,7 +274,10 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
  case 'forwarding_history_cancel':assert.equal(c.confirmation_id,historyPlan.preview.confirmation_id);assert.equal(c.request_id,historyPlan.preview.id);historyPlan.state='cancelled';historyPlan.expires_in_seconds=0;return historyPlan;
  case 'forwarding_quick_test':assert.equal(mode,'quick-test');assert.equal(c.target_id,fwId(2));return {request_id:c.request_id,accepted:true,quick_test:true};
  case 'forwarding_test_request':return {request_id:c.request_id,known:true,not_found_is_not_proof:true,quick_active:false,automatic_stop_verified:true,receipt:{id:c.request_id,target_id:fwId(2),generation:1,synthetic:true,state:'confirmed'}};
- case 'forwarding_rules':return {enabled:false,generation:1,targets:[{id:fwId(2),kind:mode==='quick-test'?'bark':'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
+ case 'forwarding_rules':
+  if(mode==='forward-combined')return {enabled:true,generation:7,targets:[{id:fwId(2),kind:'dingtalk',credentials_redacted:true}],
+    rules:['full_text','missed_call','answered_call','rejected_call','outgoing_call'].map((share,i)=>({id:fwId(i+3),targets:[fwId(2)],sender_equals:null,body_contains:null,line:null,share}))};
+  return {enabled:false,generation:1,targets:[{id:fwId(2),kind:mode==='quick-test'?'bark':'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
  case 'setup_ap_status':case 'setup_ap_operation_status':
   return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true};
  case 'wifi_trial':
@@ -328,7 +350,7 @@ replace("case 'health':return {history_read_api:false,wifi_provisioning_api:fals
 replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,",
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:mode==='network-samples'?0.34:null,memory_total_bytes:mode==='network-samples'?400000000:null,memory_available_bytes:mode==='network-samples'?300000000:null,");
 replace("case 'system_status':return", "case 'system_status':if(mode==='hardware-failed')return {error:'denied'};return");
-replace("firmware_version:'0.1.0',model:", "firmware_version:'0.1.0',...(mode==='network-samples'?{firmware_epoch:176}:{}),model:");
+replace("firmware_version:'0.1.0',model:", "firmware_version:'0.1.0',...(mode==='network-samples'?{firmware_epoch:176,app_storage_total_bytes:800*1048576,app_storage_free_bytes:49*1048576,app_storage_used_bytes:699*1048576,app_storage_reserved_bytes:52*1048576}:{}),model:");
 replace("model:null,kernel:null,os:null,cpu_cores:null", "model:'UFI003 4G Modem Stick',kernel:'6.12',os:'Debian GNU/Linux 13',cpu_cores:4");
 replace("storage_total_bytes:null,storage_free_bytes:null,", "storage_total_bytes:mode==='network-samples'?1200000000:null,storage_free_bytes:mode==='network-samples'?450000000:null,data_storage_total_bytes:mode==='network-samples'?4000000000:null,data_storage_free_bytes:mode==='network-samples'?3000000000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
@@ -347,7 +369,7 @@ replace("case 'line_status':return {status:'ready',line:7};",`case 'line_status'
   const observed=mode.startsWith('topbar-');
   const numbers={'topbar-local':'13100001234','topbar-cn-prefix':'8613100001234','topbar-cn-plus':'+8613100001234','topbar-hk':'85250001234','topbar-pt':'351910000123'};
   return {status:mode==='sim-absent'?'absent':'ready',line:consoleData.line,...(observed?{
-    own_number:numbers[mode]||'+12025550123',radio:{registration:['topbar-hk','topbar-pt'].includes(mode)?'roaming':'home',operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}
+    own_number:numbers[mode]||'+12025550123',radio:{registration:['topbar-hk','topbar-pt','topbar-roam-off','topbar-roam-profile'].includes(mode)?'roaming':'home',operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}
   }:{})};
  }
  case 'airsim_status':return mode==='airsim-denied'?{error:'denied'}:airsimData;`);
