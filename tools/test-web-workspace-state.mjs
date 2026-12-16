@@ -751,6 +751,45 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
   assert.equal(ui.resources.at(-1).temp,null);
 }
 console.log('PASS trend cursor follows the selected reading, expires and clears on gaps, reboot or clock change');
+{
+  const {ui,get}=fixture(null,TestClock);
+  const paths={};
+  for(const id of ['hwTrendPath','hwMemoryTrendPath','hwAreaPath','hwTempTrendPath']){
+    get(id).setAttribute=(key,value)=>{if(key==='d')paths[id]=value;};
+  }
+  const axis=get('trendAxis').children=Array.from({length:5},()=>({}));
+  const labels=()=>axis.map(tick=>tick.textContent);
+  ui.resources=[];
+  for(const temp of [-4,-4,null,3,3]){
+    ui.drawHardwareTrend(20,35,temp,start+1000*ui.resources.length,true);
+  }
+  ui.selectTrend(ui.resources[1]);ui.toggleTrendMetric('temp');
+  assert.equal(ui.trendSelection,ui.resources[1]);
+  assert.equal(get('trendTemp').textContent,'-4 °C');
+  assert.equal(paths.hwAreaPath+paths.hwTrendPath+paths.hwMemoryTrendPath,'');
+  assert.equal(paths.hwTempTrendPath.split('M').length,3,'no line across missing temperature');
+  assert.deepEqual(labels(),['6°C','3°C','0°C','-3°C','-6°C']);
+  assert(get('trendCpuDot').hidden&&get('trendMemoryDot').hidden&&!get('trendTempDot').hidden);
+  assert(Math.abs(parseFloat(get('trendTempDot').style.top)-80.83)<.01);
+  ui.selectTrend(ui.resources[2]);
+  assert(get('trendTempDot').hidden);
+  assert.match(get('hwTrendState').textContent,/缺失/);
+  ui.toggleTrendMetric('cpu');
+  assert.deepEqual(labels(),['100%','75%','50%','25%','0%']);
+  assert(paths.hwTrendPath&&paths.hwAreaPath&&!paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('memory');
+  assert(!paths.hwTrendPath&&!paths.hwAreaPath&&paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('memory');
+  assert(paths.hwTrendPath&&paths.hwMemoryTrendPath&&!paths.hwTempTrendPath);
+  ui.toggleTrendMetric('temp');ui.setTrendWindow(12);
+  for(let i=0;i<12;i++)ui.drawHardwareTrend(30,40,40,start+1000*ui.resources.length,true);
+  assert.deepEqual(labels(),['42°C','41°C','40°C','39°C','38°C']);
+  assert.equal(get('trendTempDot').style.top,'50%');
+  for(let i=0;i<12;i++)ui.drawHardwareTrend(30,40,null,start+1000*ui.resources.length,true);
+  assert.equal(labels().join(''),'');
+  assert(!paths.hwTempTrendPath&&get('trendTempDot').hidden);
+}
+console.log('PASS resource chart metric toggles, cursor retention, dynamic temperature scale and missing data');
 
 {
   const intervals = new Set(), timeouts = new Set(), reads = [];

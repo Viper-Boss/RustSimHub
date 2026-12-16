@@ -340,6 +340,31 @@ for(const stage of ['prepare_call','submit_call']){
 // audio to an unverified call, retaining a stale timer or submitting twice.
 const answerTimer=f=>[...f.intervals].find(t=>t.ms<4000);
 const liveAnswer={id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'};
+for(const incoming of [true,false]){
+ const read=deferred();let stall=false;
+ const f=fixture({incoming,ringing:true,respond:c=>{
+  if(stall&&c.op==='call_status'){stall=false;return read.promise;}
+ }});
+ f.phone.start();await turn();
+ if(incoming)await f.$('phone-live').children[0].children[1].onclick();
+ else await f.$('phone-dial').onclick();
+ const watch=answerTimer(f);stall=true;
+ f.advance(24999);const pending=watch.fn();
+ assert(!stall);assert(!f.tracks[0].stopped);
+ // Expiry must still run while the status request is unresolved.
+ f.advance(2);await watch.fn();
+ assert.equal(f.audio.state,'closed','An unanswered call must release prepared audio at expiry');
+ assert(f.tracks[0].stopped);assert(!answerTimer(f));
+ assert.equal(f.lease().call_id,callId);
+ const live=[{...liveAnswer,direction:incoming?1:2}];f.setCalls(live);
+ read.resolve({available:true,active_calls:1,live_calls:live});await pending;
+ f.poll();await turn();
+ assert(!f.audioSteps.includes('start'),'A late answer must not activate expired audio');
+ assert(!f.$('phone-connect').disabled);
+ await f.$('phone-connect').onclick();assert.equal(f.audio.state,'active');
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ await f.$('phone-hangup').onclick();assert(f.tracks.every(t=>t.stopped));
+}
 for(const incoming of [false,true])for(const query of [false,true]){
  const f=fixture({ringing:true,incoming});
  f.phone.start();await turn();assert(!answerTimer(f));

@@ -408,6 +408,7 @@ export class DeviceIntegration {
     this.airsimPairingTimer = null;
     this.audio = new AudioLink($('callAudio'), (message, state) => {
       $('phone-audio-state').textContent = message;
+      $('phone-audio-state').dataset.normal = String(message === '声音已连接');
       $('phone-audio-state').classList.toggle('call-audio-status',state === 'active');
       if (state === 'active' || state === 'closed') this.phone?.render();
     });
@@ -721,8 +722,17 @@ export class DeviceIntegration {
     click('processPrevious', () => this.renderProcesses(this.processPage - 1));
     click('processNext', () => this.renderProcesses(this.processPage + 1));
     click('gnssRefresh', () => this.readGnss());
+    for (const [id,metric] of [['perfCpu','cpu'],['perfMemory','memory'],['overviewTemperature','temp'],['perfData',null],['perfStorage',null]]) {
+      $(id).addEventListener('click',event => {
+        if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+        if ((this.trendMetric || null) !== metric) this.toggleTrendMetric(metric || this.trendMetric);
+      });
+    }
     $$('[data-trend-window]').forEach(button => {
       button.onclick = () => this.setTrendWindow(Number(button.dataset.trendWindow));
+    });
+    $$('[data-trend-metric]').forEach(button => {
+      button.onclick = () => this.toggleTrendMetric(button.dataset.trendMetric);
     });
     $('trendCursor').oninput = event => this.selectTrend(this.trendPoints()[event.target.valueAsNumber]);
     click('trendLive', () => {
@@ -1227,7 +1237,15 @@ export class DeviceIntegration {
     const phoneOp = op?.type === 'call' ? op : (this.activeCallOperation?.type === 'call' ? this.activeCallOperation : null);
     $('pendingOperationCard').hidden = !op;
     $('pendingPhoneLink').hidden = !phoneOp;
-    $('phoneReceipt').hidden = !phoneOp;
+    const receipt = $('phoneReceipt');
+    receipt.hidden = !phoneOp;
+    // Keep recovery actions in view for a pending or unresolved operation.
+    if (receipt.dataset) {
+      const mode = !phoneOp ? 'none' : phoneOp.state === 'submitted' && phoneOp.id === this.activeCallOperation?.id && this.phone?.managing ? 'live' : 'review';
+      if (receipt.dataset.mode !== mode || receipt.dataset.op !== phoneOp?.id) receipt.open = mode === 'review';
+      receipt.dataset.mode = mode;
+      receipt.dataset.op = phoneOp?.id || '';
+    }
     $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
     $('phone-sms-pending').hidden = op?.type !== 'sms';
     $('pendingSmsReview').hidden = !this.reviewableSms();
@@ -2028,18 +2046,46 @@ export class DeviceIntegration {
     this.renderTrendWindow();
   }
 
+  toggleTrendMetric(metric) {
+    if (!['cpu','memory','temp'].includes(metric)) return;
+    this.trendMetric=this.trendMetric===metric ? null : metric;
+    $$('[data-trend-metric]').forEach(button => {
+      const selected=button.dataset.trendMetric===this.trendMetric;
+      button.setAttribute('aria-pressed',String(selected));
+      button.title=selected?'再次点击查看 CPU 和内存对比':'单独查看此项趋势';
+    });
+    this.renderTrendWindow();
+  }
+
   renderTrendWindow() {
     const points=this.trendPoints();
+    const solo=this.trendMetric, thermal=solo==='temp';
+    const temps=points.map(point=>point.temp).filter(Number.isFinite);
     const bounds={width:600,top:6,bottom:154,min:0,max:100};
+    // Keep four equal intervals with integer labels, including for flat traces.
+    if (thermal && temps.length) {
+      const min=Math.min(...temps), max=Math.max(...temps);
+      const step=Math.ceil((max-min+2)/4), center=Math.round((min+max)/2);
+      bounds.min=center-2*step;
+      bounds.max=center+2*step;
+    }
+    this.trendBounds=bounds;
+    Array.from($('trendAxis').children).forEach((tick,index)=>{
+      const value=bounds.max-index*(bounds.max-bounds.min)/4;
+      tick.textContent=thermal ? (temps.length ? value+'°C' : '') : value+'%';
+    });
+    const label={cpu:'CPU 占用百分比',memory:'内存占用百分比',temp:'设备温度（°C）'}[solo]||'CPU 与内存占用百分比';
+    $('trendGraph').setAttribute('aria-label','按采样顺序显示'+label);
     for (const name of ['Cpu','Memory']) {
       const values=points.map(point=>point[name.toLowerCase()]);
       const valid=values.filter(Number.isFinite);
       $('trend'+name+'Peak').textContent=valid.length ? Math.max(...valid)+'%' : '—';
-      if (name==='Cpu') drawSeries('hwTrendPath','hwAreaPath',values,bounds);
-      else drawSeries('hwMemoryTrendPath',null,values,bounds);
+      const samples=!solo||solo===name.toLowerCase()?values:[];
+      if (name==='Cpu') drawSeries('hwTrendPath','hwAreaPath',samples,bounds);
+      else drawSeries('hwMemoryTrendPath',null,samples,bounds);
     }
-    const temps=points.map(point=>point.temp).filter(Number.isFinite).map(Math.round);
-    const low=Math.min(...temps), high=Math.max(...temps);
+    drawSeries('hwTempTrendPath',null,thermal ? points.map(point=>point.temp) : [],bounds);
+    const low=Math.round(Math.min(...temps)), high=Math.round(Math.max(...temps));
     $('trendTempRange').textContent=temps.length ? (low===high ? low : low+'–'+high)+' °C' : '—';
     this.selectTrend(this.trendSelection);
   }
@@ -2064,10 +2110,11 @@ export class DeviceIntegration {
     cursor.setAttribute('aria-valuetext',clock(point)+'，CPU '+cpu+'，内存 '+memory+'，温度 '+temp);
     guide.hidden=last<1;
     guide.style.left=position+'%';
-    for (const [id,value] of [['trendCpuDot',point.cpu],['trendMemoryDot',point.memory]]) {
-      const dot=$(id);
-      dot.hidden=value===null;
-      if (value!==null) dot.style.top=((154-1.48*value)/160*100)+'%';
+    const {min,max,top,bottom}=this.trendBounds;
+    for (const name of ['Cpu','Memory','Temp']) {
+      const key=name.toLowerCase(), value=point[key], dot=$('trend'+name+'Dot');
+      dot.hidden=!Number.isFinite(value)||(this.trendMetric ? this.trendMetric!==key : key==='temp');
+      if (!dot.hidden) dot.style.top=(bottom-(value-min)/(max-min)*(bottom-top))/160*100+'%';
     }
     $('trendCpu').textContent=cpu;
     $('trendMemory').textContent=memory;
@@ -2077,7 +2124,9 @@ export class DeviceIntegration {
     $('trendTime').textContent=(live?'最新 · ':'历史 · ')+clock(point);
     $('trendLive').hidden=live;
     $('trendHint').hidden=!live || last<1;
-    $('hwTrendState').textContent=point.cpu===null && point.memory===null?'该次占用读数缺失':
+    $('trendHint').textContent=this.trendMetric?'再次点击所选项返回对比':'拖动查看历史 · 点击指标单独查看';
+    const missing=this.trendMetric ? point[this.trendMetric]===null : point.cpu===null && point.memory===null;
+    $('hwTrendState').textContent=missing?'该次读数缺失':
       last<1?'等待更多样本':live?'最近 '+points.length+' 次采样':'第 '+(index+1)+' / '+points.length+' 次';
   }
 
@@ -2396,15 +2445,14 @@ export class DeviceIntegration {
     return `${line.line ?? ''}|${line.line_epoch ?? ''}|${line.sim_tag ?? ''}`;
   }
 
-  cachedSignal() {
+  cachedSignal(radio) {
     const last = this.lastSignalCache;
-    const radio = this.line?.radio;
     const registered = homeStates.has(radio?.registration) || roamingStates.has(radio?.registration);
     if (!last) return null;
     const age = Date.now() - last.at;
     if (last.lineKey !== this.currentLineCacheKey() ||
         !last.operator || last.operator !== radio?.operator_code ||
-        !registered || age < 0 || age > 60_000) {
+        !registered || last.registration !== radio.registration || age < 0 || age > 60_000) {
       this.lastSignalCache = null;
       return null;
     }
@@ -2423,9 +2471,9 @@ export class DeviceIntegration {
     if (stale && signal !== null && this.lastSignalCache) {
       this.lastSignalCache.percent = signal;
     }
-    const {registration: state, operator_code: operator} = this.line?.radio ?? {};
+    const {registration: state, operator_code: operator} = radio;
     if (lineKey && operator && (homeStates.has(state) || roamingStates.has(state)) && signal !== null && !stale) {
-      this.lastSignalCache = { lineKey, operator, percent: signal, at: Date.now() };
+      this.lastSignalCache = { lineKey, operator, registration: state, percent: signal, at: Date.now() };
     }
     const registration = registrationLabels.get(radio.registration) || text(radio.registration);
     $('simRegistration').textContent = registration;
@@ -2440,12 +2488,20 @@ export class DeviceIntegration {
     const radio = this.line?.radio;
     const registered = homeStates.has(radio?.registration) || roamingStates.has(radio?.registration);
     const monitor = sample?.cellular;
+    // Core may omit radio after 15s while a previously accepted monitor
+    // snapshot is still available. Only carry a matching, bounded reading
+    // across that gap. Keep this fallback out of mobile-data decisions.
+    const fallback = !radio && reused && sample?.available === true && monitor?.available === true &&
+      Number.isSafeInteger(sample.sample_unix_seconds);
+    const cached = this.cachedSignal(fallback ? monitor : radio);
     if (radio?.registration && !registered) sample = null;
-    else if (reused && monitor) {
+    else if (fallback && cached !== null) {
+      sample = {...sample,cellular:{...monitor,signal_percent:cached,signal_recent:false}};
+    } else if (reused && monitor) {
       const sameNetwork = registered && radio.operator_code && monitor.operator_code === radio.operator_code;
       sample = sameNetwork ? {...sample,cellular:{...monitor,signal_percent:null,signal_recent:null}} : null;
     }
-    const c = currentRadio(this.line,sample,this.cachedSignal());
+    const c = currentRadio(this.line,sample,cached);
     const tech = networkTechnology(c);
     const { signal, stale } = this.renderRadioIndicators(c);
     this.renderRegistration(c);
@@ -3196,6 +3252,7 @@ export class DeviceIntegration {
     const active = phase && Array.isArray(calls) ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
     meta.hidden = !active;
     if (!active) {
+      $('phoneMetaNumber').textContent = '';
       if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
       this.callConnectedSince = null;
       this.callConnectedId = null;
@@ -3204,7 +3261,13 @@ export class DeviceIntegration {
     const dir = active.direction === 1 ? '来电' : active.direction === 2 ? '去电' : '未知';
     const matchedPhoneNumber = this.phone?.number?.id === active.id && this.phone?.number?.line === active.line ? this.phone.number.value : '';
     const cachedNumber = this.callNumbers?.get(this.callNumberKey(active.id, active.line)) || '';
-    $('phoneMetaNumber').textContent = text(active.number, '') || text(matchedPhoneNumber, '') || text(cachedNumber, '') || '号码未知';
+    const number = text(active.number, '') || text(matchedPhoneNumber, '') || text(cachedNumber, '');
+    $('phoneMetaNumber').textContent = displayOwnNumber({status:'ready',own_number:number}) || number || '号码未知';
+    // Keep the full list when the call is ambiguous, incoming or managed elsewhere.
+    const own = this.phone?.lease;
+    if (meta.dataset) meta.dataset.single = String(calls.length === 1 && active.id === own?.call_id &&
+      active.line === own?.line && this.phone?.calls?.length === 1 && this.phone.calls[0].id === active.id &&
+      active.modem_state !== 3);
     $('phoneMetaDirection').textContent = dir;
     $('phoneMetaStage').textContent = phase[2];
     const audioState = this.audio?.state || 'closed';
@@ -3230,7 +3293,9 @@ export class DeviceIntegration {
       audioDown = '待建立';
     }
     $('phoneMetaMic').textContent = micLabel;
-    $('phoneMetaAudio').textContent = `上行：${audioUp} / 下行：${audioDown}`;
+    $('phoneAudioUp').textContent = '上行 ' + audioUp;
+    $('phoneAudioDown').textContent = '下行 ' + audioDown;
+    if (meta.dataset) meta.dataset.playing = String(audioDown === '播放中' && audioState === 'active');
     const isConnected = active.modem_state === 4 || (active.modem_state === 5 && this.callConnectedId === active.id);
     if (isConnected) {
       if (this.callConnectedId !== active.id) {
@@ -3241,7 +3306,7 @@ export class DeviceIntegration {
         const secs = Math.max(0, Math.floor((Date.now() - (this.callConnectedSince || Date.now())) / 1000));
         const el = $('phoneMetaDuration');
         const fmt = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
-        if (el) el.textContent = active.modem_state === 5 ? `${fmt}（保持中）` : fmt;
+        if (el) el.textContent = fmt;
       };
       updateDuration();
       if (!this.callDurationTimer && typeof window !== 'undefined' && typeof window.setInterval === 'function') this.callDurationTimer = window.setInterval(updateDuration, 1000);

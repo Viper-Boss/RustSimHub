@@ -697,20 +697,37 @@ html { scroll-padding-block: 5rem; }
 #callDetailCard { margin:.8rem 0 }
 
 /* Live resource and network series. */
-.resource-plot { display:grid; grid-template-columns:3.2rem minmax(0,1fr); align-items:stretch }
-.resource-plot .chart-y { font-size:.875rem; padding-block:.15rem; color:var(--text-2) }
+.resource-plot { display:grid; grid-template-columns:3.65rem minmax(0,1fr); align-items:stretch }
+.resource-plot .chart-y { font-size:.875rem; line-height:1; padding-block:max(0px,3.75%); color:var(--text-2); white-space:nowrap }
 .resource-plot svg { min-width:0; width:100% }
-.resource-plot~.chart-x { margin-left:3.2rem }
-#hwTrendPath,#hwMemoryTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
+.resource-plot~.chart-x { margin-left:3.65rem }
+#hwTrendPath,#hwMemoryTrendPath,#hwTempTrendPath { stroke-width:2; vector-effect:non-scaling-stroke }
 #hwMemoryTrendPath { stroke:var(--blue); stroke-dasharray:7 3 }
-.resource-readings,.resource-readings span,.trend-foot {
+#hwTempTrendPath { stroke:var(--orange) }
+#trendTempDot,.resource-readings [data-trend-metric="temp"] .legend-dot { background:var(--orange) }
+.resource-readings span,.trend-foot {
   display:flex; align-items:center; gap:.45rem; flex-wrap:wrap;
   color:var(--text-2); font-size:.9375rem; font-variant-numeric:tabular-nums;
 }
-.resource-readings { gap:.65rem 1rem; margin-bottom:1.1rem }
-.resource-readings span { flex-wrap:nowrap }
+.resource-readings { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(4px,.5vw,10px); margin-bottom:1.1rem }
+.resource-readings button {
+  --metric:var(--lime);
+  min-width:0; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between;
+  gap:.15rem .4rem; padding:.55rem clamp(.38rem,1vw,.85rem); border-radius:12px;
+  border:1px solid var(--border); background:var(--surface-2); font-variant-numeric:tabular-nums;
+}
+.resource-readings [data-trend-metric="memory"] { --metric:var(--blue) }
+.resource-readings [data-trend-metric="temp"] { --metric:var(--orange) }
+.resource-readings button:is(:hover,:focus-visible,[aria-pressed="true"]) { border-color:var(--metric) }
+.resource-readings button[aria-pressed="true"] { background:color-mix(in srgb,var(--metric) 10%,var(--surface)); box-shadow:inset 0 -2px var(--metric) }
+.resource-readings span { flex-wrap:nowrap; gap:.35rem; font-size:.875rem }
 #hwTrendState { font-size:.9rem }
-.resource-readings strong { color:var(--text); font-size:1.08rem; font-weight:650 }
+.resource-readings strong { color:var(--text); font-size:1.08rem; font-weight:650; white-space:nowrap }
+.resource-chart { container-type:inline-size }
+@container (max-width:440px) {
+  .resource-readings button { flex-direction:column; justify-content:center; padding:.5rem .1rem }
+  .resource-readings strong { font-size:1rem }
+}
 .trend-canvas { position:relative; min-width:0 }
 .trend-canvas svg { display:block }
 .trend-canvas:focus-within { outline:2px solid var(--lime); outline-offset:4px; border-radius:5px }

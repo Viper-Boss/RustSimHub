@@ -135,7 +135,9 @@ export class DailyPhone {
   this.stopAnswerWatch();
   if(this.audioAttempted||!this.stream||!this.confirmedControl)return;
   const {call_id,line}=this.lease,started=this.now();
-  const until=this.preflightUntil??started+PREFLIGHT_MS;
+  // Incoming calls prime a local microphone without a remote preconnection.
+  // Give that stream the same bounded wait, including during status backoff.
+  const until=this.preflightUntil??=started+PREFLIGHT_MS;
   let reading=false,next=started;
   const waiting=()=>this.answerTimer===timer&&this.enabled&&this.token()&&this.confirmedControl&&
    this.lease?.call_id===call_id&&this.lease.line===line&&this.hasLiveLease()&&
@@ -144,7 +146,7 @@ export class DailyPhone {
   // read-only hint can wake refresh sooner, never authorize audio by itself.
   const timer=this.env.setInterval(async()=>{
    if(this.answerTimer!==timer)return;
-   if(!waiting()){this.stopAnswerWatch();return;}
+   if(!waiting()){this.stopAnswerWatch();this.expirePreflight();return;}
    const now=this.now();
    if(reading||this.polling||this.working||this.blocked()||this.pollWhen?.()===false||now<this.nextPollAt||now<next)return;
    reading=true;
@@ -166,7 +168,7 @@ export class DailyPhone {
   if(banner){banner.textContent='';banner.classList?.remove('call-audio-status');}
   return this.audio.stop();}
  expirePreflight(){
-  if(this.audio.state!=='ready'||this.preflightUntil==null||this.now()<this.preflightUntil)return false;
+  if(this.audioAttempted||!['ready','primed'].includes(this.audio.state)||this.preflightUntil==null||this.now()<this.preflightUntil)return false;
   this.audioAttempted=true;void this.closeMedia();
   this.say('尚未接通，已释放麦克风。接通后请点「连接声音」。');this.render();return true;
  }

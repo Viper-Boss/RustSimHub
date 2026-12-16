@@ -233,11 +233,11 @@
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon lime"><svg class="i"><use href="#i-message"/></svg></span><span class="metric-change">等待登录</span></div><div class="metric-value">收件箱短信</div><div class="metric-bottom"><strong>—</strong><span>条</span><a href="#messages" aria-label="查看短信"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><span class="pill neutral">等待登录</span></div><div class="metric-value">通话状态</div><div class="metric-bottom"><strong class="word-value">—</strong><a href="#phone" aria-label="打开电话"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon orange"><svg class="i"><use href="#i-globe"/></svg></span><span class="metric-change neutral-text">本月</span></div><div class="metric-value">蜂窝流量</div><div class="metric-bottom"><strong>—</strong><span></span><div class="mini-progress"><i></i></div></div></article>
-        <article class="metric-card card" id="overviewTemperature">
+        <a class="metric-card card" href="#hardware" id="overviewTemperature">
           <div class="metric-top"><span class="metric-icon blue"><svg class="i" aria-hidden="true"><use href="#i-temp"/></svg></span><span class="pill neutral">未读取</span></div>
           <div class="metric-value">设备温度</div>
           <div class="metric-bottom"><strong>—</strong><span hidden>°C</span><svg class="sparkline" viewBox="0 0 100 30" aria-hidden="true"><path id="overviewTempLine"/></svg></div>
-        </article>
+        </a>
       </div>
 
       <div class="dashboard-lower">
@@ -425,7 +425,7 @@
       <div class="phone-layout">
         <article class="card dialer-card">
           <label class="dialer-display" for="phone-number">
-            <span id="c-ph-keypad-title">拨号</span>
+            <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
             <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
           </label>
           <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘" role="group">
@@ -452,26 +452,35 @@
         <div class="phone-side">
           <article class="card live-phone-card">
             <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
-            <div class="inline-actions phone-audio-actions">
-              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-close"/></svg>挂断 / 停止准备</button>
-              <button class="button secondary" id="phone-connect" type="button">连接声音</button><button class="button secondary" id="phone-play" type="button">播放声音</button>
-              <label class="check-label"><input type="checkbox" id="phone-muted">麦克风静音</label>
+            <div class="phone-call-meta" id="phoneCallMeta" hidden>
+              <div class="phone-session">
+                <span class="phone-session-icon" aria-hidden="true"><svg class="i"><use href="#i-phone"/></svg></span>
+                <div class="phone-peer">
+                  <div class="phone-phase"><span id="phoneMetaDirection"></span><span id="phoneMetaStage"></span></div>
+                  <strong id="phoneMetaNumber" dir="ltr"></strong>
+                </div>
+                <span id="phoneMetaDuration" aria-label="接通时长"></span>
+              </div>
+              <div class="phone-streams">
+                <span><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg>麦克风 <b id="phoneMetaMic">未启用</b></span>
+                <span id="phoneMetaAudio"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg><span id="phoneAudioUp"></span><span id="phoneAudioDown"></span></span>
+              </div>
             </div>
-            <dl class="phone-call-meta" id="phoneCallMeta" hidden>
-              <div><dt>号码</dt><dd id="phoneMetaNumber">—</dd></div>
-              <div><dt>方向</dt><dd id="phoneMetaDirection">—</dd></div>
-              <div><dt>阶段</dt><dd id="phoneMetaStage">—</dd></div>
-              <div><dt>接通时长</dt><dd id="phoneMetaDuration">—</dd></div>
-              <div><dt>麦克风</dt><dd id="phoneMetaMic">未启用</dd></div>
-              <div><dt>上下行音频</dt><dd id="phoneMetaAudio">未建立</dd></div>
-            </dl>
             <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
+            <div class="phone-audio-actions">
+              <label class="phone-mute"><input type="checkbox" id="phone-muted" aria-label="麦克风静音"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg><span>静音</span></label>
+              <button class="button secondary" id="phone-connect" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>连接声音</button>
+              <button class="button secondary" id="phone-play" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>播放声音</button>
+              <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>挂断</span><span>停止准备</span></button>
+            </div>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
-            <section class="phone-receipt" id="phoneReceipt" aria-labelledby="phoneReceiptTitle" hidden>
-              <h4 id="phoneReceiptTitle">操作回执</h4>
-              <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
-              <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
-            </section>
+            <details class="phone-disclosure phone-receipt" id="phoneReceipt" hidden>
+              <summary><span id="phoneReceiptTitle">操作回执</span><svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+              <div class="phone-tool-body">
+                <div class="inline-actions"><button class="button secondary" id="phone-query" type="button">查询原通话操作</button><button class="button secondary" id="phone-close" type="button">保存回执并关闭</button></div>
+                <details class="phone-disclosure" id="phoneReceiptTechnical"><summary>查看技术回执与操作编号<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary><p class="muted-copy mono" id="phoneReceiptTechnicalBody"></p></details>
+              </div>
+            </details>
             <details class="phone-disclosure phone-tone-options">
               <summary>手动发送按键<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="inline-actions phone-tone phone-tool-body"><label class="field-label">通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send" type="button">发送按键</button></div>
@@ -751,14 +760,14 @@
             <button type="button" data-trend-window="30" aria-pressed="false">近 30 次</button>
             <button type="button" data-trend-window="60" aria-pressed="true">近 60 次</button>
           </div>
-          <div class="resource-readings">
-            <span><i class="legend-dot lime-bg"></i>CPU <strong id="trendCpu">—</strong></span>
-            <span><i class="legend-dot teal-bg"></i>内存 <strong id="trendMemory">—</strong></span>
-            <span>温度 <strong id="trendTemp">—</strong></span>
+          <div class="resource-readings" role="group" aria-label="单独查看指标，再次选择返回 CPU 和内存对比">
+            <button type="button" data-trend-metric="cpu" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot lime-bg"></i>CPU</span><strong id="trendCpu">—</strong></button>
+            <button type="button" data-trend-metric="memory" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot teal-bg"></i>内存</span><strong id="trendMemory">—</strong></button>
+            <button type="button" data-trend-metric="temp" aria-pressed="false" aria-controls="trendGraph"><span><i class="legend-dot"></i>温度</span><strong id="trendTemp">—</strong></button>
           </div>
-          <div class="resource-plot"><div class="chart-y" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class="trend-canvas">
-            <svg viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="按采样顺序显示 CPU 与内存占用百分比"><defs><linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".2"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 6h600M0 43h600M0 80h600M0 117h600M0 154h600"/></g><path id="hwAreaPath" fill="url(#hwArea)"/><path id="hwTrendPath" fill="none"/><path id="hwMemoryTrendPath" fill="none"/></svg>
-            <div class="trend-guide" id="trendGuide" aria-hidden="true" hidden><i id="trendCpuDot"></i><i id="trendMemoryDot"></i></div>
+          <div class="resource-plot"><div class="chart-y" id="trendAxis" aria-hidden="true"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class="trend-canvas">
+            <svg id="trendGraph" viewBox="0 0 600 160" preserveAspectRatio="none" role="img" aria-label="按采样顺序显示 CPU 与内存占用百分比"><defs><linearGradient id="hwArea" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c8f56a" stop-opacity=".2"/><stop offset="1" stop-color="#c8f56a" stop-opacity="0"/></linearGradient></defs><g class="chart-grid-lines"><path d="M0 6h600M0 43h600M0 80h600M0 117h600M0 154h600"/></g><path id="hwAreaPath" fill="url(#hwArea)"/><path id="hwTrendPath" fill="none"/><path id="hwMemoryTrendPath" fill="none"/><path id="hwTempTrendPath" fill="none"/></svg>
+            <div class="trend-guide" id="trendGuide" aria-hidden="true" hidden><i id="trendCpuDot"></i><i id="trendMemoryDot"></i><i id="trendTempDot"></i></div>
             <input type="range" id="trendCursor" aria-label="查看各次采样的资源占用" min="0" max="1" value="1" disabled>
           </div></div>
           <div class="chart-x"><span id="trendStart">最早采样</span><span id="trendEnd">最新采样</span></div>

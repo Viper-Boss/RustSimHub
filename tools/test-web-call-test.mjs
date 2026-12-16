@@ -14,7 +14,31 @@ function fixture(options={}){
  let primed=false,runStart=0;
  const lease={call_id:'00000000-0000-4000-8000-000000000001',line:2,boot:'a'.repeat(64),generation:1,expires_in_seconds:30};
  const audio={state:'closed',async input(){runStart=calls.length;if(options.denied)throw Error('permission denied');return options.permission?options.permission.promise:stream;},async connect(context,provided){assert.equal(context.lease,null);assert.equal(provided.stream,stream);assert(!calls.slice(runStart).some(c=>c.op==='prepare_call'));if(options.primeFailure)throw Error('remote DTLS failed');if(options.connect)await options.connect.promise;now+=options.preflightDelay||0;primed=true;this.state='ready';},async hold(){assert(primed);holds++;},async start(context,provided){assert.equal(provided.stream,stream);assert.equal(context.lease.call_id,lease.call_id);assert(primed);this.state=options.mediaClosed?'closed':'active';if(options.peerEnded)ended=true;},async stop(){this.state='closed';}};
- const env={crypto:webcrypto,performance:options.bounded?{now:()=>now}:performance,clearTimeout(id){clearTimeout(id);timers.delete(id);},setTimeout(fn,ms){scheduled.push(ms);const id=setTimeout(()=>{timers.delete(id);if(ms!==27000&&ms!==3000)now+=ms;fn();},ms===27000?40:ms===3000?30:1);timers.add(id);return id;}};
+ // Advance one virtual timer per turn. Drain promise continuations before
+ // choosing the next due timer, including any newly scheduled earlier poll.
+ let tick=null;
+ function pump(){
+  tick=null;
+  let next;
+  for(const timer of timers)if(!next||timer.due<next.due)next=timer;
+  if(!next)return;
+  timers.delete(next);
+  now=next.due;
+  next.fn();
+  if(timers.size&&!tick)tick=setImmediate(pump);
+ }
+ const env={
+  crypto:webcrypto,performance:{now:()=>now},
+  clearTimeout(timer){timers.delete(timer);},
+  setTimeout(fn,ms){
+   assert(scheduled.length<150,'virtual call test did not stop');
+   scheduled.push(ms);
+   const timer={due:now+ms,fn};
+   timers.add(timer);
+   if(!tick)tick=setImmediate(pump);
+   return timer;
+  }
+ };
  let ended=false;
  const live=()=>({id:lease.call_id,line:lease.line,direction:2,state:ended?'ended':options.neverConnected?'dialing':'active',
   modem_state:ended?7:options.neverConnected?1:4,availability:'observed'});
@@ -23,6 +47,8 @@ function fixture(options={}){
   switch(command.op){
    case 'call_status':
     if(ending&&options.hangupReadNever)return options.hangupReadNever.promise;
+    // A stalled observation must not suppress the independent 27s deadline.
+    if(placed&&!ending&&options.neverConnected&&options.stallRead)return new Promise(()=>{});
     if(placed&&!ending&&options.overload){options.overload=false;throw Object.assign(Error('limited'),{httpStatus:429});}
     return {available:true,active_calls:ended?0:options.busy||placed?1:0,
      ...(options.catalogue?{live_calls:placed?[live()]:[]}: {})};
@@ -38,11 +64,12 @@ function fixture(options={}){
    default:throw Error('Unexpected API: '+command.op);
   }
  }});
- return {test,track,stream,audio,calls,states,timers,archived,scheduled,holds:()=>holds,pending:()=>pending,loginCount:()=>loginCount,close:()=>{for(const timer of timers)clearTimeout(timer);}};
+ return {test,track,stream,audio,calls,states,timers,archived,scheduled,now:()=>now,holds:()=>holds,pending:()=>pending,loginCount:()=>loginCount,close:()=>{if(tick)clearImmediate(tick);timers.clear();}};
 }
 for(const overload of [false,true]){
- const f=fixture({neverConnected:true,catalogue:true,bounded:true,preflightDelay:3000,overload});
+ const f=fixture({neverConnected:true,catalogue:true,preflightDelay:3000,overload});
  await f.test.start();
+ assert.equal(f.now(),25000);
  assert.match(f.states.at(-1).text,/声音预连接已到期.*电话已挂断/);
  assert(!f.calls.some(c=>c.op==='call_detail'||c.op==='renew_call'));
  assert(f.calls.filter(c=>c.op==='call_status').length<=14);
@@ -51,13 +78,14 @@ for(const overload of [false,true]){
  assert(f.track.stopped);f.close();
 }
 {
- const f=fixture({catalogue:true,bounded:true,preflightDelay:26000});
+ const f=fixture({catalogue:true,preflightDelay:26000});
  await f.test.start();
  assert(!f.calls.some(c=>c.op==='prepare_call'||c.op==='submit_call'));
  assert.match(f.states.at(-1).text,/声音预连接已到期/);assert(f.track.stopped);f.close();
 }
 {
- const options={neverConnected:true},f=fixture(options);await f.test.start();
+ const options={neverConnected:true,stallRead:true},f=fixture(options);await f.test.start();
+ assert.equal(f.now(),27000);
  assert.match(f.states.at(-1).text,/未观察到电话接通，未启用通话声音；电话已挂断/);
  assert.equal(f.test.callActiveAt,null);assert.equal(f.test.audioDelayMs,null);assert(f.track.stopped);assert.equal(f.audio.state,'closed');
  assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='dial-op').length,1);
@@ -66,7 +94,7 @@ for(const overload of [false,true]){
  options.neverConnected=false;await f.test.start();assert(!/未观察到电话接通/.test(f.states.at(-1).text));assert.match(f.states.at(-1).text,/观察接通后接音/);f.close();
 }
 {
- const f=fixture({neverConnected:true,neverEnded:true});await f.test.start();
+ const f=fixture({neverConnected:true,stallRead:true,neverEnded:true});await f.test.start();
  assert.match(f.states.at(-1).text,/未观察到电话接通/);assert.match(f.states.at(-1).text,/挂断尚未确认/);
  assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='dial-op').length,1);
  assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='hangup-op').length,1);assert(f.track.stopped);f.close();
@@ -83,6 +111,7 @@ for(const overload of [false,true]){
 }
 {
  const read=deferred(),f=fixture({hangupReadNever:read});await f.test.start();assert.match(f.states.at(-1).text,/挂断尚未确认/);
+ assert.equal(f.now(),30000);
  const count=f.calls.length;read.resolve({available:true,active_calls:0});await turn();assert.equal(f.calls.length,count);assert(f.track.stopped);f.close();
 }
 for(const state of ['unknown','submitting']){

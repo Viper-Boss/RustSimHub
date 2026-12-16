@@ -377,6 +377,50 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  assert.doesNotMatch(get('overviewCellDetail').textContent,/82%/);
  render({...monitor,sample_unix_seconds:50});
  assert.equal(get('simPercent').textContent,'82%');
+ // Core omits the entire radio object when its sample ages out before
+ // network_diagnostics does. A repeated monitor snapshot is not new data.
+ const noRadio={status:'ready',line:3};
+ const repeat=()=>render({...monitor,sample_unix_seconds:50});
+ const firstSample=ui.lastSignalCache.at;
+ ui.renderLine(noRadio);
+ assert.equal(get('simPercent').textContent,'上次读数 82%');
+ repeat();
+ assert.equal(get('simPercent').textContent,'上次读数 82%');
+ assert.equal(get('simOperator').textContent,'中国联通');
+ assert.match(get('phoneLineState').textContent,/漫游中.*可能收费/);
+ assert.match(get('overviewCellDetail').textContent,/漫游.*上次信号 82%/);
+ assert.equal(get('.signal-card .gauge-value').style.strokeDasharray,'0 100');
+ assert.equal(ui.lastSignalCache.at,firstSample);
+ check('on','已连接');
+ ui.lastSignalCache.at-=61000;
+ repeat();
+ assert.equal(get('simPercent').textContent,'—');
+ assert.equal(get('topbarOperator').textContent,'未知');
+ assert.doesNotMatch(get('phoneLineState').textContent,/漫游/);
+ ui.renderLine(club);
+ ui.renderLine({...gap,radio:{...gap.radio,registration:'home'}});
+ assert.equal(get('simPercent').textContent,'—');
+ ui.renderLine(noRadio);
+ repeat();
+ assert.doesNotMatch(get('phoneLineState').textContent,/漫游/);
+ assert.equal(get('simPercent').textContent,'—');
+ // A fresh monitor-only reading can anchor the next gap. Never carry it
+ // across a denied registration, missing identity or a different carrier.
+ let stamp=50;
+ for(const change of [{registration:'denied'},{registration:null},{operator_code:null},{operator_code:'46000'}]){
+   const next={...monitor,sample_unix_seconds:++stamp,mobile_data:{available:true,enabled:false}};
+   render(next);
+   assert.equal(get('simPercent').textContent,'82%');
+   ui.renderLine(noRadio);
+   assert.equal(get('simPercent').textContent,'上次读数 82%');
+   check('off','未连接');
+   render({...next,cellular:{...next.cellular,...change}});
+   assert.equal(get('simPercent').textContent,'—');
+   assert.doesNotMatch(get('phoneLineState').textContent,/漫游/);
+   assert.equal(ui.lastSignalCache,null);
+   check('off','未连接');
+ }
+ ui.renderLine(gap);
  ui.renderLine({...gap,radio:{...gap.radio,registration:'searching'}});
  assert.equal(get('simPercent').textContent,'—');
  assert.doesNotMatch(get('overviewCellDetail').textContent,/漫游|82%/);
