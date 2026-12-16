@@ -753,7 +753,7 @@
           <small id="hwTempState">等待采样</small>
         </article>
       </div>
-      <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>运行应用</span><strong id="hwVersion">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
+      <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>运行应用</span><strong id="hwVersion">—</strong></div><div><span>应用分区</span><strong id="hwAppSpace">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
         <div class="resource-chart">
           <div class="resource-window" role="group" aria-label="资源趋势采样范围">
             <button type="button" data-trend-window="12" aria-pressed="false">近 12 次</button>
@@ -1076,7 +1076,7 @@
                 <h3 id="prepaidSettingsTitle">预付费卡激活倒计时</h3>
                 <p>按本机稳定 SIM 身份独立开关，默认关闭；复用已有转发渠道，绝不自动发短信、拨号或开流量。</p>
               </div>
-              <span class="pill neutral" id="prepaidSettingsPill">已关闭</span>
+              <span class="pill neutral" id="prepaidSettingsPill">待读取</span>
             </div>
             <label class="switch-row">
               <span><strong>为当前 SIM 启用倒计时</strong><small>关闭时不发提醒且不占首页整卡空间</small></span>
@@ -1115,14 +1115,21 @@
             <p class="muted-copy" id="prepaidPresetNote"></p>
             <p class="muted-copy" id="prepaidTargetWarning" hidden></p>
             <div class="inline-actions">
-              <button type="button" class="button primary" id="prepaidSave">保存设置</button>
-              <button type="button" class="button secondary" id="prepaidSettingsReset">立即重新计时</button>
+              <button type="button" class="button primary" id="prepaidSave" disabled>保存设置</button>
+              <button type="button" class="button secondary" id="prepaidSettingsReset" disabled>立即重新计时</button>
+              <button type="button" class="button secondary" id="prepaidRetry" hidden>重新读取</button>
             </div>
             <p class="muted-copy" id="prepaidSettingsStatus" role="status">登录后读取当前 SIM 卡配置。</p>
           </article>
         </div>
         <div>
-          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div><button class="button secondary full-width" id="checkUpdate">管理应用更新</button></article>
+          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div>
+            <div class="app-space" id="appSpace" hidden>
+              <div><span>应用区可用</span><strong id="appSpaceFree"></strong></div>
+              <div class="app-space-meter" aria-hidden="true"><i id="appSpaceUsage"></i></div>
+              <div><span id="appSpaceTotal"></span><span id="appSpaceBudget"></span></div>
+            </div>
+            <button class="button secondary full-width" id="checkUpdate">管理应用更新</button></article>
 <article class="card usb-share-card" aria-labelledby="usb-share-heading"><div class="card-head"><div><h3 id="usb-share-heading">USB 供网</h3><p>通过 USB 共享设备的 Wi-Fi 连接</p></div><button class="button secondary" id="usb-share-read" disabled>刷新状态</button></div>
         <div class="info-list"><div><span>IPv4 网关</span><strong>10.55.0.2</strong></div><div><span>IPv6</span><strong id="usb-share-ipv6">—</strong></div></div>
         <label class="field-label">下发 DNS<select id="usb-share-dns" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select></label>

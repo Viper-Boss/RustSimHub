@@ -28,7 +28,24 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const text = (value, fallback = '—') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const applicationVersion = sample => Number.isSafeInteger(sample?.firmware_epoch) && sample.firmware_epoch > 0
-  ? '应用 '+sample.firmware_epoch : null;
+  ? '应用 '+sample.firmware_epoch
+  : Number.isSafeInteger(sample?.build_epoch) && sample.build_epoch > 0 ? '构建 '+sample.build_epoch : null;
+
+function renderAppSpace(sample) {
+  const total = sample.app_storage_total_bytes, free = sample.app_storage_free_bytes;
+  const valid = Number.isSafeInteger(total) && total > 0 && Number.isSafeInteger(free) && free >= 0 && free <= total;
+  const mib = n => (n / 1048576).toFixed(1)+' MiB';
+  const reserve = 32 * 1048576;
+  $('appSpace').hidden = !valid;
+  $('appSpace').setAttribute('data-low',String(valid && free <= reserve));
+  $('appSpaceFree').textContent = valid ? mib(free) : '';
+  const occupied = valid ? (100 * (1 - free / total))+'%' : '0%';
+  $('appSpaceUsage').style.width = occupied;
+  $('appSpaceTotal').textContent = valid ? '已占用 '+mib(total - free)+' / '+mib(total) : '';
+  $('appSpaceBudget').textContent = !valid ? '' : free <= reserve ? '已达 32 MiB 升级预留线' : '升级后需保留 32 MiB';
+  $('hwAppSpace').textContent = valid ? '可用 '+mib(free)+' / '+mib(total) : '—';
+}
+
 const bytes = value => { let n = finite(value); if (n === null || n < 0) return '—'; const units = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; } return `${n.toFixed(i ? 2 : 0)} ${units[i]}`; };
 function rate(value) {
   if (value === null) return '—';
@@ -589,6 +606,10 @@ export class DeviceIntegration {
     click('prepaidQuickReset', () => this.resetPrepaid());
     click('prepaidSettingsReset', () => this.resetPrepaid());
     click('prepaidSave', () => this.savePrepaid());
+    click('prepaidRetry', () => this.readPrepaid());
+    for (const event of ['input','change']) {
+      $('prepaidSettingsCard').addEventListener(event, () => this.editPrepaid());
+    }
     $('prepaidMode')?.addEventListener('change', () => this.syncPrepaidModeFields());
     $('prepaidPreset')?.addEventListener('change', () => this.applyPrepaidPreset());
     click('connectDevice', () => this.real ? location.hash = 'account' : this.openLogin());
@@ -766,6 +787,7 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.clearPrepaid();
       this.clearSimPin();
       this.resetWifiEntry();
       this.usbShare.reset();
@@ -946,33 +968,82 @@ export class DeviceIntegration {
     }
     this.syncPrepaidModeFields();
   }
-  syncPrepaidButtons() {
-    const confirmed = Boolean(this.prepaidData?.sim_ready && this.prepaidData?.sim_tag);
-    if ($('prepaidSave')) $('prepaidSave').disabled = !confirmed;
-    const canReset = confirmed && Boolean(this.prepaidData?.enabled) && !this.prepaidResetting;
-    for (const id of ['prepaidQuickReset', 'prepaidSettingsReset']) {
-      if ($(id)) $(id).disabled = !canReset;
+  clearPrepaid() {
+    this.prepaidGeneration = (this.prepaidGeneration || 0) + 1;
+    this.prepaidData = this.prepaidDraftTag = this.pendingPrepaidResetId = this.prepaidTag = null;
+    this.prepaidReading = this.prepaidSaving = this.prepaidResetting = false;
+    this.renderPrepaid({enabled:false,status:'disabled',targets:[]});
+    this.prepaidData = null;
+    this.syncPrepaidButtons();
+    $('prepaidSettingsPill').textContent = '待读取';
+    $('prepaidSettingsStatus').textContent = '等待读取当前 SIM 卡配置。';
+  }
+  editPrepaid() {
+    if (this.prepaidSaving || this.prepaidResetting) return;
+    if (this.prepaidData?.sim_ready && this.prepaidData.sim_tag) {
+      this.prepaidDraftTag = this.prepaidData.sim_tag;
+      this.showPrepaidDraft();
     }
   }
+  showPrepaidDraft() {
+    $('prepaidSettingsPill').textContent = '未保存';
+    $('prepaidSettingsPill').className = 'pill neutral';
+    $('prepaidSettingsStatus').textContent = $('prepaidEnabled').checked
+      ? '请先保存设置，启用后即可重新计时。' : '保存后关闭当前 SIM 卡的倒计时。';
+    this.syncPrepaidButtons();
+  }
+  syncPrepaidButtons() {
+    const confirmed = Boolean(this.prepaidData?.sim_ready && this.prepaidData?.sim_tag);
+    const busy = this.prepaidSaving || this.prepaidResetting || this.prepaidReading;
+    $('prepaidSave').disabled = !confirmed || Boolean(busy);
+    $('prepaidRetry').disabled = Boolean(busy);
+    $('prepaidRetry').hidden = confirmed && !this.prepaidReadError;
+    for (const field of $('prepaidSettingsCard').querySelectorAll('input,select')) {
+      field.disabled = Boolean(this.prepaidSaving || this.prepaidResetting || (!confirmed && !this.prepaidDraftTag));
+    }
+    const canReset = confirmed && this.prepaidData.enabled && !busy && !this.prepaidDraftTag;
+    for (const id of ['prepaidQuickReset', 'prepaidSettingsReset']) $(id).disabled = !canReset;
+  }
   async readPrepaid() {
-    if (!this.real) return;
+    if (!this.real || this.prepaidSaving || this.prepaidResetting) return;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
+    const current = () => this.current(epoch) && gen === this.prepaidGeneration;
+    this.prepaidReading = true;
+    $('prepaidSettingsStatus').textContent = '正在读取当前 SIM 卡配置…';
     this.syncPrepaidButtons();
     try {
-      const data = await this.api.auth({ op: 'prepaid_status' });
-      if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
+      const data = await this.readSnapshot({op:'prepaid_status'}, current);
+      if (!current()) return;
+      if (typeof data?.sim_ready !== 'boolean' || (data.sim_ready && !data.sim_tag)) throw Error('SIM 身份未确认');
       this.renderPrepaid(data);
     } catch {
-      if (this.current(epoch) && gen === this.prepaidGeneration) {
-        this.prepaidData = null;
+      if (!current()) return;
+      this.prepaidData = null;
+      this.prepaidReadError = true;
+      $('prepaidCountdownCard').hidden = true;
+      $('prepaidSettingsPill').className = 'pill warning';
+      $('prepaidSettingsPill').textContent = '读取失败';
+      $('prepaidSettingsStatus').textContent = this.prepaidDraftTag
+        ? '读取失败，已保留填写内容。请重新读取，核对当前 SIM 卡后再保存。'
+        : '读取失败，请点击“重新读取”确认当前 SIM 卡。';
+    } finally {
+      if (current()) {
+        this.prepaidReading = false;
         this.syncPrepaidButtons();
-        if ($('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
       }
     }
   }
   renderPrepaid(data) {
     if (!data || !$('prepaidCountdownCard')) return;
+    const keepDraft = this.prepaidDraftTag && (!data.sim_ready || this.prepaidDraftTag === data.sim_tag);
+    const changed = this.prepaidDraftTag && !keepDraft;
+    if (!keepDraft) this.prepaidDraftTag = null;
+    if (data.sim_ready) {
+      if (this.prepaidTag !== data.sim_tag) this.pendingPrepaidResetId = null;
+      this.prepaidTag = data.sim_tag;
+    }
     this.prepaidData = data;
+    this.prepaidReadError = false;
     const card = $('prepaidCountdownCard');
     card.hidden = !data.enabled;
     card.dataset.prepaidState = data.status || 'disabled';
@@ -1015,16 +1086,23 @@ export class DeviceIntegration {
       else if (data.last_notice && data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = '最近一次推送已入转发队列，等待投递回执。';
       else $('prepaidOverviewNote').textContent = '';
     }
+    if (keepDraft) {
+      this.showPrepaidDraft();
+      if (!data.sim_ready) $('prepaidSettingsStatus').textContent = 'SIM 卡未就绪，已保留填写内容，请重新读取。';
+      return;
+    }
+    if (!data.sim_ready) $('prepaidSettingsPill').textContent = '等待 SIM 卡';
     if ($('prepaidEnabled')) $('prepaidEnabled').checked = Boolean(data.enabled);
     if ($('prepaidAlias')) $('prepaidAlias').value = data.alias || '';
     if ($('prepaidPreset')) $('prepaidPreset').value = data.preset || '180d';
     if ($('prepaidMode')) $('prepaidMode').value = data.mode || 'days';
-    if ($('prepaidDays') && data.days) $('prepaidDays').value = String(data.days);
-    if ($('prepaidMonths') && data.months) $('prepaidMonths').value = String(data.months);
+    $('prepaidDays').value = String(data.days || 180);
+    $('prepaidMonths').value = String(data.months || 6);
     if ($('prepaidLastDate')) $('prepaidLastDate').value = data.last_activity_date || '';
     if ($('prepaidPlanExpiry')) $('prepaidPlanExpiry').value = data.plan_expiry_date || '';
     if ($('prepaidHardDeadline')) $('prepaidHardDeadline').value = data.hard_deadline || '';
-    if ($('prepaidTimezone') && typeof data.timezone_offset_minutes === 'number') $('prepaidTimezone').value = String(data.timezone_offset_minutes);
+    $('prepaidTimezone').value = String(data.timezone_offset_minutes ?? 480);
+    $('prepaidPresetNote').textContent = '';
     if ($('prepaidActionHint')) $('prepaidActionHint').value = data.action_hint || '';
     const select = $('prepaidTargetId');
     if (select) {
@@ -1040,9 +1118,15 @@ export class DeviceIntegration {
         opt.textContent = `${t.kind} · ${t.id.slice(0, 8)}`;
         select.append(opt);
       }
+      if (data.target_id && !targets.some(target => target.id === data.target_id)) {
+        const old = document.createElement('option');
+        old.value = data.target_id;
+        old.textContent = '原提醒通道（暂不可用）';
+        select.append(old);
+      }
       select.value = data.target_id || '';
       if ($('prepaidTargetWarning')) {
-        const missing = data.enabled && (!data.forwarding_enabled || !targets.length || !select.value);
+        const missing = data.enabled && (!data.forwarding_enabled || !targets.some(target => target.id === select.value));
         $('prepaidTargetWarning').hidden = !missing;
         if (missing) {
           $('prepaidTargetWarning').textContent = !targets.length
@@ -1056,14 +1140,25 @@ export class DeviceIntegration {
     this.syncPrepaidModeFields();
     this.syncPrepaidButtons();
     if ($('prepaidSettingsStatus')) {
-      $('prepaidSettingsStatus').textContent = data.sim_ready ? '已按本机稳定 SIM 身份加载配置。' : '当前未检测到就绪 SIM 卡。';
+      $('prepaidSettingsStatus').textContent = !data.sim_ready ? 'SIM 卡未就绪，请重新读取。'
+        : changed ? 'SIM 卡已更换，已加载新卡配置，请重新填写。'
+        : data.enabled ? '已加载当前 SIM 卡的倒计时设置。' : '勾选并保存后即可重新计时。';
     }
   }
   async savePrepaid() {
     this.requireLogin();
     const button = $('prepaidSave');
     if (button.disabled || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
-    button.disabled = true;
+    for (const [id, label, limit] of [['prepaidAlias','卡别名',48],['prepaidActionHint','操作说明',160]]) {
+      if (new TextEncoder().encode($(id).value.trim()).length > limit) {
+        $('prepaidSettingsStatus').textContent = label+'过长，请缩短到 '+limit+' 字节以内。';
+        $(id).focus();
+        return;
+      }
+    }
+    this.prepaidSaving = true;
+    this.syncPrepaidButtons();
+    $('prepaidSettingsStatus').textContent = '正在保存设置…';
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     try {
       const mode = $('prepaidMode').value;
@@ -1084,18 +1179,28 @@ export class DeviceIntegration {
       };
       const data = await this.api.auth({ op: 'prepaid_configure', config });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
-      this.pendingPrepaidResetId = null;
+      if (!data?.sim_ready || data.sim_tag !== config.expected_sim_tag || data.enabled !== config.enabled)
+        throw Error('未确认当前 SIM 卡的保存结果，请重新读取。');
+      this.prepaidDraftTag = this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
-      $('prepaidSettingsStatus').textContent = '预付费卡倒计时设置已保存。';
+      $('prepaidSettingsStatus').textContent = data.enabled ? '设置已保存，倒计时已启用。' : '设置已保存，倒计时已关闭。';
     } catch (error) {
-      if (this.current(epoch)) $('prepaidSettingsStatus').textContent = `保存失败：${error.message}`;
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
+        this.prepaidReadError = true;
+        $('prepaidSettingsStatus').textContent = error.coreCode === 'busy'
+          ? '设备忙，设置未保存，请稍后再试。' : '保存结果未确认，请重新读取。'+error.message;
+      }
     } finally {
-      button.disabled = false;
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
+        this.prepaidSaving = false;
+        this.syncPrepaidButtons();
+      }
     }
   }
   async resetPrepaid() {
     this.requireLogin();
-    if (this.prepaidResetting || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
+    if (this.prepaidResetting || this.prepaidReading || this.prepaidSaving || this.prepaidDraftTag ||
+        !this.prepaidData?.enabled || !this.prepaidData.sim_ready || !this.prepaidData.sim_tag) return;
     this.prepaidResetting = true;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
@@ -1120,8 +1225,10 @@ export class DeviceIntegration {
         if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = msg;
       }
     } finally {
-      this.prepaidResetting = false;
-      this.syncPrepaidButtons();
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
+        this.prepaidResetting = false;
+        this.syncPrepaidButtons();
+      }
     }
   }
   async readConfiguration({signal}) {
@@ -1344,6 +1451,7 @@ export class DeviceIntegration {
   async afterLogin() {
     const epoch = ++this.viewEpoch;
     this.real = true;
+    this.clearPrepaid();
     this.resetWifiEntry();
     this.nknPanel.reset();
     this.firmware.reset();
@@ -1531,7 +1639,7 @@ export class DeviceIntegration {
         !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
-    if (this.activePage === 'settings') reads.push(this.usbShare.read());
+    if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid());
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
     if (this.activePage === 'sim') {
       reads.push(this.readSimPin());
@@ -1969,6 +2077,7 @@ export class DeviceIntegration {
     $('hwCores').textContent = cores;
     $('hwUptime').textContent = $('.hero-footer strong').textContent = uptimeText;
     const model = text(s.model,'RustSimHub 设备');
+    renderAppSpace(s);
     const app = applicationVersion(s), software = text(s.firmware_version,'');
     const softwareVersion = software ? '软件 v'+software : '';
     $('settingsRelease').textContent = app || (sample ? '应用版本未报告' : '版本待读取');

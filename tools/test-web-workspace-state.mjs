@@ -37,7 +37,7 @@ function fixture(hold, Clock=Date, globals={}) {
   const node = () => ({
     id:'page-overview', value:'', textContent:'', children:[], dataset:{},
     classList:{add:noop,toggle:noop}, style:{setProperty:noop}, setAttribute:noop, closest:() => table,
-    querySelector:selector=>get(selector),
+    querySelector:selector=>get(selector), querySelectorAll:()=>[],
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children=items; }
   });
@@ -685,6 +685,33 @@ console.log('PASS independent Wi-Fi and cellular rates, exact counters, reconnec
 console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source and contradictory masks');
 {
   const {ui,get}=fixture(null,TestClock);
+  ui.drawHardwareTrend=()=>{};
+  const mib=1048576;
+  const sample={build_epoch:191,app_storage_total_bytes:128*mib,app_storage_free_bytes:48*mib};
+  ui.renderSystem(sample);
+  assert.equal(get('settingsRelease').textContent,'构建 191');
+  assert.equal(get('appSpaceFree').textContent,'48.0 MiB');
+  assert.equal(get('appSpaceUsage').style.width,'62.5%');
+  assert.equal(get('appSpaceTotal').textContent,'已占用 80.0 MiB / 128.0 MiB');
+  assert.equal(get('appSpace').hidden,false);
+  for(const free of [32*mib,0]){
+    ui.renderSystem({...sample,firmware_epoch:192,app_storage_free_bytes:free});
+    assert.equal(get('settingsRelease').textContent,'应用 192');
+    assert.match(get('appSpaceBudget').textContent,/已达/);
+  }
+  for(const free of [undefined,-1,129*mib,'0',1.2]){
+    ui.renderSystem({...sample,app_storage_free_bytes:free});
+    assert.equal(get('appSpace').hidden,true);
+    assert.equal(get('hwAppSpace').textContent,'—');
+  }
+  ui.renderSystem(sample);
+  ui.renderSystem(null);
+  assert.equal(get('appSpace').hidden,true);
+  assert.equal(get('appSpaceFree').textContent,'');
+  assert.equal(get('appSpaceUsage').style.width,'0%');
+}
+{
+  const {ui,get}=fixture(null,TestClock);
   ui.resources=[];
   const temperaturePaths=new Map();
   for (const id of ['hwTempLine','overviewTempLine']) {
@@ -839,3 +866,56 @@ console.log('PASS resource chart metric toggles, cursor retention, dynamic tempe
   assert.equal(timeouts.size, 0);
   console.log('PASS background lists and status yield to active calls and resume on release');
 }
+
+
+{
+  const {ui,get,gate}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto});
+  const sim={sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
+  let reads=0,writes=0;
+  ui.api.auth=async cmd=>{
+    if (cmd.op==='prepaid_status') {
+      if (++reads===1) throw Object.assign(Error('busy'),{coreCode:'busy'});
+      return sim;
+    }
+    assert.equal(cmd.op,'prepaid_configure');
+    assert.equal(cmd.config.expected_sim_tag,sim.sim_tag);
+    writes++;
+    return gate.promise;
+  };
+  await ui.readPrepaid();
+  assert.equal(reads,2);
+  assert.equal(get('prepaidSave').disabled,false);
+  get('prepaidEnabled').checked=true;
+  get('prepaidAlias').value='测试卡';
+  ui.editPrepaid();
+  assert.equal(get('prepaidSettingsReset').disabled,true);
+  const read=ui.api.auth;
+  ui.api.auth=async()=>{throw Error('offline');};
+  await ui.readPrepaid();
+  assert.match(get('prepaidSettingsStatus').textContent,/失败/);
+  assert.equal(get('prepaidSave').disabled,true);
+  ui.api.auth=read;
+  await ui.readPrepaid();
+  assert.equal(get('prepaidEnabled').checked,true);
+  assert.equal(get('prepaidAlias').value,'测试卡');
+  const saving=ui.savePrepaid();
+  await Promise.all([ui.readPrepaid(),ui.resetPrepaid(),ui.savePrepaid()]);
+  assert.equal(reads,3);
+  assert.equal(writes,1);
+  assert.equal(get('prepaidSave').disabled,true);
+  gate.resolve({...sim,enabled:true,status:'ok',alias:'测试卡'});
+  await saving;
+  assert.equal(get('prepaidSettingsReset').disabled,false);
+  get('prepaidAlias').value='旧卡草稿';
+  ui.editPrepaid();
+  ui.api.auth=async()=>({...sim,sim_tag:'55667788',alias:'新卡'});
+  await ui.readPrepaid();
+  assert.equal(get('prepaidAlias').value,'新卡');
+  assert.equal(get('prepaidEnabled').checked,false);
+  assert.equal(get('prepaidSettingsReset').disabled,true);
+  assert.equal(writes,1);
+  ui.clearPrepaid();
+  assert.equal(get('prepaidSave').disabled,true);
+  assert.equal(get('prepaidAlias').value,'');
+}
+console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM replacement and logout');

@@ -518,6 +518,12 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::BluetoothModeStatus { .. } | AuthCommand::BluetoothModeSet { .. }
     );
+    let prepaid = matches!(
+        request.command,
+        AuthCommand::PrepaidStatus { .. }
+            | AuthCommand::PrepaidConfigure { .. }
+            | AuthCommand::PrepaidReset { .. }
+    );
     let usb_share = matches!(
         request.command,
         AuthCommand::UsbShareStatus { .. } | AuthCommand::UsbShareSet { .. }
@@ -607,12 +613,7 @@ pub(crate) async fn handle(
             crate::bluetooth_mode::set(&auth, &token, &expected, &mode)
         })
         .await?
-    } else if matches!(
-        request.command,
-        AuthCommand::PrepaidStatus { .. }
-            | AuthCommand::PrepaidConfigure { .. }
-            | AuthCommand::PrepaidReset { .. }
-    ) {
+    } else if prepaid {
         let fw = forwarding.clone();
         let command = request.command;
         tokio::task::spawn_blocking(move || {
@@ -915,6 +916,7 @@ pub(crate) async fn handle(
                 || bluetooth_mode
                 || usb_share
                 || status_read
+                || prepaid
                 || cellular_change
                 || call_history
                 || sms_management

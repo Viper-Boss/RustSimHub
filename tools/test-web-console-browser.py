@@ -817,6 +817,53 @@ def verify_phone(page):
     assert page.locator('#phoneReceipt').is_hidden()
     fixture('ready')
 
+def verify_prepaid_settings(page, width):
+    fixture('network-samples', consoleData=dict(prepaid={}))
+    enabled = page.locator('#prepaidEnabled')
+    save = page.locator('#prepaidSave')
+    reset = page.locator('#prepaidSettingsReset')
+    retry = page.locator('#prepaidRetry')
+    status = page.locator('#prepaidSettingsStatus')
+    start = len(fixture()['calls'])
+    try:
+        expect(save).to_be_enabled()
+        expect(enabled).not_to_be_checked()
+        expect(reset).to_be_disabled()
+        enabled.check()
+        page.locator('#prepaidLastDate').fill('2026-01-01')
+        page.locator('#prepaidAlias').fill('Fixture SIM')
+        save.click()
+        expect(reset).to_be_enabled()
+        expect(enabled).to_be_checked()
+        expect(page.locator('#prepaidQuickReset')).to_be_enabled()
+        fixture('prepaid-read-failed')
+        page.evaluate("location.hash='overview'")
+        page.locator('#page-overview.active').wait_for()
+        page.evaluate("location.hash='settings'")
+        expect(retry).to_be_visible()
+        expect(retry).to_be_enabled()
+        expect(save).to_be_disabled()
+        expect(reset).to_be_disabled()
+        expect(status).to_contain_text('失败')
+        fixture('network-samples')
+        retry.click()
+        expect(reset).to_be_enabled()
+        expect(enabled).to_be_checked()
+        expect(page.locator('#prepaidAlias')).to_have_value('Fixture SIM')
+        expect(status).not_to_contain_text('失败')
+        page.locator('#prepaidAlias').fill('Fixture SIM 2')
+        expect(save).to_be_enabled()
+        with page.expect_response(lambda r: r.url == origin+'/api/v2' and
+                                  r.request.post_data_json['command']['op'] == 'prepaid_configure') as saved:
+            save.click()
+        assert saved.value.json()['result']['alias'] == 'Fixture SIM 2'
+        expect(reset).to_be_enabled()
+        ops = [c['op'] for c in fixture()['calls'][start:]]
+        assert ops.count('prepaid_configure') == 2 and 'prepaid_reset' not in ops, ops
+        print(f'PASS prepaid enable, failed read, retry and save at {width}px')
+    finally:
+        fixture('network-samples', consoleData=dict(prepaid=None))
+
 def verify_network_policy(page):
     fixture('network-fallback')
     page.locator('#networkDetailsRefresh').click()
@@ -1536,9 +1583,15 @@ def verify_workspace(browser):
             assert page.locator('#settingsRelease').text_content()=='应用 176'
             assert page.locator('#settingsVersion').text_content()=='正在运行应用 176 · 软件 v0.1.0'
             assert page.locator('#hwVersion').text_content()=='应用 176'
+            assert page.locator('#appSpaceFree').text_content()=='49.0 MiB'
+            app_card = page.locator('.update-card')
+            assert app_card.evaluate("e=>e.scrollWidth<=e.clientWidth+1 && e.getBoundingClientRect().right<=innerWidth")
+            app_card.screenshot(path=str(out/f'app-space-{width}.png'), animations='disabled')
             assert settings.locator('.performance-tile').evaluate_all("tiles=>tiles.every(e=>e.scrollWidth<=e.clientWidth+1)")
             assert settings.evaluate("e=>e.getBoundingClientRect().right<=innerWidth")
             settings.screenshot(path=str(out/f'settings-resources-{width}.png'), animations='disabled')
+            if width in (390, 1440):
+                verify_prepaid_settings(page, width)
             if width == 390:
                 fixture('ready')
                 page.locator('#refreshButton').evaluate('b=>b.click()')

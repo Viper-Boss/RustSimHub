@@ -22,6 +22,9 @@ pub(crate) fn dispatch(auth: &Mutex<Auth>, command: AuthCommand) -> Result<Value
         auth.recent_owner(&token)?;
     } else {
         auth.owner_session(&token)?;
+        // A read-only status query may take seconds. Do not block unrelated
+        // session checks (including prepaid status) while waiting for IPC.
+        drop(auth);
     }
     crate::bluetooth_mode::request_on(
         b"rustsimhub-usb-share-v1",

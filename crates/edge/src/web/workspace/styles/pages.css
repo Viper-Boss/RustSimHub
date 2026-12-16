@@ -1733,6 +1733,53 @@
   margin: 0;
 }
 
+.app-space:not([hidden]) {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  color: var(--text-2);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+.app-space > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+
+.app-space strong {
+  color: var(--lime);
+  font-size: var(--font-body);
+}
+
+.app-space-meter {
+  height: 6px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--lime-dim);
+}
+
+.app-space-meter i {
+  height: 100%;
+  background: var(--lime);
+  border-radius: inherit;
+}
+
+.app-space[data-low="true"] strong {
+  color: var(--orange);
+}
+
+.app-space[data-low="true"] i {
+  background: var(--orange);
+}
+
 .update-card .button {
   grid-column: 1/-1;
   margin-top: 5px;

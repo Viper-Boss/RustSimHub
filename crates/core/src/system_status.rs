@@ -151,6 +151,25 @@ fn storage_bytes(path: &Path) -> Option<(u64, u64, u64)> {
     storage_parts(fs.f_blocks, fs.f_bfree, fs.f_bavail, fs.f_frsize)
 }
 
+fn app_storage_bytes(selected: &Path, data: &Path) -> Option<(u64, u64, u64)> {
+    use rustix::fs::{open, Mode, OFlags};
+    use std::os::unix::fs::MetadataExt;
+
+    // Inspect the read-only bind itself, independent of manifest permissions.
+    // An unmounted placeholder or a bind of the root/data volume is not an
+    // app partition. Keep the same directory open through both checks.
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let dir = File::from(open(selected, flags, Mode::empty()).ok()?);
+    let device = dir.metadata().ok()?.dev();
+    for other in [selected.parent()?, Path::new("/"), data] {
+        if device == std::fs::metadata(other).ok()?.dev() {
+            return None;
+        }
+    }
+    let fs = rustix::fs::fstatvfs(&dir).ok()?;
+    storage_parts(fs.f_blocks, fs.f_bfree, fs.f_bavail, fs.f_frsize)
+}
+
 fn storage_parts(blocks: u64, bfree: u64, bavail: u64, frsize: u64) -> Option<(u64, u64, u64)> {
     let total = blocks.checked_mul(frsize)?;
     let free = bfree.checked_mul(frsize)?;
@@ -186,6 +205,15 @@ fn selected_epoch(path: &Path) -> Option<u64> {
     value.get("epoch")?.as_u64().filter(|epoch| *epoch > 0)
 }
 
+// A build label is independent of the updater's selected manifest epoch.
+fn build_epoch(raw: Option<&str>) -> Option<u64> {
+    let value = raw?;
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse::<u64>().ok().filter(|epoch| *epoch > 0)
+}
+
 pub(crate) fn snapshot() -> Value {
     let stat = read_bounded(Path::new("/proc/stat")).unwrap_or_default();
     let mem = read_bounded(Path::new("/proc/meminfo")).unwrap_or_default();
@@ -193,12 +221,15 @@ pub(crate) fn snapshot() -> Value {
     let storage = storage_bytes(Path::new("/"));
     // Core sees the persistent data partition through this systemd bind mount.
     // The host path /var/lib/rustsimhub is intentionally hidden in this service.
-    let data_storage = storage_bytes(Path::new("/var/lib/rustsimhub-core/state"));
+    let data = Path::new("/var/lib/rustsimhub-core/state");
+    let data_storage = storage_bytes(data);
+    let app_storage = app_storage_bytes(Path::new("/opt/rustsimhub/selected"), data);
     let string = |path: &str| read_bounded(Path::new(path)).and_then(|t| clean(&t));
     json!({
         "schema": 1,
         "firmware_version": env!("CARGO_PKG_VERSION"),
         "firmware_epoch": selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json")),
+        "build_epoch": build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH")),
         "model": string("/proc/device-tree/model"),
         "kernel": string("/proc/sys/kernel/osrelease"),
         "os": read_bounded(Path::new("/etc/os-release")).and_then(|t| pretty_name(&t)),
@@ -216,6 +247,10 @@ pub(crate) fn snapshot() -> Value {
         "data_storage_free_bytes": data_storage.map(|s| s.1),
         "data_storage_used_bytes": data_storage.map(|s| s.0 - s.2),
         "data_storage_reserved_bytes": data_storage.map(|s| s.2 - s.1),
+        "app_storage_total_bytes": app_storage.map(|s| s.0),
+        "app_storage_free_bytes": app_storage.map(|s| s.1),
+        "app_storage_used_bytes": app_storage.map(|s| s.0 - s.2),
+        "app_storage_reserved_bytes": app_storage.map(|s| s.2 - s.1),
         "temperature_c": temperature(),
         "uptime_seconds": read_bounded(Path::new("/proc/uptime")).and_then(|t| first_f64(&t)).map(|v| v as u64),
         "wifi": wifi_status(),
@@ -307,6 +342,61 @@ mod tests {
     }
 
     #[test]
+    fn app_storage_requires_a_separate_mounted_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let selected = directory.path().join("selected");
+        let data = directory.path();
+        assert_eq!(app_storage_bytes(&selected, data), None);
+        std::fs::create_dir(&selected).unwrap();
+        assert_eq!(app_storage_bytes(&selected, data), None);
+        let link = directory.path().join("link");
+        std::os::unix::fs::symlink("/dev/shm", &link).unwrap();
+        assert_eq!(app_storage_bytes(&link, data), None);
+        let mounted = Path::new("/dev/shm");
+        assert_eq!(app_storage_bytes(mounted, mounted), None);
+    }
+
+    #[test]
+    fn app_storage_can_measure_a_distinct_mount_without_a_manifest() {
+        use std::os::unix::fs::MetadataExt;
+
+        // A dedicated tmpfs provides an unprivileged stand-in for a bind.
+        let mounted = Path::new("/dev/shm");
+        let root = Path::new("/");
+        let Some((total, _, _)) = storage_bytes(mounted) else {
+            return;
+        };
+        if mounted.is_symlink() {
+            return;
+        }
+        let device = std::fs::metadata(mounted).unwrap().dev();
+        if [root, Path::new("/dev")]
+            .iter()
+            .all(|path| std::fs::metadata(path).unwrap().dev() != device)
+        {
+            assert_eq!(app_storage_bytes(mounted, root).unwrap().0, total);
+        }
+    }
+
+    #[test]
+    fn build_epoch_accepts_only_positive_decimal_integers() {
+        assert_eq!(build_epoch(None), None);
+        for bad in [
+            "",
+            "0",
+            "-1",
+            "+1",
+            "1.5",
+            " 1",
+            "1 ",
+            "18446744073709551616",
+        ] {
+            assert_eq!(build_epoch(Some(bad)), None, "{bad}");
+        }
+        assert_eq!(build_epoch(Some("191")), Some(191));
+    }
+
+    #[test]
     fn selected_epoch_requires_a_bounded_positive_integer_manifest() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("manifest.json");
@@ -342,6 +432,7 @@ mod tests {
             "schema",
             "firmware_version",
             "firmware_epoch",
+            "build_epoch",
             "model",
             "kernel",
             "os",
@@ -359,6 +450,10 @@ mod tests {
             "data_storage_free_bytes",
             "data_storage_used_bytes",
             "data_storage_reserved_bytes",
+            "app_storage_total_bytes",
+            "app_storage_free_bytes",
+            "app_storage_used_bytes",
+            "app_storage_reserved_bytes",
             "temperature_c",
             "uptime_seconds",
             "wifi",
@@ -368,6 +463,10 @@ mod tests {
         .collect();
         assert_eq!(keys, expected);
         assert_eq!(value["firmware_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(
+            value["build_epoch"],
+            json!(build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH")))
+        );
     }
 
     #[test]

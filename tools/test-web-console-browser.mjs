@@ -14,6 +14,18 @@ replace("case 'nkn_status':return report();", "case 'nkn_status':return mode.sta
 const assemblyNetwork = fixture.match(/^ case 'set_network_policy':[^\n]*\n case 'network_diagnostics':\{[\s\S]+?^ \}\n(?= case 'network_status':)/m);
 assert.ok(assemblyNetwork, 'base fixture network policy and diagnostics cases');
 replace(assemblyNetwork[0], '');
+replace("case 'prepaid_status':return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};",`case 'prepaid_status':
+  if(mode==='prepaid-read-failed')return {error:'denied'};
+  return {available:true,sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[],
+   ...(mode==='network-samples'?consoleData.prepaid?.saved:null)};
+ case 'prepaid_configure':{
+  assert.equal(mode,'network-samples');assert.ok(consoleData.prepaid);
+  const {expected_sim_tag,...config}=c.config;
+  assert.equal(expected_sim_tag,'11223344');assert.equal(config.enabled,true);
+  assert.equal(config.mode,'days');assert.equal(config.days,180);
+  consoleData.prepaid.saved={...config,status:'ok',remaining_days:180};
+  return {available:true,sim_ready:true,sim_tag:expected_sim_tag,targets:[],...consoleData.prepaid.saved};
+ }`);
 replace("case 'network_status':case 'sms_management_status':return {available:false};", `case 'network_status':{
   const devices=[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}];
   if(mode==='topbar-basic-down')devices.push({kind:'cellular',managed:true,state:30,local_ipv4:[]});
@@ -328,7 +340,7 @@ replace("case 'health':return {history_read_api:false,wifi_provisioning_api:fals
 replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,",
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:mode==='network-samples'?0.34:null,memory_total_bytes:mode==='network-samples'?400000000:null,memory_available_bytes:mode==='network-samples'?300000000:null,");
 replace("case 'system_status':return", "case 'system_status':if(mode==='hardware-failed')return {error:'denied'};return");
-replace("firmware_version:'0.1.0',model:", "firmware_version:'0.1.0',...(mode==='network-samples'?{firmware_epoch:176}:{}),model:");
+replace("firmware_version:'0.1.0',model:", "firmware_version:'0.1.0',...(mode==='network-samples'?{firmware_epoch:176,app_storage_total_bytes:800*1048576,app_storage_free_bytes:49*1048576}:{}),model:");
 replace("model:null,kernel:null,os:null,cpu_cores:null", "model:'UFI003 4G Modem Stick',kernel:'6.12',os:'Debian GNU/Linux 13',cpu_cores:4");
 replace("storage_total_bytes:null,storage_free_bytes:null,", "storage_total_bytes:mode==='network-samples'?1200000000:null,storage_free_bytes:mode==='network-samples'?450000000:null,data_storage_total_bytes:mode==='network-samples'?4000000000:null,data_storage_free_bytes:mode==='network-samples'?3000000000:null,");
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
