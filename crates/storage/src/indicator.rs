@@ -8,15 +8,21 @@ pub struct IndicatorSnapshot {
     pub calls: Vec<(String, i32, i32)>,
 }
 impl Handle {
-    pub fn indicator_version(&self) -> Result<(i64, i64, i64)> {
-        self.call(|db|Ok(db.connection.query_row("SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM call_events) FROM meta WHERE singleton=1",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?))
+    pub fn indicator_version(&self) -> Result<(i64, i64, i64, i64)> {
+        self.call(|db| {
+            Ok(db.connection.query_row(
+                "SELECT line_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events),(SELECT COALESCE(MAX(seq),0) FROM call_events),(SELECT COUNT(*) FROM call_history_hidden) FROM meta WHERE singleton=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?)
+        })
     }
     pub fn indicator_snapshot(&self) -> Result<IndicatorSnapshot> {
         self.call(|db| {
             let mut value = IndicatorSnapshot::default();
             let mut s = db.connection.prepare("SELECT id FROM inbox WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| r.get::<_, String>(0))? { value.sms.push(row?); }
-            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND availability='observed' ORDER BY seq LIMIT 32769")?;
+            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND (availability='observed' OR state=7) AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,i32>(2)?)))? { value.calls.push(row?); }
             if value.sms.len()>32768 || value.calls.len()>32768 { return Err(Error::Full); }
             Ok(value)
@@ -53,19 +59,44 @@ mod tests {
         assert_ne!(first, next);
         let s = h.indicator_snapshot().unwrap();
         assert_eq!(s.sms, ["sms-two"]);
-        // Changing SIM invalidates live call observations, including preloaded
-        // fixture rows. Do not signal a missed call until this line is observed.
-        assert!(s.calls.is_empty());
+        // Confirmed ended calls (state=7) on the current line survive
+        // availability=reconciling so unacknowledged missed calls persist
+        // across calls_unavailable and database reopen, while old lines stay isolated.
+        assert_eq!(s.calls, [("call-two".into(), 1, 7)]);
+        // A ringing call (state=3) must stop flashing once unavailable.
         h.call(|db| {
             db.connection.execute(
-                "UPDATE calls SET availability='observed' WHERE id='call-two'",
+                "INSERT INTO calls(id,line_epoch,backend,source,fingerprint,number,direction,state,reason,availability)
+                 VALUES('ring-two',2,'fixture','ring',zeroblob(32),'',1,3,0,'observed')",
                 [],
             )?;
             Ok(())
         })
         .unwrap();
-        let s = h.indicator_snapshot().unwrap();
-        assert_eq!(s.calls[0].0, "call-two");
+        assert_eq!(h.indicator_snapshot().unwrap().calls.len(), 2);
+        h.calls_unavailable(vec!["ring-two".into(), "call-two".into()])
+            .unwrap();
+        assert_eq!(
+            h.indicator_snapshot().unwrap().calls,
+            [("call-two".into(), 1, 7)]
+        );
+        drop(h);
+        drop(store);
+        let reopened = Store::open(dir.path()).unwrap();
+        let h = reopened.handle();
+        assert_eq!(
+            h.indicator_snapshot().unwrap().calls,
+            [("call-two".into(), 1, 7)]
+        );
+        let before_hide = h.indicator_version().unwrap();
+        h.call(|db| {
+            db.connection
+                .execute("INSERT INTO call_history_hidden(id) VALUES('call-two')", [])?;
+            Ok(())
+        })
+        .unwrap();
+        assert_ne!(h.indicator_version().unwrap(), before_hide);
+        assert!(h.indicator_snapshot().unwrap().calls.is_empty());
         h.call(|db| {
             let version: i64 = db
                 .connection

@@ -73,6 +73,8 @@ pub struct Inputs {
     pub ringing: bool,
     pub cellular_connected: bool,
     pub wifi_connected: bool,
+    pub cellular_internet: bool,
+    pub wifi_internet: bool,
     pub internet: bool,
 }
 
@@ -159,11 +161,11 @@ impl Policy {
         if input.configuring {
             return pulse(White, now);
         }
-        let base = if !input.internet {
-            Yellow
-        } else if input.cellular_connected {
+        let cellular_online = input.cellular_connected && input.cellular_internet;
+        let wifi_online = input.wifi_connected && input.wifi_internet;
+        let base = if cellular_online {
             Green
-        } else if input.wifi_connected {
+        } else if wifi_online {
             Blue
         } else {
             Yellow
@@ -204,6 +206,7 @@ mod tests {
     fn online() -> Inputs {
         Inputs {
             wifi_connected: true,
+            wifi_internet: true,
             internet: true,
             ..Inputs::default()
         }
@@ -243,8 +246,13 @@ mod tests {
         let mut p = Policy::default();
         let mut s = online();
         assert_eq!(p.frame(s, 0, None), Color::Blue);
+        // Cellular connected without its own cached internet must stay Blue on Wi-Fi.
         s.cellular_connected = true;
+        assert_eq!(p.frame(s, 0, None), Color::Blue);
+        s.cellular_internet = true;
         assert_eq!(p.frame(s, 0, None), Color::Green);
+        s.cellular_internet = false;
+        s.wifi_internet = false;
         s.internet = false;
         assert_eq!(p.frame(s, 0, None), Color::Yellow);
         s.wifi_connected = false;
@@ -337,6 +345,7 @@ mod tests {
                     unread_sms: sms,
                     missed_calls: missed,
                     cellular_connected: cellular,
+                    cellular_internet: cellular,
                     ..online()
                 };
                 for t in (0..len * 300).step_by(10) {

@@ -268,6 +268,41 @@ class ArtifactChecks(unittest.TestCase):
         self.assertFalse((self.artifacts/'new').exists())
         self.assertEqual(self.run_cli(['--report', str(self.manifest)])[0], 1)
 
+    def test_c17_parser_and_index_are_both_pinned_before_execution(self):
+        source = audit.pinned_sources()
+        snapshot = self.base/audit.AUDIO_SNAPSHOT
+        index = self.base/'docs/kernel-artifact-audit/source-index.json'
+        index.parent.mkdir(parents=True)
+        original = (audit.ROOT/'docs/kernel-artifact-audit/source-index.json').read_bytes()
+        index.write_bytes(original)
+        for name, payload in source.items():
+            path = snapshot if name == audit.AUDIO_SOURCE else self.base/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(payload)
+        live = self.base/audit.AUDIO_SOURCE
+        live.write_bytes(b'raise AssertionError("live installer executed")')
+        with patch.object(audit, 'ROOT', self.base):
+            # No Git repository or working-tree installer is needed for this read.
+            audit.prepare(self.value)
+            changed = snapshot.read_bytes()[:-1] + b'!'
+            snapshot.write_bytes(changed)
+            with self.assertRaisesRegex(audit.Invalid, 'source_bytes'):
+                audit.prepare(self.value)
+            forged = json.loads(original)
+            row = next(r for r in forged['files'] if r['path'] == audit.AUDIO_SOURCE)
+            row['sha256'] = hashlib.sha256(changed).hexdigest()
+            index.write_text(json.dumps(forged))
+            with self.assertRaisesRegex(audit.Invalid, 'source_index_bytes'):
+                audit.prepare(self.value)
+            index.write_bytes(original)
+            snapshot.unlink()
+            with self.assertRaises(audit.Missing):
+                audit.prepare(self.value)
+            live.write_bytes(source[audit.AUDIO_SOURCE])
+            snapshot.symlink_to(live)
+            with self.assertRaisesRegex(audit.Invalid, 'unsafe_input'):
+                audit.prepare(self.value)
+
     def test_pinned_mode_uses_existing_locks_and_retains_real_artifact_gaps(self):
         self.value = dict(schema=1, mode='pinned', source_commit=audit.REFERENCE, mappings=[])
         code, result = self.run_cli()

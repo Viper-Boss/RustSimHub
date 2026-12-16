@@ -131,6 +131,68 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
 }
 
 #[test]
+fn receipt_failure_is_atomic_optional_and_follows_retention() {
+    let (d, q) = enabled();
+    // An older schema has no diagnostic table. The first open must preserve its state.
+    q.conn.execute_batch("DROP TABLE receipt_failure").unwrap();
+    drop(q);
+    let mut q = Queue::open(d.path(), binding()).unwrap();
+    q.ingest(&binding(), 1, head(6), Some(&message())).unwrap();
+    let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+    let record = q.receipts(0, 1).unwrap().remove(0);
+    assert_eq!(record.state, State::InFlight);
+    assert!(serde_json::to_value(record)
+        .unwrap()
+        .get("failure_reason")
+        .is_none());
+    q.conn
+        .execute_batch(
+            "CREATE TRIGGER reject_failure BEFORE INSERT ON receipt_failure
+         BEGIN SELECT RAISE(ABORT,'synthetic'); END;",
+        )
+        .unwrap();
+    assert!(q
+        .finish_report(&binding(), &claim, State::Failed, Some(crate::Failure::Tls))
+        .is_err());
+    assert_eq!(q.receipts(0, 1).unwrap()[0].state, State::InFlight);
+    q.conn.execute_batch("DROP TRIGGER reject_failure").unwrap();
+    q.finish_report(&binding(), &claim, State::Failed, Some(crate::Failure::Tls))
+        .unwrap();
+    assert!(matches!(
+        q.finish_report(
+            &binding(),
+            &claim,
+            State::Unknown,
+            Some(crate::Failure::Deadline)
+        ),
+        Err(Error::Stale)
+    ));
+    drop(q);
+    let mut q = Queue::open(d.path(), binding()).unwrap();
+    assert_eq!(
+        q.receipts(0, 1).unwrap()[0].failure_reason,
+        Some(crate::Failure::Tls)
+    );
+    let page = q.log_page(LogFilter::default(), None, 1).unwrap();
+    let record = serde_json::to_value(&page.records[0]).unwrap();
+    assert_eq!(record["failure_reason"], "tls");
+    assert_eq!(record["state"], "failed");
+    q.conn
+        .execute(
+            "UPDATE receipt_failure SET reason='synthetic_private_value'",
+            [],
+        )
+        .unwrap();
+    assert!(q.receipts(0, 1).unwrap()[0].failure_reason.is_none());
+    assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 1);
+    let count: i64 = q
+        .conn
+        .query_row("SELECT count(*) FROM receipt_failure", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
 fn failed_extended_edit_keeps_policy_cursor_and_receipts_unchanged() {
     let (_d, mut q) = enabled();
     let before = serde_json::to_value(q.policy_view().unwrap()).unwrap();
@@ -178,6 +240,26 @@ fn cached_policy_is_reused_but_never_hides_changed_or_corrupt_database_bytes() {
         .unwrap();
     assert!(q.status().is_err());
     assert!(q.ingest(&binding(), 2, head(6), Some(&message())).is_err());
+}
+
+#[test]
+fn recent_receipts_use_an_exclusive_descending_cursor_without_changing_legacy_order() {
+    let (_dir, mut queue) = enabled();
+    for _ in 0..3 {
+        queue
+            .enqueue_test(&binding(), 1, &id(), TARGET, LineEpoch(2))
+            .unwrap();
+    }
+    let sequences = |rows: Vec<Receipt>| rows.into_iter().map(|row| row.seq).collect::<Vec<_>>();
+    assert_eq!(
+        sequences(queue.recent_receipts(None, 2).unwrap()),
+        ["3", "2"]
+    );
+    assert_eq!(sequences(queue.recent_receipts(Some(2), 2).unwrap()), ["1"]);
+    assert!(queue.recent_receipts(Some(1), 2).unwrap().is_empty());
+    assert!(queue.recent_receipts(Some(0), 2).is_err());
+    assert!(queue.recent_receipts(None, 33).is_err());
+    assert_eq!(sequences(queue.receipts(0, 3).unwrap()), ["1", "2", "3"]);
 }
 
 fn probe() -> (TempDir, Queue, String) {
@@ -609,7 +691,7 @@ fn real_sqlite_full_rolls_back_new_payload_and_cursor_without_losing_unknown() {
     let before = q.event_cursor().unwrap();
     assert!(matches!(
         q.ingest(&binding(), 1, head(7), Some(&sms)),
-        Err(Error::Storage)
+        Err(Error::Full)
     ));
     assert_eq!(q.event_cursor().unwrap().seq, before.seq);
     assert_eq!(q.status().unwrap().queued, 0);
@@ -724,7 +806,7 @@ fn real_filesystem_enospc_preserves_unknown_and_cursor_then_recovers_once() {
     sms.body = "a".repeat(4096);
     assert!(matches!(
         q.ingest(&binding(), 1, head(7), Some(&sms)),
-        Err(Error::Storage)
+        Err(Error::Full | Error::Storage)
     ));
     assert_eq!(q.event_cursor().unwrap().seq, before.seq);
     assert_eq!(q.status().unwrap().queued, 0);
@@ -1315,4 +1397,70 @@ fn synthetic_provider_messages_are_explicit_fixed_content() {
         );
         assert!(crate::model::test_https(&request).acknowledged(200, b"{\"code\":200,\"ok\":true}"));
     }
+}
+
+#[test]
+fn clearing_the_forwarding_log_preserves_delivery_and_test_replay_receipts() {
+    let (_dir, mut queue) = enabled();
+    let confirmed = queue
+        .enqueue_test(&binding(), 1, &id(), TARGET, LineEpoch(2))
+        .unwrap();
+    let pending = queue
+        .enqueue_test(&binding(), 1, &id(), TARGET, LineEpoch(2))
+        .unwrap();
+    queue
+        .conn
+        .execute(
+            "UPDATE jobs SET state='confirmed',request=NULL WHERE id=?",
+            [&confirmed.id],
+        )
+        .unwrap();
+    let filter = || LogFilter {
+        kind: Some("test".into()),
+        ..LogFilter::default()
+    };
+    let page = queue.log_page(filter(), None, 16).unwrap();
+    assert_eq!(page.removable, 1);
+    assert!(page.records[0].recorded_at.is_some());
+    let through = page.through.parse().unwrap();
+    let newer = queue
+        .enqueue_test(&binding(), 1, &id(), TARGET, LineEpoch(2))
+        .unwrap();
+    queue
+        .conn
+        .execute(
+            "UPDATE jobs SET state='failed',request=NULL WHERE id=?",
+            [&newer.id],
+        )
+        .unwrap();
+    assert_eq!(
+        queue
+            .clear_log(&binding(), filter(), through, None)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        queue
+            .clear_log(&binding(), filter(), through, None)
+            .unwrap(),
+        0
+    );
+    let visible = queue.log_page(filter(), None, 16).unwrap();
+    assert_eq!(
+        visible
+            .records
+            .iter()
+            .map(|r| r.receipt.id.clone())
+            .collect::<Vec<_>>(),
+        [newer.id, pending.id]
+    );
+    assert_eq!(
+        queue
+            .test_receipt(&binding(), &confirmed.id)
+            .unwrap()
+            .unwrap()
+            .state,
+        State::Confirmed
+    );
+    assert_eq!(queue.receipts(0, 16).unwrap().len(), 3);
 }

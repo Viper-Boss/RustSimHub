@@ -29,13 +29,39 @@ const list=value=>Array.isArray(value)?value.filter(v=>typeof v==='string'&&v.tr
 const join=value=>list(value).length?list(value).join('、'):'暂无';
 const measurement=(value,unit,positive=false)=>Number.isFinite(value)&&(!positive||value>0)?`${value.toFixed(1)} ${unit}`:null;
 const chartRate=value=>Number.isFinite(value)&&value>=0?value:null;
-export function radioRows(cellular={}){
- cellular=record(cellular);const c=record(cellular.serving_cell),f=record(c.channel_derived);
+export function servingFrequencies(servingCell){
+ const c=servingCell?.available===false?{}:record(servingCell),f=record(c.channel_derived);
  const frequency=value=>measurement(value,'MHz',true)===null?null:`${measurement(value,'MHz',true)}（按信道计算）`;
- return [['运营商',text(cellular.operator)],['注册状态',({home:'本地注册',roaming:'漫游',searching:'搜索网络',denied:'注册被拒绝'})[cellular.registration]||text(cellular.registration)],['接入制式',join(cellular.access_technologies)],['信号质量',Number.isFinite(cellular.signal_percent)&&cellular.signal_percent>=0&&cellular.signal_percent<=100?`${cellular.signal_percent}%`:null],['当前驻留频段',Number.isInteger(f.band)&&f.band>0?`LTE B${f.band}`:null],['下行频率',frequency(f.downlink_mhz)],['上行频率',frequency(f.uplink_mhz)],['当前带宽',measurement(c.bandwidth_mhz,'MHz',true)||'设备暂未提供'],['小区 ID',typeof c.cell_id==='string'&&/^[0-9a-f]+$/i.test(c.cell_id)?`0x${c.cell_id}`:null],['物理小区 ID',text(c.physical_cell_id)],['TAC',typeof c.tracking_area_code==='string'&&/^[0-9a-f]+$/i.test(c.tracking_area_code)?`0x${c.tracking_area_code}`:null],['EARFCN 信道',Number.isInteger(c.earfcn)&&c.earfcn>=0?c.earfcn:null],['RSRP',measurement(c.rsrp,'dBm')],['RSRQ',measurement(c.rsrq,'dB')],['SINR',measurement(c.sinr,'dB')],['允许使用的频段（不是当前驻留）',join(cellular.configured_bands)]];
+ return {downlink:frequency(f.downlink_mhz),uplink:frequency(f.uplink_mhz),bandwidth:measurement(c.bandwidth_mhz,'MHz',true)};
+}
+export function radioRows(cellular={}){
+ cellular=cellular?.available===false?{}:record(cellular);
+ const c=cellular.serving_cell?.available===false?{}:record(cellular.serving_cell),f=record(c.channel_derived);
+ const {downlink,uplink,bandwidth}=servingFrequencies(c);
+ return [['运营商',text(cellular.operator)],['注册状态',({home:'本地注册',roaming:'漫游',searching:'搜索网络',denied:'注册被拒绝'})[cellular.registration]||text(cellular.registration)],['接入制式',join(cellular.access_technologies)],['信号质量',Number.isFinite(cellular.signal_percent)&&cellular.signal_percent>=0&&cellular.signal_percent<=100?`${cellular.signal_percent}%`:null],['当前驻留频段',Number.isInteger(f.band)&&f.band>0?`LTE B${f.band}`:null],['下行频率',downlink],['上行频率',uplink],['当前带宽',bandwidth||'设备暂未提供'],['小区 ID',typeof c.cell_id==='string'&&/^[0-9a-f]+$/i.test(c.cell_id)?`0x${c.cell_id}`:null],['物理小区 ID',text(c.physical_cell_id)],['TAC',typeof c.tracking_area_code==='string'&&/^[0-9a-f]+$/i.test(c.tracking_area_code)?`0x${c.tracking_area_code}`:null],['EARFCN 信道',Number.isInteger(c.earfcn)&&c.earfcn>=0?c.earfcn:null],['RSRP',measurement(c.rsrp,'dBm')],['RSRQ',measurement(c.rsrq,'dB')],['SINR',measurement(c.sinr,'dB')],['允许使用的频段（不是当前驻留）',join(cellular.configured_bands)]];
+}
+export function checkedWifiCatalogue(result,scanned){
+ // During setup Core can return a pre-AP snapshot instead of the live cache.
+ // These rows never describe a current connection or a new station scan.
+ const snapshot=result?.source==='before_setup_ap'||result?.source==='before_setup_ap_scan';
+ if(snapshot){
+  const age=result.snapshot_age_seconds;
+  if(scanned!==false||result.wifi_enabled!==true||!Number.isInteger(age)||age<0||age>3600||
+    (result.source==='before_setup_ap_scan'&&result.scan_cache_known!==true))throw Error('热点前网络快照格式无效');
+ }else if(result?.source!==(scanned?'station_scan':'networkmanager_cache'))throw Error('网络列表格式无效');
+ if(result.schema!==1||result.scan_requested!==scanned||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32)throw Error('网络列表格式无效');
+ for(const n of result.networks){
+  if(!n||(snapshot&&n.connected!==false)||typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
+ }
+ return result;
+}
+export function isNetworkTestLink(device) {
+ return typeof device?.interface === 'string' && /^[a-zA-Z0-9_-]{1,15}$/.test(device.interface) &&
+   typeof device.state === 'string' && device.state.startsWith('100 ') &&
+   list(device.ipv4).length > 0 && list(device.dns_ipv4).length > 0;
 }
 export class NetworkPanel {
- constructor({document,request,getToken,runTest,onSample=()=>{},getDevicePin,loadPolicyJournal,savePolicyJournal,confirm=()=>false}){Object.assign(this,{doc:document,request,getToken,runTest,onSample,getDevicePin,loadPolicyJournal,savePolicyJournal,confirm});this.epoch=0;this.running=false;this.timer=null;this.sample=null;this.editing=false;this.history=[];this.pending=null;this.testing=false;this.loading=false;this.journal=null;this.policyBusy=false;this.policyGeneration=0;
+ constructor({document,request,getToken,runTest,onSample=()=>{},getDevicePin,loadPolicyJournal,savePolicyJournal,transientReadError=()=>false,confirm=()=>false}){Object.assign(this,{doc:document,request,getToken,runTest,onSample,getDevicePin,loadPolicyJournal,savePolicyJournal,transientReadError,confirm});this.epoch=0;this.running=false;this.timer=null;this.sample=null;this.editing=false;this.history=[];this.pending=null;this.testing=false;this.loading=false;this.journal=null;this.policyBusy=false;this.policyGeneration=0;
   this.$=id=>document.getElementById(id);
   this.$('network-refresh').onclick=()=>this.refresh();
   this.$('network-policy-save').onclick=()=>this.savePolicy();
@@ -63,19 +89,21 @@ export class NetworkPanel {
  rows(parent,rows){parent.replaceChildren();for(const [label,value] of rows){const a=this.doc.createElement('dt'),b=this.doc.createElement('dd');a.textContent=label;b.textContent=text(value);parent.append(a,b);}}
  async refresh(){clearTimeout(this.timer);if(!this.running||!this.getToken()||this.doc.hidden){this.schedule();return;}if(this.loading){this.schedule();return;}this.loading=true;const epoch=this.epoch,pin=this.getDevicePin?.(),generation=this.policyGeneration;
   try{requirePolicy(devicePin(pin)&&typeof this.loadPolicyJournal==='function');const reading=this.loadPolicyJournal(pin),response=this.request({op:'network_diagnostics'});const [saved,s]=await Promise.all([reading,response]);this.policyCurrent(epoch,pin);if(s.available!==true)throw Error('网络监测尚未就绪');
-   if(generation===this.policyGeneration)this.useJournal(saved,pin);this.sample=s;this.render(s);this.onSample(s);this.$('network-state').textContent=`已更新 · ${new Date(s.sample_unix_seconds*1000).toLocaleTimeString()} · 仅查看状态不消耗测试流量`;
+   if(generation===this.policyGeneration)this.useJournal(saved,pin);this.sample=s;this.sampleAt=Date.now();this.render(s);this.onSample(s);this.$('network-state').textContent=`已更新 · ${new Date(s.sample_unix_seconds*1000).toLocaleTimeString()} · 仅查看状态不消耗测试流量`;
    if(generation===this.policyGeneration&&!this.pending&&!this.policyBusy){const last=this.journal.receipts.at(-1);this.$('network-policy-state').textContent=last?last.state==='observed'?`原设置 ${last.record.id} 曾已核对；当前配置以上方刷新为准`:`原设置 ${last.record.id} 仍作为未知记录保留；只有修改表单后才能明确保存新设置`:'没有待核对的限额设置；保存不会自动打开蜂窝数据';}
    if(generation===this.policyGeneration&&this.pending){const intent=this.journal.pending;this.$('network-policy-state').textContent=`原设置 ${intent.id} 结果未确认；刷新只核对，不会重新提交`;
     if(samePolicy(s,intent)){const next=policyReceipt(this.journal,{record:intent,state:'observed',boot_id:s.boot_id,observed_unix_seconds:s.sample_unix_seconds});await this.writeJournal(next,this.journal,epoch,pin,generation);this.editing=false;this.$('network-ack-gap').checked=false;this.$('network-policy-state').textContent=`原设置 ${intent.id} 的策略与应用标记已核对；当前配置以上方刷新为准，没有自动启用蜂窝数据`;this.render(s);}
    }
-  }catch(error){if(epoch!==this.epoch)return;this.sample=null;this.onSample(null);this.$('network-state').textContent=error.message||'网络状态暂不可用';this.$('network-policy-save').disabled=true;this.$('network-devices').replaceChildren();this.$('network-radio').replaceChildren();this.$('network-month').replaceChildren();this.$('network-rates').textContent='数据已过期，等待重新连接';this.$('network-interface').replaceChildren();this.history=[];this.draw();}
+  }catch(error){if(epoch!==this.epoch)return;
+   if(this.transientReadError(error)&&this.sample&&Date.now()-this.sampleAt<30000)return;
+   this.sample=null;this.onSample(null);this.$('network-state').textContent=error.message||'网络状态暂不可用';this.$('network-policy-save').disabled=true;this.$('network-devices').replaceChildren();this.$('network-radio').replaceChildren();this.$('network-month').replaceChildren();this.$('network-rates').textContent='数据已过期，等待重新连接';this.$('network-interface').replaceChildren();this.history=[];this.draw();}
   finally{if(epoch===this.epoch){this.loading=false;this.testControls();this.policyControls();this.schedule();}}
  }
  schedule(){if(this.running)this.timer=setTimeout(()=>void this.refresh(),2500);}
  render(s){
   const devices=Array.isArray(s.devices)?s.devices.filter(d=>d!==null&&typeof d==='object'&&!Array.isArray(d)).slice(0,16):[];const parent=this.$('network-devices');parent.replaceChildren();const select=this.$('network-interface'),selected=select.value;select.replaceChildren();
   for(const d of devices){const box=this.doc.createElement('article'),h=this.doc.createElement('h3'),dl=this.doc.createElement('dl');dl.className='network-grid';h.textContent=`${({cellular:'蜂窝数据',wifi:'Wi-Fi',ethernet:'有线 / USB',loopback:'本机'})[d.kind]||text(d.kind)} · ${text(d.interface||d.device)}`;this.rows(dl,[['状态',d.state],['IPv4',join(d.ipv4)],['IPv6',join(d.ipv6)],['IPv4 网关',d.gateway_ipv4],['IPv6 网关',d.gateway_ipv6],['DNS',join([...list(d.dns_ipv4),...list(d.dns_ipv6)])],['APN',d.kind==='cellular'?d.apn:'不适用'],...(d.kind==='cellular'?[]:[['本接口接收',bytes(d.rx_bytes)],['本接口发送',bytes(d.tx_bytes)]])]);box.append(h,dl);parent.append(box);
-   if(typeof d.interface==='string'&&String(d.state).startsWith('100 ')&&list(d.ipv4).length&&list(d.dns_ipv4).length){const option=this.doc.createElement('option');option.value=d.interface;option.textContent=`${d.interface}${d.kind==='cellular'?' · 使用流量':''}`;select.append(option);}
+   if(isNetworkTestLink(d)){const option=this.doc.createElement('option');option.value=d.interface;option.textContent=`${d.interface}${d.kind==='cellular'?' · 使用流量':''}`;select.append(option);}
   }
   if([...select.options].some(o=>o.value===selected))select.value=selected;
   this.rows(this.$('network-radio'),radioRows(s.cellular));const u=record(s.usage),p=record(s.policy);

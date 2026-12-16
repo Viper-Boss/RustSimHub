@@ -23,7 +23,7 @@
    - 安装并启动 `rustsimhub-mdns`。
    结果：7 个服务全部 active，失败单元 0，自动恢复次数未用，mdns active。
 5. 试运行核对、健康检查并确认：14 个网页文件与源码逐字节一致，设备身份、管理员、收件箱 96 条、短信结果不明记录不变，音频路由 7/7，普通蜂窝数据关闭，出厂版本 16 和自动恢复次数保留。**纪元 58 已确认。**
-6. 日常 edge 改址（单独窗口）：旧安装整体移到 `system/edge-local-backup-20261028-first`，用应用 58 的 edge 在初装器同款沙箱中执行 `--prepare-local-media`。主网址改为 `https://rustsimhub-XXXX.local:8443`，`https://192.168.120.167:8443` 作为别名保留；监听地址和媒体配置不变（重新生成的 media.json 与已安装的媒体配置逐字节一致）。
+6. 日常 edge 改址（单独窗口）：旧安装整体移到 `system/edge-local-backup-20261028-first`，用应用 58 的 edge 在初装器同款沙箱中执行 `--prepare-local-media`。主网址改为 `https://rustsimhub-XXXX.local:8443`，`https://192.0.2.167:8443` 作为别名保留；监听地址和媒体配置不变（重新生成的 media.json 与已安装的媒体配置逐字节一致）。
 
 ## 电脑侧验证
 

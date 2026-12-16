@@ -537,3 +537,123 @@ async fn smtp_history_preserves_trusted_date_across_seconds_and_original_owner_c
     q.check_current_claim(&f.auth.lock().unwrap(), &f.store.handle(), &claim)
         .unwrap();
 }
+
+#[tokio::test]
+async fn failed_not_submitted_job_can_be_manually_retried_via_history_backfill() {
+    const THIRD: &str = "77777777-7777-4777-8777-777777777777";
+    let f = Fixture::new();
+    f.incoming("Failed connect message");
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    let preview = f.request(prepare(&f, CHANGE, 1)).await;
+    assert_eq!(
+        preview["preview"]["deliveries"].as_array().unwrap().len(),
+        1
+    );
+    let original_id = preview["preview"]["deliveries"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        f.request(commit(&f, CHANGE, 1, false)).await["state"],
+        "submitted"
+    );
+    {
+        let mut s = f.control.0.lock().unwrap();
+        let q = s.queue.as_mut().unwrap();
+        let claim = q
+            .claim_current(&f.auth.lock().unwrap(), &f.store.handle(), 1)
+            .unwrap()
+            .unwrap();
+        let binding = q.current_binding(&f.auth.lock().unwrap()).unwrap();
+        q.finish_report(
+            &binding,
+            &claim,
+            rustsimhub_forwarder::State::Failed,
+            Some(rustsimhub_forwarder::Failure::Connect),
+        )
+        .unwrap();
+    }
+    let status = f
+        .request(AuthCommand::ForwardingStatus {
+            token: f.token.clone(),
+        })
+        .await;
+    assert_eq!(status["failed"], 1);
+    assert_eq!(status["last_failure_reason"], "connect");
+    // Same-generation history preview must bind to the exact original failed job ID.
+    let retry_preview = f.request(prepare(&f, SECOND, 1)).await;
+    assert_eq!(retry_preview["state"], "prepared");
+    assert_eq!(retry_preview["preview"]["already_queued_or_recorded"], 0);
+    assert_eq!(retry_preview["preview"]["deliveries"][0]["id"], original_id);
+    let retried = f.request(commit(&f, SECOND, 1, false)).await;
+    assert_eq!(retried["state"], "submitted");
+    // Duplicate confirmation on the same batch is idempotent and read-only.
+    let duplicate = f.request(commit(&f, SECOND, 1, false)).await;
+    assert_eq!(duplicate["state"], "submitted");
+    assert_eq!(duplicate["receipts"][0]["id"], original_id);
+    // Consecutive retry failure updates the same job cleanly without PK collision.
+    {
+        let mut s = f.control.0.lock().unwrap();
+        let q = s.queue.as_mut().unwrap();
+        let claim = q
+            .claim_current(&f.auth.lock().unwrap(), &f.store.handle(), 1)
+            .unwrap()
+            .unwrap();
+        assert_eq!(claim.id, original_id);
+        let binding = q.current_binding(&f.auth.lock().unwrap()).unwrap();
+        q.finish_report(
+            &binding,
+            &claim,
+            rustsimhub_forwarder::State::Failed,
+            Some(rustsimhub_forwarder::Failure::Tls),
+        )
+        .unwrap();
+    }
+    let status_after_second_fail = f
+        .request(AuthCommand::ForwardingStatus {
+            token: f.token.clone(),
+        })
+        .await;
+    assert_eq!(status_after_second_fail["failed"], 1);
+    assert_eq!(status_after_second_fail["last_failure_reason"], "tls");
+    // Original batch AND retry batch both archive cleanly (never stuck Busy)
+    // while preserving the original receipt.
+    let archive_first = f
+        .request(AuthCommand::ForwardingHistoryArchive {
+            token: f.token.clone(),
+            expected_generation: 1,
+            request_id: CHANGE.into(),
+            confirmation_id: confirmation(&f, CHANGE),
+        })
+        .await;
+    assert_eq!(archive_first["archived"], true, "{archive_first}");
+    assert_eq!(archive_first["jobs_preserved"], true);
+    let archive_second = f
+        .request(AuthCommand::ForwardingHistoryArchive {
+            token: f.token.clone(),
+            expected_generation: 1,
+            request_id: SECOND.into(),
+            confirmation_id: confirmation(&f, SECOND),
+        })
+        .await;
+    assert_eq!(archive_second["archived"], true, "{archive_second}");
+    assert_eq!(archive_second["jobs_preserved"], true);
+    // Prepare a third retry, then swap SIM card -> commit MUST be rejected.
+    let third_preview = f.request(prepare(&f, THIRD, 1)).await;
+    assert_eq!(third_preview["preview"]["deliveries"][0]["id"], original_id);
+    f.store
+        .handle()
+        .observe_line(LineObservation {
+            backend: "synthetic modem".into(),
+            fingerprint: Some([29; 32]),
+            status: LineStatus::Ready,
+        })
+        .unwrap();
+    assert_eq!(
+        f.request(commit(&f, THIRD, 1, false)).await["error"],
+        "denied"
+    );
+}

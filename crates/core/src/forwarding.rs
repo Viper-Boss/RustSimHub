@@ -55,6 +55,103 @@ impl Controller {
     pub fn service_management(&self) -> bool {
         self.1.is_some()
     }
+    pub(crate) fn notice_targets(&self, auth: &Auth) -> (bool, Vec<(String, String)>) {
+        let Ok(mut state) = self.0.try_lock() else {
+            return (false, Vec::new());
+        };
+        if state.queue.is_none() {
+            if fs::symlink_metadata(&state.directory).is_err() {
+                return (false, Vec::new());
+            }
+            match Queue::open_current(&state.directory, auth) {
+                Ok(queue) => state.queue = Some(queue),
+                Err(_) => return (false, Vec::new()),
+            }
+        }
+        state
+            .queue
+            .as_ref()
+            .and_then(|queue| queue.notice_targets_current(auth).ok())
+            .unwrap_or((false, Vec::new()))
+    }
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn enqueue_prepaid_notice(
+        &self,
+        auth: &Auth,
+        target_id: &str,
+        dedup_key: &str,
+        line: rustsimhub_domain::LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> std::result::Result<String, &'static str> {
+        let mut state = self.0.try_lock().map_err(|_| "forwarding_busy")?;
+        if state.queue.is_none() {
+            match fs::symlink_metadata(&state.directory) {
+                Ok(_) => {
+                    let queue = Queue::open_current(&state.directory, auth)
+                        .map_err(|_| "forwarding_unavailable")?;
+                    state.queue = Some(queue);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return Err("forwarding_not_configured");
+                }
+                Err(_) => return Err("forwarding_unavailable"),
+            }
+        }
+        let queue = state.queue.as_mut().ok_or("forwarding_unavailable")?;
+        let mut b = [0u8; 16];
+        getrandom::fill(&mut b).map_err(|_| "forwarding_unavailable")?;
+        b[6] = (b[6] & 0x0f) | 0x40;
+        b[8] = (b[8] & 0x3f) | 0x80;
+        let hex: String = b.iter().map(|v| format!("{v:02x}")).collect();
+        let request_id = format!(
+            "{}-{}-{}-{}-{}",
+            &hex[0..8],
+            &hex[8..12],
+            &hex[12..16],
+            &hex[16..20],
+            &hex[20..32]
+        );
+        match queue.enqueue_notice_current(
+            auth,
+            &request_id,
+            dedup_key,
+            target_id,
+            line,
+            title,
+            text,
+            event,
+        ) {
+            Ok(receipt) => Ok(receipt.id),
+            Err(rustsimhub_forwarder::Error::Disabled) => Err("forwarding_disabled"),
+            Err(rustsimhub_forwarder::Error::Invalid) => Err("target_unavailable"),
+            Err(rustsimhub_forwarder::Error::Full) => Err("queue_full"),
+            Err(_) => Err("forwarding_failed"),
+        }
+    }
+    pub(crate) fn cancel_prepaid_notices(&self, auth: &Auth, prefix: &str) {
+        let Ok(mut state) = self.0.try_lock() else {
+            return;
+        };
+        if state.queue.is_none() {
+            if fs::symlink_metadata(&state.directory).is_err() {
+                return;
+            }
+            match Queue::open_current(&state.directory, auth) {
+                Ok(queue) => state.queue = Some(queue),
+                Err(_) => return,
+            }
+        }
+        if let Some(queue) = state.queue.as_mut() {
+            let _ = queue.cancel_queued_notices_current(auth, prefix);
+        }
+    }
+    pub async fn run_recovery(&self, auth: Arc<Mutex<Auth>>) {
+        if let Some(coordinator) = self.1.as_ref() {
+            coordinator.run_recovery(self, auth).await;
+        }
+    }
     #[cfg(feature = "dev-fixtures")]
     pub(crate) fn with_fixture_management(mut self, path: &Path) -> Result<Self> {
         self.1 = Some(Arc::new(service::Coordinator::fixture(path)?));
@@ -141,7 +238,7 @@ impl Management {
                 v
             }
             None => json!({"configured":false,"enabled":false,"generation":0,
-                "queued":0,"in_flight":0,"unknown":0,"process_state_verified":false}),
+                "queued":0,"in_flight":0,"unknown":0,"failed":0,"process_state_verified":false}),
         };
         // Intent is deliberately separate from observed service/process state.
         value["available"] = true.into();
@@ -149,6 +246,7 @@ impl Management {
         value["email_revision"] = serde_json::to_value(rustsimhub_forwarder::email_revision())
             .map_err(|_| Error::Forbidden)?;
         value["rules_revision"] = rustsimhub_forwarder::RULES_REVISION.into();
+        value["missed_call_supported"] = true.into();
         value["history_api"] = true.into();
         value["history_revision"] = 2.into();
         value["history_realm"] = history_realm.into();
@@ -171,6 +269,7 @@ impl Management {
             && matches!(
                 command,
                 AuthCommand::SetForwardingEnabled { .. }
+                    | AuthCommand::ForwardingRecover { .. }
                     | AuthCommand::ForwardingConfigure { .. }
                     | AuthCommand::ForwardingTest { .. }
                     | AuthCommand::ForwardingPrune { .. }
@@ -189,7 +288,7 @@ impl Management {
                 request_id,
                 enabled,
             } => {
-                let b = denied(Binding::from_recent_owner(auth, &token))?;
+                let b = denied(Binding::from_owner(auth, &token))?;
                 let exists = self.existing(b.clone())?.is_some();
                 if !exists && (enabled || expected_generation != 0) {
                     return Err(Error::InvalidInput);
@@ -214,8 +313,28 @@ impl Management {
             }
             AuthCommand::ForwardingStatus { token } => {
                 let b = denied(Binding::from_owner(auth, &token))?;
-                let value = self.status(b.clone())?;
+                let mut value = self.status(b.clone())?;
                 denied(b.check_current(auth))?;
+                value["owner_session_management"] = true.into();
+                value
+            }
+            AuthCommand::ForwardingRecover {
+                token,
+                expected_generation,
+            } => {
+                let b = denied(Binding::from_owner(auth, &token))?;
+                let q = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
+                let status = denied(q.status())?;
+                if !status.enabled || status.generation != expected_generation {
+                    return Err(Error::Forbidden);
+                }
+                denied(b.check_current(auth))?;
+                // Never drop `self.worker` directly: supervisor::reconcile
+                // inspects the live process first, keeps a healthy lease intact,
+                // and calls Retire (preserving State::Unknown for any in-flight
+                // claim) only when the worker is confirmed stale or dead.
+                let mut value = self.status(b)?;
+                value["owner_session_management"] = true.into();
                 value
             }
             AuthCommand::ForwardingRules { token } => {
@@ -248,7 +367,7 @@ impl Management {
                 request_id,
                 target_id,
             } => {
-                let b = denied(Binding::from_recent_owner(auth, &token))?;
+                let b = denied(Binding::from_owner(auth, &token))?;
                 let reader = self.reader.clone();
                 let q = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
                 let receipt = denied(q.test_owner(
@@ -279,7 +398,7 @@ impl Management {
                 request_id,
                 policy,
             } => {
-                let b = denied(Binding::from_recent_owner(auth, &token))?;
+                let b = denied(Binding::from_owner(auth, &token))?;
                 let edit: PolicyEdit =
                     serde_json::from_value(policy).map_err(|_| Error::InvalidInput)?;
                 // All semantic/Owner validation precedes filesystem creation.
@@ -329,12 +448,63 @@ impl Management {
                 denied(b.check_current(auth))?;
                 json!({"receipts":page})
             }
+            AuthCommand::ForwardingRecentReceipts {
+                token,
+                before,
+                limit,
+            } => {
+                let b = denied(Binding::from_owner(auth, &token))?;
+                let before = before.as_deref().map(sequence).transpose()?;
+                if before == Some(0) || !(1..=32).contains(&limit) {
+                    return Err(Error::InvalidInput);
+                }
+                let page = match self.existing(b.clone())? {
+                    Some(q) => denied(q.recent_receipts(before, limit))?,
+                    None => vec![],
+                };
+                denied(b.check_current(auth))?;
+                json!({"receipts":page})
+            }
+            AuthCommand::ForwardingLogPage {
+                token,
+                before,
+                limit,
+                filter,
+            } => {
+                let binding = denied(Binding::from_owner(auth, &token))?;
+                let filter = serde_json::from_value(filter).map_err(|_| Error::InvalidInput)?;
+                let before = before.as_deref().map(sequence).transpose()?;
+                let value = match self.existing(binding.clone())? {
+                    Some(queue) => {
+                        serde_json::to_value(denied(queue.log_page(filter, before, limit))?)
+                            .map_err(|_| Error::InvalidInput)?
+                    }
+                    None => json!({"records":[],"through":"0","removable":0}),
+                };
+                denied(binding.check_current(auth))?;
+                value
+            }
+            AuthCommand::ForwardingLogClear {
+                token,
+                through,
+                only,
+                filter,
+            } => {
+                let binding = denied(Binding::from_owner(auth, &token))?;
+                let filter = serde_json::from_value(filter).map_err(|_| Error::InvalidInput)?;
+                let through = sequence(&through)?;
+                let only = only.as_deref().map(sequence).transpose()?;
+                let queue = self.existing(binding.clone())?.ok_or(Error::Forbidden)?;
+                let changed = denied(queue.clear_log(&binding, filter, through, only))?;
+                denied(binding.check_current(auth))?;
+                json!({"changed":changed})
+            }
             AuthCommand::ForwardingPrune {
                 token,
                 generation,
                 through,
             } => {
-                let b = denied(Binding::from_recent_owner(auth, &token))?;
+                let b = denied(Binding::from_owner(auth, &token))?;
                 let through = sequence(&through)?;
                 let q = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
                 let pruned = denied(q.prune_terminal(&b, generation, through))?;
@@ -347,7 +517,7 @@ impl Management {
                 request_id,
                 range,
             } => {
-                let binding = denied(Binding::from_recent_owner(auth, &token))?;
+                let binding = denied(Binding::from_owner(auth, &token))?;
                 let range = serde_json::from_value(range).map_err(|_| Error::InvalidInput)?;
                 let reader = self.reader.clone();
                 let q = self.existing(binding)?.ok_or(Error::Forbidden)?;
@@ -368,7 +538,7 @@ impl Management {
                 confirmation_id,
                 accept_full_text,
             } => {
-                let binding = denied(Binding::from_recent_owner(auth, &token))?;
+                let binding = denied(Binding::from_owner(auth, &token))?;
                 let reader = self.reader.clone();
                 let q = self.existing(binding)?.ok_or(Error::Forbidden)?;
                 let receipt = denied(q.commit_history_owner(
@@ -386,7 +556,7 @@ impl Management {
                 request_id,
                 confirmation_id,
             } => {
-                let binding = denied(Binding::from_recent_owner(auth, &token))?;
+                let binding = denied(Binding::from_owner(auth, &token))?;
                 let q = self.existing(binding)?.ok_or(Error::Forbidden)?;
                 let receipt =
                     denied(q.cancel_history_owner(auth, &token, &request_id, &confirmation_id))?;
@@ -398,7 +568,7 @@ impl Management {
                 request_id,
                 confirmation_id,
             } => {
-                let binding = denied(Binding::from_recent_owner(auth, &token))?;
+                let binding = denied(Binding::from_owner(auth, &token))?;
                 let q = self.existing(binding)?.ok_or(Error::Forbidden)?;
                 denied(q.archive_history_owner(
                     auth,

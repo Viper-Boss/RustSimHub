@@ -45,8 +45,13 @@ impl ProvisionBackend for Mock {
 struct Check {
     count: AtomicUsize,
     revoke: usize,
+    save_when_ready: bool,
 }
-impl ProvisionGate for Check {}
+impl ProvisionGate for Check {
+    fn save_when_ready(&self) -> bool {
+        self.save_when_ready
+    }
+}
 impl Gate for Check {
     async fn check(&self) -> Result<()> {
         if self.count.fetch_add(1, Ordering::SeqCst) >= self.revoke {
@@ -87,6 +92,53 @@ fn directory() -> tempfile::TempDir {
     d
 }
 #[tokio::test]
+async fn explicit_connect_saves_without_browser_confirmation_only_when_ready_and_authorized() {
+    for (ready, revoke, expected) in [
+        (true, usize::MAX, State::Saved),
+        (false, usize::MAX, State::RolledBack),
+        (true, 2, State::RolledBack),
+    ] {
+        let d = directory();
+        let mut audit = Audit::new(d.path(), "connect", &principal()).unwrap();
+        if !ready {
+            audit.limit = Duration::from_millis(80);
+        }
+        audit.begin().unwrap();
+        let mut backend = mock();
+        backend.ready = ready;
+        let gate = Check {
+            count: AtomicUsize::new(0),
+            revoke,
+            save_when_ready: true,
+        };
+        let state = tokio::sync::Mutex::new(State::Starting);
+        let (_browser, mut rx) = mpsc::channel(1);
+        run_trial(
+            &mut backend,
+            &gate,
+            credentials(),
+            &"a".repeat(64),
+            &audit,
+            &state,
+            &mut rx,
+        )
+        .await;
+        assert_eq!(*state.lock().await, expected);
+        assert_eq!(audit.confirmation.exists(), expected == State::Saved);
+        assert_eq!(
+            *backend.effects.lock().unwrap(),
+            vec![
+                "temporary",
+                if expected == State::Saved {
+                    "persist"
+                } else {
+                    "restore"
+                }
+            ]
+        );
+    }
+}
+#[tokio::test]
 async fn no_confirmation_or_failed_auth_never_persists() {
     for revoke in [usize::MAX, 0, 2] {
         let d = directory();
@@ -94,6 +146,7 @@ async fn no_confirmation_or_failed_auth_never_persists() {
         audit.begin().unwrap();
         let mut backend = mock();
         let gate = Check {
+            save_when_ready: false,
             count: AtomicUsize::new(0),
             revoke,
         };
@@ -136,6 +189,7 @@ async fn ready_and_current_owner_confirmation_is_durable_before_persistence() {
     audit.begin().unwrap();
     let mut b = mock();
     let gate = Check {
+        save_when_ready: false,
         count: AtomicUsize::new(0),
         revoke: usize::MAX,
     };
@@ -174,6 +228,7 @@ async fn partial_save_rolls_back_and_unproved_recovery_reports_unknown() {
         b.fail_commit = true;
         b.fail_rollback = recovery_fails;
         let gate = Check {
+            save_when_ready: false,
             count: AtomicUsize::new(0),
             revoke: usize::MAX,
         };
@@ -225,6 +280,7 @@ async fn failed_connection_and_revocation_before_save_only_restore() {
         let mut b = mock();
         b.ready = !not_ready;
         let gate = Check {
+            save_when_ready: false,
             count: AtomicUsize::new(0),
             revoke,
         };
@@ -257,6 +313,12 @@ fn settings_cannot_become_apn_or_access_point_or_expose_secret_in_view() {
     let c = credentials();
     let unconfirmed = settings(&c, &"a".repeat(64), false).unwrap();
     assert!(!bool::try_from(unconfirmed["connection"].get("autoconnect").unwrap()).unwrap());
+    let saved = settings(&c, &"a".repeat(64), true).unwrap();
+    assert!(bool::try_from(&saved["connection"]["autoconnect"]).unwrap());
+    assert_eq!(
+        i32::try_from(&saved["connection"]["autoconnect-retries"]).unwrap(),
+        0
+    );
     assert_eq!(
         <&str>::try_from(&unconfirmed["connection"]["type"]).unwrap(),
         "802-11-wireless"
@@ -271,7 +333,7 @@ fn settings_cannot_become_apn_or_access_point_or_expose_secret_in_view() {
     assert!(!summary.contains(c.passphrase.as_str()));
     let mut changed = credentials();
     changed.passphrase = Zeroizing::new("different-secret".into());
-    assert_ne!(changed.fingerprint(), c.fingerprint());
+    assert_ne!(changed.fingerprint(false), c.fingerprint(false));
 }
 #[tokio::test]
 async fn unconfirmed_timeout_and_revocation_after_partial_commit_restore() {
@@ -282,6 +344,7 @@ async fn unconfirmed_timeout_and_revocation_after_partial_commit_restore() {
         audit.begin().unwrap();
         let mut b = mock();
         let gate = Check {
+            save_when_ready: false,
             count: AtomicUsize::new(0),
             revoke: if confirm { 3 } else { usize::MAX },
         };
@@ -374,7 +437,7 @@ async fn approved_client_trials_stay_bound_to_their_principal_and_end_on_revoke(
         key: "once".into(),
         owner: TrialOwner::Normal {
             principal: tool_p.clone(),
-            fingerprint: credentials().fingerprint(),
+            fingerprint: credentials().fingerprint(false),
         },
         state: Arc::new(tokio::sync::Mutex::new(State::Ready)),
         control,
@@ -396,22 +459,26 @@ async fn approved_client_trials_stay_bound_to_their_principal_and_end_on_revoke(
     );
     // Idempotency: same principal and same input replay; anything else under the key is refused.
     session
-        .replays(&tool_p, &credentials().fingerprint())
+        .replays(&tool_p, &credentials().fingerprint(false))
         .unwrap();
+    assert_eq!(
+        session.replays(&tool_p, &credentials().fingerprint(true)),
+        Err(Error::Forbidden)
+    );
     let changed = Credentials {
         ssid: "synthetic-network".into(),
         passphrase: Zeroizing::new("other-secret".into()),
     };
     assert_eq!(
-        session.replays(&tool_p, &changed.fingerprint()),
+        session.replays(&tool_p, &changed.fingerprint(false)),
         Err(Error::Forbidden)
     );
     assert_eq!(
-        session.replays(&other_p, &credentials().fingerprint()),
+        session.replays(&other_p, &credentials().fingerprint(false)),
         Err(Error::Forbidden)
     );
     assert_eq!(
-        session.replays(&owner_p, &credentials().fingerprint()),
+        session.replays(&owner_p, &credentials().fingerprint(false)),
         Err(Error::Forbidden)
     );
     // The in-trial gate passes for the tool, then fails once the owner revokes it.
@@ -419,12 +486,14 @@ async fn approved_client_trials_stay_bound_to_their_principal_and_end_on_revoke(
         auth: auth.clone(),
         token: tools[0].1.clone(),
         expected: tool_p.clone(),
+        save_when_ready: false,
     };
     gate.check().await.unwrap();
     let wrong = ManagerGate {
         auth: auth.clone(),
         token: tools[1].1.clone(),
         expected: tool_p,
+        save_when_ready: false,
     };
     assert_eq!(wrong.check().await, Err(Error::Forbidden));
     auth.lock()

@@ -15,25 +15,79 @@ module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
 
 
-def inventory():
-    passwd = 'root:x:0:0:root:/root:/bin/sh\n' + ''.join(f'rustsimhub-{name}:x:{uid}:{uid}::{"/nonexistent"}:/usr/sbin/nologin\n' for name, uid in [('core', 986), ('edge', 985), ('media', 984)])
-    group = 'root:x:0:\nrustsimhub-core:x:986:\nrustsimhub-edge:x:985:\nrustsimhub-media:x:984:\nrustsimhub-ipc:x:987:rustsimhub-core,rustsimhub-edge,rustsimhub-media\n'
-    return {'format': 1, 'local_passwd': passwd, 'local_group': group, 'nss_passwd': passwd, 'nss_group': group,
-        'application': {'source_sha256': module.RUNTIME_SOURCE, 'manifest_sha256': module.RUNTIME_MANIFEST,
-            'manifest_format': 2, 'epoch': 47, 'schema_min': 6, 'schema_max': 6,
-            'confirmed': {'epoch': 47, 'hash': module.RUNTIME_MANIFEST}, 'floor': 47, 'candidate': None, 'attempted': False, 'verified': True},
+SYNTHETIC_ETC_USERS = (
+    'root:x:0:0:root:/root:/bin/sh\n'
+    + ''.join(
+        f'rustsimhub-{name}:x:{uid}:{uid}::/nonexistent:/usr/sbin/nologin\n'
+        for name, uid in [('core', 986), ('edge', 985), ('media', 984)]
+    )
+)
+SYNTHETIC_ETC_GROUPS = (
+    'root:x:0:\n'
+    'rustsimhub-core:x:986:\n'
+    'rustsimhub-edge:x:985:\n'
+    'rustsimhub-media:x:984:\n'
+    'rustsimhub-ipc:x:987:rustsimhub-core,rustsimhub-edge,rustsimhub-media\n'
+)
+
+
+def inventory(manifest=module.RUNTIME_MANIFEST):
+    epoch, board, source = module.SUPPORTED_APPLICATIONS[manifest]
+    user_table = SYNTHETIC_ETC_USERS
+    group_table = SYNTHETIC_ETC_GROUPS
+    return {'format': 1, 'local_passwd': user_table, 'local_group': group_table, 'nss_passwd': user_table, 'nss_group': group_table,
+        'application': {'source_sha256': source, 'manifest_sha256': manifest, 'board': board,
+            'manifest_format': 2, 'epoch': epoch, 'schema_min': 6, 'schema_max': 6,
+            'confirmed': {'epoch': epoch, 'hash': manifest}, 'floor': epoch, 'candidate': None, 'attempted': False, 'verified': True},
         'core_exec_start': module.BASE_EXEC, 'systemd_version': 257, 'forwarder_uid_pids': [],
         'active_calls': 0, 'pcm_closed': True, 'ordinary_data_connected': False, 'recovery_used': False,
         'backup_verified': True, 'boot_id': '01234567-0123-0123-0123-0123456789ab',
-        'ledger_sha256': '1'*64, 'local_passwd_sha256': module.sha(passwd.encode()),
-        'local_group_sha256': module.sha(group.encode()), 'core_unit_sha256': '2'*64,
+        'ledger_sha256': '1'*64, 'local_passwd_sha256': module.sha(user_table.encode()),
+        'local_group_sha256': module.sha(group_table.encode()), 'core_unit_sha256': module.RELEASE_178_CORE_UNIT,
         'backup_sha256': module.sha(b'synthetic coherent backup'),
         'destinations': {x: 'absent' for x in [*[row[1] for row in module.FILES], module.PERSISTENT, module.RUNTIME]}}
 
 
 class AdmissionTests(unittest.TestCase):
     def test_baseline_accepts(self):
-        module.validate(inventory())
+        original = inventory()
+        del original['application']['board']
+        module.validate(original)
+
+    def test_178_accepts_exact_board_and_core_baselines(self):
+        qualified = [(digest, info) for digest, info in module.SUPPORTED_APPLICATIONS.items() if info[0] == 178]
+        self.assertEqual({board for _, (_, board, _) in qualified}, {'ufi001c', 'ufi003-v02'})
+        for digest, (_, board, _) in qualified:
+            with self.subTest(board=board):
+                module.validate(inventory(digest))
+                for key, value in [('board', 'ufi001c' if board == 'ufi003-v02' else 'ufi003-v02'),
+                                   ('source_sha256', module.RUNTIME_SOURCE), ('floor', 179), ('verified', False)]:
+                    data = inventory(digest)
+                    data['application'][key] = value
+                    with self.assertRaises(ValueError):
+                        module.validate(data)
+                data = inventory(digest)
+                del data['application']['board']
+                with self.assertRaises(ValueError):
+                    module.validate(data)
+                data = inventory(digest)
+                data['core_unit_sha256'] = '2' * 64
+                with self.assertRaisesRegex(ValueError, 'Core service baseline'):
+                    module.validate(data)
+
+    def test_186_ufi001c_requires_its_signed_manifest_and_core_unit(self):
+        manifest = '86d78961f0845c60099037c1eb8a293e1e657890224ff42937ccd8addd6b1f98'
+        module.validate(inventory(manifest))
+        for key, value in [('board', 'ufi003-v02'), ('source_sha256', module.RELEASE_178_SOURCE),
+                           ('floor', 185), ('verified', False)]:
+            data = inventory(manifest)
+            data['application'][key] = value
+            with self.assertRaises(ValueError):
+                module.validate(data)
+        data = inventory(manifest)
+        data['core_unit_sha256'] = '3' * 64
+        with self.assertRaisesRegex(ValueError, 'Core service baseline'):
+            module.validate(data)
 
     def test_uid_gid_name_alias_and_unrelated_primary_group_refuse(self):
         for field, record in [('passwd', 'foreign:x:983:99::/:/bin/sh\n'), ('passwd', 'foreign:x:20:983::/:/bin/sh\n'),
@@ -111,6 +165,19 @@ class BundleTests(unittest.TestCase):
             self.assertEqual(json.loads((output/'plan.json').read_text()),plan)
             with self.assertRaises(ValueError):module.create_bundle(inventory(),output,backup)
 
+    def test_bundle_binds_only_its_confirmed_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            backup = root / 'backup'
+            backup.write_bytes(b'synthetic coherent backup')
+            for digest, (epoch, board, source) in module.SUPPORTED_APPLICATIONS.items():
+                output = root / board.replace('-', '') / str(epoch)
+                output.parent.mkdir(exist_ok=True)
+                plan = module.create_bundle(inventory(digest), output, backup)
+                self.assertEqual((output / 'confirmed.sha256').read_bytes(), (digest + '\n').encode())
+                self.assertEqual((plan['runtime_epoch'], plan['runtime_board'], plan['runtime_source_sha256']),
+                                 (epoch, board, source))
+
     def test_backup_corruption_or_symlink_refuses_before_output_creation(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);backup=root/'backup';backup.write_bytes(b'changed')
@@ -129,28 +196,42 @@ class ActualScriptTests(unittest.TestCase):
     so these tests are not evidence of actual system account/service creation.
     """
     def setUp(self):
-        self.temp=tempfile.TemporaryDirectory(prefix='rsh-fwd-install-',dir='/run')
+        self.temp=tempfile.TemporaryDirectory(prefix='rsh-fwd-install-',dir='/var/lib')
         self.root=Path(self.temp.name);self.fs=self.root/'device';self.fs.mkdir(mode=0o700)
         self.bin=self.root/'bin';self.bin.mkdir(mode=0o700)
         data=inventory()
         for directory in ['etc/systemd/system','etc/polkit-1/rules.d','etc/rustsimhub','etc/tmpfiles.d',
-                'run/lock','run/rustsimhub-app/selected','proc/sys/kernel/random','var/lib/rustsimhub/rustsimhub-v1/system/app']:
+                'run/lock','run/rustsimhub-app','proc/sys/kernel/random','var/lib/rustsimhub/rustsimhub-v1/system/app',
+                'opt/rustsimhub/versions','usr/libexec/rustsimhub','usr/share/rustsimhub']:
             (self.fs/directory).mkdir(parents=True,exist_ok=True,mode=0o755)
-        for path,content in [('etc/passwd',data['local_passwd']),('etc/group',data['local_group']),
-                ('etc/systemd/system/rustsimhub-core.service','synthetic original core'),
-                ('proc/sys/kernel/random/boot_id',data['boot_id']),
-                ('var/lib/rustsimhub/rustsimhub-v1/system/app/state.json','synthetic confirmed ledger')]:
-            (self.fs/path).write_text(content)
+        # Synthetic POSIX /etc/passwd and /etc/group tables (x shadow placeholders, no credentials).
+        fixture_files = [
+            ('etc/passwd', SYNTHETIC_ETC_USERS),
+            ('etc/group', SYNTHETIC_ETC_GROUPS),
+            ('etc/systemd/system/rustsimhub-core.service', 'synthetic original core'),
+            ('proc/sys/kernel/random/boot_id', data['boot_id']),
+            ('var/lib/rustsimhub/rustsimhub-v1/system/app/state.json', 'synthetic confirmed ledger'),
+        ]
+        for rel_path, table_text in fixture_files:
+            (self.fs / rel_path).write_bytes(table_text.encode('utf-8'))
         data['core_unit_sha256']=module.sha(b'synthetic original core');data['ledger_sha256']=module.sha(b'synthetic confirmed ledger')
         self.backup=self.root/'backup';self.backup.write_bytes(b'synthetic coherent backup')
         self.bundle=self.root/'bundle';module.create_bundle(data,self.bundle,self.backup)
         # bind the synthetic manifest content without changing installer logic
-        (self.fs/'run/rustsimhub-app/selected/manifest.json').write_bytes(b'synthetic selected manifest')
-        (self.bundle/'confirmed.sha256').write_text(module.sha(b'synthetic selected manifest')+'\n')
+        manifest = b'synthetic selected manifest'
+        confirmed_sha = module.sha(manifest)
+        self.selected = self.fs/'opt/rustsimhub/versions'/confirmed_sha
+        self.selected.mkdir(mode=0o755)
+        (self.fs/'run/rustsimhub-app/selected').symlink_to(self.selected, target_is_directory=True)
+        (self.selected/'manifest.json').write_bytes(manifest)
+        worker = self.selected/'rustsimhub-forwarder'
+        worker.write_bytes(b'synthetic signed worker fixture')
+        worker.chmod(0o555)
+        (self.bundle/'confirmed.sha256').write_text(confirmed_sha+'\n')
         script=(self.bundle/'apply.sh').read_text()
-        # One pass: the fixture itself lives below /run; recursive replacement
-        # would rewrite a prefix inserted by an earlier substitution.
-        script=re.sub(r'/(?:etc|run|var/lib|proc/sys)/',lambda match:str(self.fs)+match[0],script)
+        # One pass so a prefix inserted for one path is never rewritten.
+        script=re.sub(r'/(?:etc|run|var/lib|proc/sys|opt/rustsimhub|usr/(?:libexec|share)/rustsimhub)/',
+                      lambda match:str(self.fs)+match[0],script)
         script=script.replace('PATH=/usr/sbin:/usr/bin:/sbin:/bin','PATH='+str(self.bin)+':/usr/sbin:/usr/bin:/sbin:/bin')
         (self.bundle/'apply.sh').write_text(script)
         transport='''#!/usr/bin/python3
@@ -166,7 +247,15 @@ if name=='id':
  if len(a)==1:print(0);sys.exit()
  row=next(x for x in users() if x[0]==a[1]);print(row[2] if a[0]=='-u' else row[3] if a[0]=='-g' else row[3]+' 987');sys.exit()
 if name=='systemctl':
- print('0' if 'MainPID' in a else 'inactive');sys.exit()
+ if 'LoadState' in a:print('loaded')
+ elif 'DropInPaths' in a:
+  if (r/'drop-in-query-unavailable').exists():sys.exit(1)
+  if (r/'unexpected-core-drop-in').exists():print('/run/systemd/system/rustsimhub-core.service.d/other.conf')
+ elif 'NeedDaemonReload' in a:print('no')
+ elif 'MainPID' in a:print('0')
+ elif a[-1]=='rustsimhub-app-select' and (r/'selector-active').exists():print('active')
+ else:print('inactive')
+ sys.exit()
 if name=='ps':sys.exit()
 if name=='passwd':print('rustsimhub-forwarder L synthetic');sys.exit()
 if name=='groupadd':
@@ -179,6 +268,16 @@ sys.exit(99)
 '''
         for name in ['getent','id','systemctl','ps','passwd','groupadd','useradd']:
             file=self.bin/name;file.write_text(transport);file.chmod(0o700)
+        updater = self.fs/'usr/libexec/rustsimhub/rustsimhub-update'
+        updater.write_text('''#!/usr/bin/python3
+from pathlib import Path
+import sys
+root = Path(__file__).parents[3]
+assert sys.argv[1:] == ['verify-package', str(root/'usr/share/rustsimhub/release.public'),
+                        str((root/'run/rustsimhub-app/selected').resolve(strict=True))]
+sys.exit(1 if (root/'signature-verification-fails').exists() else 0)
+''')
+        updater.chmod(0o700)
         self.resign()
 
     def resign(self):
@@ -205,6 +304,36 @@ sys.exit(99)
         self.assertTrue(all(not (self.fs/row[1].lstrip('/')).exists() for row in module.FILES))
         self.assertIn('rustsimhub-forwarder:!:',(self.fs/'etc/passwd').read_text())
         self.assertEqual((self.fs/'var/lib/rustsimhub/rustsimhub-v1/system/app/state.json').read_text(),'synthetic confirmed ledger')
+
+    def test_unverified_worker_or_effective_core_refuses_before_writing(self):
+        for fault in ['signature-verification-fails', 'unexpected-core-drop-in', 'drop-in-query-unavailable']:
+            with self.subTest(fault=fault):
+                marker = self.fs/fault
+                marker.touch()
+                for action in ['--check', '--apply']:
+                    self.assertNotEqual(self.call(action).returncode, 0)
+                    self.assertNotIn('rustsimhub-forwarder:', (self.fs/'etc/passwd').read_text())
+                    self.assertFalse((self.bundle/'operation.log').exists())
+                marker.unlink()
+
+    def test_selected_manifest_copy_outside_the_fixed_version_slot_is_rejected(self):
+        other = self.fs/'opt/rustsimhub/versions'/('0'*64)
+        self.selected.rename(other)
+        selected = self.fs/'run/rustsimhub-app/selected'
+        selected.unlink()
+        selected.symlink_to(other, target_is_directory=True)
+        self.assertNotEqual(self.call('--check').returncode, 0)
+        self.assertNotEqual(self.call('--apply').returncode, 0)
+        self.assertFalse((self.bundle/'operation.log').exists())
+
+    def test_selected_package_survives_stopped_selector_and_apply_requires_stop(self):
+        marker = self.fs/'selector-active'
+        marker.touch()
+        self.assertEqual(self.call('--check').returncode, 0)
+        self.assertNotEqual(self.call('--apply').returncode, 0)
+        self.assertFalse((self.bundle/'operation.log').exists())
+        marker.unlink()
+        self.assertEqual(self.call('--apply').returncode, 0)
 
     def test_changed_target_refuses_before_accounts_or_other_files(self):
         path=self.fs/module.FILES[3][1].lstrip('/');path.write_bytes(b'unrelated existing unit')

@@ -161,6 +161,94 @@ class Delivery(unittest.TestCase):
             with self.assertRaises(common.Invalid): initramfs.compose(m, self.source, self.base / 'out', {}, self.source)
         self.assertFalse((self.base / 'out').exists())
 
+    def test_explicit_null_non_object_unpaired_and_provenance_mismatch_rejected(self):
+        m = self.init()
+        manifest_path = self.base / 'init.json'
+        manifest_path.write_bytes(common.canonical(m))
+        # Unpaired CLI flags and empty-string paths must be rejected with no output created.
+        for extra in (
+            ['--kernel-manifest', str(manifest_path)],
+            ['--kernel-inputs', str(self.inputs)],
+            ['--kernel-manifest', ''],
+            ['--kernel-inputs', ''],
+            ['--kernel-manifest', '', '--kernel-inputs', str(self.inputs)],
+            ['--kernel-manifest', str(manifest_path), '--kernel-inputs', ''],
+        ):
+            out = self.base / ('cli-unpaired-' + str(abs(hash(tuple(extra)))))
+            result = subprocess.run(
+                ['python3', '-m', 'tools.offline_delivery', 'initramfs', '--run',
+                 '--manifest', str(manifest_path), '--inputs', str(self.inputs),
+                 '--output', str(out), *extra],
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 2, extra)
+            self.assertEqual(result.stdout, b'')
+            self.assertFalse(out.exists(), extra)
+        # Explicit null, empty/non-object, or primitive kernel manifests must never bypass validation.
+        for idx, raw in enumerate((b'null', b'[]', b'{}', b'""', b'0', b'false', b'"str"', b'123')):
+            km_path = self.base / f'bad-km-{idx}.json'
+            km_path.write_bytes(raw)
+            out = self.base / f'cli-bad-km-{idx}'
+            result = subprocess.run(
+                ['python3', '-m', 'tools.offline_delivery', 'initramfs', '--run',
+                 '--manifest', str(manifest_path), '--inputs', str(self.inputs),
+                 '--output', str(out), '--kernel-manifest', str(km_path),
+                 '--kernel-inputs', str(self.inputs)],
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 2, raw)
+            self.assertEqual(result.stdout, b'')
+            self.assertFalse(out.exists(), raw)
+        # Fully-unspecified offline mode remains supported.
+        offline_out = self.base / 'cli-offline-ok'
+        ok = subprocess.run(
+            ['python3', '-m', 'tools.offline_delivery', 'initramfs', '--run',
+             '--manifest', str(manifest_path), '--inputs', str(self.inputs),
+             '--output', str(offline_out)],
+            capture_output=True,
+        )
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        self.assertFalse(json.loads(ok.stdout)['kernel_cohort_verified'])
+        # API unpaired / non-object / provenance mismatch rejections never create output.
+        for bad_km, bad_kd in ((None, self.source), ({}, None), ([], self.source), ('x', self.source)):
+            out = self.base / ('api-bad-' + str(abs(hash(repr((bad_km, bad_kd is None))))))
+            with self.assertRaises(common.Invalid):
+                initramfs.compose(m, self.source, out, bad_km, bad_kd)
+            self.assertFalse(out.exists())
+        good_cohort = {
+            'mode': 'synthetic',
+            'source_reference': initramfs.audit.REFERENCE,
+            'source_trust': 'synthetic_only',
+            'exit_code': 0,
+            'byte_checks_complete': True,
+            'authorization_verified': False,
+            'gaps': [],
+            'dependency_cycle': False,
+            'observations': [{'status': 'observed', 'reasons': []}],
+        }
+        for idx, patch_vals in enumerate((
+            {'source_reference': '0' * 40},
+            {'source_trust': 'recorded_source_locks'},
+            {'mode': 'pinned'},
+            {'gaps': ['missing']},
+            {'dependency_cycle': True},
+            {'byte_checks_complete': 1},
+            {'exit_code': 3},
+            {'observations': [{'status': 'mismatch', 'reasons': ['digest']}]},
+            {'observations': []},
+        )):
+            bad = dict(good_cohort, **patch_vals)
+            out = self.base / f'api-prov-{idx}'
+            with mock.patch.object(initramfs.audit, 'inspect', return_value=(bad, 0)):
+                with self.assertRaises(common.Invalid):
+                    initramfs.compose(m, self.source, out, {'mode': 'synthetic'}, self.source)
+            self.assertFalse(out.exists())
+        # Non-hex digest in initramfs manifest rejected before file read.
+        bad_m = self.init()
+        bad_m['files'][0]['sha256'] = 'not-a-hex-digest'
+        with self.assertRaises(common.Invalid):
+            initramfs.build(bad_m, self.source)
+
     def test_existing_real_checker_synthetic_cohort_never_claims_pinned_kernel(self):
         import importlib.util
         path = common.ROOT / 'tools/kernel-artifact-audit/test_audit.py'

@@ -8,7 +8,7 @@
 
 组合器从精确Git blobs安装overlay，保留numeric owners，核对基础完整树/已提交锁与六程序摘要及ELF架构。增加固定Edge/Media/IPC身份及组成员、factory只读程序、板级服务顺序、空持久挂载点和公开USB模板。通用根文件系统残留审计通过，原基础树摘要保持。
 
-最终树条目12303，SHA256 `fbcbade0f7137cec59c0eeead9ec092e2e526e70e62550e0b569c5cdc228dd9b`。本机WSL位置 `/home/wzs11/.cache/rustsimhub/system-tree-p6f-network/`。外部SYSTEM-CANDIDATE.json与树内标记均明确flash_allowed/release_ready/recovery_verified为false，app_service_group_installed/native_media_installed/board_boot_verified也为false。不是可刷完整固件。
+最终树条目12303，SHA256 `fbcbade0f7137cec59c0eeead9ec092e2e526e70e62550e0b569c5cdc228dd9b`。本机WSL位置 `/home/<用户名>/.cache/rustsimhub/system-tree-p6f-network/`。外部SYSTEM-CANDIDATE.json与树内标记均明确flash_allowed/release_ready/recovery_verified为false，app_service_group_installed/native_media_installed/board_boot_verified也为false。不是可刷完整固件。
 
 首次组合在创建输出前发现工作树CRLF和Git归档LF造成锁摘要不一致，拒绝继续；修复为读取已提交对象后组合成功。第一份6899b6a候选保留在system-tree-p6f-first，不含后续NM持久化修正，不能替代最终network版本。
 

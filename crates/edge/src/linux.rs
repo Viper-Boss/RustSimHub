@@ -45,6 +45,9 @@ mod captive;
 mod installation;
 mod media;
 mod network_test;
+mod update_preview;
+mod usage_count;
+mod usb_setup;
 
 #[derive(Deserialize, serde::Serialize, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -162,6 +165,70 @@ impl Rate {
         true
     }
 }
+// Keep six of the existing 120 slots for ending a call and checking its outcome.
+// Core still verifies the prepared action, session and lease. Reads cannot spend
+// either of the two write slots, even while a ringing call is polled.
+struct ApiRate {
+    reserve: bool,
+    since: Instant,
+    remaining: u16,
+    prepare: bool,
+    submit: bool,
+    previous_operation: bool,
+    line: bool,
+    observations: u8,
+}
+impl ApiRate {
+    fn new() -> Self {
+        Self::window(true)
+    }
+    fn independent() -> Self {
+        Self::window(false)
+    }
+    fn window(reserve: bool) -> Self {
+        Self {
+            reserve,
+            since: Instant::now(),
+            remaining: if reserve { 114 } else { 120 },
+            prepare: reserve,
+            submit: reserve,
+            previous_operation: reserve,
+            line: reserve,
+            observations: if reserve { 2 } else { 0 },
+        }
+    }
+    fn take(&mut self) -> bool {
+        if self.since.elapsed() >= Duration::from_secs(60) {
+            *self = Self::window(self.reserve);
+        }
+        if self.remaining == 0 {
+            return false;
+        }
+        self.remaining -= 1;
+        true
+    }
+    fn take_cleanup(&mut self, command: &AuthCommand) -> bool {
+        match command {
+            AuthCommand::PrepareCall {
+                action: rustsimhub_domain::CallAction::Hangup,
+                call_id: Some(_),
+                payload,
+                ..
+            } if payload.is_empty() => std::mem::take(&mut self.prepare),
+            AuthCommand::SubmitCall { urgent: true, .. } => std::mem::take(&mut self.submit),
+            // DailyPhone reads the previous operation and SIM before preparing hangup.
+            AuthCommand::CallOperation { .. } => std::mem::take(&mut self.previous_operation),
+            AuthCommand::LineStatus { .. } => std::mem::take(&mut self.line),
+            AuthCommand::CallStatus { .. } | AuthCommand::CallDetail { .. }
+                if self.observations > 0 =>
+            {
+                self.observations -= 1;
+                true
+            }
+            _ => false,
+        }
+    }
+}
 #[derive(Clone)]
 struct App {
     /// Accepted (origin, authority) pairs; Host selects the pair, Origin must match it.
@@ -169,7 +236,7 @@ struct App {
     socket: Arc<PathBuf>,
     uid: u32,
     limit: Arc<Semaphore>,
-    rate: Arc<Mutex<Rate>>,
+    rate: Arc<Mutex<ApiRate>>,
     legacy_compat: bool,
     legacy_rate: Arc<Mutex<Rate>>,
     legacy_limit: Arc<Semaphore>,
@@ -191,6 +258,9 @@ fn socket_safe(path: &Path, uid: u32) -> Result<()> {
     Ok(())
 }
 async fn forward(app: &App, body: &[u8], id: &str) -> Result<Vec<u8>> {
+    forward_body(app, body, id, None).await
+}
+async fn forward_body(app: &App, body: &[u8], id: &str, upload: Option<&[u8]>) -> Result<Vec<u8>> {
     socket_safe(&app.socket, app.uid)?;
     timeout(Duration::from_secs(15), async {
         let mut stream = UnixStream::connect(app.socket.as_ref())
@@ -207,6 +277,13 @@ async fn forward(app: &App, body: &[u8], id: &str) -> Result<Vec<u8>> {
             .write_all(body)
             .await
             .map_err(|_| "core unavailable")?;
+        if let Some(upload) = upload {
+            stream
+                .write_all(upload)
+                .await
+                .map_err(|_| "core unavailable")?;
+            stream.shutdown().await.map_err(|_| "core unavailable")?;
+        }
         let len = check_len(stream.read_u32().await.map_err(|_| "core unavailable")?)
             .map_err(|_| "invalid core reply")?;
         let mut reply = vec![0; len];
@@ -236,19 +313,32 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
         Ok(v) => v,
         Err(_) => return denied(StatusCode::SERVICE_UNAVAILABLE),
     };
-    if !app.rate.lock().is_ok_and(|mut r| r.take()) {
+    let ordinary = app.rate.lock().is_ok_and(|mut r| r.take());
+    // During saturation only parse short control frames, never a large body.
+    if !ordinary && body.len() > 2048 {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
     let request = match parse_auth_request(&body) {
         Ok(r) => r,
+        Err(_) if !ordinary => return denied(StatusCode::TOO_MANY_REQUESTS),
         Err(_) => return denied(StatusCode::BAD_REQUEST),
     };
+    if !ordinary
+        && !app
+            .rate
+            .lock()
+            .is_ok_and(|mut r| r.take_cleanup(&request.command))
+    {
+        return denied(StatusCode::TOO_MANY_REQUESTS);
+    }
     // A remote media adapter must prove the actual DTLS peer before issuing a bearer.
     if matches!(
         request.command,
         AuthCommand::IssueMedia { .. }
             | AuthCommand::CheckMediaLease { .. }
             | AuthCommand::CheckMediaPreflight { .. }
+            | AuthCommand::AuthorizeUpdatePreview { .. }
+            | AuthCommand::SubmitUpdateUpload { .. }
             // These carry the peer address Edge observed on the AirSIM ports.
             // A page could name any address, so they never come from the browser API.
             | AuthCommand::AirsimPairing { .. }
@@ -291,7 +381,11 @@ async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response 
     let host_ok = pair.is_some();
     let api_path = matches!(
         req.uri().path(),
-        "/api/v2" | "/api/media/v1" | "/api/network/v1/test"
+        "/api/v2" | "/api/media/v1" | "/api/network/v1/test" | "/api/usage-count/v1"
+    );
+    let update_preview = matches!(
+        req.uri().path(),
+        update_preview::PATH | update_preview::SUBMIT
     );
     let media_capabilities = req.uri().path() == "/api/media/capabilities";
     let legacy_path = req.uri().path() == "/v1/session" || req.uri().path() == "/compat/v1/read";
@@ -299,10 +393,15 @@ async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response 
         && headers
             .get(header::ORIGIN)
             .is_some_and(|v| pair.is_some_and(|(o, _)| v.as_bytes() == o.as_bytes()));
+    let content_type: &[u8] = if update_preview {
+        b"application/octet-stream"
+    } else {
+        b"application/json"
+    };
     let content_ok = headers.get_all(header::CONTENT_TYPE).iter().count() == 1
         && headers
             .get(header::CONTENT_TYPE)
-            .is_some_and(|v| v.as_bytes() == b"application/json");
+            .is_some_and(|v| v.as_bytes() == content_type);
     let marker_ok = headers
         .get("x-rustsimhub-request")
         .is_some_and(|v| v.as_bytes() == b"2");
@@ -315,7 +414,8 @@ async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response 
         && content_ok
         && req.uri().query().is_none();
     let mut response = if !host_ok
-        || (api_path && (!origin_ok || !content_ok || !marker_ok || req.uri().query().is_some()))
+        || ((api_path || update_preview)
+            && (!origin_ok || !content_ok || !marker_ok || req.uri().query().is_some()))
         || (legacy_path && !legacy_ok)
         || (media_capabilities && req.uri().query().is_some())
     {
@@ -457,6 +557,14 @@ async fn legacy_session(
     )
     .await
 }
+fn hex64(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+// These read-only queries contain only a cursor, an entity and an optional record ID.
+const LEGACY_QUERY_MAX_BYTES: usize = 4096;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LegacyQuery {
@@ -480,6 +588,9 @@ async fn legacy_read(
         Some(s) if s.len() == 64 => s.to_owned(),
         _ => return legacy_error(StatusCode::UNAUTHORIZED, "permission_denied"),
     };
+    if body.is_empty() || body.len() > LEGACY_QUERY_MAX_BYTES {
+        return legacy_error(StatusCode::BAD_REQUEST, "invalid_request");
+    }
     let query: LegacyQuery = match serde_json::from_slice(&body) {
         Ok(v) => v,
         Err(_) => return legacy_error(StatusCode::BAD_REQUEST, "invalid_request"),
@@ -497,10 +608,75 @@ async fn legacy_read(
     )
     .await
 }
+async fn workspace_asset(axum::extract::Path(asset): axum::extract::Path<String>) -> Response {
+    let (content_type, body) = match asset.as_str() {
+        "app.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/app.js"),
+        ),
+        "api-client.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/api-client.js"),
+        ),
+        "network-controls.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/network-controls.js"),
+        ),
+        "record-actions.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/record-actions.js"),
+        ),
+        "history.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/history.js"),
+        ),
+        "integration.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/integration.js"),
+        ),
+        "styles.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles.css"),
+        ),
+        "styles/pages.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/pages.css"),
+        ),
+        "styles/responsive.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/responsive.css"),
+        ),
+        "styles/device.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/device.css"),
+        ),
+        "styles/themes.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/themes.css"),
+        ),
+        "styles/refinements.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/refinements.css"),
+        ),
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    };
+    ([(header::CONTENT_TYPE, content_type)], body).into_response()
+}
+
 fn router(app: App) -> Router {
     Router::new()
         .route(
             "/",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                    include_str!("web/workspace/index.html"),
+                )
+            }),
+        )
+        .route("/workspace/{*asset}", get(workspace_asset))
+        .route(
+            "/classic",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -514,6 +690,33 @@ fn router(app: App) -> Router {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
                     include_str!("web/app.js"),
+                )
+            }),
+        )
+        .route(
+            "/bluetooth.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/bluetooth.js"),
+                )
+            }),
+        )
+        .route(
+            "/data-roaming.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/data-roaming.js"),
+                )
+            }),
+        )
+        .route(
+            "/usb-share.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/usb-share.js"),
                 )
             }),
         )
@@ -734,7 +937,19 @@ fn router(app: App) -> Router {
             }),
         )
         .route("/api/v2", post(api))
+        .route(
+            "/update-package.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/update-package.js"),
+                )
+            }),
+        )
+        .route(update_preview::PATH, post(update_preview::api))
+        .route(update_preview::SUBMIT, post(update_preview::submit))
         .route("/api/network/v1/test", post(network_test::api))
+        .route("/api/usage-count/v1", post(usage_count::api))
         .route("/api/media/v1", post(media::api))
         .route("/api/media/capabilities", get(media::capabilities))
         .route("/v1/session", post(legacy_session))
@@ -810,6 +1025,9 @@ fn tls(dir: &Path) -> Result<TlsAcceptor> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 pub fn run(args: Vec<String>) -> Result<()> {
+    if args == ["--check-setup-http"] {
+        return Ok(());
+    }
     if let [command, directory] = args.as_slice() {
         if command == "--prepare-setup-local" {
             // The fixed device name is optional: older installations keep the IP origin only.
@@ -898,9 +1116,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
     }
     let [command, path] = args.as_slice() else {
-        return Err("usage: --init-tls NEW_DIR DNS_NAME | --serve PRIVATE_CONFIG");
+        return Err("usage: --init-tls NEW_DIR DNS_NAME | --serve PRIVATE_CONFIG | --serve-setup-http PRIVATE_CONFIG");
     };
-    if command != "--serve" {
+    if command != "--serve" && command != "--serve-setup-http" {
         return Err("invalid mode");
     }
     let config: Config = serde_json::from_slice(
@@ -913,6 +1131,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         .into_iter()
         .map(|(o, a)| (o.into_boxed_str(), a.into_boxed_str()))
         .collect();
+    if command == "--serve-setup-http" {
+        return usb_setup::run(config, origins);
+    }
     let _media_owner = if config.media_worker_socket.is_some() {
         Some(
             rustsimhub_auth::lock_private_directory(&config.tls_directory)
@@ -958,10 +1179,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         socket: Arc::new(config.core_socket),
         uid: config.core_uid,
         limit: Arc::new(Semaphore::new(8)),
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(ApiRate::new())),
         legacy_compat: config.legacy_compat,
         legacy_rate: Arc::new(Mutex::new(Rate {
             since: Instant::now(),

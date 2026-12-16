@@ -21,10 +21,14 @@ const id='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-0
 const turn=()=>new Promise(r=>setImmediate(r));
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 class Element {
- constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;this.style={};this.dataset={};this.classList={add(){}};this.attributes={};}
+ constructor(){this.value='';this.textContent='';this.children=[];this.disabled=false;this.hidden=false;this.style={};this.dataset={};this.classList=new Set();
+  this.classList.toggle=(name,on)=>{if(on??!this.classList.has(name))this.classList.add(name);else this.classList.delete(name);return this.classList.has(name);};
+  this.attributes={};}
  set innerHTML(_){throw Error('Message data must never be parsed as HTML');}
  append(...values){this.children.push(...values);}replaceChildren(...values){this.children=values;this.textContent='';}addEventListener(){}
- setAttribute(k,v){this.attributes[k]=v;}
+ setAttribute(k,v){this.attributes[k]=v;} removeAttribute(k){delete this.attributes[k];}
+ prepend(node){this.children=this.children.filter(child=>child!==node);this.children.unshift(node);}
+ showModal(){this.open=true;}close(){this.open=false;}
  get options(){return this.children;}
 }
 function fixture({respond,onPut,consent=true,loggedIn=true,callGate=null,clock={mono:100,wall:10000}}={}){
@@ -33,7 +37,7 @@ function fixture({respond,onPut,consent=true,loggedIn=true,callGate=null,clock={
  const visibilityListeners=[];
  const document={hidden:false,getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(type,fn){if(type==='visibilitychange')visibilityListeners.push(fn);}};
  let state='submitted';
- const context={OperationReceipt,DiagnosticPanel,ConfigurationState,UsageStatsPanel,TestCenter,listeners,ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval(){},addEventListener:(type,fn)=>{if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
+ const context={URLSearchParams,location:new URL('https://fixture.invalid/classic'),OperationReceipt,DiagnosticPanel,ConfigurationState,UsageStatsPanel,TestCenter,listeners,ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,AbortController,AbortSignal,setTimeout,clearTimeout,setInterval(){},addEventListener:(type,fn)=>{if(!listeners.has(type))listeners.set(type,[]);listeners.get(type).push(fn);},
   indexedDB:{open:()=>({})},SmsManager,smsListText,smsDetailText,DailyPhone:class{constructor(){this.managing=false;this.working=false;}reset(){}start(){}},NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper:class{start(){}reset(){}async ensure(){}},
   AudioLink:class{constructor(){this.state='closed';}async stop(){}},
   ConfigurationIndicator:class{async set(){}},CallTest:class{constructor(options){this.options=options;this.running=false;}async start(mode){starts.push(mode);this.running=true;this.options.notify("synthetic running",true);if(callGate)await callGate.promise;this.running=false;this.options.notify("synthetic completed",false);}async stop(){this.running=false;}},archiveEndedOperation,navigator:{clipboard:{async writeText(text){copied.push(text);}}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{start(){}stop(){}},EventSync:class{reset(){}},
@@ -42,7 +46,7 @@ function fixture({respond,onPut,consent=true,loggedIn=true,callGate=null,clock={
  };
  context.loginCount=0;
  installAppImports(context);
- vm.runInNewContext(appVmSource(app)+'\nglobalThis.fixture={nkn:()=>nknProductPanel,support:()=>supportPanels,querySupportOperation,center:()=>testCenterComponent,hide:()=>{for(const fn of listeners.get("pagehide")||[])fn();},show:()=>{for(const fn of listeners.get("pageshow")||[])fn();},setAp:value=>{apConfigurator=value;showTestControls();},forwarding:()=>forwardingPanel,runTestCenter,copyTestResult,reconcileTestPending,setAudio:value=>{audioReady=value;showPending();},clearLogin:()=>{token=null;showPending();},mockLogin:()=>{login=async()=>{globalThis.loginCount++;token="synthetic-session";};},dailySendSms,submit,query,closeSms,inboxPage,act,showPending,loginAs:()=>{token="synthetic-session";},setDb:value=>{db=value;},setPending:value=>{pending=value;showPending();},pending:()=>pending,logout:()=>$("logout").onclick()};',context);
+ vm.runInNewContext(appVmSource(app)+'\nglobalThis.fixture={nkn:()=>nknProductPanel,support:()=>supportPanels,querySupportOperation,center:()=>testCenterComponent,hide:()=>{for(const fn of listeners.get("pagehide")||[])fn({type:"pagehide",persisted:false});},show:()=>{for(const fn of listeners.get("pageshow")||[])fn({type:"pageshow",persisted:false});},setAp:value=>{apConfigurator=value;showTestControls();},forwarding:()=>forwardingPanel,runTestCenter,copyTestResult,reconcileTestPending,setAudio:value=>{audioReady=value;showPending();},clearLogin:()=>{token=null;showPending();},mockLogin:()=>{login=async()=>{globalThis.loginCount++;token="synthetic-session";};},dailySendSms,submit,query,closeSms,inboxPage,act,showPending,loginAs:()=>{token="synthetic-session";},setDb:value=>{db=value;},setPending:value=>{pending=value;showPending();},pending:()=>pending,logout:()=>$("logout").onclick()};',context);
  assertNknAssembly(context);
  context.fixture.setDb({transaction(){
   const tx={abort(){this.onabort?.();}};tx.objectStore=()=>({get:key=>{const request={};queueMicrotask(()=>{request.result=saved.get(key);request.onsuccess?.();});return request;},put:(value,key)=>{
@@ -129,19 +133,25 @@ for(const stage of ['line_status','prepare_sms','marker']){
   if(c.op==='forwarding_configure'){if(writeGate)return writeGate.promise;savedPolicy=structuredClone(c.policy);gen++;return {...state(),configuration_applied:true,request_id:c.request_id};}
   throw Error('unexpected request');
  }});
- const panel=f.forwarding();await panel.action(g=>panel.read(g));const input=panel.targets[0].endpointInput;
+ const panel=f.forwarding();await panel.action(g=>panel.read(g));panel.edit('channel');
+ const input=panel.draft.row.endpointInput;
  input.value='https://example.invalid/synthetic-secret';await panel.action(g=>panel.save(g));
  assert.equal(f.sent.filter(c=>c.op==='forwarding_configure').length,1);assert.equal(f.saved.get('forwarding-pending'),null);
  assert.equal(f.saved.get('forwarding-config-receipts').length,1);assert.ok(!JSON.stringify([...f.saved.entries()]).includes('synthetic-secret'));
  assert.equal(input.value,'');
+ assert.equal(panel.view.targets.length,1);assert.equal(f.$('forwarding-targets').children.length,1);
+ panel.edit('rule');assert.equal(panel.draft.row.targets[0],panel.view.targets[0].id);
  const external={format:1,id:other,kind:'disable',expected_generation:1};f.saved.set('forwarding-pending',external);
  await panel.action(g=>panel.save(g));assert.equal(f.sent.filter(c=>c.op==='forwarding_configure').length,1);assert.deepEqual(f.saved.get('forwarding-pending'),external,'Do not overwrite another tab reservation');
+ assert.match(f.$('fw-dialog-error').textContent,/无法保存本机回执/);
  f.saved.set('forwarding-pending',null);writeGate=deferred();const sending=panel.action(g=>panel.save(g));
- while(f.sent.filter(c=>c.op==='forwarding_configure').length<2)await turn();
+ for(let i=0;i<100&&f.sent.filter(c=>c.op==='forwarding_configure').length<2;i++)await turn();
+ assert.equal(f.sent.filter(c=>c.op==='forwarding_configure').length,2);
  const submitted=f.sent.filter(c=>c.op==='forwarding_configure').at(-1);f.saved.set('forwarding-pending',external);gen=2;
  writeGate.resolve({...state(),configuration_applied:true,request_id:submitted.request_id});await sending;
  assert.deepEqual(f.saved.get('forwarding-pending'),external,'A stale completion must not clear another tab reservation');
- assert.equal(f.saved.get('forwarding-config-receipts').length,2);f.logout();assert.equal(panel.targets.length,0);assert.equal(panel.pending,null);
+ assert.equal(f.saved.get('forwarding-config-receipts').length,2);f.logout();assert.equal(panel.view,null);assert.equal(panel.draft,null);
+ assert.equal(f.$('forwarding-targets').children.length,0);assert.equal(panel.pending,null);
  assert.equal(f.sent.filter(c=>c.op==='submit_sms'||c.op==='submit_call').length,0);
 }
 console.log('PASS: preserved five-task handlers behind a single mounted center, collapsed panels, automatic login, exact no-retry recovery, safe result copy, one SMS submit, draft preservation, forwarding real app/IndexedDB wiring and stop/logout/storage races; synthetic only.');
@@ -155,7 +165,7 @@ console.log('PASS: preserved five-task handlers behind a single mounted center, 
   if(c.op==='forwarding_test_request')return {request_id:c.request_id,known:true,receipt:{id:c.request_id,target_id:id,generation:5,synthetic:true,state:'confirmed'}};
   throw Error('unexpected request');
  }});
- const panel=f.forwarding();panel.delay=async()=>{};await panel.action(g=>panel.read(g));await panel.action(g=>panel.test(g));
+ const panel=f.forwarding();panel.delay=async()=>{};await panel.action(g=>panel.read(g));await panel.action(g=>panel.test(g,id));
  assert.equal(f.sent.filter(c=>c.op==='forwarding_test').length,1);assert.equal(f.saved.get('forwarding-pending'),null);
  const record=f.saved.get('forwarding-config-receipts').at(-1);assert.equal(record.kind,'test');assert.equal(record.target_id,id);assert.equal(record.applied_generation,5);
  assert.equal(f.sent.filter(c=>c.op==='submit_sms'||c.op==='submit_call').length,0);

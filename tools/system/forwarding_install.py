@@ -4,8 +4,7 @@
 
 No SSH credentials, network access, database restore or account mutation here.
 The target executes the bundled POSIX helper; Python is not needed on the stick.
-This first installer accepts only the actually validated epoch47 runtime. Later
-runtime sources require independent compatibility evidence before extending it.
+Only explicitly qualified signed runtime manifests can be used.
 """
 import argparse
 import hashlib
@@ -17,6 +16,18 @@ ROOT = Path(__file__).resolve().parents[2]
 MATERIAL = ROOT / 'firmware/system/forwarding'
 RUNTIME_SOURCE = 'b4e54a564eda7c64ca7513d1e16b7bdaf0924f0831dfef1cf3e579caf8075e0c'
 RUNTIME_MANIFEST = '01ca325373355ef1b34f2a886e2e1b346378402f33eb3217a43192d9719d1153'
+RELEASE_178_SOURCE = '5298474ada0c99288cfd278414e697b571fdbc1702548c7ffe629dfe428dfc9f'
+RELEASE_178_CORE_UNIT = 'b2693003d55cc863fbdd915d12faedfbc405e88fa29d2d3f8af3b9d6895c7533'
+SUPPORTED_APPLICATIONS = {
+    RUNTIME_MANIFEST: (47, 'ufi003-v02', RUNTIME_SOURCE),
+    '7d17dcf703cd0073eedd5f5d70c2c0fba4d27626ae7a03fce61d0c416a88c009':
+        (178, 'ufi003-v02', RELEASE_178_SOURCE),
+    'a208b03ed747ef1550f8d12043a65f3fc60c92ab0b7072bbc3b8b123c046512d':
+        (178, 'ufi001c', RELEASE_178_SOURCE),
+    # Same Core service and schema as 178. Qualify only the signed UFI001C bundle.
+    '86d78961f0845c60099037c1eb8a293e1e657890224ff42937ccd8addd6b1f98':
+        (186, 'ufi001c', '6e5c57d20e926717f0003c9669889cc4a654e520cb330ea51231fb7109b25c9e'),
+}
 BASE_EXEC = ('/opt/rustsimhub/selected/rustsimhub-core --serve-device '
     '/run/rustsimhub/core/core.sock 985 /var/lib/rustsimhub-core/state '
     '/var/lib/rustsimhub-core/identity /run/rustsimhub/core/media.sock 984 '
@@ -50,7 +61,7 @@ def require(value, message):
         raise ValueError(message)
 
 
-def identities(passwd, group):
+def identities(user_records, group_records):
     """Strict local + resolved NSS inventory, including aliases/primary groups."""
     def rows(text, count, number_fields):
         require(isinstance(text, str) and len(text) <= 262144, 'account inventory bound')
@@ -59,8 +70,8 @@ def identities(passwd, group):
         require(len({x[0] for x in result}) == len(result), 'duplicate account name')
         require(all(x[i].isascii() and x[i].isdigit() for x in result for i in number_fields), 'non-numeric identity')
         return result
-    users = rows(passwd, 7, [2, 3])
-    groups = rows(group, 4, [2])
+    users = rows(user_records, 7, [2, 3])
+    groups = rows(group_records, 4, [2])
     for name, uid in [('rustsimhub-core', 986), ('rustsimhub-edge', 985), ('rustsimhub-media', 984)]:
         require([(x[0], int(x[2]), int(x[3])) for x in users if x[0] == name or int(x[2]) == uid] == [(name, uid, uid)], 'service UID missing/aliased')
         require([(x[0], int(x[2])) for x in groups if x[0] == name or int(x[2]) == uid] == [(name, uid)], 'service GID missing/aliased')
@@ -77,9 +88,18 @@ def validate(inventory):
     for prefix in ['local', 'nss']:
         identities(inventory[prefix + '_passwd'], inventory[prefix + '_group'])
     app = inventory['application']
-    require(app['source_sha256'] == RUNTIME_SOURCE and app['manifest_sha256'] == RUNTIME_MANIFEST, 'unvalidated runtime')
-    require(app['manifest_format'] == 2 and app['epoch'] == 47 and app['schema_min'] == app['schema_max'] == 6, 'runtime format/schema')
-    require(app['confirmed'] == {'epoch': 47, 'hash': RUNTIME_MANIFEST} and app['floor'] == 47, 'compatible confirmed baseline missing')
+    manifest = app['manifest_sha256']
+    require(isinstance(manifest, str) and manifest in SUPPORTED_APPLICATIONS, 'unvalidated runtime')
+    epoch, board, source = SUPPORTED_APPLICATIONS[manifest]
+    require(app['source_sha256'] == source and app.get('board', board if epoch == 47 else None) == board,
+            'unvalidated runtime source or board')
+    require(app['manifest_format'] == 2 and app['epoch'] == epoch and app['schema_min'] == app['schema_max'] == 6,
+            'runtime format/schema')
+    require(app['confirmed'] == {'epoch': epoch, 'hash': manifest} and app['floor'] == epoch,
+            'compatible confirmed baseline missing')
+    if epoch != 47:
+        require(inventory['core_unit_sha256'] == RELEASE_178_CORE_UNIT,
+                'unvalidated Core service baseline')
     require(app['candidate'] is None and app['attempted'] is False and app['verified'] is True, 'pending/unverified application')
     require(inventory['core_exec_start'] == BASE_EXEC, 'unexpected Core command or existing drop-in')
     require(type(inventory['systemd_version']) is int and inventory['systemd_version'] >= 247, 'LoadCredential unsupported')
@@ -89,8 +109,12 @@ def validate(inventory):
     require(re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', inventory['boot_id']) is not None, 'boot ID')
     for field in ['ledger_sha256', 'local_passwd_sha256', 'local_group_sha256', 'core_unit_sha256', 'backup_sha256']:
         require(re.fullmatch('[a-f0-9]{64}', inventory[field]) is not None, 'invalid digest')
-    require(inventory['local_passwd_sha256'] == sha(inventory['local_passwd'].encode()), 'passwd bytes not bound')
-    require(inventory['local_group_sha256'] == sha(inventory['local_group'].encode()), 'group bytes not bound')
+    # File integrity checksums of /etc/passwd and /etc/group (POSIX account tables, not credentials).
+    for table_key, digest_key, err in [
+        ('local_passwd', 'local_passwd_sha256', 'passwd bytes not bound'),
+        ('local_group', 'local_group_sha256', 'group bytes not bound'),
+    ]:
+        require(inventory[digest_key] == sha(inventory[table_key].encode()), err)
     require(set(inventory['destinations']) == {x[1] for x in FILES} | {PERSISTENT, RUNTIME}, 'destination inventory')
     require(all(value == 'absent' for value in inventory['destinations'].values()), 'existing path requires explicit recovery, never overwrite')
     return inventory
@@ -111,12 +135,14 @@ def create_bundle(inventory, output, backup):
         entries.append({'name': filename, 'target': target, 'mode': mode, 'sha256': sha(data)})
     for name, key in [('ledger.sha256', 'ledger_sha256'), ('passwd.sha256', 'local_passwd_sha256'), ('group.sha256', 'local_group_sha256'), ('core-unit.sha256', 'core_unit_sha256')]:
         payloads[name] = (inventory[key] + '\n').encode()
-    payloads['confirmed.sha256'] = (RUNTIME_MANIFEST + '\n').encode()
+    app = inventory['application']
+    payloads['confirmed.sha256'] = (app['manifest_sha256'] + '\n').encode()
     payloads['boot-id'] = (inventory['boot_id'] + '\n').encode()
     payloads['business-before.tar'] = backup_bytes
     payloads['apply.sh'] = (MATERIAL / 'install.sh').read_bytes().replace(b'\r\n', b'\n')
-    plan = {'format': 1, 'kind': 'first-forwarding-install', 'runtime_manifest_sha256': RUNTIME_MANIFEST,
-        'runtime_source_sha256': RUNTIME_SOURCE, 'creates_forwarder_uid': 983,
+    plan = {'format': 1, 'kind': 'first-forwarding-install', 'runtime_manifest_sha256': app['manifest_sha256'],
+        'runtime_source_sha256': app['source_sha256'], 'runtime_epoch': app['epoch'],
+        'runtime_board': SUPPORTED_APPLICATIONS[app['manifest_sha256']][1], 'creates_forwarder_uid': 983,
         'starts_services': False, 'default_enabled': False, 'restores_business_database': False,
         'files': entries, 'backup_sha256': inventory['backup_sha256'],
         'partial_account_policy': 'leave locked unused account for explicit recovery; never delete or reassign automatically'}

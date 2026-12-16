@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 const INPUT: &str = "/run/rustsimhub-led-input";
+const ACTIVE_SERVICE: &str = "/run/rustsimhub-status-led/active.json";
 const LEDGER: &str = "/var/lib/rustsimhub-core/state/indicator-read.json";
 #[cfg(test)]
 #[path = "status_led_input_tests.rs"]
@@ -31,7 +32,7 @@ struct State {
     ledger: Option<Ledger>,
     dirty: bool,
     snapshot: Option<rustsimhub_storage::IndicatorSnapshot>,
-    version: Option<(i64, i64, i64)>,
+    version: Option<(i64, i64, i64, i64)>,
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
 fn state() -> &'static Mutex<State> {
@@ -177,6 +178,57 @@ fn flush(s: &mut State) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ServiceActive {
+    expires_ms: u64,
+    board: String,
+}
+fn uptime_ms() -> Result<u64> {
+    let uptime = fs::read_to_string("/proc/uptime").map_err(|_| Error::Io)?;
+    uptime
+        .split('.')
+        .next()
+        .ok_or(Error::Io)?
+        .parse::<u64>()
+        .map_err(|_| Error::Io)?
+        .checked_mul(1000)
+        .ok_or(Error::Io)
+}
+fn service_active_at(path: &Path, now: u64) -> bool {
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
+        .open(path)
+    else {
+        return false;
+    };
+    let Ok(m) = file.metadata() else {
+        return false;
+    };
+    if !m.is_file()
+        || m.uid() != 0
+        || m.gid() != 0
+        || m.mode() & 0o7777 != 0o644
+        || m.nlink() != 1
+        || m.len() > 512
+    {
+        return false;
+    }
+    let mut bytes = Vec::new();
+    if file.take(513).read_to_end(&mut bytes).is_err() || bytes.len() > 512 {
+        return false;
+    }
+    let Ok(active) = serde_json::from_slice::<ServiceActive>(&bytes) else {
+        return false;
+    };
+    matches!(active.board.as_str(), "thwc,ufi003" | "thwc,ufi001c")
+        && active.expires_ms > now
+        && active.expires_ms.saturating_sub(now) <= 30_000
+}
+fn service_active() -> bool {
+    uptime_ms().is_ok_and(|now| service_active_at(Path::new(ACTIVE_SERVICE), now))
+}
 pub fn configuration(
     auth: &mut Auth,
     token: &str,
@@ -186,6 +238,9 @@ pub fn configuration(
     let p = auth.authorize(token, Scope::NetworkManage)?;
     if !valid_id(&view) || !enabled() {
         return Err(Error::Forbidden);
+    }
+    if active && !service_active() {
+        return Ok(serde_json::json!({"ok":false,"available":false}));
     }
     let mut s = state().lock().map_err(|_| Error::Busy)?;
     let now = Instant::now();
@@ -200,6 +255,16 @@ pub fn configuration(
         s.views.remove(&key);
     }
     Ok(serde_json::json!({"ok":true,"expires_in_seconds":25}))
+}
+pub(crate) fn sms_read_flags(messages: &[rustsimhub_storage::SmsSummary]) -> Option<Vec<bool>> {
+    let state = state().lock().ok()?;
+    let ledger = state.ledger.as_ref()?;
+    Some(
+        messages
+            .iter()
+            .map(|message| ledger.sms.contains(&message.id))
+            .collect(),
+    )
 }
 pub fn read(id: &str, sms: bool) -> Result<()> {
     if !enabled() || !valid_id(id) {
@@ -243,6 +308,21 @@ pub fn connected(id: &str) {
     };
     if let Some(ledger) = s.ledger.as_mut() {
         if ledger.connected.len() < 32768 && ledger.connected.insert(id.to_owned()) {
+            s.dirty = true;
+        }
+        let _ = flush(&mut s);
+    }
+}
+/// Record an actively rejected incoming call so it is never flagged as missed.
+pub fn dismissed(id: &str) {
+    if !enabled() || !valid_id(id) {
+        return;
+    }
+    let Ok(mut s) = state().lock() else {
+        return;
+    };
+    if let Some(ledger) = s.ledger.as_mut() {
+        if ledger.calls.len() < 32768 && ledger.calls.insert(id.to_owned()) {
             s.dirty = true;
         }
         let _ = flush(&mut s);
@@ -292,15 +372,7 @@ fn publish(store: &rustsimhub_storage::Handle) -> Result<()> {
     flush(&mut s)?;
     s.snapshot = Some(snapshot);
     s.version = Some(version);
-    let uptime = fs::read_to_string("/proc/uptime").map_err(|_| Error::Io)?;
-    let ms = uptime
-        .split('.')
-        .next()
-        .ok_or(Error::Io)?
-        .parse::<u64>()
-        .map_err(|_| Error::Io)?
-        .checked_mul(1000)
-        .ok_or(Error::Io)?;
+    let ms = uptime_ms()?;
     let bytes = serde_json::to_vec(&serde_json::json!({"expires_ms":ms+10_000,
         "configuring":configuring,"unread_sms":sms,"missed_calls":calls,"ringing":ringing}))
     .map_err(|_| Error::Io)?;

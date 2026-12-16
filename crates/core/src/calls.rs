@@ -4,7 +4,7 @@ use crate::observer::Binding;
 use rustsimhub_auth::Auth;
 use rustsimhub_domain::{CallAction, CallGrant, CallLease, CallLeases, LineEpoch, SmsState};
 use rustsimhub_policy::{Principal, Scope};
-use rustsimhub_storage::{CallObservation, CallRequest, CallSummary, Handle};
+use rustsimhub_storage::{CallIntent, CallObservation, CallRequest, CallSummary, Handle};
 use rustsimhub_wire::AuthCommand;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -255,10 +255,10 @@ async fn bounded<T, E>(
 }
 impl Worker {
     async fn mutation_guard(
-        &self,
+        coordination: Arc<crate::coordination::Coordination>,
         action: CallAction,
     ) -> Result<Option<tokio::sync::OwnedRwLockReadGuard<()>>> {
-        let permit = self.coordination.telephony(action)?;
+        let permit = coordination.telephony(action)?;
         if permit.is_some() && crate::network_trial::enabled() {
             // A previous Core may have disappeared while NM still owns a finite rollback.
             tokio::time::timeout(
@@ -270,6 +270,19 @@ impl Worker {
             .map_err(|_| "network_checkpoint_pending")?;
         }
         Ok(permit)
+    }
+    async fn while_servicing_media<T>(
+        &mut self,
+        operation: impl std::future::Future<Output = T>,
+    ) -> T {
+        tokio::pin!(operation);
+        loop {
+            tokio::select! {
+                biased;
+                result = &mut operation => return result,
+                Some(job) = self.media_jobs.recv() => self.handle_media(job).await,
+            }
+        }
     }
     async fn media_context(
         &self,
@@ -592,7 +605,7 @@ impl Worker {
     async fn refresh_inner(&mut self) -> Result<()> {
         self.catalogue = false;
         let b = self.binding()?;
-        if !b.fresh().await {
+        if !self.while_servicing_media(b.fresh()).await {
             return Err("line_unavailable");
         }
         let changed = self.backend.as_deref() != Some(&b.context.backend);
@@ -612,7 +625,8 @@ impl Worker {
                 .build()
                 .await
                 .map_err(|_| "backend_invalid")?;
-            bounded(voice.list_calls()).await?
+            self.while_servicing_media(bounded(voice.list_calls()))
+                .await?
         } else {
             let proxy = zbus::fdo::PropertiesProxy::builder(&b.connection)
                 .destination(b.context.owner.clone())
@@ -622,7 +636,7 @@ impl Worker {
                 .build()
                 .await
                 .map_err(|_| "backend_invalid")?;
-            let value = tokio::time::timeout(
+            let calls = tokio::time::timeout(
                 Duration::from_secs(5),
                 proxy.get(
                     "org.freedesktop.ModemManager1.Modem.Voice"
@@ -630,10 +644,12 @@ impl Worker {
                         .map_err(|_| "backend_invalid")?,
                     "Calls",
                 ),
-            )
-            .await
-            .map_err(|_| "modem_timeout")?
-            .map_err(|_| "modem_unavailable")?;
+            );
+            let value = self
+                .while_servicing_media(calls)
+                .await
+                .map_err(|_| "modem_timeout")?
+                .map_err(|_| "modem_unavailable")?;
             Vec::<OwnedObjectPath>::try_from(value).map_err(|_| "invalid_catalogue")?
         };
         if paths.len() > 64 {
@@ -646,7 +662,7 @@ impl Worker {
             }
             self.read_live(&b, path).await?;
         }
-        if !b.fresh().await {
+        if !self.while_servicing_media(b.fresh()).await {
             return Err("line_changed");
         }
         let missing: Vec<String> = self
@@ -681,7 +697,7 @@ impl Worker {
         Ok(())
     }
     async fn read_live(&mut self, b: &Binding, path: OwnedObjectPath) -> Result<String> {
-        let data = read_call(b, &path).await?;
+        let data = self.while_servicing_media(read_call(b, &path)).await?;
         let old = self.live.get(path.as_str());
         let reused = old.is_some_and(|l| {
             !b.call_valid(path.as_str(), l.revision)
@@ -709,7 +725,7 @@ impl Worker {
             path.to_string(),
         );
         let number = data.number.clone();
-        let summary = db(move || {
+        let observe = db(move || {
             h.observe_call(
                 context,
                 CallObservation {
@@ -721,11 +737,20 @@ impl Worker {
                 },
                 move || guard.call_valid(&object, revision),
             )
-        })
-        .await?;
+        });
+        let summary = self.while_servicing_media(observe).await?;
         if summary.modem_state == 4 {
             let id = summary.id.clone();
-            let _ = tokio::task::spawn_blocking(move || crate::status_led::connected(&id)).await;
+            let outbound = summary.direction == 2;
+            let fp = b.context.fingerprint;
+            let line = summary.line;
+            let notification = tokio::task::spawn_blocking(move || {
+                crate::status_led::connected(&id);
+                if outbound {
+                    crate::prepaid::record_outbound_call_answered(fp, line, &id);
+                }
+            });
+            let _ = self.while_servicing_media(notification).await;
         }
         let id = summary.id.clone();
         self.live.insert(
@@ -748,7 +773,8 @@ impl Worker {
         {
             return None;
         }
-        if &o.principal != p || self.book.validate(&o.grant, &p.id, self.now()).is_err() {
+        let now = self.now();
+        if &o.principal != p || self.book.validate(&o.grant, &p.id, now).is_err() {
             return None;
         }
         Some(CallLease {
@@ -756,7 +782,7 @@ impl Worker {
             boot: o.grant.boot.clone(),
             line: o.grant.line,
             generation: o.grant.generation,
-            expires_in_seconds: ((o.grant.expires_ms - self.now()) / 1000) as u32,
+            expires_in_seconds: (o.grant.expires_ms.saturating_sub(now) / 1000) as u32,
         })
     }
     fn validate_lease(&self, p: &Principal, receipt: &CallLease, id: &str) -> Result<()> {
@@ -889,7 +915,9 @@ impl Worker {
                     return Err("calls_read_only");
                 }
                 let p = self.principal(&token, Scope::CallsControl).await?;
-                let _network = self.mutation_guard(action).await?;
+                let _network = self
+                    .while_servicing_media(Self::mutation_guard(self.coordination.clone(), action))
+                    .await?;
                 let b = self.binding()?;
                 let (h, context, guard) = (self.store.clone(), b.context.clone(), b.clone());
                 let op = db(move || {
@@ -969,7 +997,7 @@ impl Worker {
                     return Err("invalid_priority");
                 }
                 if intent.operation.state == SmsState::Prepared {
-                    self.submit(&operation_id, &token, &p, lease.as_ref())
+                    self.submit(&operation_id, &token, &p, lease.as_ref(), intent)
                         .await?;
                 }
                 self.result(operation_id, p).await
@@ -987,12 +1015,21 @@ impl Worker {
         token: &str,
         p: &Principal,
         receipt: Option<&CallLease>,
+        intent: CallIntent,
     ) -> Result<()> {
-        self.refresh().await?;
+        if intent.action != CallAction::Dtmf {
+            self.refresh().await?;
+        }
         let b = self.binding()?;
-        let (h, key, principal) = (self.store.clone(), id.to_owned(), p.clone());
-        let intent = db(move || h.call_intent(key, principal)).await?;
-        let _network = self.mutation_guard(intent.action).await?;
+        if !self.catalogue || self.backend.as_deref() != Some(&b.context.backend) {
+            return Err("line_unavailable");
+        }
+        let _network = self
+            .while_servicing_media(Self::mutation_guard(
+                self.coordination.clone(),
+                intent.action,
+            ))
+            .await?;
         if intent.backend != b.context.backend
             || intent.operation.line != b.context.line
             || intent.principal_generation != p.generation
@@ -1053,9 +1090,6 @@ impl Worker {
             }
             return Err(e);
         }
-        if intent.action == CallAction::Hangup {
-            self.media.revoke();
-        }
         let target = if intent.action == CallAction::Dial {
             let created = async {
                 if !self.urgent.is_empty() {
@@ -1089,12 +1123,18 @@ impl Worker {
                     match target {
                         Ok(id) => id,
                         Err(_) => {
+                            if let Some(g) = grant {
+                                let _ = self.book.release(&g, &p.id, self.now());
+                            }
                             self.finish(id, p, SmsState::Unknown).await;
                             return Ok(());
                         }
                     }
                 }
                 _ => {
+                    if let Some(g) = grant {
+                        let _ = self.book.release(&g, &p.id, self.now());
+                    }
                     self.finish(id, p, SmsState::Unknown).await;
                     return Ok(());
                 }
@@ -1119,6 +1159,8 @@ impl Worker {
                 .ok_or("call_unavailable")?;
             let data = read_call(&b, &l.path).await?;
             if !intent.action.allowed(data.state, data.direction)
+                || intent.action == CallAction::Dtmf
+                    && (data.number != l.number || data.direction != l.summary.direction)
                 || rejecting && (data.state != 3 || data.direction != 1)
                 || intent.action == CallAction::Dial && data.number != intent.payload
                 || !b.call_valid(l.path.as_str(), l.revision)
@@ -1159,10 +1201,13 @@ impl Worker {
         .await;
         if permit.is_err() {
             self.finish(id, p, SmsState::Cancelled).await;
-            if rejecting {
+            if acquiring {
                 self.release_rejection(id, p);
             }
             return Ok(());
+        }
+        if intent.action == CallAction::Hangup {
+            self.media.revoke();
         }
         let l = self
             .live
@@ -1171,7 +1216,7 @@ impl Worker {
             .ok_or("call_unavailable")?;
         let path = l.path.clone();
         let revision = l.revision;
-        let sent = async {
+        let proxy = async {
             if intent.action != CallAction::Hangup && !self.urgent.is_empty() {
                 return Err("urgent_pending");
             }
@@ -1193,23 +1238,36 @@ impl Worker {
                 }
             }
             self.principal(token, Scope::CallsControl).await?;
-            let proxy = CallProxy::builder(&b.connection)
+            CallProxy::builder(&b.connection)
                 .destination(b.context.owner.clone())
                 .map_err(|_| "backend_invalid")?
                 .path(path)
                 .map_err(|_| "backend_invalid")?
                 .build()
                 .await
-                .map_err(|_| "backend_invalid")?;
-            match intent.action {
+                .map_err(|_| "backend_invalid")
+        }
+        .await;
+        let sent = match proxy {
+            Err(error) => Err(error),
+            Ok(proxy) => match intent.action {
                 CallAction::Dial => bounded(proxy.start()).await,
                 CallAction::Accept => bounded(proxy.accept()).await,
                 CallAction::Hangup => bounded(proxy.hangup()).await,
-                CallAction::Dtmf => bounded(proxy.send_dtmf(&intent.payload)).await,
-            }
-        }
-        .await;
+                CallAction::Dtmf => {
+                    // A modem tone can outlast the PCM heartbeat deadline.
+                    // Recheck media against the original live authority while
+                    // the single, already-permitted modem action is in flight.
+                    self.while_servicing_media(bounded(proxy.send_dtmf(&intent.payload)))
+                        .await
+                }
+            },
+        };
         if sent.is_ok() {
+            if rejecting {
+                let dismissed = target.clone();
+                tokio::task::spawn_blocking(move || crate::status_led::dismissed(&dismissed));
+            }
             if intent.action == CallAction::Dtmf {
                 let _ = self.confirm(id, token, p, &b, &target).await;
             } else {
@@ -1411,6 +1469,9 @@ impl Worker {
             .await
             .is_ok()
             {
+                if let Some(o) = self.owned.take() {
+                    let _ = self.book.release(&o.grant, &o.principal.id, self.now());
+                }
                 return;
             }
         }

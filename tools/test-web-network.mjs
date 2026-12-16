@@ -2,9 +2,11 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
+import vm from 'node:vm';
+import {bindDataRoaming} from '../crates/edge/src/web/data-roaming.js';
 if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto});
 const source=await readFile(new URL('../crates/edge/src/web/network.js',import.meta.url));
-const {bytes,rate,policyInput,radioRows,NetworkPanel}=await import('data:text/javascript;base64,'+source.toString('base64'));
+const {bytes,rate,policyInput,radioRows,NetworkPanel,isNetworkTestLink,servingFrequencies}=await import('data:text/javascript;base64,'+source.toString('base64'));
 assert.equal(bytes(1e9),'1.00 GB');assert.equal(bytes(-1),'暂不可用');assert.match(rate(125000),/1.00 Mbps/);
 assert.deepEqual(policyInput(true,'1.5','31'),{enabled:true,limit_bytes:1500000000,reset_day:31});
 for(const values of [['',1],['NaN',1],['Infinity',1],[1,0],[1,32],[1,1.5],[100001,1]])assert.throws(()=>policyInput(true,...values));
@@ -43,6 +45,10 @@ for(const input of [null,[],{serving_cell:null},{serving_cell:{channel_derived:{
  assert.equal(valid['RSRP'],'-95.5 dBm');assert.equal(valid['SINR'],'0.0 dB');
  assert.equal(valid['小区 ID'],'0x00af');assert.equal(valid['注册状态'],'future-state');
  assert.equal(rowMap(radioRows({signal_percent:101}))['信号质量'],null);
+ assert.equal(rowMap(radioRows({available:false,signal_percent:90}))['信号质量'],null);
+ const missingCell=rowMap(radioRows({available:true,signal_percent:0,serving_cell:{available:false,rsrp:-90,channel_derived:{band:3,downlink_mhz:1815}}}));
+ assert.equal(missingCell['信号质量'],'0%');
+ for(const name of ['RSRP','下行频率','当前驻留频段'])assert.equal(missingCell[name],null);
  assert.equal(rowMap(radioRows({serving_cell:{bandwidth_mhz:-1}}))['当前带宽'],'设备暂未提供');
  assert.doesNotMatch(rate(Number.MAX_VALUE),/Infinity/);
  assert.equal(bytes(1024),'1.02 KB');assert.match(rate(0),/^0.00 Mbps/);
@@ -126,3 +132,259 @@ console.log('PASS: B-05/B-06 malformed/zero radio fields, finite rates, text-onl
  assert.equal(panel.testing,false);assert.match(doc.getElementById('network-test-result').textContent,/SYNTHETIC_CURRENT_TEST/);panel.stop();
 }
 console.log('PASS: network logout/read/test epoch fences preserve disabled controls and new-session busy slots');
+
+// GSM profile permission is independent of active data and network registration.
+const profileVersion='a'.repeat(64),requestId='12345678-1234-4234-8234-123456789abc';
+const profile={available:true,enabled:true,version:profileVersion};
+function roamingFixture(respond){
+ const nodes=new Map(),calls=[],timers=new Set();
+ let clock=0;
+ const $=id=>{
+  if(!nodes.has(id))nodes.set(id,{open:false,setAttribute(k,v){this[k]=v;},
+   addEventListener(k,fn){this['on'+k]=fn;},showModal(){this.open=true;},close(){this.open=false;this.onclose();}});
+  return nodes.get(id);
+ };
+ const auth=async command=>{calls.push(command);return respond(command);};
+ const panel=bindDataRoaming({$,auth,signedIn:()=>true,sessionEpoch:()=>1,run:fn=>fn(),login:async()=>{},
+  delay:async()=>{},now:()=>clock,startTimer:tick=>{timers.add(tick);return tick;},stopTimer:tick=>timers.delete(tick)});
+ const submit=$('data-roaming-submit');
+ return {panel,calls,submit,timers,toggle:$('data-roaming-toggle'),login:$('data-roaming-login'),dialog:$('data-roaming-dialog'),
+  status:$('data-roaming-state'),label:$('data-roaming-label'),
+  advance(ms){clock+=ms;for(const tick of timers)tick();},
+  async confirm(){
+   let captured=false;
+   $('data-roaming-form').onsubmit({submitter:submit,preventDefault(){captured=true;}});
+   assert.equal(captured,true);
+   await turn();
+  }};
+}
+{
+ let response=profile,finish;
+ const r=roamingFixture(()=>response);
+ await r.panel.read();
+ assert.equal(r.label.textContent,'开启');
+ assert.match(r.status.textContent,/配置允许漫游/);
+ response=new Promise(resolve=>{finish=resolve;});
+ const reading=r.panel.read();
+ assert.equal(r.toggle.disabled,true);
+ await r.toggle.onclick();
+ assert.deepEqual(r.calls.map(c=>c.op),['data_roaming_status','data_roaming_status']);
+ finish({available:false,reason:'SIM 状态暂不可用'});await reading;
+ assert.equal(r.label.textContent,'不可用');
+ assert.equal(r.toggle.disabled,true);
+ assert.match(r.status.textContent,/SIM 状态暂不可用/);
+ response={available:true,enabled:false,version:''};
+ await r.panel.read();
+ assert.equal(r.toggle.disabled,true);
+}
+{
+ let denied=true;
+ const r=roamingFixture(()=>{if(denied)throw {httpStatus:403};return profile;});
+ await r.panel.read();await r.panel.poll();
+ assert.equal(r.calls.length,1);
+ assert.equal(r.login.hidden,false);
+ denied=false;await r.login.onclick();
+ assert.equal(r.login.hidden,true);
+ assert.equal(r.toggle.disabled,false);
+}
+{
+ let status=profile;
+ const r=roamingFixture(c=>c.op==='set_data_roaming'?{state:'pending',request_id:requestId}:status);
+ await r.panel.read();await r.toggle.onclick();
+ assert.equal(r.toggle.disabled,true);
+ assert.match(r.status.textContent,/待核对/);
+ status={...profile,enabled:false,last_request_id:'other',applied:true};
+ await r.panel.poll();
+ assert.match(r.status.textContent,/待核对/);
+ status.last_request_id=requestId;
+ await r.panel.poll();
+ assert.match(r.status.textContent,/配置禁止漫游/);
+ assert.doesNotMatch(r.status.textContent,/待核对/);
+ assert.deepEqual(r.calls.filter(c=>c.op!=='data_roaming_status'),[{op:'set_data_roaming',enabled:false,confirmation:null}]);
+}
+{
+ const r=roamingFixture(c=>c.op==='prepare_data_roaming'?
+  {version:'b'.repeat(64),confirmation:'a'.repeat(32)}:{...profile,enabled:false});
+ await r.panel.read();await r.toggle.onclick();
+ r.dialog.close();
+ assert.equal(r.calls.length,1,'cancelling the first confirmation must not prepare an enable');
+ await r.toggle.onclick();await r.confirm();
+ assert.deepEqual(r.calls.map(c=>c.op),['data_roaming_status','prepare_data_roaming']);
+ assert.equal(r.dialog.open,false);
+ assert.match(r.status.textContent,/配置已变更/);
+}
+{
+ const proof='a'.repeat(32);
+ let status={...profile,enabled:false};
+ const r=roamingFixture(command=>{
+  if(command.op==='prepare_data_roaming')return {version:profileVersion,confirmation:proof,expires_in_seconds:60};
+  if(command.op==='set_data_roaming'){
+   assert.deepEqual(command,{op:'set_data_roaming',enabled:true,confirmation:proof});
+   status={...profile,last_request_id:requestId,applied:true};
+   return {state:'pending',request_id:requestId};
+  }
+  return status;
+ });
+ await r.panel.read();await r.toggle.onclick();
+ assert.equal(r.toggle['aria-checked'],'false');
+ assert.equal(r.submit.textContent,'继续');
+ await r.confirm();
+ assert.equal(r.submit.textContent,'确定（10 秒）');
+ assert.equal(r.submit.disabled,true);
+ assert.equal(r.toggle['aria-checked'],'false');
+ r.advance(9999);
+ assert.equal(r.submit.disabled,true);
+ await r.confirm();
+ assert.deepEqual(r.calls.map(c=>c.op),['data_roaming_status','prepare_data_roaming']);
+ r.advance(1);
+ assert.equal(r.submit.disabled,false);
+ assert.equal(r.submit.textContent,'确定');
+ assert.equal(r.calls.length,2,'waiting does not enable roaming');
+ await r.confirm();
+ assert.equal(r.calls.filter(c=>c.op==='set_data_roaming').length,1);
+ assert.equal(r.toggle['aria-checked'],'true');
+ assert.equal(r.dialog.open,false);
+ assert.equal(r.timers.size,0);
+}
+{
+ const r=roamingFixture(c=>c.op==='prepare_data_roaming'?
+  {version:profileVersion,confirmation:'a'.repeat(32),expires_in_seconds:60}:{...profile,enabled:false});
+ await r.panel.read();await r.toggle.onclick();await r.confirm();
+ r.advance(5000);
+ r.dialog.close();
+ assert.equal(r.timers.size,0);
+ await r.toggle.onclick();await r.confirm();
+ r.advance(5000);
+ assert.equal(r.submit.disabled,true,'a reopened dialog starts a new countdown');
+ r.advance(55000);
+ assert.equal(r.dialog.open,false);
+ assert.match(r.status.textContent,/已过期/);
+ assert.equal(r.calls.filter(c=>c.op==='set_data_roaming').length,0);
+}
+console.log('PASS: roaming permission, matching receipts, ten-second confirmation, cancellation and expiry');
+
+// The same ordinary-data state must drive all four workspace indicators.
+{
+ const code=async file=>(await readFile(new URL('../crates/edge/src/web/'+file,import.meta.url),'utf8'))
+   .replace(/^import .*;$/gm,'').replace(/^export /gm,'');
+ const nodes=new Map(), noop=()=>{};
+ const make=()=>Object.assign(new Element(),{dataset:{},classList:{toggle:noop},style:{setProperty:noop},setAttribute:noop,querySelector:get});
+ function get(id){if(!nodes.has(id)) nodes.set(id,make());return nodes.get(id);}
+ const document={getElementById:get,querySelector:get,querySelectorAll:()=>[],createElement:make};
+ const run=async (file,result,globals={})=>new vm.Script(await code(file)+'\n'+result)
+   .runInNewContext({document,...globals});
+ const {networkView,displayOwnNumber}=await run('console.js','({networkView,displayOwnNumber})');
+ const renderNetworkLinks=await run('workspace/network-controls.js','renderNetworkLinks',{bytes});
+ const {DeviceIntegration,TrafficSamples}=await run('workspace/integration.js','({DeviceIntegration,TrafficSamples})',
+   {networkView,displayOwnNumber,isNetworkTestLink,servingFrequencies,renderNetworkLinks,location:{hostname:'example.invalid'},Option:Element});
+ const ui=Object.assign(Object.create(DeviceIntegration.prototype),{networkPolicy:{observe:noop},updateNetworkTestControls:noop,
+   traffic:new TrafficSamples(),phone:{render:noop},updateTestButtons:noop});
+ const device={kind:'cellular',interface:'wwan0',state:'100 (connected)',ipv4:['192.0.2.3/24'],dns_ipv4:['192.0.2.53']};
+ const reading={available:true,devices:[{...device,apn:'internet'}],rx_bytes_per_second:100,tx_bytes_per_second:25,
+   cellular:{available:true,signal_percent:81,operator:'CHN-UNICOM',operator_code:'46001',registration:'home',
+     access_technologies:['lte'],serving_cell:{earfcn:123,channel_derived:{band:3}}}};
+ const render=(sample,basic)=>{ui.renderDeviceNetwork(sample,basic);ui.renderNetwork(sample,basic);};
+ const check=(state,label,overview=label)=>{
+   assert.equal(get('deviceTopbar').dataset.dataState,state);
+   assert.equal(get('simData').textContent,label);
+   assert.equal(get('cellularStatus').textContent,label);
+   assert.equal(get('overviewCellState').textContent,overview);
+ };
+ ui.renderLine({status:'ready',line:1});
+ for(const apn of ['ims','IMS.mnc001.mcc460.gprs','emergency','carrier-volte','mms']){
+   render({...reading,devices:[{...device,apn}]});
+   check('off','未连接');
+   assert.equal(get('simPercent').textContent,'81%');
+   assert.equal(get('networkReceiveRate').textContent,'—');
+   assert.equal(ui.networkTestLinks.length,0);
+ }
+ render({...reading,devices:[{...device,apn:'ims'},...reading.devices]});
+ check('on','已连接');
+ assert.equal(ui.networkTestLinks.length,1);
+ assert.equal(get('simOperator').textContent,'中国联通');
+ render({...reading,devices:[{...device,apn:'--'}]});
+ check('unknown','状态未确认');
+ render({...reading,mobile_data:{available:true,enabled:false}});
+ check('off','未连接');
+ render({available:false},{schema:1,cellular_enabled:false});
+ check('off','未连接');
+ render({...reading,sample_unix_seconds:25});
+ ui.renderLine({status:'ready',line:2});
+ render({...reading,sample_unix_seconds:25});
+ check('unknown','状态未确认');
+ assert.equal(get('simPercent').textContent,'—');
+ render({...reading,sample_unix_seconds:30});
+ check('on','已连接');
+ assert.equal(get('simPercent').textContent,'81%');
+ ui.renderLine({status:'ready',line:3,radio:{operator_code:'46000'}});
+ assert.equal(get('simPercent').textContent,'—');
+ assert.equal(get('networkReceiveRate').textContent,'—');
+ render(reading);
+ check('unknown','状态未确认');
+ assert.equal(get('simBand').textContent,'—');
+ const club = {status:'ready',line:3,radio:{operator_code:'46001',registration:'roaming',
+   access_technologies:['lte'],signal_percent:76}};
+ ui.renderLine(club);
+ assert.equal(get('.gauge-number strong').textContent,'76');
+ assert.equal(get('simRegistration').textContent,'漫游');
+ assert.equal(get('topbarOperatorLabel').textContent,'漫游网络');
+ assert.match(get('phoneLineState').textContent,/漫游中/);
+ render({available:false},{schema:1,cellular_enabled:false});
+ check('off','未连接');
+ assert.equal(get('topbarDataState').textContent,'数据关闭');
+ assert.match(get('overviewCellDetail').textContent,/中国联通.*漫游.*76%/);
+ ui.renderLine({...club,radio:{...club.radio,signal_percent:62}});
+ assert.equal(get('simPercent').textContent,'62%');
+ assert.equal(get('.gauge-number strong').textContent,'62');
+ // A temporary loss of both samples must not erase a registered roaming line's last reading.
+ const gap={...club,radio:{...club.radio,signal_percent:null}};
+ const missing=()=>render({available:false},{schema:1,cellular_enabled:false});
+ ui.renderLine(gap);
+ assert.equal(get('simPercent').textContent,'上次读数 62%');
+ missing();
+ assert.equal(get('.gauge-number strong').textContent,'62');
+ assert.equal(get('simQuality').textContent,'上次读数');
+ assert.equal(get('.signal-card .gauge-value').style.strokeDasharray,'0 100');
+ assert.match(get('overviewCellDetail').textContent,/上次信号 62%/);
+ assert.equal(get('.signal-meta>div:nth-child(2) span').textContent,'漫游网络');
+ const sampledAt=ui.lastSignalCache.at;
+ render({...reading,cellular:{...reading.cellular,signal_percent:58,signal_recent:false}});
+ missing();
+ assert.equal(get('simPercent').textContent,'上次读数 58%');
+ assert.equal(ui.lastSignalCache.at,sampledAt);
+ ui.lastSignalCache.at-=61000;
+ missing();
+ assert.equal(get('simPercent').textContent,'—');
+ for(const change of [{operator_code:'46000'},{registration:'searching'},{registration:'denied'}]){
+   ui.renderLine(club);
+   ui.renderLine({...gap,radio:{...gap.radio,...change}});
+   missing();
+   assert.equal(get('simPercent').textContent,'—');
+ }
+ ui.renderLine({...club,radio:{...club.radio,registration:'searching'}});
+ ui.renderLine(gap);
+ missing();
+ assert.equal(get('simPercent').textContent,'—');
+ ui.renderLine({...club,radio:{...club.radio,signal_percent:0}});
+ ui.renderLine(gap);
+ missing();
+ assert.equal(get('simPercent').textContent,'上次读数 0%');
+ ui.renderLine(club);
+ assert.equal(get('simPercent').textContent,'76%');
+ ui.renderLine({...club,line:4,radio:{operator_code:'46001',access_technologies:['lte']}});
+ assert.equal(get('simPercent').textContent,'—');
+ assert.equal(get('simRegistration').textContent,'—');
+ assert.equal(get('topbarOperatorLabel').textContent,'运营商');
+ assert.equal(get('phoneLineState').textContent,'SIM 就绪');
+ for(const [status,label] of [['absent','未检测到 SIM'],['locked','SIM 已锁定'],['unavailable','状态未确认']]){
+   ui.renderLine({status,line:4});
+   render({...reading,mobile_data:{available:true,enabled:true}});
+   const unknown=status==='unavailable';
+   check(unknown?'unknown':'off',unknown?'状态未确认':'未连接',label);
+   for(const id of ['simOperator','simPercent','simRegistration','simBand','simEarfcn','.gauge-number strong','networkReceiveRate']){
+     assert.equal(get(id).textContent,'—',id);
+   }
+   assert.equal(ui.networkTestLinks.length,0);
+ }
+}
+console.log('PASS: workspace ordinary data excludes IMS, stale radio values and SIM transitions clear across panels');

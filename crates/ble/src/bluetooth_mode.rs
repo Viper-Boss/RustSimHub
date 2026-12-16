@@ -138,6 +138,22 @@ fn execute(action: &str, mode: Mode) -> bool {
     run(SYSTEMCTL, "18s", &[action, mode.unit()]).is_ok_and(|v| v.status.success())
 }
 
+fn airsim_unpaired() -> bool {
+    let state = "/var/lib/rustsimhub/rustsimhub-v1/system/voble";
+    if matches!(
+        std::path::Path::new(state).join("state.json").try_exists(),
+        Ok(false)
+    ) {
+        return true;
+    }
+    run(
+        "/usr/local/libexec/rustsimhub-airsim-pairing",
+        "2s",
+        &["status", state],
+    )
+    .is_ok_and(|out| out.status.success() && out.stdout.trim_ascii() == b"unpaired")
+}
+
 fn quiescent() -> bool {
     let check = || -> Option<bool> {
         let listed = run(MMCLI, "2s", &["-L"]).ok()?;
@@ -181,6 +197,24 @@ fn quiescent() -> bool {
     check().unwrap_or(false)
 }
 
+fn bluez_available() -> bool {
+    let has_daemon = ["/usr/libexec/bluetooth/bluetoothd", "/usr/sbin/bluetoothd"]
+        .iter()
+        .any(|path| std::path::Path::new(path).exists());
+    let unit_ok = run(
+        SYSTEMCTL,
+        "2s",
+        &["show", "-p", "LoadState", "--value", "bluetooth.service"],
+    )
+    .ok()
+    .and_then(|out| {
+        let state = std::str::from_utf8(&out.stdout).ok()?.trim();
+        Some(out.status.success() && state == "loaded")
+    })
+    .unwrap_or(false);
+    has_daemon || unit_ok
+}
+
 fn view(mode: Mode, pending: Option<Mode>, failure: Option<&str>) -> io::Result<Value> {
     let nas = nas_configured();
     if let Some(wanted) = pending {
@@ -195,8 +229,18 @@ fn view(mode: Mode, pending: Option<Mode>, failure: Option<&str>) -> io::Result<
         (false, true) => Some(mode.other().name()),
         _ => None,
     };
+    let bluez = bluez_available();
+    let service_state = if effective.is_some() {
+        "running"
+    } else if !bluez {
+        "missing_dependency"
+    } else if mode == Mode::Airsim && airsim_unpaired() {
+        "unpaired"
+    } else {
+        "stopped"
+    };
     Ok(
-        json!({"mode":mode.name(),"effective":effective,"healthy":now&&!other,"can_switch":!other,"nas_configured":nas,"last_error":failure}),
+        json!({"mode":mode.name(),"effective":effective,"healthy":now&&!other,"can_switch":!other&&bluez,"nas_configured":nas,"bluez_available":bluez,"service_state":service_state,"last_error":failure}),
     )
 }
 
@@ -224,7 +268,11 @@ fn switch(previous: Mode, target: Mode) -> Result<(), &'static str> {
     }
     let ready = quiescent()
         && execute("start", target)
-        && matches!(active(target), Ok(true))
+        && match active(target) {
+            Ok(true) => true,
+            Ok(false) => target == Mode::Airsim && airsim_unpaired(),
+            Err(_) => false,
+        }
         && matches!(active(target.other()), Ok(false));
     if ready && save(target).is_ok() {
         return Ok(());

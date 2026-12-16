@@ -67,7 +67,8 @@ fn fixture() -> (tempfile::TempDir, Connection, Binding) {
         .unwrap();
     }
     let claim = q.claim(&b, 1, LineEpoch(2)).unwrap().unwrap();
-    q.finish(&b, &claim, State::Unknown).unwrap();
+    q.finish_report(&b, &claim, State::Unknown, Some(crate::Failure::Deadline))
+        .unwrap();
     let _inflight = q.claim(&b, 1, LineEpoch(2)).unwrap().unwrap();
     drop(q);
     let conn = Connection::open(d.path().join("outbox.sqlite3")).unwrap();
@@ -126,7 +127,28 @@ fn conversion_preserves_original_identity_payload_cursor_dedupe_and_unknown() {
         .unwrap()
         .collect::<std::result::Result<_, _>>()
         .unwrap();
+    conn.execute(
+        "UPDATE receipt_display SET recorded_at=12345,hidden=1 WHERE seq=?",
+        [before[0].0],
+    )
+    .unwrap();
     convert(&mut conn, || Ok(())).unwrap();
+    let display = conn
+        .query_row(
+            "SELECT recorded_at,hidden FROM receipt_display WHERE seq=?",
+            [before[0].0],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, bool>(1)?)),
+        )
+        .unwrap();
+    assert_eq!(display, (12345, true));
+    let reason: String = conn
+        .query_row(
+            "SELECT reason FROM receipt_failure WHERE seq=?",
+            [before[0].0],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reason, "deadline");
     let after = dump(&conn);
     for (old, new) in before.iter().zip(after.iter()) {
         assert_eq!(
@@ -178,10 +200,18 @@ fn conversion_preserves_original_identity_payload_cursor_dedupe_and_unknown() {
 fn missing_or_lost_root_commit_ack_rolls_back_every_change() {
     let (_d, mut conn, _b) = fixture();
     let before = dump(&conn);
+    // Original format 3 did not contain the optional display schema.
+    conn.execute_batch("DROP TRIGGER record_display_time; DROP TABLE receipt_display;")
+        .unwrap();
+    let mut reached_commit = false;
     assert_eq!(
-        convert(&mut conn, || Err(Error::Forbidden)),
+        convert(&mut conn, || {
+            reached_commit = true;
+            Err(Error::Forbidden)
+        }),
         Err(Error::Forbidden)
     );
+    assert!(reached_commit);
     assert_eq!(dump(&conn), before);
     assert_eq!(
         conn.pragma_query_value::<i64, _>(None, "user_version", |r| r.get(0))
@@ -196,6 +226,10 @@ fn malformed_or_mixed_request_and_unknown_schema_never_partially_migrate() {
     for mutation in [
         "UPDATE jobs SET request=json_set(request,'$.transport','smtp') WHERE seq=3",
         "CREATE TRIGGER injected AFTER UPDATE ON jobs BEGIN DELETE FROM requests;END",
+        "DROP TRIGGER record_display_time; CREATE TRIGGER record_display_time AFTER UPDATE ON jobs BEGIN DELETE FROM requests;END",
+        "DROP TRIGGER record_display_time;",
+        "CREATE TABLE sqliteX_metadata(value TEXT);",
+        "DROP TABLE receipt_display; CREATE TABLE receipt_display(seq INTEGER);",
         "UPDATE jobs SET request=' '||request WHERE seq=3",
         "UPDATE meta SET policy=json_set(policy,'$.extra',true)",
     ] {

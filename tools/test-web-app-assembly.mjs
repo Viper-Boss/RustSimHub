@@ -10,6 +10,11 @@ const web=new URL('../crates/edge/src/web/',import.meta.url);
 const linux=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
 const csp=linux.match(/\("content-security-policy","([^"]+)"\)/)?.[1];assert(csp,'Actual default CSP required');
 const files=new Map([...linux.matchAll(/include_str!\("web\/([^"/]+)"\)/g)].map(m=>['/'+m[1],new URL(m[1],web)]));files.set('/',new URL('index.html',web));
+files.set('/classic',new URL('index.html',web));
+files.set('/workspace-home',new URL('workspace/index.html',web));
+for(const asset of linux.matchAll(/include_str!\("web\/workspace\/([^"\n]+)"\)/g)){
+ if(asset[1]!=='index.html')files.set('/workspace/'+asset[1],new URL('workspace/'+asset[1],web));
+}
 const {subtle}=webcrypto,pair=await subtle.generateKey('Ed25519',true,['sign','verify']);
 const device=Array.from(new Uint8Array(await subtle.exportKey('raw',pair.publicKey))),token='c'.repeat(64),instance='a'.repeat(64);
 let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
@@ -58,6 +63,7 @@ async function handle(c){
   return {available:true,sample_unix_seconds:Math.floor(Date.now()/1000),boot_id:'11111111-1111-4111-8111-111111111111',devices:[{kind:'wifi',interface:'wlan0',state:'100 connected',ipv4:['192.0.2.2'],dns_ipv4:['192.0.2.53']}],cellular:{},policy,usage:{uncertain:false,rx_bytes:0,tx_bytes:0,total_bytes:0,remaining_bytes:1e9,limit_reached:false},last_request_id:id,policy_applied:applied};
  }
  case 'network_status':case 'sms_management_status':return {available:false};
+ case 'prepaid_status':return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
  default:throw Error('Unexpected assembly fixture operation: '+c.op);
  }
 }
@@ -83,6 +89,11 @@ const server=createServer(async(req,res)=>{
    calls.push({op:'network_test',interface:c.interface,profile:c.profile,allow_cellular:c.allow_cellular});
    if(mode==='network-test-held')await new Promise(resolve=>{held=resolve;});
    json(res,{ok:false,reason:'synthetic-network-test-result'});return;
+  }
+  if(path==='/api/usage-count/v1'){
+   assert.equal(req.headers['x-rustsimhub-request'],'2');
+   assert.deepEqual(JSON.parse(raw),{});
+   json(res,{source:'domestic',counts:[1,2,3]});return;
   }
   assert.equal(path,'/api/v2');assert.equal(req.headers['x-rustsimhub-request'],'2');
   const body=JSON.parse(raw);assert.equal(body.protocol,2);assert.equal(typeof body.id,'string');

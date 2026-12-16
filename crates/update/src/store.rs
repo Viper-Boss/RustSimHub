@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 pub mod inspection;
+mod retention;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Version {
@@ -28,6 +29,8 @@ struct State {
     confirmed: Option<Version>,
     candidate: Option<Version>,
     attempted: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    history: Vec<Version>,
 }
 impl State {
     fn valid(&self) -> bool {
@@ -36,47 +39,64 @@ impl State {
             && [&self.confirmed, &self.candidate]
                 .into_iter()
                 .flatten()
+                .chain(&self.history)
                 .all(|v| hex_digest(&v.hash) && v.epoch > 0 && v.epoch <= self.floor)
             && (!self.attempted || self.candidate.is_some())
+            && self.valid_history()
     }
 }
 fn dir(path: &Path) -> Result<(), Error> {
+    dir_owned_by(path, rustix::process::geteuid().as_raw())
+}
+fn dir_owned_by(path: &Path, uid: u32) -> Result<(), Error> {
     let m = fs::symlink_metadata(path).map_err(|_| Error::Io)?;
-    if !m.is_dir() || m.uid() != rustix::process::geteuid().as_raw() || m.mode() & 0o022 != 0 {
+    if !m.is_dir() || m.uid() != uid || m.mode() & 0o022 != 0 {
         return Err(Error::Denied);
     }
     Ok(())
 }
 fn metadata(f: &File) -> Result<(), Error> {
+    metadata_owned_by(f, rustix::process::geteuid().as_raw()).map(|_| ())
+}
+fn metadata_owned_by(f: &File, uid: u32) -> Result<fs::Metadata, Error> {
     let m = f.metadata().map_err(|_| Error::Io)?;
-    if !m.is_file()
-        || m.uid() != rustix::process::geteuid().as_raw()
-        || m.mode() & 0o022 != 0
-        || m.nlink() != 1
-    {
+    if !m.is_file() || m.uid() != uid || m.mode() & 0o022 != 0 || m.nlink() != 1 {
         return Err(Error::Denied);
     }
-    Ok(())
+    Ok(m)
 }
 pub fn read_checked(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
-    dir(path.parent().ok_or(Error::Denied)?)?;
+    read_checked_owned_by(path, limit, rustix::process::geteuid().as_raw())
+}
+/// Read the product release key as an unprivileged verifier. The signed
+/// updater remains the only process allowed to change application slots.
+pub fn read_root_release_key() -> Result<[u8; 32], Error> {
+    read_checked_owned_by(Path::new("/usr/share/rustsimhub/release.public"), 32, 0)?
+        .try_into()
+        .map_err(|_| Error::Invalid)
+}
+fn read_checked_owned_by(path: &Path, limit: usize, uid: u32) -> Result<Vec<u8>, Error> {
+    read_checked_with_handle(path, limit, uid).map(|(_, bytes)| bytes)
+}
+
+fn read_checked_with_handle(path: &Path, limit: usize, uid: u32) -> Result<(File, Vec<u8>), Error> {
+    dir_owned_by(path.parent().ok_or(Error::Denied)?, uid)?;
     let f = OpenOptions::new()
         .read(true)
         .custom_flags(libc_flags())
         .open(path)
         .map_err(|_| Error::Io)?;
-    metadata(&f)?;
-    if f.metadata().map_err(|_| Error::Io)?.len() > limit as u64 {
+    if metadata_owned_by(&f, uid)?.len() > limit as u64 {
         return Err(Error::Invalid);
     }
     let mut b = Vec::new();
-    f.take(limit as u64 + 1)
+    (&f).take(limit as u64 + 1)
         .read_to_end(&mut b)
         .map_err(|_| Error::Io)?;
     if b.len() > limit {
         return Err(Error::Invalid);
     }
-    Ok(b)
+    Ok((f, b))
 }
 fn libc_flags() -> i32 {
     (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32
@@ -120,6 +140,19 @@ impl Drop for StoreLock {
 }
 impl Store {
     pub fn open(root: &Path, key: [u8; 32], schema: u32) -> Result<Self, Error> {
+        Self::open_internal(root, key, schema, true)
+    }
+
+    pub(crate) fn open_stable(root: &Path, key: [u8; 32], schema: u32) -> Result<Self, Error> {
+        Self::open_internal(root, key, schema, false)
+    }
+
+    fn open_internal(
+        root: &Path,
+        key: [u8; 32],
+        schema: u32,
+        recover: bool,
+    ) -> Result<Self, Error> {
         if !root.is_absolute() {
             return Err(Error::Denied);
         }
@@ -127,7 +160,7 @@ impl Store {
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
-            .create(true)
+            .create(recover)
             .truncate(false)
             .mode(0o600)
             .custom_flags(libc_flags())
@@ -139,7 +172,7 @@ impl Store {
         let versions = root.join("versions");
         match fs::symlink_metadata(&versions) {
             Ok(_) => dir(&versions)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && recover => {
                 fs::create_dir(&versions).map_err(|_| Error::Io)?;
                 fs::set_permissions(&versions, fs::Permissions::from_mode(0o700))
                     .map_err(|_| Error::Io)?;
@@ -150,7 +183,7 @@ impl Store {
         let mut state_present = true;
         let mut state = match fs::symlink_metadata(root.join("state.json")) {
             Ok(_) => parse_state(&read_checked(&root.join("state.json"), 8192)?)?,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && recover => {
                 state_present = false;
                 State {
                     format: 1,
@@ -161,7 +194,15 @@ impl Store {
             _ => return Err(Error::Io),
         };
         let next = root.join("state.next");
-        if fs::symlink_metadata(&next).is_ok() {
+        let pending = match fs::symlink_metadata(&next) {
+            Ok(_) => true,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(_) => return Err(Error::Io),
+        };
+        if pending {
+            if !recover {
+                return Err(Error::Busy);
+            }
             let bytes = read_checked(&next, 8192)?;
             match parse_state(&bytes) {
                 Ok(candidate)
@@ -350,7 +391,11 @@ impl Store {
         self.check_runtime_paths(runtime, payload_root)?;
         let selected = self.choose()?;
         let hash = selected.file_name().ok_or(Error::Invalid)?;
-        let manifest = read_checked(&selected.join("manifest.json"), MAX_MANIFEST)?;
+        let (manifest_file, manifest) = read_checked_with_handle(
+            &selected.join("manifest.json"),
+            MAX_MANIFEST,
+            rustix::process::geteuid().as_raw(),
+        )?;
         let signature = read_checked(&selected.join("manifest.sig"), 64)?;
         let m = verify(&manifest, &signature, &self.key, self.schema, 0)?;
         for name in application_files(m.format)? {
@@ -368,6 +413,12 @@ impl Store {
                 .and_then(|f| f.sync_all())
                 .map_err(|_| Error::Io)?;
         }
+        // Core reads the selected manifest through a read-only bind mount.
+        // Publish its verified metadata before publishing the runtime link.
+        manifest_file
+            .set_permissions(fs::Permissions::from_mode(0o444))
+            .and_then(|_| manifest_file.sync_all())
+            .map_err(|_| Error::Io)?;
         fs::set_permissions(&selected, fs::Permissions::from_mode(0o755)).map_err(|_| Error::Io)?;
         sync_dir(&selected)?;
         let destination = payload_root.join(hash);
@@ -518,8 +569,48 @@ impl Store {
             self.persist()?;
         }
         let v = self.state.confirmed.as_ref().ok_or(Error::Denied)?;
-        self.verify_version(v)
+        match self.verify_version(v) {
+            Ok(path) => Ok(path),
+            Err(original) => self.select_retained()?.ok_or(original),
+        }
     }
+    pub(crate) fn confirmed_hash(&self) -> Result<&str, Error> {
+        self.state
+            .confirmed
+            .as_ref()
+            .map(|v| v.hash.as_str())
+            .ok_or(Error::Denied)
+    }
+
+    /// Reject exactly one staged web trial without starting it or changing its
+    /// rollback floor. The caller has bound the request to a durable receipt.
+    pub(crate) fn reject_web_trial(
+        &mut self,
+        candidate: &str,
+        baseline: &str,
+        epoch: u64,
+        verify_stopped: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<bool, Error> {
+        let confirmed = self.state.confirmed.as_ref().ok_or(Error::Denied)?;
+        if confirmed.hash != baseline || self.state.floor != epoch {
+            return Err(Error::Denied);
+        }
+        match &self.state.candidate {
+            Some(v) if v.hash == candidate && v.epoch == epoch => (),
+            None if !self.state.attempted => {
+                self.verify_version(confirmed)?;
+                return Ok(false);
+            }
+            _ => return Err(Error::Denied),
+        }
+        self.verify_version(confirmed)?;
+        verify_stopped()?;
+        self.state.candidate = None;
+        self.state.attempted = false;
+        self.persist()?;
+        Ok(true)
+    }
+
     /// Caller must have completed service/data health checks for this exact hash.
     pub fn confirm(&mut self, hash: &str) -> Result<(), Error> {
         let v = self.state.candidate.clone().ok_or(Error::Denied)?;
@@ -527,9 +618,7 @@ impl Store {
             return Err(Error::Denied);
         }
         self.verify_version(&v)?;
-        self.state.confirmed = Some(v);
-        self.state.candidate = None;
-        self.state.attempted = false;
+        self.state.confirm_candidate(v);
         self.persist()
     }
     pub fn status(&self) -> serde_json::Value {
@@ -583,6 +672,86 @@ mod tests {
         fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700)).unwrap();
         d
     }
+    #[test]
+    fn confirmed_history_caps_at_two_and_never_prunes_live_or_pending_slots() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        let first = store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap();
+        for epoch in 2..=4 {
+            let (manifest, signature, payloads) = package(epoch);
+            let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+            store.select_runtime(&runtime, &versions).unwrap();
+            assert_eq!(
+                store.prune_unreferenced_applications(&runtime, &versions),
+                Err(Error::Busy)
+            );
+            store.confirm(&candidate).unwrap();
+        }
+        let retained = store.retained_applications();
+        assert_eq!(
+            retained.iter().map(|item| item.0).collect::<Vec<_>>(),
+            [3, 2]
+        );
+        assert_eq!(
+            store
+                .prune_unreferenced_applications(&runtime, &versions)
+                .unwrap(),
+            1
+        );
+        assert!(!first.exists());
+        let live = store.confirmed_hash().unwrap().to_owned();
+        assert_eq!(
+            store.remove_retained_application(&runtime, &versions, 4, &live),
+            Err(Error::Denied)
+        );
+        store
+            .remove_retained_application(&runtime, &versions, 2, &retained[1].1)
+            .unwrap();
+        assert!(!versions.join(&retained[1].1).exists());
+        drop(store);
+        let store = Store::open(root.path(), key(), 5).unwrap();
+        assert_eq!(store.retained_applications(), [retained[0].clone()]);
+        assert_eq!(store.floor(), 4);
+    }
+
+    #[test]
+    fn retained_history_skips_a_bad_newer_backup_and_never_lowers_the_floor() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        let first = store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap();
+        for epoch in 2..=3 {
+            let (manifest, signature, payloads) = package(epoch);
+            let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+            store.select_runtime(&runtime, &versions).unwrap();
+            store.confirm(&candidate).unwrap();
+        }
+        let next = versions.join(&store.retained_applications()[0].1);
+        fs::remove_file(next.join("manifest.sig")).unwrap();
+        assert!(store
+            .recover_selected_application(&runtime, &versions)
+            .unwrap());
+        assert_eq!(store.select_runtime(&runtime, &versions).unwrap(), first);
+        assert!(store.retained_applications().is_empty());
+        assert_eq!(store.floor(), 3);
+        let (manifest, signature, payloads) = package(3);
+        assert_eq!(
+            store.stage(&manifest, &signature, &payloads),
+            Err(Error::Rollback)
+        );
+    }
+
     fn key() -> [u8; 32] {
         SigningKey::from_bytes(&[77; 32]).verifying_key().to_bytes()
     }
@@ -644,6 +813,67 @@ mod tests {
         assert_eq!(s.floor(), 2);
         assert_eq!(s.stage(&b, &g, &p), Err(Error::Rollback));
     }
+    #[test]
+    fn exact_web_rejection_keeps_floor_and_never_starts_a_failed_trial() {
+        let root = directory();
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        let baseline = store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap();
+        let baseline_hash = store.confirmed_hash().unwrap().to_owned();
+        for (epoch, attempt) in [(2, false), (3, true)] {
+            let (manifest, signature, payloads) = package(epoch);
+            let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+            if attempt {
+                assert!(store.choose().unwrap().ends_with(&candidate));
+            }
+            let before = fs::read(root.path().join("state.json")).unwrap();
+            assert_eq!(
+                store.reject_web_trial(&"b".repeat(64), &baseline_hash, epoch, || Ok(())),
+                Err(Error::Denied)
+            );
+            assert_eq!(
+                store.reject_web_trial(&candidate, &baseline_hash, epoch, || Err(Error::Busy)),
+                Err(Error::Busy)
+            );
+            assert_eq!(fs::read(root.path().join("state.json")).unwrap(), before);
+            assert_eq!(
+                store.reject_web_trial(&candidate, &baseline_hash, epoch, || Ok(())),
+                Ok(true)
+            );
+            assert_eq!(store.choose().unwrap(), baseline);
+            assert_eq!(store.floor(), epoch);
+            assert_eq!(
+                store.stage(&manifest, &signature, &payloads),
+                Err(Error::Rollback)
+            );
+
+            drop(store);
+            store = Store::open_stable(root.path(), key(), 5).unwrap();
+            assert_eq!(
+                store.reject_web_trial(&candidate, &baseline_hash, epoch, || Ok(())),
+                Ok(false)
+            );
+        }
+        let (manifest, signature, payloads) = package(4);
+        let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+        store.choose().unwrap();
+        store.confirm(&candidate).unwrap();
+        assert_eq!(
+            store.reject_web_trial(&candidate, &baseline_hash, 4, || Ok(())),
+            Err(Error::Denied)
+        );
+        let pending = root.path().join("state.next");
+        fs::write(&pending, b"unknown interrupted state").unwrap();
+        drop(store);
+        assert!(matches!(
+            Store::open_stable(root.path(), key(), 5),
+            Err(Error::Busy)
+        ));
+        assert_eq!(fs::read(pending).unwrap(), b"unknown interrupted state");
+    }
+
     #[test]
     fn confirmed_factory_failed_candidate_and_epoch_floor_survive_reopen() {
         let d = directory();
@@ -820,8 +1050,16 @@ mod tests {
         );
         let (b, g, p) = package(2);
         let second = s.stage(&b, &g, &p).unwrap();
+        let manifest = physical.join(&second).join("manifest.json");
+        assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o600);
         let selected = s.select_runtime(runtime.path(), &physical).unwrap();
         assert!(selected.ends_with(&second));
+        assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o444);
+        assert_eq!(fs::read(&manifest).unwrap(), b);
+        assert_eq!(
+            fs::metadata(selected.join("manifest.sig")).unwrap().mode() & 0o777,
+            0o600
+        );
         assert_eq!(
             fs::read_link(runtime.path().join("selected")).unwrap(),
             selected

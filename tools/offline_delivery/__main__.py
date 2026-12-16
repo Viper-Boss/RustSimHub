@@ -23,13 +23,17 @@ def main():
         return 0
     with contextlib.ExitStack() as stack:
         def directory(path):
-            need(path is not None, 'missing_directory')
+            need(isinstance(path, str) and bool(path), 'missing_directory')
             return stack.enter_context(Directory(path))
         def manifest(path):
             from pathlib import Path
-            need(path is not None, 'missing_manifest')
+            need(isinstance(path, str) and bool(path), 'missing_manifest')
             p = Path(path)
-            return parse(directory(p.parent).read(p.name, 256 * 1024))
+            obj = parse(directory(str(p.parent)).read(p.name, 256 * 1024))
+            need(type(obj) is dict, 'manifest_object')
+            return obj
+        if args.operation != 'initramfs':
+            need(args.kernel_manifest is None and args.kernel_inputs is None, 'unexpected_kernel_args')
         if args.operation == 'compare-rootfs':
             result = rootfs.compare(directory(args.inputs), directory(args.other))
         elif args.operation == 'check-relay':
@@ -37,14 +41,20 @@ def main():
         elif args.operation == 'evidence':
             result = evidence.validate(manifest(args.manifest))
         else:
-            need(args.output is not None, 'missing_output')
+            need(isinstance(args.output, str) and bool(args.output), 'missing_output')
             m = manifest(args.manifest)
             if args.operation == 'rootfs':
                 result = rootfs.compose(m, directory(args.inputs), args.output)
             elif args.operation == 'initramfs':
-                need(bool(args.kernel_manifest) == bool(args.kernel_inputs), 'kernel_pair')
-                km = manifest(args.kernel_manifest) if args.kernel_manifest else None
-                kd = stack.enter_context(audit.Directory(args.kernel_inputs)) if km else None
+                has_km = args.kernel_manifest is not None
+                has_kd = args.kernel_inputs is not None
+                need(has_km == has_kd, 'kernel_pair')
+                if has_km:
+                    km = manifest(args.kernel_manifest)
+                    need(isinstance(args.kernel_inputs, str) and bool(args.kernel_inputs), 'missing_directory')
+                    kd = stack.enter_context(audit.Directory(args.kernel_inputs))
+                else:
+                    km, kd = None, None
                 result = initramfs.compose(m, directory(args.inputs), args.output, km, kd)
             else:
                 result = relay.compose(m, args.output)

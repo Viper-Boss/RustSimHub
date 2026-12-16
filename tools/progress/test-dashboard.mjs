@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {calculate,selectModules,estimateDays,escapeHTML,dependencyReady,handoffText,publicURL,teamHTML,personAssignments,personHandoffText} from '../../docs/progress/dashboard.mjs';
+import {calculate,selectModules,estimateDays,dependencyReady,handoffText,publicURL,teamNodes,personAssignments,personHandoffText} from '../../docs/progress/dashboard.mjs';
 const data=JSON.parse(readFileSync(new URL('../../docs/progress/progress.json',import.meta.url),'utf8'));
 const stats=calculate(data);
 assert.equal(stats.original,data.original_milestones.reduce((sum,m)=>sum+m.done_points,0));assert.equal(stats.total,169);assert.equal(stats.parked,9);
@@ -19,32 +19,52 @@ for(const id of ['FWD-01','FWD-02'])map.set(id,{...map.get(id),status:'done'});
 for(const id of ['FWD-03','FWD-04'])map.set(id,{...map.get(id),status:'todo'});
 assert.equal(dependencyReady(map.get('FWD-03'),map),true);assert.equal(dependencyReady(map.get('FWD-04'),map),false);
 assert.deepEqual(estimateDays([24,48],12),[2,4]);assert.throws(()=>estimateDays([24,48],0));
-assert.equal(escapeHTML('<img onerror="bad">'), '&lt;img onerror=&quot;bad&quot;&gt;');
+assert.equal(publicURL('https://github.com/Viper-Boss/RustSimHub/pull/12'),'https://github.com/Viper-Boss/RustSimHub/pull/12');
+assert.equal(publicURL('docs/开发 说明.md'),'https://github.com/Viper-Boss/RustSimHub/blob/main/docs/'+encodeURIComponent('开发 说明.md'));
 assert.ok(publicURL('docs/PROGRESS-SCALE.md').startsWith('https://github.com/Viper-Boss/RustSimHub/blob/main/'));
 assert.ok(handoffText(data.modules[0]).includes('FWD-22'));
 assert.ok(handoffText(data.modules[0]).includes('不要假定你可以操作设备'));
 const revised=structuredClone(data),candidate=revised.modules.filter(m=>m.scope!=='parked').flatMap(m=>m.tasks).find(t=>t.status!=='done');
 if(candidate){candidate.status='done';assert.equal(calculate(revised).original,stats.original);assert.equal(calculate(revised).done,stats.done+1);assert.ok(calculate(revised).weighted>stats.weighted);}
-console.log('Dashboard calculation/filter/dependency/estimate/escaping/handoff checks passed.');
-const cards=teamHTML(data.team,data);
+console.log('Dashboard calculation/filter/dependency/estimate/URL/handoff checks passed.');
+// A minimal DOM for Node. All data values must arrive through text nodes.
+class TestNode {
+  constructor(tag,text=''){
+    this.tag=tag;
+    this.text=text;
+    this.children=[];
+    this.dataset={};
+    this.style={setProperty:(key,value)=>{this.style[key]=value;}};
+  }
+  append(...children){
+    assert.ok(children.every(child=>child instanceof TestNode));
+    this.children.push(...children);
+  }
+  setAttribute(name,value){this[name]=value;}
+  get textContent(){return this.text+this.children.map(child=>child.textContent).join('');}
+  get descendants(){return [this,...this.children.flatMap(child=>child.descendants)];}
+}
+globalThis.Node=TestNode;
+globalThis.document={createElement:tag=>new TestNode(tag),createTextNode:text=>new TestNode('#text',text)};
+const cards=teamNodes(data.team,data);
+const elements=cards.flatMap(card=>card.descendants);
 const deliveryFixture=structuredClone(data.team),deliveryMember=deliveryFixture.members[2];
 deliveryMember.work.deliveries=[{pr:1,head:'a'.repeat(40),state:'MERGED'},{pr:3,head:'b'.repeat(40),state:'OPEN'},{pr:2,head:'c'.repeat(40),state:'CLOSED'}];
 deliveryMember.work.reviews=[];
-const deliveryCards=teamHTML(deliveryFixture,data).split(`id="person-${deliveryMember.id}"`)[1].split('</article>')[0];
-assert.ok(deliveryCards.includes('PR #1 · 已合并 · 未关联验收'));
-assert.ok(deliveryCards.includes('PR #3 · 待合并 · 未关联验收'));
-assert.ok(deliveryCards.includes('PR #2 · 已关闭 · 未关联验收'));
-assert.ok(deliveryCards.indexOf('PR #3 ·')<deliveryCards.indexOf('PR #2 ·'));
-assert.ok(deliveryCards.indexOf('PR #2 ·')<deliveryCards.indexOf('PR #1 ·'));
-assert.ok(deliveryCards.includes('title="HEAD '+ 'b'.repeat(40)+'"'));
+const deliveryCard=teamNodes(deliveryFixture,data).find(card=>card.id==='person-'+deliveryMember.id);
+const deliveries=deliveryCard.descendants.filter(node=>node.tag==='a'&&node.title);
+assert.deepEqual(deliveries.map(node=>node.textContent),['PR #3 · 待合并 · 未关联验收','PR #2 · 已关闭 · 未关联验收','PR #1 · 已合并 · 未关联验收']);
+assert.equal(deliveries[0].title,'HEAD '+'b'.repeat(40));
+assert.equal(deliveries[0].href,'https://github.com/Viper-Boss/RustSimHub/pull/3');
 assert.equal(deliveryMember.work.accepted_steps,data.team.members[2].work.accepted_steps);
-assert.ok(cards.includes('fungi1220'));assert.ok(cards.includes('wnfhsj'));assert.ok(cards.includes('yh1030'));assert.ok(cards.includes('RedamancyGTW'));
-assert.ok(cards.includes('未填报'));
-for(const member of data.team.members.filter(m=>m.id!=='lead'))assert.ok(cards.includes(`${member.work.accepted_steps} / ${member.work.assigned_steps}`));
-assert.equal((cards.match(/<article/g)||[]).length,5);
-const hostile=structuredClone(data.team);hostile.members[1].name='<img src=x onerror=bad>';
-assert.ok(teamHTML(hostile).includes('&lt;img'));assert.ok(!teamHTML(hostile).includes('<img'));
-assert.ok(teamHTML(null).includes('尚未生成'));
+for(const {login} of data.team.members)if(login)assert.ok(elements.some(node=>node.href==='https://github.com/'+encodeURIComponent(login)));
+assert.ok(cards.some(card=>card.textContent.includes('未填报')));
+for(const member of data.team.members.filter(m=>m.id!=='lead'))assert.ok(cards.find(card=>card.dataset.personId===member.id).textContent.includes(member.work.accepted_steps+' / '+member.work.assigned_steps));
+assert.equal(cards.filter(card=>card.tag==='article').length,5);
+const named=structuredClone(data.team);
+named.members[1].name='团队 <A> & B';
+assert.ok(teamNodes(named)[1].descendants.some(node=>node.tag==='#text'&&node.text.includes(named.members[1].name)));
+assert.ok(teamNodes(null)[0].textContent.includes('尚未生成'));
 const people=personAssignments(data),lead=people.find(p=>p.member.id==='lead');
 const allProjects=people.flatMap(p=>p.projects.map(row=>row.task.id));
 assert.equal(allProjects.length,stats.total);assert.equal(new Set(allProjects).size,stats.total);
@@ -54,15 +74,19 @@ assert.equal(lead.remaining,stats.remaining-people.filter(p=>p.member.id!=='lead
 for(const p of people.filter(p=>p.member.id!=='lead')){
   assert.deepEqual(p.steps.map(s=>s.id),p.member.step_ids);
   assert.deepEqual(p.projects.map(row=>row.task.id).sort(),[...p.member.task_ids].sort());
-  for(const step of p.steps)assert.ok(cards.includes(`data-step-id="${step.id}"`));
+  for(const step of p.steps)assert.ok(elements.some(node=>node.dataset.stepId===step.id));
 }
-assert.equal((cards.match(/data-step-id=/g)||[]).length,data.team.members.reduce((n,m)=>n+m.step_ids.length,0));
-assert.ok(teamHTML(data.team,data,{query:'C-07'}).includes('person-member-c'));
-assert.ok(!teamHTML(data.team,data,{query:'C-07'}).includes('person-member-a'));
-assert.equal(teamHTML(data.team,data,{query:'nonexistent-person-task-qxyz'}),'');
+assert.equal(elements.filter(node=>node.dataset.stepId).length,data.team.members.reduce((n,m)=>n+m.step_ids.length,0));
+const filtered=teamNodes(data.team,data,{query:'C-07'});
+assert.ok(filtered.some(card=>card.id==='person-member-c'));
+assert.ok(!filtered.some(card=>card.id==='person-member-a'));
+assert.deepEqual(teamNodes(data.team,data,{query:'nonexistent-person-task-qxyz'}),[]);
 const a=people.find(p=>p.member.id==='member-a'),b=people.find(p=>p.member.id==='member-b');assert.equal(a.steps.length,0);assert.equal(a.projects.length,0);assert.ok(!personHandoffText(a).includes('A-30'));assert.ok(personHandoffText(b).includes('A-30'));assert.ok(personHandoffText(b).includes('B-29'));assert.equal(b.steps.length,68);
-const malicious=structuredClone(data);malicious.team.task_plan.members.find(m=>m.steps.length).steps[0].work='<script>bad()</script>';
-assert.ok(teamHTML(malicious.team,malicious).includes('&lt;script&gt;'));assert.ok(!teamHTML(malicious.team,malicious).includes('<script>bad'));
+const annotated=structuredClone(data);
+const note=annotated.team.task_plan.members.find(m=>m.steps.length).steps[0];
+note.work='进度 < 100% & 待验收';
+const annotatedSteps=teamNodes(annotated.team,annotated).flatMap(card=>card.descendants);
+assert.ok(annotatedSteps.find(node=>node.dataset.stepId===note.id).descendants.some(node=>node.tag==='#text'&&node.text===note.work));
 const duplicate=structuredClone(data);duplicate.team.members[2].task_ids.push(duplicate.team.members[3].task_ids[0]);assert.throws(()=>personAssignments(duplicate));
-console.log('Team cards, independent work/code metrics, pending member and HTML escaping passed.');
+console.log('Team cards, independent work/code metrics, pending member and DOM text rendering passed.');
 console.log('All personal steps, unique project ownership, lead integration boundary, search and private handoff checks passed.');

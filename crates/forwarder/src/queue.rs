@@ -18,7 +18,10 @@ use uuid::Uuid;
 const APP_ID: i64 = OUTBOX_APPLICATION_ID;
 const FORMAT: i64 = OUTBOX_CURRENT_FORMAT;
 type CachedPolicy = ([u8; 32], Arc<Policy>);
+mod call_notifications;
 mod history;
+mod log;
+pub use log::{LogFilter, LogPage};
 #[cfg(feature = "smtp-production-candidate")]
 pub(crate) mod migration;
 pub use history::*;
@@ -63,6 +66,9 @@ pub struct Status {
     pub queued: usize,
     pub in_flight: usize,
     pub unknown: usize,
+    pub failed: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_failure_reason: Option<crate::Failure>,
     // Intent alone is never proof that the eventual service has stopped.
     pub process_state_verified: bool,
 }
@@ -76,6 +82,10 @@ pub struct Receipt {
     pub generation: u64,
     pub state: State,
     pub synthetic: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub call_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure_reason: Option<crate::Failure>,
 }
 
 // Never Debug: contains the immutable destination, credentials and SMS payload.
@@ -340,6 +350,8 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         }
         // A lost worker/Core reply is never queued for automatic delivery again.
         history::ensure_confirmation_ids(&mut conn)?;
+        log::ensure(&conn)?;
+        call_notifications::ensure(&conn)?;
         conn.execute(
             "UPDATE jobs SET state='unknown' WHERE state='in_flight'",
             [],
@@ -425,12 +437,23 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                     })?;
             usize::try_from(count).map_err(|_| Error::Storage)
         };
+        let last_failure_reason: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT f.reason FROM jobs j JOIN receipt_failure f ON f.seq=j.seq \
+                 WHERE j.state IN('failed','unknown','cancelled') ORDER BY j.seq DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?;
         Ok(Status {
             enabled: m.enabled,
             generation: m.generation as u64,
             queued: count("queued")?,
             in_flight: count("in_flight")?,
             unknown: count("unknown")?,
+            failed: count("failed")?,
+            last_failure_reason: log::parse_failure(last_failure_reason),
             process_state_verified: false,
         })
     }
@@ -439,6 +462,35 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         let mut view = meta.policy.view();
         view.enabled = meta.enabled;
         Ok(view)
+    }
+    /// A dead worker can leave only a claim, or an event not yet captured.
+    /// Inspect the same cursors as capture() without reading message contents.
+    pub fn has_pending_work(&self, reader: &rustsimhub_storage::Handle) -> Result<bool> {
+        let m = self.meta()?;
+        if !m.enabled {
+            return Ok(false);
+        }
+        let pending: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM jobs WHERE state IN ('queued','in_flight'))",
+            [],
+            |r| r.get(0),
+        )?;
+        if pending {
+            return Ok(true);
+        }
+        if m.policy.rules.iter().any(|r| r.share.is_call()) {
+            let head = reader
+                .call_notification_head()
+                .map_err(|_| Error::Storage)?;
+            if cursor(&head, &self.binding.realm)? > self.call_cursor(m.generation)? {
+                return Ok(true);
+            }
+            if m.policy.rules.iter().all(|r| r.share.is_call()) {
+                return Ok(false);
+            }
+        }
+        let head = reader.inbox_event_head().map_err(|_| Error::Storage)?;
+        Ok(cursor(&head, &self.binding.realm)? > m.seq)
     }
     fn owned_policy(&self) -> Result<Policy> {
         let meta = self.meta()?;
@@ -495,6 +547,17 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         policy: Policy,
         head: InboxCursor,
     ) -> Result<u64> {
+        self.configure_heads(binding, expected, request_id, policy, (head, None))
+    }
+
+    pub(crate) fn configure_heads(
+        &mut self,
+        binding: &Binding,
+        expected: u64,
+        request_id: &str,
+        policy: Policy,
+        (head, call_head): (InboxCursor, Option<InboxCursor>),
+    ) -> Result<u64> {
         if self.probe.is_some() {
             return Err(Error::Busy);
         }
@@ -504,6 +567,14 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             return Err(Error::Forbidden);
         }
         let seq = cursor(&head, &binding.realm)?;
+        let call_seq = call_head
+            .as_ref()
+            .map(|h| cursor(h, &binding.realm))
+            .transpose()?;
+        if call_seq.is_some() != (policy.enabled && policy.rules.iter().any(|r| r.share.is_call()))
+        {
+            return Err(Error::Invalid);
+        }
         let encoded = zeroize::Zeroizing::new(serde_json::to_string(&policy)?);
         // Only client intent identifies a retry. The live business head may
         // advance between an applied request and a lost-response retry; it
@@ -553,6 +624,13 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             "UPDATE meta SET generation=?,enabled=?,cursor=?,policy=? WHERE singleton=1",
             params![next as i64, policy.enabled, seq, encoded.as_str()],
         )?;
+        tx.execute("DELETE FROM call_cursor", [])?;
+        if let Some(head) = call_seq {
+            tx.execute(
+                "INSERT INTO call_cursor(singleton,generation,cursor) VALUES(1,?,?)",
+                params![next as i64, head],
+            )?;
+        }
         tx.execute(
             "INSERT INTO requests(id,digest,generation) VALUES(?,?,?)",
             params![request_id, digest.as_slice(), next as i64],
@@ -582,6 +660,16 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         at: InboxCursor,
         message: Option<&Message>,
     ) -> Result<usize> {
+        self.ingest_event(binding, generation, at, message, None)
+    }
+    fn ingest_event(
+        &mut self,
+        binding: &Binding,
+        generation: u64,
+        at: InboxCursor,
+        message: Option<&Message>,
+        call_kind: Option<Share>,
+    ) -> Result<usize> {
         let m = self.fence(binding, generation)?;
         if !m.enabled {
             return Err(Error::Disabled);
@@ -589,11 +677,16 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if self.probe.is_some() {
             return Ok(0);
         }
+        let previous = if call_kind.is_some() {
+            self.call_cursor(m.generation)?
+        } else {
+            m.seq
+        };
         let seq = cursor(&at, &binding.realm)?;
-        if seq < m.seq {
+        if seq < previous {
             return Err(Error::Stale);
         }
-        if seq == m.seq {
+        if seq == previous {
             return Ok(0);
         }
         let mut jobs = Vec::new();
@@ -601,7 +694,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if let Some(message) = message {
             message.validate()?;
             for rule in &m.policy.rules {
-                if rule.matches(message) {
+                if call_kind.map_or_else(|| rule.matches(message), |kind| kind == rule.share) {
                     for target_id in &rule.targets {
                         if !recipients.insert(target_id) {
                             continue;
@@ -617,9 +710,12 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                             .find(|t| &t.id == target_id)
                             .ok_or(Error::Storage)?;
                         let id = Uuid::new_v4().to_string();
-                        let request = zeroize::Zeroizing::new(serde_json::to_string(&prepare(
-                            target, rule, message, &id,
-                        )?)?);
+                        let delivery = if call_kind.is_some() {
+                            model::prepare_call_notification(target, rule, message, &id)?
+                        } else {
+                            prepare(target, rule, message, &id)?
+                        };
+                        let request = zeroize::Zeroizing::new(serde_json::to_string(&delivery)?);
                         if request.len() > 65536 {
                             return Err(Error::Invalid);
                         }
@@ -647,8 +743,25 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         for (id, target, rule, request) in jobs {
             let message = message.ok_or(Error::Storage)?;
             tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)",params![id,message.id,target,rule,m.generation,message.line.0 as i64,request.as_str()])?;
+            if let Some(kind) = call_kind {
+                let name = serde_json::to_value(kind)?;
+                tx.execute(
+                    "INSERT INTO receipt_call(seq,kind) VALUES(?,?)",
+                    params![tx.last_insert_rowid(), name.as_str().ok_or(Error::Invalid)?],
+                )?;
+            }
         }
-        tx.execute("UPDATE meta SET cursor=? WHERE singleton=1", [seq])?;
+        if call_kind.is_some() {
+            if tx.execute(
+                "UPDATE call_cursor SET cursor=? WHERE singleton=1 AND generation=? AND cursor=?",
+                params![seq, m.generation, previous],
+            )? != 1
+            {
+                return Err(Error::Stale);
+            }
+        } else {
+            tx.execute("UPDATE meta SET cursor=? WHERE singleton=1", [seq])?;
+        }
         tx.commit()?;
         Ok(count)
     }
@@ -660,7 +773,8 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         generation: u64,
         reader: &rustsimhub_storage::Handle,
     ) -> Result<usize> {
-        if !self.fence(binding, generation)?.enabled {
+        let current = self.fence(binding, generation)?;
+        if !current.enabled {
             return Err(Error::Disabled);
         }
         if self.probe.is_some() {
@@ -670,6 +784,16 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         let before = reader.line_status().map_err(|_| Error::Storage)?;
         if before.status != rustsimhub_storage::LineStatus::Ready {
             return Err(Error::Stale);
+        }
+        let count = if current.policy.rules.iter().any(|r| r.share.is_call()) {
+            self.capture_calls(binding, generation, reader, before.line)?
+        } else {
+            0
+        };
+        if !current.policy.rules.is_empty()
+            && current.policy.rules.iter().all(|r| r.share.is_call())
+        {
+            return Ok(count);
         }
         let page = reader
             .inbox_events(Some(self.event_cursor()?), 32)
@@ -683,7 +807,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if page.cursor.db_epoch != binding.realm {
             return Err(Error::Stale);
         }
-        let mut count = 0;
+        let mut count = count;
         for event in page.events {
             let message = if event.kind == "sms_received" && event.line == before.line {
                 let id = event.sms_id.ok_or(Error::Storage)?;
@@ -809,16 +933,45 @@ CREATE INDEX pending ON jobs(state,seq);")?;
     /// Only the exact outstanding attempt can report a result. A late response
     /// after disable/restart remains Unknown rather than reviving an old job.
     pub fn finish(&mut self, binding: &Binding, claim: &Claim, state: State) -> Result<()> {
-        if ![State::Confirmed, State::Failed, State::Unknown].contains(&state) {
+        self.finish_report(binding, claim, state, None)
+    }
+
+    pub fn finish_report(
+        &mut self,
+        binding: &Binding,
+        claim: &Claim,
+        state: State,
+        failure_reason: Option<crate::Failure>,
+    ) -> Result<()> {
+        if ![State::Confirmed, State::Failed, State::Unknown].contains(&state)
+            || (state == State::Confirmed && failure_reason.is_some())
+        {
             return Err(Error::Invalid);
         }
         if !self.fence(binding, claim.generation)?.enabled {
             return Err(Error::Disabled);
         }
-        let count=self.conn.execute("UPDATE jobs SET state=?,request=CASE WHEN ?='unknown' THEN request ELSE NULL END WHERE id=? AND attempt_id=? AND generation=? AND line=? AND state='in_flight'",params![state.name(),state.name(),claim.id,claim.attempt_id,claim.generation as i64,claim.line.0 as i64])?;
-        if count != 1 {
-            return Err(Error::Stale);
+        let tx = self.conn.transaction()?;
+        let seq: i64 = tx
+            .query_row(
+                "UPDATE jobs SET state=?1,request=CASE WHEN ?1='unknown' THEN request ELSE NULL END
+             WHERE id=?2 AND attempt_id=?3 AND generation=?4 AND line=?5 AND state='in_flight'
+             RETURNING seq",
+                params![
+                    state.name(),
+                    claim.id,
+                    claim.attempt_id,
+                    claim.generation as i64,
+                    claim.line.0 as i64
+                ],
+                |row| row.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        if let Some(reason) = failure_reason {
+            log::record_failure(&tx, seq, reason)?;
         }
+        tx.commit()?;
         Ok(())
     }
     /// No content, credentials, URLs or bearer tickets in receipts.
@@ -826,8 +979,31 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if after < 0 || !(1..=32).contains(&limit) {
             return Err(Error::Invalid);
         }
-        let mut statement=self.conn.prepare("SELECT seq,id,message_id,target_id,rule_id,generation,state,purpose='test' FROM jobs WHERE seq>? ORDER BY seq LIMIT ?")?;
-        let rows = statement.query_map(params![after, limit as i64], |r| {
+        self.read_receipts(
+            "SELECT j.seq,id,message_id,target_id,rule_id,generation,state,purpose='test',f.reason,(SELECT kind FROM receipt_call m WHERE m.seq=j.seq)
+             FROM jobs j LEFT JOIN receipt_failure f ON f.seq=j.seq
+             WHERE j.seq>? ORDER BY j.seq LIMIT ?",
+            after,
+            limit,
+        )
+    }
+
+    pub fn recent_receipts(&self, before: Option<i64>, limit: usize) -> Result<Vec<Receipt>> {
+        if before.is_some_and(|seq| seq <= 0) || !(1..=32).contains(&limit) {
+            return Err(Error::Invalid);
+        }
+        self.read_receipts(
+            "SELECT j.seq,id,message_id,target_id,rule_id,generation,state,purpose='test',f.reason,(SELECT kind FROM receipt_call m WHERE m.seq=j.seq)
+             FROM jobs j LEFT JOIN receipt_failure f ON f.seq=j.seq
+             WHERE j.seq<=? ORDER BY j.seq DESC LIMIT ?",
+            before.map_or(i64::MAX, |seq| seq - 1),
+            limit,
+        )
+    }
+
+    fn read_receipts(&self, query: &str, bound: i64, limit: usize) -> Result<Vec<Receipt>> {
+        let mut statement = self.conn.prepare(query)?;
+        let rows = statement.query_map(params![bound, limit as i64], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
                 r.get::<_, String>(1)?,
@@ -837,10 +1013,23 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 r.get::<_, i64>(5)?,
                 r.get::<_, String>(6)?,
                 r.get::<_, bool>(7)?,
+                log::parse_failure(r.get(8)?),
+                r.get::<_, Option<String>>(9)?,
             ))
         })?;
         rows.map(|row| {
-            let (seq, id, message_id, target_id, rule_id, generation, state, synthetic) = row?;
+            let (
+                seq,
+                id,
+                message_id,
+                target_id,
+                rule_id,
+                generation,
+                state,
+                synthetic,
+                failure_reason,
+                call_kind,
+            ) = row?;
             let generation = u64::try_from(generation)
                 .ok()
                 .filter(|n| *n > 0)
@@ -854,6 +1043,8 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 generation,
                 state: State::parse(&state)?,
                 synthetic,
+                failure_reason,
+                call_kind,
             })
         })
         .collect()
@@ -939,6 +1130,114 @@ impl Queue {
             params![request_id,message_id,target_id,request_id,generation as i64,line.0 as i64,state,request.as_str()])?;
         self.test_receipt(binding, request_id)?
             .ok_or(Error::Storage)
+    }
+    pub fn notice_targets(&self, binding: &Binding) -> Result<(bool, Vec<(String, String)>)> {
+        self.require_binding(binding)?;
+        let meta = self.meta()?;
+        let targets = meta
+            .policy
+            .view()
+            .targets
+            .into_iter()
+            .map(|t| (t.id, t.kind.to_owned()))
+            .collect();
+        Ok((meta.enabled, targets))
+    }
+    /// Enqueue a deduplicated metadata-only notice (such as prepaid SIM activation
+    /// reset or daily reminder) onto an existing forwarding target using the normal
+    /// forwarding queue, receipts, and retry semantics without altering SMS/call rules.
+    #[allow(clippy::too_many_arguments)]
+    pub fn enqueue_notice(
+        &mut self,
+        binding: &Binding,
+        request_id: &str,
+        dedup_key: &str,
+        target_id: &str,
+        line: LineEpoch,
+        title: &str,
+        text: &str,
+        event: &str,
+    ) -> Result<Receipt> {
+        self.require_binding(binding)?;
+        let meta = self.meta()?;
+        if !meta.enabled {
+            return Err(Error::Disabled);
+        }
+        if !model::uuid(request_id)
+            || !model::uuid(target_id)
+            || dedup_key.is_empty()
+            || dedup_key.len() > 128
+        {
+            return Err(Error::Invalid);
+        }
+        if let Some(seq) = self
+            .conn
+            .query_row(
+                "SELECT seq FROM jobs WHERE message_id=? AND target_id=? AND generation=?",
+                params![dedup_key, target_id, meta.generation],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?
+        {
+            return self
+                .receipts(seq - 1, 1)?
+                .into_iter()
+                .next()
+                .ok_or(Error::Storage);
+        }
+        let target = meta
+            .policy
+            .targets
+            .iter()
+            .find(|t| t.id == target_id)
+            .ok_or(Error::Invalid)?;
+        let request = zeroize::Zeroizing::new(serde_json::to_string(&model::prepare_notice(
+            target, request_id, title, text, event, line,
+        )?)?);
+        let (pending, total): (i64, i64) = self.conn.query_row(
+            "SELECT coalesce(sum(state IN('queued','in_flight','unknown')),0),count(*) FROM jobs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        if pending >= MAX_PENDING as i64 || total >= MAX_RECEIPTS as i64 {
+            return Err(Error::Full);
+        }
+        self.conn.execute(
+            "INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request,purpose) VALUES(?,?,?,?,?,?,'queued',?,'sms')",
+            params![
+                request_id,
+                dedup_key,
+                target_id,
+                "00000000-0000-4000-8000-000000000297",
+                meta.generation,
+                line.0 as i64,
+                request.as_str(),
+            ],
+        )?;
+        let seq: i64 =
+            self.conn
+                .query_row("SELECT seq FROM jobs WHERE id=?", [request_id], |r| {
+                    r.get(0)
+                })?;
+        self.receipts(seq - 1, 1)?
+            .into_iter()
+            .next()
+            .ok_or(Error::Storage)
+    }
+    /// Cancel still-queued notice jobs matching a dedup prefix (e.g. stale
+    /// prepaid-daily reminders after a reset or disable), leaving ordinary
+    /// SMS/call jobs and reset notices untouched.
+    pub fn cancel_queued_notices(&mut self, binding: &Binding, prefix: &str) -> Result<usize> {
+        self.require_binding(binding)?;
+        if prefix.is_empty() || prefix.len() > 96 || prefix.contains('%') || prefix.contains('_') {
+            return Err(Error::Invalid);
+        }
+        let pattern = format!("{prefix}%");
+        let changed = self.conn.execute(
+            "UPDATE jobs SET state='cancelled' WHERE state='queued' AND rule_id='00000000-0000-4000-8000-000000000297' AND message_id LIKE ?",
+            [pattern],
+        )?;
+        Ok(changed)
     }
     pub fn test_receipt(&self, binding: &Binding, request_id: &str) -> Result<Option<Receipt>> {
         self.require_binding(binding)?;

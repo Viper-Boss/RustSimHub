@@ -2,6 +2,7 @@
 // Real shipped module, synthetic DOM, keys and requests; no hardware or network.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
 const source=await readFile(new URL('../crates/edge/src/web/clients.js',import.meta.url));
 const {ClientsPanel,scopeNames,keyHex,pendingInput,clientsInput}=await import('data:text/javascript;base64,'+source.toString('base64'));
 const html=await readFile(new URL('../crates/edge/src/web/index.html',import.meta.url),'utf8');
@@ -20,10 +21,10 @@ const mask=1|1<<6;
 const pending=()=>[{id:pairingId,public_key:toolKey,kind:'client',scopes:mask,expires_in_seconds:280}];
 const ownerRow={id:'owner',public_key:ownerKey,kind:'owner',scopes:1023,generation:1,active:true};
 const toolRow=(active=true,generation=1)=>({id:'tool',public_key:toolKey,kind:'client',scopes:mask,generation,active});
-function fixture(respond){
+function fixture(respond,onUnavailable){
  const elements=new Map(),commands=[];let consent=true;const prompts=[];
  const document={getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},createElement:()=>new Element()};
- const panel=new ClientsPanel({document,request:async c=>{commands.push(structuredClone(c));return respond(c);},confirm:m=>{prompts.push(m);return consent;}});
+ const panel=new ClientsPanel({document,onUnavailable,request:async c=>{commands.push(structuredClone(c));return respond(c);},confirm:m=>{prompts.push(m);return consent;}});
  return {panel,commands,prompts,$:id=>document.getElementById(id),consent:v=>{consent=v;}};
 }
 const text=row=>row.children[0].textContent;
@@ -121,6 +122,54 @@ for(const bad of [null,[{...ownerRow,active:'yes'}],[{...ownerRow,kind:'root'}],
  const old=fixture(async c=>({pending_pairings:pending(),clients:[ownerRow]})[c.op]);await old.panel.refresh();
  const stale=button(old.$('clients-pending').children[0]);old.panel.reset();old.commands.length=0;
  await stale.onclick();await new Promise(r=>setTimeout(r,0));assert.equal(old.commands.length,0);
+}
+// A stale owner session also affects writes. Clear old rows, preserve the reason,
+// and never retry a mutation while recovering the list.
+for(const op of ['open_pairing','approve','revoke','clients']){
+ let denied=false,reason;
+ const f=fixture(c=>{
+  if(denied&&c.op===op)throw Object.assign(Error('denied'),{coreCode:'denied'});
+  return {pending_pairings:pending(),clients:[ownerRow,toolRow()]}[c.op];
+ },error=>{reason=error;});
+ await f.panel.refresh();denied=true;f.commands.length=0;
+ if(op==='open_pairing')await f.panel.openPairing();
+ else if(op==='clients')await f.panel.refresh();
+ else {
+  await button(f.$(op==='approve'?'clients-pending':'clients-list').children[0]).onclick();
+  await new Promise(resolve=>setTimeout(resolve,0));
+ }
+ assert.equal(reason?.coreCode,'denied');
+ assert.equal(f.$('clients-list').children.length,0);
+ assert.equal(f.$('clients-pending').children.length,0);
+ assert.equal(f.$('clients-refresh').disabled,false);
+ assert.equal(f.commands.filter(c=>c.op===op).length,1);
+ denied=false;f.commands.length=0;
+ assert.equal(await f.panel.refresh(),true);
+ assert.deepEqual(f.commands.map(c=>c.op),['pending_pairings','clients']);
+ assert.equal(f.$('clients-list').children.length,1);
+}
+// Access-page read failures must also remove any previously shown AirSIM code.
+{
+ const js=await readFile(new URL('../crates/edge/src/web/workspace/integration.js',import.meta.url),'utf8');
+ const f=fixture(()=>{throw Error('unexpected command');});
+ const document={getElementById:f.$,querySelectorAll:()=>[]};
+ const Controller=vm.runInNewContext(js.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,clearInterval});
+ const page=Object.assign(Object.create(Controller.prototype),{
+  activePage:'security',real:true,current:()=>true,airsimView:1,viewEpoch:1,
+  airsimStatus:{enabled:true},airsimPairing:{code:'123456'},
+  api:{auth:async()=>{throw Object.assign(Error('denied'),{httpStatus:403});}}
+ });
+ f.$('clientsReauth').hidden=true;
+ f.$('airsimPairingCode').textContent='123456';
+ f.$('airsimPairs').append(new Element());
+ await page.readAirsim();
+ assert.equal(f.$('airsimPairs').children.length,0);
+ assert.equal(f.$('airsimPairingTicket').hidden,true);
+ assert.equal(f.$('airsimPairingCode').textContent,'—');
+ assert.equal(page.airsimPairing,null);
+ assert.equal(f.$('clientsReauth').hidden,false);
+ assert.equal(f.$('airsimRead').disabled,false);
+ assert.equal(f.$('airsimPair').hidden,true);
 }
 // One operation at a time.
 {

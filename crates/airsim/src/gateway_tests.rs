@@ -909,7 +909,7 @@ fn helpers_follow_the_reference_behaviour() {
         ("10.1.2.3", true),
         ("172.16.0.1", true),
         ("172.32.0.1", false),
-        ("192.168.120.167", true),
+        ("192.168.77.167", true),
         ("169.254.1.1", true),
         ("100.64.0.1", true),
         ("100.128.0.1", false),

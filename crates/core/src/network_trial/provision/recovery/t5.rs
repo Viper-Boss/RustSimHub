@@ -60,7 +60,7 @@ impl From<Error> for RecoveryErrorV1 {
                 Error::InvalidInput => "invalid_input",
                 Error::Forbidden | Error::Replay => "permission_denied",
                 Error::Expired => "deadline",
-                Error::Io | Error::Storage => "unknown",
+                Error::Io | Error::Storage | Error::RecordsChanged => "unknown",
                 Error::Entropy | Error::CorruptIdentity => "unavailable",
             },
         }

@@ -1,11 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::{boot, files, Context};
-use crate::{egress::Route, Error, Result};
+use crate::{
+    egress::{unicast, Route},
+    Error, Result,
+};
 use serde_json::Value;
 use std::{
     net::{IpAddr, SocketAddr},
     time::{SystemTime, UNIX_EPOCH},
 };
+// At most eight seconds inside the existing 28-second service deadline.
+// A timeout never grants access. The caller still runs the normal checks.
+pub(super) async fn wait_for_boot_route(
+    mut pending: impl FnMut() -> bool,
+    mut ready: impl FnMut() -> bool,
+    interval: std::time::Duration,
+) {
+    for _ in 0..16 {
+        if !pending() || ready() {
+            return;
+        }
+        tokio::time::sleep(interval).await;
+    }
+}
+
 pub(super) fn route(c: &Context) -> Result<Route> {
     let v: Value = serde_json::from_slice(&files::read(&c.network_status, 60000)?)?;
     let now = SystemTime::now()
@@ -80,7 +98,11 @@ fn select(v: &Value, interface: &str, boot: &str, now: u64) -> Result<Route> {
                 Err(_) if interface == "lo" => text.parse().map_err(|_| Error::Invalid)?,
                 Err(_) => return Err(Error::Invalid),
             };
-            if server.is_ipv4() && ipv4.is_none() || server.is_ipv6() && ipv6.is_none() {
+            // NetworkManager can list multicast resolvers alongside ordinary DNS.
+            if !unicast(server.ip())
+                || server.is_ipv4() && ipv4.is_none()
+                || server.is_ipv6() && ipv6.is_none()
+            {
                 continue;
             }
             if !dns_servers.contains(&server) && dns_servers.len() < 3 {
@@ -116,6 +138,56 @@ fn list<'a>(v: &'a Value, key: &str) -> Result<&'a [Value]> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn cold_start_waits_for_valid_network_but_never_retries_forever() {
+        let mut v = sample();
+        let mut reads = 0;
+        wait_for_boot_route(
+            || true,
+            || {
+                reads += 1;
+                v["available"] = serde_json::json!(reads >= 3);
+                select(&v, "lo", "synthetic-boot", 110).is_ok()
+            },
+            std::time::Duration::ZERO,
+        )
+        .await;
+        assert_eq!(reads, 3);
+        reads = 0;
+        wait_for_boot_route(
+            || true,
+            || {
+                reads += 1;
+                select(&v, "lo", "other-boot", 110).is_ok()
+            },
+            std::time::Duration::ZERO,
+        )
+        .await;
+        assert_eq!(reads, 16);
+    }
+
+    #[tokio::test]
+    async fn cold_start_stops_polling_when_disabled_or_already_running() {
+        for limit in [0, 1] {
+            let mut checks = 0;
+            let mut reads = 0;
+            wait_for_boot_route(
+                || {
+                    checks += 1;
+                    checks <= limit
+                },
+                || {
+                    reads += 1;
+                    false
+                },
+                std::time::Duration::ZERO,
+            )
+            .await;
+            assert_eq!(reads, limit);
+            assert_eq!(checks, limit + 1);
+        }
+    }
+
     fn sample() -> Value {
         serde_json::json!({"schema":1,"available":true,"boot_id":"synthetic-boot","sample_unix_seconds":100,
         "devices":[{"interface":"lo","kind":"wifi","state":"100 (connected)","ipv4":["127.0.0.1/8"],"ipv6":["::1/128"],"dns_ipv4":["127.0.0.1"],"dns_ipv6":["::1"]}]})
@@ -133,7 +205,6 @@ mod tests {
             ("kind", serde_json::json!("cellular")),
             ("state", serde_json::json!("30 (disconnected)")),
             ("ipv4", serde_json::json!(["0.0.0.0/0"])),
-            ("dns_ipv4", serde_json::json!(["0.0.0.0"])),
         ] {
             let mut v = sample();
             v["devices"][0][key] = value;
@@ -143,5 +214,26 @@ mod tests {
         let duplicate = v["devices"][0].clone();
         v["devices"].as_array_mut().unwrap().push(duplicate);
         assert!(select(&v, "lo", "synthetic-boot", 110).is_err());
+    }
+
+    #[test]
+    fn published_multicast_dns_does_not_hide_usable_unicast_resolvers() {
+        let mut v = sample();
+        let device = &mut v["devices"][0];
+        device["ipv4"] = serde_json::json!(["192.0.2.10/24"]);
+        device["ipv6"] = serde_json::json!([]);
+        device["dns_ipv4"] = serde_json::json!(["192.0.2.53", "233.6.6.6", "192.0.2.53"]);
+        device["dns_ipv6"] = serde_json::json!([]);
+
+        let route = select(&v, "lo", "synthetic-boot", 110).unwrap();
+        let resolver: SocketAddr = "192.0.2.53:53".parse().unwrap();
+        assert_eq!(route.dns_servers, [resolver]);
+
+        v["devices"][0]["dns_ipv4"] =
+            serde_json::json!(["233.6.6.6", "0.0.0.0", "255.255.255.255"]);
+        assert!(matches!(
+            select(&v, "lo", "synthetic-boot", 110),
+            Err(Error::Forbidden)
+        ));
     }
 }

@@ -168,18 +168,18 @@ mod linux {
         use super::*;
         const ROUTES: &str =
             "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\n\
-wlan0\t00000000\t0178A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
-wlan0\t0078A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n\
+wlan0\t00000000\t014DA8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0\n\
+wlan0\t004DA8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0\n\
 usb0\t0000370A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\t0\t0\t0\n\
 wwan0\t0000000A\t00000000\t0001\t0\t0\t700\t000000FF\t0\t0\t0\n";
 
         #[test]
         fn only_directly_connected_subnets_of_allowed_interfaces_are_announced() {
-            let home = Ipv4Addr::new(192, 168, 120, 167);
+            let home = Ipv4Addr::new(192, 168, 77, 167);
             assert!(on_allowed_interface(
                 ROUTES,
                 home,
-                Ipv4Addr::new(192, 168, 120, 5)
+                Ipv4Addr::new(192, 168, 77, 5)
             ));
             assert!(on_allowed_interface(
                 ROUTES,
@@ -200,8 +200,8 @@ wwan0\t0000000A\t00000000\t0001\t0\t0\t700\t000000FF\t0\t0\t0\n";
             ));
             assert!(!on_allowed_interface("", home, home));
             assert_eq!(
-                route("0078A8C0"),
-                Some(u32::from(Ipv4Addr::new(192, 168, 120, 0)))
+                route("004DA8C0"),
+                Some(u32::from(Ipv4Addr::new(192, 168, 77, 0)))
             );
             assert_eq!(route("zz"), None);
         }

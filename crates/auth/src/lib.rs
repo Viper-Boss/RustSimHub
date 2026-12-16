@@ -21,6 +21,7 @@ pub use recovery_execution::{
     RecoveryExecutionRequest, RecoveryResponseScope, RecoveryTrialAuthority, RecoveryTrialControl,
 };
 mod setup;
+pub mod usb_nas;
 pub use client::{ClientKey, ProofExpectation};
 use ed25519_dalek::{Signature, VerifyingKey};
 #[cfg(target_os = "linux")]
@@ -50,6 +51,7 @@ pub enum Error {
     Forbidden,
     Expired,
     Replay,
+    RecordsChanged,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -63,9 +65,20 @@ impl From<rustsimhub_storage::Error> for Error {
     }
 }
 
+fn history_mutation_error(error: rustsimhub_storage::Error) -> Error {
+    match error {
+        rustsimhub_storage::Error::ResyncRequired | rustsimhub_storage::Error::Conflict => {
+            Error::RecordsChanged
+        }
+        rustsimhub_storage::Error::Busy => Error::Busy,
+        other => other.into(),
+    }
+}
+
 const CHALLENGE_TTL: Duration = Duration::from_secs(60);
 const PAIR_TTL: Duration = Duration::from_secs(300);
-const SESSION_TTL: Duration = Duration::from_secs(900);
+/// Validity of a normal authenticated Core session or signed continuation.
+pub const SESSION_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 const REAUTH_TTL: Duration = Duration::from_secs(300);
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,6 +209,31 @@ impl Auth {
         self.authorize(token, Scope::CallsRead)?;
         Ok(self.store.calls_recent(before, limit)?)
     }
+    pub fn call_history_status(
+        &mut self,
+        token: &str,
+    ) -> Result<rustsimhub_storage::CallHistoryStatus> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::CallsRead)?;
+        Ok(self.store.call_history_status(owner)?)
+    }
+    pub fn hide_calls(&mut self, token: &str, ids: Vec<String>) -> Result<usize> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::CallsRead)?;
+        Ok(self.store.hide_calls(owner, ids)?)
+    }
+    pub fn clear_call_history(
+        &mut self,
+        token: &str,
+        through: rustsimhub_storage::InboxCursor,
+        expected: usize,
+    ) -> Result<usize> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::CallsRead)?;
+        self.store
+            .clear_call_history(owner, through, expected)
+            .map_err(history_mutation_error)
+    }
     pub fn call_detail(
         &mut self,
         token: &str,
@@ -216,6 +254,11 @@ impl Auth {
     pub fn line_status(&mut self, token: &str) -> Result<rustsimhub_storage::LineView> {
         self.authorize(token, Scope::StatusRead)?;
         Ok(self.store.line_status()?)
+    }
+    pub fn current_sim_fingerprint(
+        &self,
+    ) -> Result<(rustsimhub_domain::LineEpoch, String, Option<[u8; 32]>)> {
+        Ok(self.store.current_sim_fingerprint()?)
     }
     pub fn inbox(
         &mut self,
@@ -261,6 +304,67 @@ impl Auth {
         let owner = self.owner(token)?;
         self.authorize(token, Scope::SmsRead)?;
         Ok(self.store.set_sms_deleted(owner, id, deleted)?)
+    }
+    pub fn set_sms_deleted_batch(
+        &mut self,
+        token: &str,
+        ids: Vec<String>,
+        deleted: bool,
+    ) -> Result<usize> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.set_sms_deleted_batch(owner, ids, deleted)?)
+    }
+    pub fn sms_folder_status(
+        &mut self,
+        token: &str,
+    ) -> Result<rustsimhub_storage::SmsFolderStatus> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.sms_folder_status(owner)?)
+    }
+    pub fn apply_sms_folder(
+        &mut self,
+        token: &str,
+        version: rustsimhub_storage::InboxCursor,
+        head_seq: String,
+        purge: bool,
+    ) -> Result<u64> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        self.store
+            .apply_sms_folder(owner, version, head_seq, purge)
+            .map_err(history_mutation_error)
+    }
+    pub fn sms_otp_status(
+        &mut self,
+        token: &str,
+    ) -> Result<rustsimhub_storage::SmsOtpFolderStatus> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.sms_otp_status(owner)?)
+    }
+    pub fn sms_otp_recent(
+        &mut self,
+        token: &str,
+        before: Option<rustsimhub_storage::InboxCursor>,
+        limit: usize,
+    ) -> Result<rustsimhub_storage::SmsOtpPage> {
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.sms_otp_recent(before, limit)?)
+    }
+    pub fn apply_sms_otp_folder(
+        &mut self,
+        token: &str,
+        version: rustsimhub_storage::InboxCursor,
+        head_seq: String,
+        expected: u64,
+    ) -> Result<u64> {
+        let owner = self.owner(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        self.store
+            .apply_sms_otp_folder(owner, version, head_seq, expected)
+            .map_err(history_mutation_error)
     }
     pub fn deleted_inbox(
         &mut self,
@@ -368,6 +472,14 @@ impl Auth {
     }
     pub fn recent_owner(&mut self, token: &str) -> Result<Principal> {
         self.owner(token)
+    }
+    /// Requires both a recent owner login and the network management scope.
+    pub fn recent_network_owner(&mut self, token: &str) -> Result<Principal> {
+        let owner = self.recent_owner(token)?;
+        if self.authorize(token, Scope::NetworkManage)? != owner {
+            return Err(Error::Forbidden);
+        }
+        Ok(owner)
     }
     /// Wi-Fi catalogue and trial: a recent owner, or an owner-approved, still active client
     /// holding `network.manage` at its current generation. A NAS never qualifies, whatever

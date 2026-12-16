@@ -36,7 +36,7 @@ pub struct Route {
     pub ipv6: Option<Ipv6Addr>,
     pub dns_servers: Vec<SocketAddr>,
 }
-fn unicast(ip: IpAddr) -> bool {
+pub(crate) fn unicast(ip: IpAddr) -> bool {
     !ip.is_unspecified()
         && !ip.is_multicast()
         && match ip {

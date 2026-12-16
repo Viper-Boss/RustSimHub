@@ -2,6 +2,8 @@
 //! Actual loopback TCP/TLS only. Every identity, token and SMS is synthetic.
 //! The tiny request reader below is a bounded TEST fixture, not a production
 //! HTTP implementation; production uses Hyper and rustls without bypasses.
+mod call_dingtalk;
+
 use super::*;
 use crate::{
     Acknowledgement, Binding, BodyPattern, Destination, Policy, PreparedRequest, Queue, Rule,
@@ -48,7 +50,10 @@ impl Drop for Server {
 }
 impl Server {
     async fn start(reply: Reply) -> Self {
-        let certificate = generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        Self::for_host(reply, "localhost").await
+    }
+    async fn for_host(reply: Reply, host: &str) -> Self {
+        let certificate = generate_simple_self_signed(vec![host.into()]).unwrap();
         let root = certificate.cert.der().clone();
         let tls = rustls::ServerConfig::builder_with_provider(Arc::new(
             rustls::crypto::ring::default_provider(),
@@ -687,6 +692,73 @@ async fn provider_json_error_is_not_a_successful_delivery() {
 }
 
 #[tokio::test]
+async fn dingtalk_loopback_returns_only_fixed_reasons_and_never_retries() {
+    for (body, expected) in [
+        (
+            r#"{"errcode":400101,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkToken,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"keywords not in content SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkKeywords,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"invalid timestamp"}"#,
+            Failure::DingtalkTimestamp,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"sign not match"}"#,
+            Failure::DingtalkSignature,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"ip 192.0.2.1 not in whitelist"}"#,
+            Failure::DingtalkIp,
+        ),
+        (
+            r#"{"errcode":310000,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::DingtalkSecurity,
+        ),
+        (r#"{"errcode":400106}"#, Failure::DingtalkRobot),
+        (r#"{"errcode":410100}"#, Failure::DingtalkRate),
+        (
+            r#"{"errcode":999999,"errmsg":"SYNTHETIC_REPLY_SECRET"}"#,
+            Failure::Unconfirmed,
+        ),
+    ] {
+        let mut server =
+            Server::for_host(response("200 OK", body.as_bytes()), "oapi.dingtalk.com").await;
+        let mut job =
+            claim("https://oapi.dingtalk.com/robot/send?access_token=SYNTHETIC_TOKEN".into());
+        crate::model::test_https_mut(&mut job.request).acknowledgement =
+            Acknowledgement::ErrcodeZero;
+        let sender = HttpsSender::new(vec![server.certificate.clone()]).unwrap();
+        let (_stop, cancel) = watch::channel(false);
+        let mut connector = route(&server);
+        let outcome = sender
+            .deliver(&job, &mut connector, &mut check(), cancel)
+            .await;
+        assert_eq!(
+            outcome,
+            DeliveryOutcome::Unknown {
+                status: Some(200),
+                reason: expected
+            }
+        );
+        outcome.validate_claim(&job).unwrap();
+        let encoded = serde_json::to_string(&outcome).unwrap();
+        assert!(!encoded.contains("SYNTHETIC"));
+        assert!(!encoded.contains("192.0.2.1"));
+        server.joined().await;
+        assert_eq!(connector.calls, 1);
+        assert_eq!(server.seen.lock().unwrap().len(), 1);
+        let other = claim("https://not-dingtalk.invalid/robot/send".into());
+        if expected.is_dingtalk() {
+            assert!(outcome.validate_claim(&other).is_err());
+        }
+    }
+}
+
+#[tokio::test]
 async fn oversized_and_excessive_response_headers_are_rejected_by_http_codec() {
     let mut many = b"HTTP/1.1 200 OK\r\n".to_vec();
     for _ in 0..40 {
@@ -816,9 +888,15 @@ struct Business {
 fn business(url: String) -> Business {
     business_with_masked_rule(url, false)
 }
-fn business_with_masked_rule(url: String, masked: bool) -> Business {
+struct SignedStore {
+    store: rustsimhub_storage::Store,
+    auth: rustsimhub_auth::Auth,
+    token: rustsimhub_auth::Token,
+    directories: Vec<tempfile::TempDir>,
+}
+fn signed_store() -> SignedStore {
     use ed25519_dalek::{Signer, SigningKey};
-    use rustsimhub_storage::{IncomingSms, LineObservation, LineStatus, Store};
+    use rustsimhub_storage::Store;
     use std::{fs, os::unix::fs::PermissionsExt};
     let directories: Vec<_> = (0..3)
         .map(|_| {
@@ -846,6 +924,22 @@ fn business_with_masked_rule(url: String, masked: bool) -> Business {
     let token = auth
         .login_finish(&c.id, &key.sign(&c.transcript).to_bytes())
         .unwrap();
+    SignedStore {
+        store,
+        auth,
+        token,
+        directories,
+    }
+}
+fn business_with_masked_rule(url: String, masked: bool) -> Business {
+    use rustsimhub_storage::{IncomingSms, LineObservation, LineStatus};
+    let SignedStore {
+        store,
+        mut auth,
+        token,
+        directories,
+    } = signed_store();
+    let h = store.handle();
     let line = h
         .observe_line(LineObservation {
             backend: "synthetic-modem".into(),
@@ -854,7 +948,7 @@ fn business_with_masked_rule(url: String, masked: bool) -> Business {
         })
         .unwrap()
         .line;
-    let binding = Binding::from_recent_owner(&mut auth, token.expose()).unwrap();
+    let binding = Binding::from_owner(&mut auth, token.expose()).unwrap();
     let mut q = Queue::open(directories[2].path(), binding.clone()).unwrap();
     let target = uuid::Uuid::new_v4().to_string();
     let policy = Policy {

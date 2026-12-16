@@ -9,14 +9,11 @@ use crate::{
 use rustsimhub_wire::update_health as wire;
 use std::os::unix::net::UnixStream;
 mod io;
-// Diagnostics stay in the private test driver, never in a production flag.
-fn observed<T>(label: &str, result: Result<T>) -> Result<T> {
-    #[cfg(test)]
-    if let Err(error) = &result {
+// The web updater journals fixed stage names and error kinds only.
+fn observed<T>(web: bool, label: &str, result: Result<T>) -> Result<T> {
+    if let (true, Err(error)) = (web || cfg!(test), &result) {
         eprintln!("running candidate {label}: {error:?}");
     }
-    #[cfg(not(test))]
-    let _ = label;
     result
 }
 
@@ -38,7 +35,11 @@ impl Core {
         )
         .map_err(|_| Error::Io)?;
         let addr = rustix::net::SocketAddrUnix::new(wire::SOCKET).map_err(|_| Error::Invalid)?;
-        rustix::net::connect(&fd, &addr).map_err(|_| Error::Busy)?;
+        rustix::net::connect(&fd, &addr).map_err(|error| match error {
+            rustix::io::Errno::ACCESS | rustix::io::Errno::PERM => Error::Denied,
+            rustix::io::Errno::AGAIN | rustix::io::Errno::CONNREFUSED => Error::Busy,
+            _ => Error::Io,
+        })?;
         let stream = UnixStream::from(fd);
         stream.set_nonblocking(false).map_err(|_| Error::Io)?;
         let until = runtime.started + MAX_AGE;
@@ -155,6 +156,7 @@ pub struct RunningCandidate {
     data: running::Data,
     core: Core,
     plan: Plan,
+    web: Option<crate::admission::WebHealthReceipt>,
     invalid: Cell<bool>,
 }
 #[derive(Serialize)]
@@ -176,36 +178,86 @@ impl RunningCandidate {
         Ok(candidate)
     }
     fn collect() -> Result<Self> {
-        if rustix::process::geteuid().as_raw() != 0 {
-            return Err(Error::Denied);
-        }
-        let runtime = observed("runtime", RuntimeObservation::collect())?;
-        let root = observed("Root", running::Root::observe_for(&runtime))?;
+        let runtime = observed(false, "runtime sample", RuntimeObservation::collect())?;
         let plan = runtime.ledger.confirmation_plan()?;
+        let root = observed(false, "Root", running::Root::observe_for(&runtime))?;
         // Exactly one metadata path, before taking the Core SQL/Auth lease.
-        // Product verification already retains the original SignedPrograms
-        // checks; repeating the unused legacy path only consumed freshness.
         let programs = if root.product_health() {
             Programs::Product(Box::new((
                 SignedProductPrograms::running_health(runtime.slot.verified())?,
                 SignedProductPrograms::running_health(plan.verified_baseline())?,
             )))
         } else {
-            Programs::Legacy(
-                SignedPrograms::running_verified(runtime.slot.verified())?,
-                SignedPrograms::running_verified(plan.verified_baseline())?,
-            )
+            Self::legacy_programs(&runtime.slot, &plan)?
         };
-        runtime.revalidate()?;
-        let core = observed("Core connection", Core::connect(&runtime))?;
-        let data = observed("data", running::Data::observe_for(&core.snapshot, &root))?;
+        Self::with_live_core(runtime, plan, root, programs, None)
+    }
+
+    fn collect_web(request: &str, manifest: &str) -> Result<Self> {
+        if !rustsimhub_wire::UpdateUpload::valid_reference(request, manifest) {
+            return Err(Error::Invalid);
+        }
+        let (runtime, (plan, root, programs, receipt)) = observed(
+            true,
+            "prepare web trial and sample runtime",
+            RuntimeObservation::collect_after_preflight(|ledger, slot| {
+                let plan = observed(true, "verify fallback", ledger.confirmation_plan())?;
+                let receipt = crate::admission::web_health_receipt(request, manifest)?;
+                if slot.hash != manifest
+                    || slot.manifest.epoch != receipt.epoch
+                    || crate::manifest_hash(&plan.verified_baseline().group().0)
+                        != receipt.baseline_sha256
+                    || receipt.business_schema != 6
+                    || receipt.authorization_binding.is_none()
+                {
+                    return Err(Error::Denied);
+                }
+                let root = observed(true, "Root", running::Root::observe_web_ap())?;
+                let programs = observed(
+                    true,
+                    "inspect signed metadata",
+                    Self::legacy_programs(slot, &plan),
+                )?;
+                Ok((plan, root, programs, receipt))
+            }),
+        )?;
+        Self::with_live_core(runtime, plan, root, programs, Some(receipt))
+    }
+
+    fn legacy_programs(slot: &Slot, plan: &Plan) -> Result<Programs> {
+        Ok(Programs::Legacy(
+            SignedPrograms::running_verified(slot.verified())?,
+            SignedPrograms::running_verified(plan.verified_baseline())?,
+        ))
+    }
+
+    fn with_live_core(
+        runtime: RuntimeObservation,
+        plan: Plan,
+        root: running::Root,
+        programs: Programs,
+        web: Option<crate::admission::WebHealthReceipt>,
+    ) -> Result<Self> {
+        let web_trial = web.is_some();
+        observed(web_trial, "runtime before Core", runtime.revalidate())?;
+        let core = observed(web_trial, "Core connection", Core::connect(&runtime))?;
+        let data = observed(
+            web_trial,
+            "data binding",
+            running::Data::observe_for(&core.snapshot, &root),
+        )?;
         match programs {
             Programs::Product(programs) => {
                 let (candidate, baseline) = *programs;
                 root.compare_product(&core.snapshot, &candidate, &baseline)?;
             }
             Programs::Legacy(candidate, baseline) => {
-                running::compatible(&core.snapshot, &candidate, &baseline)?;
+                if let Some(receipt) = &web {
+                    web_matches_health(receipt, &core.snapshot)?;
+                    running::compatible_web_ap(&core.snapshot, &candidate, &baseline)?;
+                } else {
+                    running::compatible(&core.snapshot, &candidate, &baseline)?;
+                }
             }
         }
         Ok(Self {
@@ -214,6 +266,7 @@ impl RunningCandidate {
             data,
             core,
             plan,
+            web,
             invalid: Cell::new(false),
         })
     }
@@ -227,6 +280,7 @@ impl RunningCandidate {
             self.root.revalidate()?;
             self.data.revalidate()?;
             self.core.check(&self.runtime)?;
+            web_binding_current(self.web.as_ref())?;
             self.runtime.fresh()
         })();
         if result.is_err() {
@@ -236,31 +290,39 @@ impl RunningCandidate {
     }
     /// Consumed on success OR any failure. No health capability escapes as JSON.
     pub fn confirm(self) -> Result<Confirmation> {
-        self.revalidate()?;
-        let mut store = self.runtime.ledger.exclusive(&self.plan)?;
-        self.revalidate()?;
+        let web_trial = self.web.is_some();
+        observed(web_trial, "before ledger lock", self.revalidate())?;
+        let mut store = observed(
+            web_trial,
+            "acquire ledger lock",
+            self.runtime.ledger.exclusive(&self.plan),
+        )?;
+        observed(web_trial, "after ledger lock", self.revalidate())?;
         let Self {
             runtime,
             root,
             data,
             mut core,
             plan,
+            web,
             ..
         } = self;
         // Prepare/fsync first. The sole final Core Recheck is inside the gate,
         // after all preparatory IO, while the original SQL/Auth locks are held.
-        store.confirm_live(&plan, root.scratch(), || {
-            core.recheck()?;
-            runtime.revalidate()?;
+        let publication = store.confirm_live(&plan, root.scratch(), || {
+            observed(web_trial, "final Core snapshot", core.recheck())?;
+            observed(web_trial, "final runtime", runtime.revalidate())?;
             plan.revalidate(&runtime.ledger)?;
             root.revalidate()?;
             data.revalidate()?;
             core.check(&runtime)?;
-            runtime.fresh()
-        })?;
+            web_binding_current(web.as_ref())?;
+            observed(web_trial, "final freshness", runtime.fresh())
+        });
+        observed(web_trial, "publish health confirmation", publication)?;
         // An error after intent publication is uncertain; query the original
         // ledger instead of silently retrying or claiming nothing was written.
-        core.finish()?;
+        observed(web_trial, "finish Core connection", core.finish())?;
         Ok(Confirmation {
             format: 1,
             result: "confirmed",
@@ -277,5 +339,32 @@ pub fn confirm_running_candidate() -> Result<Confirmation> {
     // so do it once at the action boundary, not twice in adjacent calls.
     RunningCandidate::collect()?.confirm()
 }
+fn web_matches_health(
+    receipt: &crate::admission::WebHealthReceipt,
+    snapshot: &wire::Snapshot,
+) -> Result<()> {
+    if receipt.authorization_binding.as_deref() != Some(&snapshot.authorization_binding)
+        || receipt.business_schema != snapshot.data_schema
+    {
+        return Err(Error::Denied);
+    }
+    Ok(())
+}
+
+fn web_binding_current(web: Option<&crate::admission::WebHealthReceipt>) -> Result<()> {
+    if let Some(record) = web {
+        if *record
+            != crate::admission::web_health_receipt(&record.request_id, &record.manifest_sha256)?
+        {
+            return Err(Error::Busy);
+        }
+    }
+    Ok(())
+}
+
+pub fn confirm_web_running_trial(request: &str, manifest: &str) -> Result<Confirmation> {
+    RunningCandidate::collect_web(request, manifest)?.confirm()
+}
+
 #[cfg(test)]
 mod tests;

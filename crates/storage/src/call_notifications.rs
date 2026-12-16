@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+use super::*;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallNotificationKind {
+    Missed,
+    Answered,
+    Rejected,
+    Outgoing,
+}
+
+/// Private forwarding input. Never serialize or log the number as an event.
+pub struct CallNotification {
+    pub kind: CallNotificationKind,
+    pub seq: String,
+    pub id: String,
+    pub line: LineEpoch,
+    pub number: String,
+    pub timestamp: String,
+}
+
+impl Handle {
+    /// Include hidden events in the watermark, even though they are not deliverable.
+    pub fn call_notification_head(&self) -> Result<InboxCursor> {
+        self.call(|db| {
+            Ok(db.connection.query_row(
+                "SELECT db_epoch,(SELECT COALESCE(MAX(seq),0) FROM call_notifications)
+                 FROM meta WHERE singleton=1",
+                [],
+                |row| {
+                    Ok(InboxCursor {
+                        db_epoch: row.get(0)?,
+                        seq: row.get::<_, i64>(1)?.to_string(),
+                    })
+                },
+            )?)
+        })
+    }
+
+    pub fn call_notifications_after(
+        &self,
+        after: InboxCursor,
+        limit: usize,
+    ) -> Result<Vec<CallNotification>> {
+        self.call(move |db| {
+            let c = &db.connection;
+            let (_, seq) = inbox::position(c, Some(&after), "call_notifications", limit)?;
+            let mut query = c.prepare(
+                "SELECT m.seq,c.id,c.line_epoch,c.number,m.ended_at,m.kind
+                 FROM call_notifications m JOIN calls c ON c.id=m.call_id
+                 WHERE m.seq>? AND c.state=7 AND
+                 NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=m.call_id)
+                 ORDER BY m.seq LIMIT ?",
+            )?;
+            let rows = query.query_map(params![seq, limit as i64], |r| {
+                Ok(CallNotification {
+                    kind: match r.get::<_, String>(5)?.as_str() {
+                        "missed" => CallNotificationKind::Missed,
+                        "answered" => CallNotificationKind::Answered,
+                        "rejected" => CallNotificationKind::Rejected,
+                        "outgoing" => CallNotificationKind::Outgoing,
+                        _ => return Err(rusqlite::Error::InvalidQuery),
+                    },
+                    seq: r.get::<_, i64>(0)?.to_string(),
+                    id: r.get(1)?,
+                    line: LineEpoch(r.get::<_, i64>(2)? as u64),
+                    number: r.get(3)?,
+                    timestamp: r.get(4)?,
+                })
+            })?;
+            Ok(rows.collect::<rusqlite::Result<_>>()?)
+        })
+    }
+}

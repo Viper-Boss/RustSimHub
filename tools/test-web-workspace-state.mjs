@@ -1,0 +1,802 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Exercise production methods with isolated DOM nodes, no HTTP or device access.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import vm from 'node:vm';
+
+const consoleCode=await readFile(new URL('../crates/edge/src/web/console.js', import.meta.url));
+const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
+const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', import.meta.url));
+const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
+const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
+const controller = new vm.Script(source.replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\nDeviceIntegration;', {filename:'integration.js'});
+{
+  const scrolls=[];
+  const {ui,get}=fixture(null,Date,{window:{scrollY:210,innerHeight:780,scrollTo:pos=>scrolls.push(pos.top)}});
+  Object.assign(ui,{activePage:'phone',line:{status:'ready',line:1},callTest:{running:false},
+    phone:{observeCallStatus(){}},updateTestButtons(){},renderCallMeta(){}});
+  get('#page-phone .phone-layout').dataset.activeCall='true';
+  get('.topbar').getBoundingClientRect=()=>({bottom:215});
+  get('#page-phone .page-heading').getBoundingClientRect=()=>({height:60,top:60,bottom:120});
+  const idle={available:true,active_calls:0,live_calls:[]};
+  ui.renderCallStatus(idle);
+  ui.renderCallStatus(idle);
+  assert.deepEqual(scrolls,[43], 'uncover the call outcome once, without moving on subsequent polls');
+}
+
+const turn = () => new Promise(resolve => setImmediate(resolve));
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((ok,fail) => { resolve=ok; reject=fail; });
+  return {promise,resolve,reject};
+}
+
+function fixture(hold, Clock=Date, globals={}) {
+  const elements = new Map(), table = {}, calls = [], gate = deferred();
+  const noop = () => {};
+  const node = () => ({
+    id:'page-overview', value:'', textContent:'', children:[], dataset:{},
+    classList:{add:noop,toggle:noop}, style:{setProperty:noop}, setAttribute:noop, closest:() => table,
+    querySelector:selector=>get(selector),
+    append(...items) { this.children.push(...items); },
+    replaceChildren(...items) { this.children=items; }
+  });
+  function get(id) {
+    if (!elements.has(id)) {
+      const element = node();
+      if (/^(perf|settings)(Cpu|Memory|Storage|Data)$/.test(id)) {
+        element.querySelector = selector => get(id+' '+selector);
+      }
+      elements.set(id,element);
+    }
+    return elements.get(id);
+  }
+  const document = {getElementById:get, querySelector:get, createElement:node, documentElement:node()};
+  document.querySelectorAll = () => [];
+  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
+  const resettable = {reset:noop};
+  const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
+  const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
+    viewEpoch:0, real:true, activePage:'overview',
+    api:{pin:'fixture',loadOperation:key => key === 'active-call' ? Promise.resolve(null) : phase('operation')},
+    nknPanel:resettable, firmware:resettable, clientsPanel:resettable, bluetoothPanel:resettable,
+    forwardPanel:resettable, forwardHistory:resettable, refreshNknTopbar:noop,
+    getMessages:() => [], getCalls:() => [], getWifiNetworks:() => [],
+    renderAccount:noop, renderMessages:noop, renderCalls:noop, renderWifi:noop,
+    prepareRealModeView:noop, emit:noop, onAuthenticated:noop, renderPendingOperation:noop, closeModal:noop,
+    networkPolicy:{restore:() => phase('policy')}, refreshAll:() => phase('refresh'),
+    phone:{start:() => phase('phone')}, startPolling:() => phase('poll')
+  });
+  return {ui, get, table, calls, gate};
+}
+
+{
+  const records=new Map(), commands=[];
+  const sessionStorage={getItem:key=>records.get(key)??null,setItem:(key,value)=>records.set(key,value),removeItem:key=>records.delete(key)};
+  const {ui,get}=fixture(null,Date,{sessionStorage,crypto:globalThis.crypto,TextEncoder});
+  Object.assign(ui,{activePage:'network',openModal:()=>{},callTest:{running:false},savedWifiStorageKey:()=>'saved-test'});
+  let health={saved_wifi_trial_api:true,wifi_provisioning_api:false};
+  ui.api.auth=async command=>{
+    commands.push(command.op);
+    if(command.op==='health')return health;
+    if(command.op==='prepaid_status')return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
+    if(command.op==='wifi_begin')throw Object.assign(Error('denied'),{coreCode:'denied'});
+    assert.equal(command.op,'wifi_connect_status');
+    assert.equal(command.idempotency_key,JSON.parse(records.get('rsh-station-wifi')).key);
+    return {trial_id:'a'.repeat(64),state:'rolled_back',expires_in_seconds:0};
+  };
+  const enter=()=>{
+    ui.openWifi('Test');
+    get('wifiPassphrase').value='synthetic';
+  };
+  for(const value of [false,undefined,'true']){
+    health.wifi_provisioning_api=value;
+    await ui.readSavedWifiCapability();enter();
+    assert.equal(get('wifiBegin').disabled,true);
+    assert.equal(get('wifiPassphrase').disabled,true);
+    assert.match(get('wifiTrialState').textContent,value===false?/未启用/:/尚未确认/);
+    await ui.beginWifi();
+    assert.equal(records.size,0);
+  }
+  const previous=deferred();
+  health=previous.promise;
+  const stale=ui.readSavedWifiCapability();
+  health={wifi_provisioning_api:false};
+  await ui.readSavedWifiCapability();
+  previous.resolve({wifi_provisioning_api:true});await stale;
+  assert.equal(get('wifiBegin').disabled,true);
+  assert.ok(commands.every(op=>op==='health'));
+  health={wifi_provisioning_api:true,saved_wifi_trial_api:false};
+  await ui.readSavedWifiCapability();enter();
+  assert.equal(get('wifiBegin').disabled,false);
+  assert.equal(get('wifiPassphrase').disabled,false);
+  await assert.rejects(ui.beginWifi(),/denied/);
+  assert.ok(records.has('rsh-station-wifi'),'ambiguous rejection preserves the original receipt');
+  get('wifiPassphrase').value='synthetic';
+  let closed;
+  ui.closeModal=id=>{closed=id;};
+  await ui.afterLogin();
+  assert.equal(closed,'wifiModal');
+  assert.equal(ui.wifiProvisioning,null);
+  assert.equal(get('wifiPassphrase').value,'');
+  assert.equal(get('wifiBegin').disabled,true);
+  assert.ok(records.has('rsh-station-wifi'),'new session retains the original receipt');
+  health={wifi_provisioning_api:false};
+  await ui.readSavedWifiCapability();ui.openWifi();
+  assert.equal(get('wifiTrialQuery').disabled,false);
+  assert.equal(get('wifiBegin').disabled,true);
+  await ui.wifiAction('wifi_status');
+  assert.equal(records.size,0);
+  assert.equal(get('wifiBegin').disabled,true);
+  assert.deepEqual(commands.filter(op=>op!=='health'&&op!=='prepaid_status'),['wifi_begin','wifi_connect_status']);
+}
+console.log('PASS Wi-Fi trial capability, stale health, independent saved-network API and outstanding receipt recovery');
+
+{
+  const records = new Map(), commands = [], timers = new Map();
+  const sessionStorage = {getItem:key=>records.get(key)??null,setItem:(key,value)=>records.set(key,value),removeItem:key=>records.delete(key)};
+  let now = 0, timerId = 0;
+  const {ui,get} = fixture(null,Date,{
+    sessionStorage,crypto:globalThis.crypto,TextEncoder,performance:{now:()=>now},
+    setTimeout(fn) {const id=++timerId;timers.set(id,fn);return id;},
+    clearTimeout(id) {timers.delete(id);}
+  });
+  const advance = ms => {
+    now += ms;
+    const pending = [...timers.values()];
+    timers.clear();
+    for (const tick of pending) tick();
+  };
+  Object.assign(ui,{activePage:'network',openModal:()=>{},callTest:{running:false},wifiProvisioning:true});
+  const ready = {trial_id:'a'.repeat(64),state:'ready',expires_in_seconds:5};
+  let respond = ({op}) => {assert.equal(op,'wifi_begin');return ready;};
+  ui.api.auth=async command=>{commands.push(command);return respond(command);};
+  ui.openWifi('Test');
+  get('wifiPassphrase').value='synthetic';
+  await ui.beginWifi();
+  const receipt = records.get('rsh-station-wifi');
+  assert.match(get('wifiTrialState').textContent,/剩余 5 秒/);
+  advance(2000);
+  assert.match(get('wifiTrialState').textContent,/剩余 3 秒/);
+  assert.equal(get('wifiConfirm').hidden,false);
+  assert.equal(get('wifiCancelTrial').hidden,false);
+
+  respond=({op,trial_id})=>{
+    assert.equal(op,'wifi_confirm');
+    assert.equal(trial_id,ready.trial_id);
+    throw Error('response lost');
+  };
+  await assert.rejects(ui.wifiAction('wifi_confirm'),/response lost/);
+  assert.equal(get('wifiConfirm').hidden,true);
+  assert.equal(get('wifiCancelTrial').hidden,true);
+  assert.equal(get('wifiTrialQuery').disabled,false);
+  assert.equal(records.get('rsh-station-wifi'),receipt);
+  assert.match(get('wifiTrialState').textContent,/查询原进度/);
+  await ui.wifiAction('wifi_confirm');
+  await ui.wifiAction('wifi_cancel');
+  assert.deepEqual(commands.map(c=>c.op),['wifi_begin','wifi_confirm']);
+
+  respond=({op,idempotency_key})=>{
+    assert.equal(op,'wifi_connect_status');
+    assert.equal(idempotency_key,JSON.parse(receipt).key);
+    return {...ready,trial_id:'b'.repeat(64)};
+  };
+  await assert.rejects(ui.wifiAction('wifi_status'),/回执不匹配/);
+  assert.equal(get('wifiConfirm').hidden,true);
+  assert.equal(records.get('rsh-station-wifi'),receipt);
+  respond=()=>ready;
+  await ui.wifiAction('wifi_status');
+  assert.equal(get('wifiConfirm').hidden,false);
+  advance(5000);
+  assert.equal(get('wifiConfirm').hidden,true);
+  assert.equal(get('wifiCancelTrial').hidden,true);
+  assert.match(get('wifiTrialState').textContent,/已到期.*查询原进度/);
+  assert.equal(records.get('rsh-station-wifi'),receipt);
+  const count = commands.length;
+  await ui.wifiAction('wifi_confirm');
+  assert.equal(commands.length,count);
+
+  // The write gate independently checks the deadline if the browser throttles timers.
+  await ui.wifiAction('wifi_status');
+  now += 5001;
+  await ui.wifiAction('wifi_cancel');
+  assert.equal(commands.at(-1).op,'wifi_connect_status');
+  assert.equal(get('wifiCancelTrial').hidden,true);
+  respond=()=>({...ready,state:'saved',expires_in_seconds:0});
+  await ui.wifiAction('wifi_status');
+  assert.equal(get('wifiTrialState').textContent,'已保存');
+  assert.equal(records.size,0);
+  assert.equal(timers.size,0);
+}
+console.log('PASS Wi-Fi lost control replies require querying the original receipt, and expiry disables writes');
+
+{
+  const {ui,get}=fixture();
+  const actions=[];
+  Object.assign(ui,{activePage:'phone',listNotice:{},callTest:{running:false},smsManager:{uncertain:true},
+    records:{execute:async(kind,all)=>{actions.push([kind,all]);return '完成';}}});
+  await assert.rejects(ui.runRecordAction('sms',false),/核对/);
+  await assert.rejects(ui.runRecordAction('trash',true),/核对/);
+  await ui.runRecordAction('call',false);await ui.runRecordAction('call',true);
+  assert.deepEqual(actions,[['call',false],['call',true]]);
+  assert.equal(get('callRecordsState').textContent,'完成');
+}
+console.log('PASS pending SMS review blocks SMS writes without blocking call records');
+
+const phases = ['operation','policy','refresh'];
+for (const hold of phases) {
+  const {ui,calls,gate} = fixture(hold);
+  ui.onPage = () => calls.push('route');
+  const login = ui.afterLogin();
+  await turn();
+  assert.equal(calls.at(-1),hold);
+  ui.real = false;
+  ui.viewEpoch++;
+  gate.resolve({type:'sms'});
+  await login;
+  assert.deepEqual(calls, phases.slice(0,phases.indexOf(hold)+1));
+  assert.equal(ui.pendingOperation ?? null,null);
+}
+{
+  const {ui,calls,gate} = fixture('refresh');
+  ui.onPage = () => calls.push('route');
+  const old = ui.afterLogin();
+  await turn();
+  ui.viewEpoch++; // a new session is active while the previous response arrives
+  gate.reject(Error('stale'));
+  await old;
+  assert.deepEqual(calls,phases);
+  await assert.rejects(ui.afterLogin(),/stale/); // errors in the active session remain visible
+}
+{
+  const {ui,calls} = fixture();
+  ui.onPage = () => calls.push('route');
+  await ui.afterLogin();
+  assert.deepEqual(calls,[...phases,'phone','poll','route']);
+}
+console.log('PASS workspace login ignores stale receipts, policy and refresh completions without restarting polling');
+
+{
+  const {ui,get}=fixture();
+  const reading = {
+    available:true, devices:[{kind:'cellular',state:'100 (connected)',apn:'internet'}],
+    rx_bytes_per_second:1250000,tx_bytes_per_second:0
+  };
+  ui.line={status:'ready',own_number:'+12025550123',
+    radio:{operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}};
+  ui.renderDeviceLine(ui.line);
+  ui.renderDeviceAddress('[2001:db8::1]');
+  ui.renderDeviceNetwork(reading);
+  assert.equal(get('topbarAddressLabel').textContent,'设备 IP');
+  assert.equal(get('topbarAddress').textContent,'[2001:db8::1]');
+  assert.equal(get('topbarLineNumber').textContent,'+12025550123');
+  for (const own_number of ['13800000000','8613800000000','+8613800000000']) {
+    ui.renderDeviceLine({...ui.line,own_number});
+    assert.equal(get('topbarLineNumber').textContent,'+86 138 0000 0000');
+  }
+  for (const [digits,expected] of [
+    ['8613800000000','+86 138 0000 0000'],
+    ['85250001234','+852 5000 1234'],
+    ['351910000123','+351 910 000 123']
+  ]) {
+    for (const prefix of ['', '+', '00']) {
+      const own_number=prefix+digits;
+      const line=Object.freeze({...ui.line,own_number});
+      ui.renderDeviceLine(line);
+      assert.equal(get('topbarLineNumber').textContent,expected);
+      ui.renderDeviceLine({...line,status:'locked'});
+      assert.equal(get('topbarLineNumber').textContent,'号码未提供');
+    }
+  }
+  for (const own_number of ['10010','+85212345','910000123','50001234','+12025550123']) {
+    ui.renderDeviceLine({...ui.line,own_number});
+    assert.equal(get('topbarLineNumber').textContent,own_number);
+  }
+  for (const [band,label] of [[3,'4G FDD-LTE'],[41,'4G TD-LTE'],[null,'4G LTE'],[32,'4G LTE']]) {
+    const format = new vm.Script(source.replace(/^import .*;$/gm,'').replace(/^export /gm,'') + '\nnetworkTechnology;').runInNewContext();
+    assert.equal(format({access_technologies:['lte'],serving_cell:{channel_derived:{band}}}),label);
+    assert.equal(format({access_technologies:['lte'],serving_cell:{available:false,channel_derived:{band}}}),'4G LTE');
+  }
+  assert.equal(get('topbarOperator').textContent,'中国联通');
+
+  for (const [operator,operator_code,expected] of [
+    ['CHN-CT','46011','中国电信'],
+    ['CHN-CMCC','46000','中国移动'],
+    ['Vodafone PT','26801','沃达丰'],
+    ['Club','45400','Club']
+  ]) {
+    const cellular = {...ui.line.radio,operator,operator_code};
+    ui.line = {...ui.line,radio:cellular};
+    ui.renderDeviceNetwork({...reading,cellular});
+    ui.renderCellular({...reading,cellular});
+    assert.equal(get('topbarOperator').textContent,expected);
+    assert.equal(get('.signal-meta>div:nth-child(2) strong').textContent,expected);
+    assert.equal(get('simOperator').textContent,expected);
+  }
+  assert.equal(get('topbarDataLabel').textContent,'4G 数据');
+  assert.equal(get('deviceTopbar').dataset.dataState,'on');
+  assert.equal(get('topbarDataRx').textContent,'10.00 Mbps');
+  assert.equal(get('topbarDataTx').textContent,'0 bps');
+  assert.equal(get('topbarDataRates').hidden,false);
+
+  const ims={...reading,devices:[{...reading.devices[0],apn:'IMS'}]};
+  ui.renderDeviceNetwork(ims);
+  assert.equal(get('topbarDataState').textContent,'数据关闭');
+  assert.equal(get('topbarDataRates').hidden,true);
+  ui.renderDeviceNetwork({...reading,devices:[...ims.devices,{kind:'cellular',state:'100 (connected)'}]});
+  assert.equal(get('deviceTopbar').dataset.dataState,'unknown');
+  assert.equal(get('topbarDataRx').textContent,'—');
+
+  const cellular={kind:'cellular',state:30,managed:true};
+  ui.renderDeviceNetwork(null,{schema:1,cellular_enabled:true,devices:[cellular]});
+  assert.equal(get('topbarDataState').textContent,'数据关闭');
+  ui.renderDeviceNetwork(null,{schema:1,cellular_enabled:true,devices:[{...cellular,state:100}]});
+  assert.equal(get('deviceTopbar').dataset.dataState,'unknown');
+  ui.renderDeviceNetwork(null,{schema:1,cellular_enabled:false,devices:[]});
+  assert.equal(get('topbarDataState').textContent,'数据关闭');
+  ui.renderDeviceNetwork({available:false,policy:{enabled:false}});
+  assert.equal(get('deviceTopbar').dataset.dataState,'unknown');
+
+  ui.line={status:'absent',own_number:'+12025550123'};
+  ui.renderDeviceLine(ui.line);
+  ui.renderDeviceNetwork({...reading,devices:[],cellular:{operator:'CHN-UNICOM',signal_percent:81}});
+  assert.equal(get('topbarLineNumber').textContent,'号码未提供');
+  assert.equal(get('topbarOperator').textContent,'未知');
+  ui.renderDeviceAddress('modem.example',{connected:true,ipv4:'192.0.2.10'});
+  assert.equal(get('topbarAddressLabel').textContent,'设备 IP');
+  assert.equal(get('topbarAddress').textContent,'192.0.2.10');
+  assert.match(get('topbarAddress').title,/modem\.example/);
+  ui.renderDeviceAddress('10.55.0.1',{connected:true,ipv4:'192.0.2.10'});
+  assert.equal(get('topbarAddress').textContent,'10.55.0.1');
+  for (const wifi of [{connected:true,ipv4:'999.0.2.10'},{connected:false,ipv4:'192.0.2.10'},null]) {
+    ui.renderDeviceAddress('modem.example',wifi);
+    assert.equal(get('topbarAddressLabel').textContent,'访问地址');
+    assert.equal(get('topbarAddress').textContent,'modem.example');
+  }
+}
+console.log('PASS header IP, own-number and modem observations; ordinary data excludes IMS and distinguishes unavailable');
+
+
+{
+  for (const slow of ['line_status','network_diagnostics']) {
+    const {ui,gate}=fixture(null);
+    const published=[];
+    ui.statusGeneration=0;
+    ui.renderLine=ui.renderSystem=ui.renderNetwork=ui.renderDeviceNetwork=()=>{};
+    ui.renderCallStatus=value=>{ui.callRevision=(ui.callRevision||0)+1;published.push(value);};
+    ui.api.auth=async ({op}) => op===slow ? gate.promise : {op,schema:1,available:true};
+    const reading=ui.refreshStatus();
+    await turn();
+    assert.equal(published.length,slow==='line_status'?0:1);
+    ui.renderCallStatus({op:'newer'});
+    gate.resolve({available:true});
+    await reading;
+    assert.equal(published.at(-1).op,'newer','slow '+slow+' must not revert phone state');
+  }
+  const {ui}=fixture(null);
+  delete ui.refreshAll;
+  ui.refreshStatus=ui.refreshLists=()=>{};
+  ui.activePage='forwarding';
+  let reads=0;
+  ui.forwardPanel={enter:()=>{reads++;}};
+  await ui.refreshAll();
+  for(const key of ['view','draft','openReceipt','pending']){
+    ui.forwardPanel[key]={};
+    await ui.refreshAll();
+    delete ui.forwardPanel[key];
+  }
+  assert.equal(reads,1);
+}
+console.log('PASS slow refresh cannot override phone state or discard a forwarding draft');
+// Simulate an otherwise successful refresh whose network diagnostics lag behind.
+const start = Date.UTC(2026,1,1,6,0,10);
+let now = start;
+class TestClock extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+}
+const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
+{
+  const {ui,get,gate} = fixture(null,TestClock);
+  ui.statusGeneration = 0;
+  const events = [];
+  ui.emit = message => events.push(message);
+  ui.renderLine = ui.renderCallStatus = ui.renderNetwork = ui.drawHardwareTrend = () => {};
+  let fail = false;
+  ui.api.auth = async ({op}) => {
+    if (op==='system_status') {
+      if (fail) throw Error('offline');
+      return {schema:1,uptime_seconds:60,model:'fixture',kernel:'fixture-kernel',firmware_version:'0.1.0',firmware_epoch:171,
+        cpu_busy_ticks:100,cpu_total_ticks:400,temperature_c:39,data_storage_total_bytes:4000,data_storage_free_bytes:3000,
+        storage_total_bytes:4000,storage_free_bytes:4000,wifi:{connected:true,ipv4:'192.0.2.10'}};
+    }
+    if (op==='network_diagnostics') return gate.promise;
+    return {};
+  };
+  const reading = ui.refreshStatus();
+  await turn();
+  assert.equal(get('settingsTemperature').textContent,'39 °C','hardware is published during a stalled network read');
+  assert.equal(get('topbarAddress').textContent,'192.0.2.10');
+  assert.equal(get('syncTime').textContent,'更新中…');
+  now += 12000;
+  gate.resolve({available:true});
+  await reading;
+  const boot = get('.hero-footer span:nth-child(2) strong');
+  assert.equal(boot.textContent,new Date(start-60000).toLocaleString('zh-CN'));
+  for (const id of ['perfTime','settingsSample']) assert.equal(get(id).textContent,'采样于 '+time(start));
+  assert.equal(get('hwKernel').textContent,'fixture-kernel');
+  assert.equal(get('settingsRelease').textContent,'应用 171');
+  assert.equal(get('settingsVersion').textContent,'正在运行应用 171 · 软件 v0.1.0');
+  assert.equal(get('hwVersion').textContent,'应用 171');
+  assert.equal(get('settingsDeviceReading').textContent,'已读取');
+  assert.equal(get('settingsTemperature').textContent,'39 °C');
+  for(const [name,value] of [['Cpu','采样中'],['Memory','—'],['Storage','0%'],['Data','25%']]){
+    assert.equal(get('settings'+name).querySelector('strong').textContent,value);
+    assert.equal(get('perf'+name).querySelector('strong').textContent,value);
+    assert.equal(get('hw'+name).textContent,value);
+  }
+  assert.equal(get('hwCpuState').textContent,'暂无读数');
+  assert.equal(get('hwMemoryState').textContent,'暂无读数');
+  assert.equal(get('hwStorageState').textContent,'0\u00a0B / 4.00\u00a0KB\n可用 4.00\u00a0KB');
+  assert.equal(get('hwDataState').textContent,'1.00\u00a0KB / 4.00\u00a0KB\n含系统预留 · 可用 3.00\u00a0KB');
+  assert.equal(get('settingsData').querySelector('.performance-usage').textContent,'1.00\u00a0KB / 4.00\u00a0KB');
+  fail = true;
+  await ui.refreshStatus();
+  assert.equal(boot.textContent,'—');
+  assert.equal(get('hwUptime').textContent,'—');
+  assert.equal(get('perfTime').textContent,'设备读数更新失败');
+  for(const id of ['hwModel','hwKernel','hwOs','hwVersion'])assert.equal(get(id).textContent,'—');
+  assert.equal(get('settingsRelease').textContent,'版本待读取');
+  assert.equal(get('topbarAddress').textContent,'modem.example');
+  assert.equal(get('settingsVersion').textContent,'暂未读取到版本。');
+  assert.equal(get('settingsDeviceReading').textContent,'读数不可用');
+  assert.equal(get('settingsTemperature').textContent,'—');
+  const data = get('settingsData');
+  assert.equal(data.querySelector('strong').textContent,'—');
+  assert.equal(data.querySelector('.performance-usage').hidden,true);
+  assert.equal(data.querySelector('.performance-usage').textContent,'');
+  assert.equal(data.querySelector('small').textContent,'更新失败');
+  assert.equal(get('hwDataState').textContent,'更新失败');
+  await ui.refreshStatus();
+  assert.deepEqual(events,['状态更新失败：硬件']);
+  fail = false;
+  await ui.refreshStatus();
+  await ui.refreshStatus();
+  assert.deepEqual(events,['状态更新失败：硬件','设备状态已恢复更新']);
+}
+console.log('PASS hardware publishes ahead of slow network reads, failures clear readings, and status events mark changes only');
+
+const processes = pid => ({processes:[{pid,name:'fixture',state:'R',resident_bytes:512}]});
+{
+  const {ui,get,table} = fixture();
+  ui.api.auth = async () => processes(1);
+  ui.onPage('processes');
+  await turn();
+  assert.equal(get('processRows').children.length,1);
+  ui.api.auth = async () => { throw Error('offline'); };
+  await ui.readProcesses();
+  get('processFilter').value = 'fixture';
+  ui.renderProcesses();
+  assert.equal(get('processState').textContent,'offline');
+  assert.equal(get('processRows').children.length,0);
+  assert.equal(table.hidden,true);
+  assert.equal(get('processRefresh').disabled,false);
+  ui.api.auth = async () => processes(2);
+  await ui.readProcesses();
+  assert.equal(table.hidden,false);
+  assert.equal(ui.processes[0].pid,2);
+}
+{
+  now = start;
+  const {ui,get,gate} = fixture(null,TestClock);
+  delete ui.refreshAll; // Exercise the real top bar action without unrelated requests.
+  ui.refreshStatus = ui.refreshLists = async () => {};
+  let reads = 0;
+  ui.api.auth = ({op}) => {
+    assert.equal(op,'process_list');
+    return ++reads===1 ? processes(1) : gate.promise;
+  };
+  await ui.refreshAll();
+  assert.equal(reads,0);
+  ui.onPage('processes');
+  await turn();
+  assert.equal(ui.processes[0].pid,1);
+  now += 6000;
+  const first = ui.refreshAll();
+  await ui.refreshAll();
+  assert.equal(reads,2);
+  gate.resolve({...processes(2),truncated:true});
+  await first;
+  assert.equal(ui.processes[0].pid,2);
+  const sample = '采样于 '+time(now);
+  assert.ok(get('processState').textContent.endsWith(sample));
+  now += 10000;
+  get('processFilter').value = 'absent';
+  ui.renderProcesses();
+  assert.ok(get('processState').textContent.includes('已返回的 1 个进程中无匹配 · 设备列表已截断'));
+  assert.ok(get('processState').textContent.endsWith(sample));
+  get('processFilter').value = '';
+  ui.renderProcesses();
+  assert.equal(get('processRows').children.length,1);
+  assert.equal(get('processState').textContent,'显示 1 个进程 · 设备列表已截断 · '+sample);
+}
+console.log('PASS top bar refreshes visible processes once and preserves truncation and sample time across searches');
+for (const failed of [false,true]) {
+  const {ui,get,table} = fixture(), old = deferred(), latest = deferred();
+  let reads = 0;
+  ui.api.auth = ({op}) => {
+    assert.equal(op,'process_list');
+    return (++reads === 1 ? old : latest).promise;
+  };
+  ui.onPage('processes');
+  await ui.readProcesses();
+  assert.equal(reads,1);
+  ui.onPage('overview');
+  ui.onPage('processes');
+  assert.equal(reads,2);
+  if (failed) old.reject(Error('stale'));
+  else old.resolve(processes(3));
+  await turn();
+  assert.equal(table.hidden,true);
+  assert.equal(get('processRefresh').disabled,true);
+  assert.match(get('processState').textContent,/正在读取/);
+  latest.resolve(processes(4));
+  await turn();
+  assert.equal(ui.processes[0].pid,4);
+  assert.equal(get('processRefresh').disabled,false);
+  ui.onPage('overview');
+  assert.equal(get('processRows').children.length,0);
+}
+console.log('PASS workspace process failures clear stale rows and earlier visits cannot overwrite a new read');
+
+const workspaceApp = await readFile(new URL('../crates/edge/src/web/workspace/app.js',import.meta.url),'utf8');
+// Run the shipped inbox renderer and controller together without booting unrelated panels.
+const inboxView = new vm.Script(workspaceApp.slice(workspaceApp.indexOf('  function messageRow('),
+  workspaceApp.indexOf('  function renderCalls(')) + '\n({clearMessage,renderMessages})', {filename:'app.js'});
+for (const loading of [false,true]) {
+  const {ui,get,gate} = fixture();
+  const $ = selector => get(selector.replace(/^#/,''));
+  const classes = new Set(['show-detail']);
+  $('#messagesWorkspace').classList.remove = name => classes.delete(name);
+  $('#messageList').querySelectorAll = $('#recentMessages').querySelectorAll = $('#smsOtpList').querySelectorAll = () => [];
+  const row = {id:'selected',from:'Fixture',body:'',preview:'',read:true};
+  const messages = [row];
+  const view = {$,messages,integration:ui,activeMessageId:row.id,messageFilter:'all',summaryFilter:'sms',
+    escapeHtml:String,icon:() => ''};
+  Object.assign(ui,inboxView.runInNewContext(view),{
+    activePage:'messages', messageDetailGeneration:0, listNotice:{sms:''},
+    smsManager:{selected:row.id,select(id){this.selected=id;}},
+    getMessages:() => messages,mapMessage:message => message,
+    renderRecordActions:() => ui.renderMessages()
+  });
+  ui.api.auth = () => gate.promise;
+  const panel = $('#messageDetail');
+  panel.innerHTML = '<button data-message-back>Back</button>';
+  const pending = loading ? ui.openMessage(row.id) : null;
+  const generation = ui.messageDetailGeneration;
+  ui.applyInbox({messages:[row],total:1});
+  assert.equal(classes.has('show-detail'),true);
+  assert.match(panel.innerHTML,/data-message-back/);
+  assert.equal(ui.messageDetailGeneration,generation);
+  // A background refresh removes the selected row, with or without other rows left.
+  const remaining = loading ? [{...row,id:'other'}] : [];
+  ui.applyInbox({messages:remaining,total:remaining.length});
+  assert.equal(classes.has('show-detail'),false);
+  assert.equal(view.activeMessageId,null);
+  assert.equal(ui.smsManager.selected,null);
+  assert.equal($('#smsSelectionActions').hidden,true);
+  assert.equal(ui.messageDetailGeneration,generation+1);
+  assert.match($('#messageList').innerHTML,loading ? /data-message="other"/ : /empty-state/);
+  if (pending) {
+    gate.resolve({summary:{id:row.id},text:'stale'});
+    await pending;
+  }
+  assert.match(panel.innerHTML,/请选择一条短信/);
+}
+console.log('PASS inbox refresh exits mobile detail when a selected or loading message disappears');
+
+// Exercise the same cumulative byte decoder and SVG gap logic as the workspace.
+{
+  const {TrafficSamples,plot,rate} = new vm.Script(
+    source.replace(/^import .*;$/gm, '').replace(/^export /gm, '') + '\n({TrafficSamples,plot,rate});'
+  ).runInNewContext();
+  const traffic = new TrafficSamples();
+  const base = 9007199254740992n;
+  const counters = (at,offset,changes={}) => ({
+    at_ms:at,ifindex:3,link_generation:0,rx_bytes:String(base+BigInt(offset)),
+    tx_bytes:'18446744073709551615',...changes
+  });
+  const read = (wifi_counters,expected,cellular=false) => {
+    traffic.append({available:cellular,wifi_counters,rx_bytes_per_second:1250000,tx_bytes_per_second:625000});
+    assert.deepEqual([...traffic.wifi.at(-1)],expected);
+    assert.equal(traffic.cellular.at(-1)[0],cellular ? 1250000 : null);
+  };
+  const gap=[null,null];
+  read(counters(0,0),gap);
+  read(counters(5000,1),[0.2,0]);
+  assert.equal(traffic.source,'wifi');
+  read(counters(10000,6),[1,0],true);
+  assert.equal(traffic.dual,true);
+  traffic.preferred='cellular';
+  assert.equal(traffic.source,'cellular');
+  read(counters(15000,1),gap); // counter reset
+  read(counters(20000,11),[2,0]);
+  read(counters(25000,11),[0,0]);
+  const path=plot(traffic.wifi.map(row=>row[0]),{width:700,top:10,bottom:158,min:0,max:2});
+  assert.equal(path.line.split('M').length,3);
+  assert.equal(path.area.split('Z').length,3);
+  for (const sample of [
+    counters(30000,15,{link_generation:1}),counters(35000,16,{link_generation:1,ifindex:4}),
+    counters(0,0,{link_generation:1,ifindex:4}),counters(5000,2),
+    counters(5001,4),counters(5001,8),counters(25000,10),null
+  ]) read(sample,gap);
+  for (const bad of [
+    {ifindex:0},{link_generation:-1},{at_ms:NaN},{rx_bytes:'18446744073709551616'},
+    {rx_bytes:12},{tx_bytes:'-2'},{rx_bytes:'1.2'},{rx_bytes:''}
+  ]) {
+    read(counters(0,0),gap);
+    read(counters(5000,10,bad),gap);
+    assert.equal(traffic.previous,null);
+    assert.equal(traffic.dual,false);
+  }
+  for(let n=0;n<65;n++) read(counters(n*5000,n*5),n?[1,0]:gap);
+  assert.equal(traffic.wifi.length,60);
+  assert.equal(traffic.cellular.length,60);
+  assert.equal(rate(null),'—');
+  assert.equal(rate(0),'0 bps');
+  assert.equal(rate(0.01),'<1 bps');
+  assert.equal(rate(1250),'10.0 kbps');
+  assert.equal(rate(1250000),'10.00 Mbps');
+}
+console.log('PASS independent Wi-Fi and cellular rates, exact counters, reconnects, missing samples and bounded history');
+
+{
+  const {ui,get,gate} = fixture();
+  const sample = {schema:1,available:true,raw:true,raw_enabled:false,nmea:true,nmea_enabled:false,
+    unmanaged:false,unmanaged_enabled:false,refresh_seconds:30};
+  let reads=0;
+  ui.api.auth=async ({op})=>{
+    assert.equal(op,'gnss_status');
+    return ++reads===1?gate.promise:sample;
+  };
+  ui.onPage('gnss');
+  await ui.readGnss();
+  assert.equal(reads,1);
+  assert.equal(get('gnssRefresh').disabled,true);
+  ui.onPage('overview');
+  ui.onPage('gnss');
+  await turn();
+  assert.equal(get('gnssRefresh').disabled,false);
+  gate.resolve({...sample,raw_enabled:true});
+  await turn();
+  assert.equal(get('gnssRaw').textContent,'未开启');
+  assert.equal(get('gnssInterval').textContent,'30 秒');
+  ui.api.auth=async()=>({...sample,unmanaged:true,unmanaged_enabled:true,refresh_seconds:0});
+  await ui.readGnss();
+  assert.equal(get('gnssExternalRow').hidden,false);
+  assert.equal(get('gnssExternal').textContent,'已开启');
+  assert.equal(get('gnssInterval').textContent,'每次上报');
+  ui.api.auth=async()=>({...sample,raw:false,raw_enabled:true});
+  await ui.readGnss();
+  assert.equal(get('gnssCard').dataset.state,'unknown');
+  assert.equal(get('gnssExternalRow').hidden,true);
+  assert.equal(get('gnssInterval').textContent,'—');
+}
+console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source and contradictory masks');
+{
+  const {ui,get}=fixture(null,TestClock);
+  ui.resources=[];
+  const temperaturePaths=new Map();
+  for (const id of ['hwTempLine','overviewTempLine']) {
+    get(id).setAttribute=(name,value)=>{if(name==='d')temperaturePaths.set(id,value);};
+  }
+  const read=(sec,uptime=sec)=>ui.renderSystem({cpu_busy_ticks:sec*5,cpu_total_ticks:sec*20,
+    uptime_seconds:uptime,memory_total_bytes:100,memory_available_bytes:60,temperature_c:sec},start+sec*1000);
+  read(1);
+  assert.equal(get('trendCursor').disabled,true);
+  read(6);
+  assert.equal(get('trendCpu').textContent,'25%');
+  ui.selectTrend(ui.resources[0]);
+  read(11);
+  assert.equal(get('trendTemp').textContent,'1 °C');
+  assert.equal(get('trendCpu').textContent,'—');
+  assert.equal(get('hwTemp').textContent,'11 °C');
+  assert.equal(get('trendLive').hidden,false);
+  assert.equal(get('trendTime').textContent,'历史 · '+time(start+1000));
+  for (let sec=12;sec<=69;sec++) read(sec);
+  assert.equal(ui.resources.length,60);
+  assert.equal(get('trendTemp').textContent,'69 °C');
+  ui.selectTrend(ui.resources[0]);
+  ui.setTrendWindow(12);
+  assert.equal(ui.trendPoints().length,12);
+  assert.equal(get('trendCursor').max,'11');
+  assert.equal(get('trendLive').hidden,true);
+  assert.equal(get('trendCpuPeak').textContent,'25%');
+  assert.equal(get('trendMemoryPeak').textContent,'40%');
+  assert.equal(get('trendTempRange').textContent,'58–69 °C');
+  ui.selectTrend(ui.trendPoints()[1]);
+  ui.setTrendWindow(30);
+  assert.equal(get('trendTemp').textContent,'59 °C');
+  assert.equal(get('trendTempRange').textContent,'40–69 °C');
+  ui.setTrendWindow(999);
+  assert.equal(ui.trendPoints().length,30);
+  ui.setTrendWindow(60);
+  ui.selectTrend(null);
+  assert.equal(get('trendLive').hidden,true);
+  read(85);
+  assert.equal(ui.resources.length,1);
+  assert.equal(get('hwCpu').textContent,'采样中');
+  read(86);
+  ui.renderSystem(null,start+87000);
+  assert.equal(get('trendMemory').textContent,'—');
+  assert.equal(get('trendTemp').textContent,'—');
+  assert.equal(get('hwTempState').textContent,'更新失败 · 历史 85–86 °C');
+  assert.ok(temperaturePaths.get('hwTempLine').includes('L'));
+  assert.equal(temperaturePaths.get('overviewTempLine'),'');
+  ui.renderSystem({uptime_seconds:87},start+87500);
+  assert.equal(get('hwTempState').textContent,'暂无读数 · 历史 85–86 °C');
+  assert.ok(temperaturePaths.get('hwTempLine').includes('L'));
+  read(88,1);
+  assert.equal(ui.resources.length,1);
+  assert.equal(get('trendCursor').disabled,true);
+  assert.equal(get('hwTempState').textContent,'实时采样');
+  assert.equal(temperaturePaths.get('hwTempLine'),'');
+  read(90,3);
+  read(89,4);
+  assert.equal(ui.resources.length,1);
+  assert.equal(get('trendCpu').textContent,'—');
+  ui.renderSystem({temperature_c:9999},start+91000);
+  assert.equal(get('hwTemp').textContent,'—');
+  assert.equal(get('hwTempState').textContent,'暂无读数');
+  assert.equal(ui.resources.at(-1).temp,null);
+}
+console.log('PASS trend cursor follows the selected reading, expires and clears on gaps, reboot or clock change');
+
+{
+  const intervals = new Set(), timeouts = new Set(), reads = [];
+  const {ui} = fixture(null, Date, {
+    setInterval(fn) { intervals.add(fn); return fn; },
+    clearInterval(fn) { intervals.delete(fn); },
+    setTimeout(fn) { timeouts.add(fn); return fn; },
+    clearTimeout(fn) { timeouts.delete(fn); }
+  });
+  delete ui.startPolling;
+  ui.refreshStatus = () => { reads.push('status'); return Promise.resolve(); };
+  ui.refreshLists = () => { reads.push('lists'); return Promise.resolve(); };
+  ui.callTest = {running:true};
+  ui.startPolling();
+  const tick = async () => {
+    const pendingTimeouts = [...timeouts];
+    timeouts.clear();
+    for (const fn of pendingTimeouts) await fn();
+    for (const fn of [...intervals]) fn();
+  };
+  await tick();
+  ui.callTest.running = false;
+  ui.phone.working = true;
+  await tick();
+  ui.phone.working = false;
+  ui.phone.managing = true;
+  await tick();
+  assert.deepEqual(reads, []);
+  ui.phone.managing = false;
+  await tick();
+  assert.deepEqual(reads, ['status','lists']);
+  // Verify an in-flight refreshStatus returning after stopPolling + startPolling
+  // does not leak a second overlapping status timer.
+  let releaseStale;
+  ui.refreshStatus = () => new Promise(resolve => { releaseStale = resolve; });
+  const inFlight = [...timeouts][0];
+  timeouts.clear();
+  const running = inFlight();
+  ui.stopPolling();
+  ui.startPolling();
+  assert.equal(timeouts.size, 1);
+  releaseStale();
+  await running;
+  assert.equal(timeouts.size, 1, 'stale refreshStatus must not schedule a duplicate timer');
+  ui.stopPolling();
+  assert.equal(intervals.size, 0);
+  assert.equal(timeouts.size, 0);
+  console.log('PASS background lists and status yield to active calls and resume on release');
+}

@@ -14,6 +14,6 @@
 
 `tools/test-factory-install.py`在已核验候选RootDirectory、独立可写目录、私有网络/设备和空cap中执行，临时开发签名私钥仅驻本机内存，绝不上传。首装后choose、pending未尝试/已尝试状态均不被重复factory修改、再次choose回退且floor=2、低epoch拒绝、第三版确认后旧factory返回第三版、移走台账后拒绝、完整state.next恢复且floor=3全部通过。此处确认是选择器测试步骤，不代表生产业务健康检查或真实掉电。
 
-私有报告`.private/factory-install-a10a492-second.json`passed/cleanup_verified=true；旧四服务active、PCMclosed，没有新拨号/短信/蜂窝或分区写入。首轮失败记录保留：systemd-run默认展开`${third##*/}`导致确认参数为空；纯合成对照确认DEFAULT为空、`--expand-environment=no`时为expected。新脚本关闭额外展开，完整新目录重跑通过。另有WSL Root首次预检因仓库所有者检查拒绝，未编译，改用既有wzs11构建账户成功，不放宽Git全局信任设置。
+私有报告`.private/factory-install-a10a492-second.json`passed/cleanup_verified=true；旧四服务active、PCMclosed，没有新拨号/短信/蜂窝或分区写入。首轮失败记录保留：systemd-run默认展开`${third##*/}`导致确认参数为空；纯合成对照确认DEFAULT为空、`--expand-environment=no`时为expected。新脚本关闭额外展开，完整新目录重跑通过。另有WSL Root首次预检因仓库所有者检查拒绝，未编译，改用既有<用户名>构建账户成功，不放宽Git全局信任设置。
 
 尚未完成正式启动组、生产健康确认、可信首次配对/TLS交付、应用远程更新或整机恢复，不因本轮首装命令单独增加进度点数。

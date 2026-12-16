@@ -1,7 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // No recording, persistent credentials, automatic dialing or automatic reconnect.
+const MEDIA_STAGES={
+ connect:'声音预连接',prepare:'通话声音协商',poll:'核对声音连接',
+ activate:'启用通话声音',stop:'关闭声音',
+};
 export class AudioLink {
- constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;}
+ constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;
+  const sync=()=>{if(this.state==='active'&&audio.srcObject)this.say('active',this.playbackMessage());};
+  audio.addEventListener?.('pause',sync);
+  audio.addEventListener?.('playing',sync);
+ }
+ playbackMessage(){
+  if(!this.audio.srcObject)return '已连接，等待对方声音';
+  return this.audio.paused?'浏览器暂停了播放，请点击“播放声音”':'声音已连接';
+ }
  current(g){if(g!==this.generation)throw Error('声音连接已取消');}
  say(state,text){this.state=state;this.lastMessage=text;this.notify(text,state);}
  async send(context,session,command,g,cleanup=false){
@@ -9,7 +21,27 @@ export class AudioLink {
   const timer=this.env.setTimeout(()=>controller.abort(),cleanup?1500:7000);const id=this.env.crypto.randomUUID();
   try{
    const response=await this.env.fetch('/api/media/v1',{method:'POST',headers:{'Content-Type':'application/json','X-RustSimHub-Request':'2'},body:JSON.stringify({protocol:1,id,token:context.token,lease:context.lease,command:{...command,session}}),signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error',keepalive:cleanup});
-   if(!cleanup)this.current(g);if(!response.ok){const error=Error(`声音请求未获确认（HTTP ${response.status}）；请检查通话、音频权限与局域网连接`);error.status=response.status;throw error;}
+   if(!cleanup)this.current(g);
+   if(!response.ok){
+    let code;
+    const offer=command.op==='connect'||command.op==='prepare';
+    if(!cleanup&&(response.status===400&&offer||response.status===410)){
+     try{code=(await response.json())?.error;}catch{}
+     this.current(g);
+    }
+    const stage=MEDIA_STAGES[command.op]||'声音请求';
+    let hint='请检查当前通话与局域网连接。';
+    if(response.status===400&&offer&&code==='media_no_peer_candidate'){
+     hint='浏览器提供的语音地址与设备看到的连接不匹配。请在同一局域网内直接打开设备的 HTTPS 地址，避开代理或远程转发。';
+    }else if(response.status===410&&code==='media_preflight_expired'){
+     hint='此次声音预连接已过期。请先核对当前通话状态。';
+    }else if(response.status===400&&command.op==='poll'&&!context.lease){
+     hint='声音预连接可能已经结束。请先核对当前通话状态。';
+    }
+    const error=Error(`${stage}未获确认（HTTP ${response.status}）。${hint}`);
+    error.status=response.status;
+    throw error;
+   }
    const value=await response.json();if(!cleanup)this.current(g);
    if(value.protocol!==1||value.id!==id||value.result?.session!==session)throw Error('声音响应不匹配');
    return value.result;
@@ -41,7 +73,7 @@ export class AudioLink {
    const codecs=this.env.RTCRtpSender.getCapabilities('audio')?.codecs?.filter(c=>c.mimeType.toLowerCase()==='audio/opus')||[];
    if(!codecs.length||typeof transceiver.setCodecPreferences!=='function')throw Error('此浏览器暂不能协商所需的音频格式');transceiver.setCodecPreferences(codecs);
    tracks[0].onended=()=>{if(g===this.generation){void this.stop();this.say('closed','麦克风已关闭');}};
-   pc.ontrack=event=>{if(g!==this.generation)return;this.audio.srcObject=event.streams[0]||new this.env.MediaStream([event.track]);this.audio.play().catch(()=>{if(g===this.generation)this.say(this.state,'浏览器暂停了播放，请点击“播放声音”');});};
+   pc.ontrack=event=>{if(g!==this.generation)return;this.audio.srcObject=event.streams[0]||new this.env.MediaStream([event.track]);this.audio.play().catch(()=>{if(g===this.generation&&this.audio.paused)this.say(this.state,this.playbackMessage());});};
    pc.onconnectionstatechange=()=>{if(g===this.generation&&['failed','closed','disconnected'].includes(pc.connectionState)){void this.stop();this.say('closed','声音连接已断开；可检查网络后手动重连');}};
    const offer=await pc.createOffer();this.current(g);await pc.setLocalDescription(offer);this.current(g);await this.ice(pc,g);this.current(g);
    const sdp=pc.localDescription?.sdp;if(!sdp||sdp.length>16384)throw Error('声音协商信息无效');
@@ -101,7 +133,7 @@ export class AudioLink {
    while(snapshot.phase==='authorizing'){await this.wait(200,g);snapshot=await this.poll(g);if(now()>=end)throw Error('声音授权未完成；没有自动重试');}
    if(snapshot.phase!=='active'||snapshot.pcm_opened!==true)throw Error('当前通话的声音未就绪');
    for(const track of stream.getAudioTracks())track.enabled=!this.muted;
-   this.say('active','声音已连接');void this.monitor(g);return snapshot;
+   this.say('active',this.playbackMessage());void this.monitor(g);return snapshot;
   }catch(error){if(provided)for(const track of provided.getTracks())track.stop();if(g===this.generation){void this.stop();this.say('closed',error.message||'声音连接失败');}throw error;}
  }
  async monitor(g){

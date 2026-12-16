@@ -405,10 +405,10 @@ mod tests {
     #[test]
     fn daily_profile_alias_adds_one_extra_origin_and_certificate_name() {
         let d = directory();
-        let alias = ["192.168.120.167".to_owned()];
+        let alias = ["192.168.77.167".to_owned()];
         prepare(
             d.path(),
-            "192.168.120.167:8443".parse().unwrap(),
+            "192.168.77.167:8443".parse().unwrap(),
             "rustsimhub-0087.local",
             &alias,
         )
@@ -419,12 +419,12 @@ mod tests {
         assert_eq!(config.origin, "https://rustsimhub-0087.local:8443");
         assert_eq!(
             config.additional_origins,
-            vec!["https://192.168.120.167:8443".to_owned()]
+            vec!["https://192.168.77.167:8443".to_owned()]
         );
         let record: Record =
             serde_json::from_slice(&fs::read(d.path().join("installation/record.json")).unwrap())
                 .unwrap();
-        assert_eq!(record.tls_alt_names, vec!["192.168.120.167".to_owned()]);
+        assert_eq!(record.tls_alt_names, vec!["192.168.77.167".to_owned()]);
         // The certificate a USB tool pins carries the .local name it sends as Host/Origin,
         // whatever address (wlan0 or the followed usb0 10.55.0.2) the TCP connection reaches.
         assert_eq!(record.tls_name, "rustsimhub-0087.local");
@@ -433,13 +433,13 @@ mod tests {
         // Without the alias the same directory is a different request, not silently reused.
         assert!(prepare(
             d.path(),
-            "192.168.120.167:8443".parse().unwrap(),
+            "192.168.77.167:8443".parse().unwrap(),
             "rustsimhub-0087.local",
             &[]
         )
         .is_err());
         assert!(check(
-            "192.168.120.167:8443".parse().unwrap(),
+            "192.168.77.167:8443".parse().unwrap(),
             "rustsimhub-0087.local",
             &["bad name!".to_owned()]
         )

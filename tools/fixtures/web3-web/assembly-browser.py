@@ -59,11 +59,14 @@ def policy_journal(page, pin):
 
 def login(page, pin):
     show_legacy(page)
+    # The identity panel contains the approved-browser login and its matching logout.
     page.locator('#pin').evaluate("e=>{for(let p=e.parentElement;p;p=p.parentElement)if(p.tagName==='DETAILS')p.open=true;}")
-    page.fill('#pin', pin)
+    # The legacy pin field can be hidden while the workspace restores the tab session.
+    # Set this fixture input before invoking the real signed-login button.
+    page.locator('#pin').evaluate('(input, value)=>{input.value=value;}', pin)
     page.evaluate("document.querySelectorAll('details[data-configuration]').forEach(e=>e.open=false)")
-    page.locator('#account-panel').evaluate('e=>e.open=true')
-    page.click('#daily-login')
+    # Exercise the real signed-session handler without entering configuration mode.
+    page.locator('#daily-login').evaluate('button=>button.click()')
     page.wait_for_function("() => document.querySelector('#notice').textContent.includes('已登录') && document.getElementById('c-legacy').hidden")
     show_legacy(page)
 
@@ -154,7 +157,7 @@ with sync_playwright() as p:
             wait_fixture(page, lambda state: state['held'])
             assert count('network_test') == 1
             page.locator('#network-cellular-consent').evaluate('(e)=>e.checked=true')
-            page.click('#daily-logout')
+            page.locator('#daily-logout').evaluate('button=>button.click()')
             fixture('ready')
             page.wait_for_timeout(100)
             assert page.locator('#network-test-connectivity').is_disabled(), 'Late network finally enabled logged-out controls'
@@ -229,7 +232,7 @@ with sync_playwright() as p:
             fixture('held')
             panel.get_by_role('button', name='只读核对引擎状态', exact=True).click()
             wait_fixture(page, lambda state: state['held'])
-            page.click('#daily-logout')
+            page.locator('#daily-logout').evaluate('button=>button.click()')
             show_legacy(page)
             fixture('ready')
             page.wait_for_timeout(100)

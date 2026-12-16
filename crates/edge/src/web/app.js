@@ -1,25 +1,29 @@
+import { bindBluetooth } from './bluetooth.js';
+import { bindDataRoaming } from './data-roaming.js';
+import { bindUsbShare } from './usb-share.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { prove, unhex, hex } from './proof.js';
 import { AudioLink } from './media.js';
 import { CallTest, archiveEndedOperation } from './call-test.js';
 import { ConfigurationIndicator } from './indicator.js';
-import { NetworkPanel, policyJournalInput } from './network.js';
+import { NetworkPanel, checkedWifiCatalogue, policyJournalInput } from './network.js';
 import { EventSync } from './event-sync.js';
 import { SmsManager, smsListText, smsDetailText } from './sms-management.js';
 import { DailyPhone } from './phone.js';
-import { SessionKeeper } from './session.js';
-import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, historyPendingInput, pendingInput as forwardingPendingInput } from './forwarding.js';
-import { ApConfigurator, pendingInput as apPendingInput } from './ap-wifi.js';
+import { SessionKeeper, forgetTabSession, readTabSession, saveTabSession } from './session.js';
+import { ForwardingPanel, ForwardingQuickTest, ForwardingHistory, forwardingJournals } from './forwarding.js';
+import { ApConfigurator, apWifiJournal } from './ap-wifi.js';
 import { deriveSeed, importKeyPair, publicKey as seedPublicKey, tryIdentity } from './password.js';
 import { ClientsPanel } from './clients.js';
 import { TestCenter } from './test-center.js';
 import { OperationReceipt } from './operation-receipt.js';
 import { DiagnosticPanel } from './diagnostics.js';
 import { ConfigurationState } from './configuration-state.js';
-import { NknProductPanel, pendingInput as nknPendingInput, archiveInput as nknArchiveInput } from './nkn-product.js';
-import { UsageStatsPanel, UsageParticipationPanel, participationPending, participationArchive } from './usage-stats.js';
-import { ConsoleDashboard } from './console.js';
-import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput, readJournal as readNasJournal, clearJournal as clearNasJournal } from './nas-bridge.js';
+import { NknProductPanel, nknJournal } from './nkn-product.js';
+import { UsageStatsPanel, UsageParticipationPanel, participationPending, participationArchive, bindUsageCounts } from './usage-stats.js';
+import { UpdatePackage } from './update-package.js';
+import { ConsoleDashboard, transientReadError } from './console.js';
+import { NasBridgePanel, nasJournal } from './nas-bridge.js';
 const $=id=>document.getElementById(id);
 const scopes=['status.read','sms.read','calls.read'];
 let key, publicKey, token=null, busy=false, pending=null, lease=null;
@@ -42,7 +46,7 @@ let testWorking=false,testGeneration=0,testTask=null,testResult=null;
 let testCenterComponent=null,testCenterActive=true,supportPanels=null;
 let supportConfigurationToken=null,supportConfigurationReading=false;
 let configurationOpen=false;
-function configurationVisible(){return Array.from(document.querySelectorAll('details[data-configuration]')).some(panel=>panel.open);}
+function configurationVisible(){return Array.from(document.querySelectorAll('details[data-configuration]')).some(panel=>panel.open&&!panel.hidden&&!panel.closest('[hidden]'));}
 const configurationIndicator=new ConfigurationIndicator(command=>{
  const authToken=token;
  return async()=>{
@@ -55,7 +59,7 @@ const audioLink=new AudioLink($('call-audio'),(text,state)=>{$('audio-state').te
 const callTest=new CallTest({audio:audioLink,login:()=>token?Promise.resolve():login(),request:command=>auth(command),context:lease=>({token,lease}),getPending:()=>pending,setPending:async value=>{pending=value;await save('pending',value);showPending();},archivePending:archivePending,onLease:value=>{lease=value;showAudio();},notify:(text,running)=>{$('test-state').textContent=text;testResult=text;showTestControls();}});
 function showAudio(){$('audio-start').disabled=!token||!lease||!audioReady||audioLink.state!=='closed';$('audio-stop').disabled=audioLink.state==='closed';}
 let db;
-let viewEpoch=0, actionGeneration=0;const requests=new Set();
+let viewEpoch=0, actionGeneration=0,restoreCachedConsole=false;const requests=new Set();
 function current(epoch){if(epoch!==viewEpoch)throw Error('会话已结束');}
 const request=idb=>new Promise((resolve,reject)=>{idb.onsuccess=()=>resolve(idb.result);idb.onerror=()=>reject(Error('浏览器存储不可用'));});
 async function stored(name){return request(db.transaction('state','readonly').objectStore('state').get(name));}
@@ -74,54 +78,54 @@ async function archivePending(value){
  if(receipts.length>=64)throw Error('旧操作记录已满，已停止测试');
  await save('ended-hangup-receipts',[...receipts,value]);
 }
-const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-pending'),savePending:(value,expected)=>atomicStored('forwarding-pending',saved=>{
-  const current=forwardingPendingInput(saved);if((current?.id??null)!==expected)throw Error('转发保存记录已由另一页面更新');return value;
- }),archivePending:async value=>{
-  const epoch=viewEpoch,record=forwardingPendingInput({format:value.format,id:value.id,kind:value.kind,expected_generation:value.expected_generation,...(['test','quick_test'].includes(value.kind)?{target_id:value.target_id}:{})});
-  if(value.applied_generation!==null&&(!Number.isSafeInteger(value.applied_generation)||(['test','quick_test'].includes(record.kind)?value.applied_generation!==record.expected_generation:value.applied_generation<=record.expected_generation)))throw Error('转发回执无效');
-  await atomicStored('forwarding-config-receipts',saved=>{current(epoch);let receipts=saved||[];
-  if(!Array.isArray(receipts)||receipts.length>64)throw Error('转发回执不可用');
-  const previous=receipts.find(r=>r.id===record.id);if(previous?.applied_generation!==null&&previous?.applied_generation!==undefined&&value.applied_generation===null)return receipts;
-  receipts=receipts.filter(r=>r.id!==record.id);
-  if(receipts.length>=64){const known=receipts.findIndex(r=>Number.isSafeInteger(r.applied_generation));if(known<0)throw Error('未确认回执已满，请使用维护入口导出处理');receipts.splice(known,1);}
-  return [...receipts,{...record,applied_generation:value.applied_generation,uncertain:value.applied_generation===null}];});current(epoch);
- }});
-const forwardingQuick=new ForwardingQuickTest({login:()=>login(),request:command=>auth(command),loadPending:forwardingPanel.loadPending,savePending:forwardingPanel.savePending,archivePending:forwardingPanel.archivePending,notify:testMessage,crypto});
-const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,
- loadPending:()=>stored('forwarding-history-pending'),savePending:(value,expected)=>atomicStored('forwarding-history-pending',saved=>{
-  const actual=historyPendingInput(saved);if(JSON.stringify(actual)!==JSON.stringify(expected))throw Error('补发记录已由另一页面更新；请重新读取');return historyPendingInput(value);
- }),loadArchives:async()=>await stored('forwarding-history-receipts')||[],archivePending:async entry=>{
-  const epoch=viewEpoch,record=historyPendingInput(entry.record);if(!record||!['submitted','cancelled','expired','not_found'].includes(entry.state)||typeof entry.uncertain!=='boolean')throw Error('补发摘要无效');
-  await atomicStored('forwarding-history-receipts',saved=>{current(epoch);let rows=saved||[];
-   if(!Array.isArray(rows)||rows.length>64||rows.some(r=>!historyPendingInput(r.record)||typeof r.uncertain!=='boolean'||!['submitted','cancelled','expired','not_found'].includes(r.state)))throw Error('补发摘要不可用');
-   rows=rows.filter(r=>r.record.id!==record.id||r.record.confirmation_id!==record.confirmation_id);
-   if(rows.length>=64){const index=rows.findIndex(r=>r.uncertain===false);if(index<0)throw Error('未决摘要已满，请保留并通过维护入口导出');rows.splice(index,1);}
-   return [...rows,{record,state:entry.state,uncertain:entry.uncertain}];});current(epoch);
- }});
+const forwardingStores=forwardingJournals({stored,atomicStored,getEpoch:()=>viewEpoch,current});
+const forwardingPanel=new ForwardingPanel({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.config});
+const forwardingQuick=new ForwardingQuickTest({login:()=>token?Promise.resolve():login(),request:command=>auth(command),loadPending:forwardingPanel.loadPending,savePending:forwardingPanel.savePending,archivePending:forwardingPanel.archivePending,notify:testMessage,crypto});
+const forwardingHistory=new ForwardingHistory({document,request:command=>auth(command),getToken:()=>token,confirm:message=>confirm(message),crypto,...forwardingStores.history});
 async function api(command,epoch=viewEpoch,signal=null){
  current(epoch);
  const id=crypto.randomUUID();const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),18000);requests.add(controller);
  const cancel=()=>controller.abort();if(signal?.aborted)cancel();else signal?.addEventListener('abort',cancel,{once:true});
  try{const r=await fetch('/api/v2',{method:'POST',headers:{'Content-Type':'application/json','X-RustSimHub-Request':'2'},body:JSON.stringify({protocol:2,id,command}),signal:controller.signal,credentials:'omit',cache:'no-store',redirect:'error'});
-  if(!r.ok)throw Error('请求被拒绝或服务暂不可用');
+  if(!r.ok)throw Object.assign(Error('请求被拒绝或服务暂不可用'),{httpStatus:r.status});
   const value=await r.json();current(epoch);if(value.protocol!==2||value.id!==id)throw Error('响应不匹配');
-  if(value.result?.error)throw Error('核心拒绝操作；请检查登录、权限和设备状态');
+  if(value.result?.error)throw Object.assign(Error('核心拒绝操作；请检查登录、权限和设备状态'),{coreCode:value.result.error});
   return value.result;
  }finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);requests.delete(controller);}
 }
 function auth(command,signal=null){if(!token)throw Error('请先登录');return api({...command,token},viewEpoch,signal);}
 const eventSync=new EventSync({request:command=>auth(command),reload:{sms:()=>inboxPage(true),calls:()=>callsPage(true)}});
 const smsManager=new SmsManager({document,request:command=>auth(command),reloadInbox:()=>inboxPage(true),confirm:message=>confirm(message)});
-const notice=text=>{$('notice').textContent=text;};
-const sessionKeeper=new SessionKeeper({env:globalThis,token:()=>token,apply:(old,next)=>{if(token!==old)throw Error('登录会话已变化');audioLink.updateAuthentication(old,next);token=next;},renew:async(old,active)=>{
+const notice=text=>{
+ $('notice').textContent=text;
+ if(dashboard?.page==='login')$('owner-login-message').textContent=text;
+};
+const updatePackage=new UpdatePackage({document,getToken:()=>token,getDevicePin:()=>authenticatedDevicePin,request:command=>auth(command),reconnect:()=>{
+ if(!token||busy||lease)throw Error('暂时无法恢复更新会话');
+ return login({destination:null,keepUpdate:true});
+}});
+const sessionKeeper=new SessionKeeper({env:globalThis,token:()=>token,apply:(old,next,remaining)=>{
+ if(token!==old)throw Error('登录会话已变化');
+ audioLink.updateAuthentication(old,next);token=next;
+ saveTabSession({token,pin:authenticatedDevicePin,clientKey:hex(publicKey),remaining});
+},renew:async(old,active)=>{
  const epoch=viewEpoch;active();const c=await api({op:'session_challenge',token:old},epoch);active();
  const signature=await proof(c,'session_renew',undefined,epoch,old);active();
  const result=await api({op:'renew_session',token:old,challenge_id:c.id,signature},epoch);current(epoch);active();return result;
 }});
 dailyPhone=new DailyPhone({document,env:globalThis,ensureSession:()=>sessionKeeper.ensure(),audio:audioLink,audioReady:()=>audioReady,context:value=>({token,lease:value}),request:command=>auth(command),getPending:()=>pending,setPending:async value=>{const epoch=viewEpoch;pending=value;await save('pending',value);current(epoch);showPending();},archivePending,archiveKnown:async value=>{const epoch=viewEpoch,receipts=await stored('phone-operation-receipts')||[];current(epoch);if(!Array.isArray(receipts))throw Error('电话回执不可用');await save('phone-operation-receipts',[...receipts.filter(x=>x.id!==value.id),value].slice(-64));current(epoch);},setLease:value=>{lease=value;showAudio();},blocked:()=>busy||apConfigurator?.working||apConfigurator?.managing||callTest.running||!!lease&&!dailyPhone?.managing});
-const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{if(page==='ble')void readBluetoothMode();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;}});
-const networkPanel=new NetworkPanel({document,request:command=>auth(command),getToken:()=>token,onSample:sample=>dashboard.network(sample),getDevicePin:()=>authenticatedDevicePin,
+let refreshUsageCounts,placeUsagePanel,ownerSetup=null;
+function showOwnerSetup(setup){
+ ownerSetup=setup;
+ $('first-setup').hidden=!setup;
+ $('owner-login-form').hidden=setup;
+ $('owner-login-alt').hidden=setup;
+ $('login-title').textContent=setup?'首次设置':'登录管理后台';
+ $('login-description').hidden=setup;
+ $('password-login').disabled=busy||!!lease;
+}
+const dashboard=new ConsoleDashboard({document,request:command=>auth(command),detailText:value=>smsDetailText(value),confirm:message=>confirm(message),copy:value=>navigator.clipboard.writeText(value),storage:globalThis.localStorage,matchDark:()=>globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches===true,onEnter:page=>{placeUsagePanel?.();if(page==='login')$('owner-login-message').textContent='';if(page==='ble')void readBluetoothMode();if(page==='sim')void readDataRoaming();if(page==='login')void refreshUsageCounts?.();if(page==='settings'&&dashboard.tab===2&&token)void updatePackage.query();if(page==='settings'&&dashboard.tab===4&&token)void readUsbShare();},onLeave:()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;if(configurationOpen){configurationOpen=false;void configurationIndicator.set(false);}}});
+const networkPanel=new NetworkPanel({document,request:command=>auth(command),getToken:()=>token,transientReadError,onSample:sample=>dashboard.network(sample),getDevicePin:()=>authenticatedDevicePin,
  loadPolicyJournal:pin=>stored('network-policy-journal:'+pin),savePolicyJournal:(value,expected,pin,guard)=>atomicStored('network-policy-journal:'+pin,saved=>{guard();if(JSON.stringify(policyJournalInput(saved,pin))!==JSON.stringify(expected))throw Error('限额回执已由另一页面更新');return policyJournalInput(value,pin);}),confirm:message=>confirm(message),runTest:async command=>{
  const epoch=viewEpoch,authToken=token;if(!authToken)throw Error('请先登录');
  const controller=new AbortController();const timer=setTimeout(()=>controller.abort(),35000);requests.add(controller);
@@ -138,34 +142,51 @@ function showPending(){
  $('sms-query').disabled=!token||busy||pending?.type!=='sms';
  $('sms-close').disabled=busy||pending?.type!=='sms'||!( ['submitted','cancelled'].includes(pending.state)||pending.state==='prepared'&&!pending.submit_started);
  $('sms-close').textContent=pending?.state==='prepared'?'放弃未发送操作':'完成并清空草稿';
- $('daily-login').disabled=busy||!!lease;$('browser-login').disabled=busy||!!lease;
+ $('daily-login').disabled=busy||!!lease;$('browser-login').disabled=busy||!!lease;$('password-login').disabled=busy||!!lease||ownerSetup===null;
  const names={prepared:'尚未发送。可以放弃此操作；手动确认入口仍在调试区。',submitted:'已提交发送；对端是否收到请另行确认。',cancelled:'本次发送已取消。',submitting:'发送结果待确认，请查询，暂勿再次发送。',unknown:'发送结果未确认，请查询，暂勿再次发送。'};
  $('sms-send-state').textContent=!pending?'填写号码和正文，确认后发送。':pending.type!=='sms'?'有待处理的通话操作，请先在电话或调试区核对。':pending.submit_started&&!['submitted','cancelled'].includes(pending.state)?'发送结果待确认，请查询，暂勿再次发送。':names[pending.state]||'请查询本次发送结果。';
 }
 async function initialize(){
+ const usagePanel=$('side-usage'), sidebar=usagePanel.parentElement;
+ const compact=matchMedia('(max-width: 1280px)'), mobile=matchMedia('(max-width: 820px)');
+ placeUsagePanel=()=>{
+  const destination=dashboard.page==='login'?$('login-usage-slot'):mobile.matches?$('mobile-usage-slot'):compact.matches?$('desktop-usage-slot'):sidebar;
+  if(usagePanel.parentElement!==destination)destination.append(usagePanel);
+ };
+ compact.addEventListener('change',placeUsagePanel);
+ mobile.addEventListener('change',placeUsagePanel);
+ placeUsagePanel();
+ refreshUsageCounts=bindUsageCounts(usagePanel, signal => {
+  return fetch('/api/usage-count/v1', {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'X-RustSimHub-Request': '2'},
+    body: '{}',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    signal
+   });
+ });
  db=await new Promise((resolve,reject)=>{const opening=indexedDB.open('rustsimhub-client-v1',1);opening.onupgradeneeded=()=>opening.result.createObjectStore('state');opening.onsuccess=()=>resolve(opening.result);opening.onerror=()=>reject(Error('浏览器存储不可用'));});
  key=await stored('key');if(!key){key=await crypto.subtle.generateKey({name:'Ed25519'},false,['sign','verify']);await save('key',key);}
  publicKey=new Uint8Array(await crypto.subtle.exportKey('raw',key.publicKey));
  $('client-key').textContent='浏览器公钥：'+hex(publicKey);$('pin').value=await stored('pin')||'';pending=await stored('pending')||null;showPending();
  apConfigurator=new ApConfigurator({document,env:globalThis,crypto,request:command=>auth(command),login:()=>login(),getToken:()=>token,
   blocked:()=>busy||testWorking||callTest.running||!!lease||!!pending||dailyPhone?.working||dailyPhone?.managing,
-  loadPending:()=>stored('ap-wifi-pending'),savePending:(value,expected)=>atomicStored('ap-wifi-pending',saved=>{
-   const old=apPendingInput(saved);if((old?.id??null)!==(expected?.id??null)||(old?.revision??null)!==(expected?.revision??null))throw Error('配网记录已由另一页面更新，请重新查询');return value;
-  }),archivePending:value=>atomicStored('ap-wifi-receipts',saved=>{
-   const record=apPendingInput(value.record);if(!['saved','closed'].includes(value.state))throw Error('配网结果未确认');const records=saved||[];
-   if(!Array.isArray(records)||records.length>32)throw Error('配网回执不可用');const filtered=records.filter(v=>v.record?.id!==record.id);if(filtered.length>=32)filtered.shift();return [...filtered,{record,state:value.state}];
-  })});
+  ...apWifiJournal({stored,atomicStored})});
  await apConfigurator.initialize();
  $('ap-wifi-panel').addEventListener('toggle',()=>{if($('ap-wifi-panel').open)void apConfigurator.open().catch(error=>notice(error.message));else apConfigurator.suspend();});
  if(globalThis.location?.hostname==='192.168.100.1')document.body.classList.add('ap-setup-view');
  if(globalThis.location?.hostname==='192.168.100.1'||globalThis.location?.hash==='#ap-wifi-panel'){$('ap-wifi-panel').open=true;await apConfigurator.open();$('ap-wifi-panel').scrollIntoView({block:'start'});}
  $('test-restore-draft').hidden=!await stored('test-center-saved-draft');
- const identity=await api({op:'identity'});$('first-setup').hidden=identity.owner_setup_available!==true;
+ const identity=await api({op:'identity'});showOwnerSetup(identity.owner_setup_available===true);
  try{const response=await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});const capability=await response.json();audioReady=response.ok&&capability.protocol===1&&capability.enabled===true;}catch{audioReady=false;}
  $('audio-section').hidden=!audioReady;showAudio();
  showTestControls();$('test-state').textContent=audioReady?'选一个测试即可。来电测试开始后，再用另一部手机拨入。':'可以检查状态和测试短信；此设备暂未开启浏览器音频。';
+ await resumeBrowserSession(identity);
+ if(!token&&globalThis.location?.hostname!=='192.168.100.1'&&globalThis.location?.hash!=='#ap-wifi-panel')dashboard.go('login');
 }
-async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=null){
+async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=null,devicePin=$('pin').value.trim()){
  let expectedKind=purpose==='bootstrap'?'owner':'client';
  if(['login','session_renew'].includes(purpose)){
   if(!Array.isArray(challenge.transcript)||challenge.transcript.length>4096)throw Error('挑战格式无效');
@@ -174,39 +195,52 @@ async function proof(challenge,purpose,pairScopes,epoch=viewEpoch,sessionToken=n
   const claimed=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(challenge.transcript))).kind;
   if(!['client','owner'].includes(claimed))throw Error('浏览器登录身份不支持');expectedKind=claimed;
  }
- const pin=unhex($('pin').value.trim());const signature=await prove(challenge,pin,publicKey,key.privateKey,purpose,pairScopes,expectedKind,sessionToken);current(epoch);
- if(purpose!=='session_renew')await save('pin',hex(pin));current(epoch);return signature;
+ const pin=unhex(devicePin);const signature=await prove(challenge,pin,publicKey,key.privateKey,purpose,pairScopes,expectedKind,sessionToken);current(epoch);
+ if(purpose==='pair')await save('pin',hex(pin));current(epoch);return signature;
 }
 // Username + password Owner login: the key is derived here (never sent), imported as a
 // non-extractable WebCrypto key and kept as this browser's key only after it signs in;
 // then a previously paired key is archived. A failed attempt changes nothing.
-async function passwordLogin(){
- const epoch=viewEpoch;
- if(!/^[a-fA-F0-9]{64}$/.test($('pin').value.trim())){const v=await api({op:'identity'},epoch);current(epoch);if(!Array.isArray(v.public_key)||v.public_key.length!==32)throw Error('设备身份无效');$('pin').value=hex(new Uint8Array(v.public_key));}
- const pin=unhex($('pin').value.trim());notice('正在生成身份…');
- const seed=deriveSeed(pin,$('owner-username').value,$('owner-password').value);$('owner-password').value='';
- const pair=await importKeyPair(seed);const derived=seedPublicKey(seed);seed.fill(0);current(epoch);
- if(hex(derived)===hex(publicKey)){await login();return;}
+async function passwordIdentity(epoch){
+ const identity=await api({op:'identity'},epoch);
+ current(epoch);
+ if(!Array.isArray(identity.public_key)||identity.public_key.length!==32||identity.public_key.some(b=>!Number.isInteger(b)||b<0||b>255))throw Error('设备身份无效');
+ const devicePin=hex(identity.public_key);
+ const previousPin=$('pin').value.trim().toLowerCase();
+ const password=$('owner-password').value;
+ $('owner-password').value='';
+ if(/^[a-f0-9]{64}$/.test(previousPin)&&previousPin!==devicePin){
+  if(!confirm('这个地址上的设备身份已变化。确认它是你刚刷机或更换的棒子后，才继续登录。'))throw Error('已取消登录，浏览器保留原设备身份。');
+  current(epoch);
+ }
+ notice('正在核对设备身份…');
+ const seed=deriveSeed(unhex(devicePin),$('owner-username').value,password);
+ try{
+  const pair=await importKeyPair(seed);
+  current(epoch);
+  return {pair,derived:seedPublicKey(seed),devicePin};
+ }finally{seed.fill(0);}
+}
+async function usePasswordIdentity({pair,derived,devicePin}){
+ const authenticate=()=>login({devicePin});
  const previous={key,publicKey},show=()=>{$('client-key').textContent='浏览器公钥：'+hex(publicKey);};
- await tryIdentity({login,loggedIn:()=>!!token,
+ if(hex(derived)===hex(publicKey)){await authenticate();return;}
+ await tryIdentity({login:authenticate,loggedIn:()=>!!token,
   use:()=>{key=pair;publicKey=derived;show();},
   commit:async()=>{if(!await stored('key-before-password'))await save('key-before-password',previous.key);await save('key',pair);},
   rollback:()=>{key=previous.key;publicKey=previous.publicKey;show();}});
 }
-async function browserLogin(){
- if(!/^[a-fA-F0-9]{64}$/.test($('pin').value.trim()))throw Error('这个浏览器还没有登录过这台设备：请用用户名密码登录，或在已登录的浏览器里批准它');
- await login();
+async function passwordLogin(){
+ const identity=await passwordIdentity(viewEpoch);
+ try{await usePasswordIdentity(identity);}
+ catch(error){
+  if(error?.coreCode==='denied'||[401,403].includes(error?.httpStatus))throw Error('登录未通过，请核对这台棒子的用户名和密码，或使用已授权的浏览器钥匙。');
+  throw error;
+ }
 }
-async function initializeOwner(){
- const epoch=viewEpoch;const setup_code=$('setup-code').value.trim().toLowerCase();
- if(!/^[a-f0-9]{64}$/.test(setup_code))throw Error('请填写可信维护入口提供的临时设置码');
- const c=await api({op:'setup_challenge',setup_code,public_key:Array.from(publicKey)},epoch);
- const signature=await proof(c,'bootstrap',undefined,epoch);current(epoch);
- $('setup-code').value='';
- const result=await api({op:'setup_finish',setup_code,challenge_id:c.id,signature},epoch);
- if(result.owner_initialized!==true)throw Error('首次设置结果尚未确认，请尝试正常登录；不要重复初始化');
- $('first-setup').hidden=true;
- notice('第一个所有者已初始化；此浏览器钥匙请妥善保留');await login();
+async function browserLogin(){
+ if(!/^[a-fA-F0-9]{64}$/.test($('pin').value.trim()))throw Error('请使用管理员账号登录，或先由所有者授权这个浏览器。');
+ await login();
 }
 async function pair(){
  const epoch=viewEpoch;const desired=$('write-scope').checked?[...scopes,'sms.send','calls.control','media.use']:scopes;
@@ -215,16 +249,70 @@ async function pair(){
  const result=await api({op:'pair_proof',challenge_id:c.id,signature},epoch);
  notice('配对申请已提交。请由设备所有者核对浏览器公钥、权限和申请 ID 后批准：'+result.pairing_id);
 }
-async function login({destination='dashboard'}={}){
+const classicViews = new Map([
+ ['comms', ['comms', 0]], ['comms/2', ['comms', 2]], ['network', ['network', 0]],
+ ['sim', ['sim', 0]], ['ble', ['ble', 0]], ['security', ['security', 0]],
+ ['forwarding', ['forwarding', 0]], ['logs', ['logs', 0]], ['processes', ['processes', 0]],
+ ['settings', ['settings', 0]], ['settings/2', ['settings', 2]], ['settings/3', ['settings', 3]], ['settings/4', ['settings', 4]],
+]);
+const classicView = classicViews.get(new URLSearchParams(location.search).get('view'));
+async function resumeBrowserSession(identity,destination=classicView?.[0] || 'dashboard'){
+ if(token||busy)return;
+ const deviceKey=identity?.public_key;
+ if(!Array.isArray(deviceKey)||deviceKey.length!==32||!deviceKey.every(b=>Number.isInteger(b)&&b>=0&&b<=255))return;
+ const pin=hex(deviceKey),storedPin=$('pin').value.trim().toLowerCase();
+ if(pin!==storedPin){forgetTabSession();return;}
+ const entry=readTabSession(pin,hex(publicKey));
+ if(!entry)return;
+ const epoch=viewEpoch,generation=actionGeneration;
+ const currentAttempt=()=>epoch===viewEpoch&&generation===actionGeneration&&!token&&!busy;
+ try{
+  let health;
+  for(const delay of [0,180,500]){
+   if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
+   if(!currentAttempt())return;
+   try{health=await api({op:'health',token:entry.token},epoch);break;}
+   catch(error){if(!transientReadError(error)||delay===500)throw error;}
+  }
+  if(!currentAttempt())return;
+  const remaining=entry.expiresAt-Date.now();
+  if(health?.ok!==true||remaining<=0||Date.now()<entry.savedAt){forgetTabSession();return;}
+  sessionKeeper.resume(entry.token,remaining);
+  await enterConsole(entry.token,pin,destination,'已恢复当前标签页的登录会话',health);
+ }catch(error){
+  if(currentAttempt()&&(error?.coreCode==='denied'||error?.httpStatus===401||error?.httpStatus===403))forgetTabSession();
+ }
+}
+async function enterConsole(sessionToken,pin,destination,message,health,keepUpdate=false){
+ const epoch=viewEpoch;
+ token=sessionToken;authenticatedDevicePin=pin;
+ if(!keepUpdate)updatePackage.reset();
+ configurationOpen=configurationVisible();void configurationIndicator.set(configurationOpen&&!document.hidden);
+ networkPanel.start();dailyPhone.start();notice(message);
+ try{await refresh(health);}finally{
+  if(epoch===viewEpoch&&token===sessionToken){
+   if(destination!==null)dashboard.go(destination, destination===classicView?.[0] ? classicView[1] : 0);
+   void dashboard.signedIn();
+   if(dashboard.page==='sim')void readDataRoaming();
+   if(destination===null&&dashboard.page==='ble')void readBluetoothMode();
+  }
+ }
+}
+async function login({destination=classicView?.[0] || 'dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
+ forgetTabSession();
  networkPanel.stop();
- token=null;lease=null;resetBluetoothMode();
+ if(!keepUpdate){token=null;updatePackage.reset();}
+ lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();
  nknProductPanel.reset();nasBridgePanel?.reset();authenticatedDevicePin=null;
  forwardingPanel.reset();forwardingHistory.reset();
  clearWifiNetworks();
- sessionKeeper.reset();void audioLink.stop();const epoch=viewEpoch;showAudio();const c=await api({op:'challenge',public_key:Array.from(publicKey)},epoch);const signature=await proof(c,'login',undefined,epoch);current(epoch);
+ sessionKeeper.reset();void audioLink.stop();const epoch=viewEpoch;showAudio();const c=await api({op:'challenge',public_key:Array.from(publicKey)},epoch);const signature=await proof(c,'login',undefined,epoch,null,devicePin);current(epoch);
  const verifiedDevicePin=hex(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(new Uint8Array(c.transcript))).device_public_key);
  const r=await api({op:'authenticate',challenge_id:c.id,signature},epoch);current(epoch);if(!/^[a-f0-9]{64}$/.test(r.token))throw Error('登录响应无效');
- sessionKeeper.start(r.token,r.expires_in_seconds);token=r.token;authenticatedDevicePin=verifiedDevicePin;configurationOpen=configurationVisible();void configurationIndicator.set(configurationOpen&&!document.hidden);networkPanel.start();dailyPhone.start();notice('已登录；会话15分钟，通话期间验证身份后续期');await refresh();if(token){dashboard.go(destination);void dashboard.signedIn();}
+ await save('pin',verifiedDevicePin);current(epoch);$('pin').value=verifiedDevicePin;
+ sessionKeeper.start(r.token,r.expires_in_seconds);
+ saveTabSession({token:r.token,pin:verifiedDevicePin,clientKey:hex(publicKey),remaining:sessionKeeper.remaining()});
+ await enterConsole(r.token,verifiedDevicePin,destination,'已登录，通话期间可自动续期',undefined,keepUpdate);
 }
 function row(text,parent,onClick){const item=document.createElement('div');item.className='row';const label=document.createElement('span');label.textContent=text;item.append(label);if(onClick){const button=document.createElement('button');button.textContent='查看';button.onclick=()=>act(onClick);item.append(button);}parent.append(item);}
 async function inboxPage(reset=false){
@@ -249,36 +337,177 @@ async function callsPage(reset=false){
   callsCursor=page.cursor;$('more-calls').disabled=page.calls.length<16;
  }finally{load.finish();}
 }
-function clearWifiNetworks(){wifiCatalogueGeneration++;$('wifi-networks').replaceChildren();$('wifi-networks-state').textContent='点击读取设备已发现的网络，也可手输网络名。';$('wifi-networks-refresh').disabled=false;}
-function clearWifi(){clearWifiNetworks();wifiTrial=null;$('wifi-ssid').value='';$('wifi-passphrase').value='';$('wifi-state').textContent='没有试连接';for(const id of ['wifi-status','wifi-confirm','wifi-cancel'])$(id).disabled=true;}
-async function loadWifiNetworks(){
- const generation=++wifiCatalogueGeneration;
- $('wifi-networks').replaceChildren();$('wifi-networks-refresh').disabled=true;$('wifi-networks-state').textContent='正在读取设备已发现的网络…';
- try{
-  const result=await auth({op:'wifi_networks'});if(generation!==wifiCatalogueGeneration)return;
-  if(result?.schema!==1||!['networkmanager_cache','before_setup_ap','before_setup_ap_scan'].includes(result.source)||result.scan_requested!==false||result.hardware_mutations!==false||typeof result.wifi_enabled!=='boolean'||typeof result.scan_cache_known!=='boolean'||typeof result.truncated!=='boolean'||!Number.isInteger(result.omitted)||result.omitted<0||result.omitted>128||!Array.isArray(result.networks)||result.networks.length>32||result.source!=='networkmanager_cache'&&(!Number.isInteger(result.snapshot_age_seconds)||result.snapshot_age_seconds<0||result.snapshot_age_seconds>3600))throw Error('网络列表格式无效');
-  // Validate the whole finite catalogue before creating any selection callbacks.
-  for(const n of result.networks){
-   if(typeof n.ssid!=='string'||!n.ssid||new TextEncoder().encode(n.ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)||!Number.isInteger(n.strength)||n.strength<0||n.strength>100||!Number.isInteger(n.frequency_mhz)||n.frequency_mhz<2000||n.frequency_mhz>8000||!['wpa2_personal','open','unsupported'].includes(n.security)||typeof n.connected!=='boolean'||n.selectable!==(n.security==='wpa2_personal'))throw Error('网络条目格式无效');
-  }
-  for(const n of result.networks){
-   const item=document.createElement('div'),label=document.createElement('span'),select=document.createElement('button');item.className='wifi-network';
-   label.textContent=`${n.ssid}${n.connected?' · 当前连接':''}\n信号 ${n.strength}% · ${n.frequency_mhz} MHz · ${{wpa2_personal:'WPA2 个人网络',open:'开放网络，暂不支持',unsupported:'暂不支持此加密方式'}[n.security]}`;
-   select.textContent='选择';select.disabled=!n.selectable;select.onclick=()=>act(()=>{
-    if(generation!==wifiCatalogueGeneration||!token)throw Error('网络列表已变化，请重新读取');
-    if(!n.selectable)throw Error('暂不支持此网络的加密方式，请选择 WPA2 个人网络');
-    if(wifiTrial&&!['saved','rolled_back'].includes(wifiTrial.state))throw Error('请先查询或结束当前试连接');
-    $('wifi-ssid').value=n.ssid;$('wifi-passphrase').value='';$('wifi-passphrase').focus();$('wifi-networks-state').textContent=`已选择 ${n.ssid}，填写密码后点“试连接”；尚未切换网络。`;
-   });item.append(label,select);$('wifi-networks').append(item);
-  }
-  const source=result.source==='before_setup_ap_scan'?`开启热点前主动扫描的快照（约${result.snapshot_age_seconds}秒前）`:result.source==='before_setup_ap'?'开启热点前的缓存快照':'设备缓存';
-  $('wifi-networks-state').textContent=!result.wifi_enabled?'设备 Wi-Fi 当前关闭；此操作不会开启无线。':result.networks.length?`已读取${source}，共 ${result.networks.length} 项${result.truncated?'（仅显示前32项）':''}。本次读取没有发起新扫描；选择后仍需试连接并确认。`:result.source==='before_setup_ap_scan'?'本轮主动扫描没有可显示的网络，请手输网络名。':result.scan_cache_known?'缓存中没有可显示的网络，请手输网络名。':'设备暂无扫描缓存，请手输网络名。';
- }catch(error){if(generation===wifiCatalogueGeneration){$('wifi-networks').replaceChildren();$('wifi-networks-state').textContent='未能读取列表，请在本区重新登录后重试，或手输网络名。';}throw error;}
- finally{if(generation===wifiCatalogueGeneration)$('wifi-networks-refresh').disabled=false;}
+const WIFI_RECEIPT='rsh-station-wifi';
+const WIFI_STATUS_WINDOW=65000;
+const wifiTerminal=new Set(['saved','rolled_back','unknown']);
+let wifiReceipt=null,wifiStatusTimer=null,wifiQuerying=false;
+function clearWifiNetworks(){
+ wifiCatalogueGeneration++;
+ $('wifi-networks').replaceChildren();
+ $('wifi-networks-state').textContent='';
+ $('wifi-networks-refresh').disabled=false;
 }
-function showWifi(result){wifiTrial=result;const terminal=['saved','rolled_back','unknown'].includes(result.state);const names={starting:'正在开始',connecting:'正在连接',ready:'已连接，等待确认',saving:'正在保存',saved:'已保存',rolled_back:'已恢复原连接',unknown:'结果不明，请检查设备；不会自动重试'};$('wifi-state').textContent=`${names[result.state]||'未知状态'} · 剩余 ${result.expires_in_seconds} 秒`;$('wifi-status').disabled=!token;$('wifi-confirm').disabled=!token||result.state!=='ready';$('wifi-cancel').disabled=!token||terminal;}
-async function beginWifi(){if(wifiTrial&&!['saved','rolled_back','unknown'].includes(wifiTrial.state))throw Error('请先查询或结束当前试连接');const ssid=$('wifi-ssid').value,passphrase=$('wifi-passphrase').value;if(!ssid||new TextEncoder().encode(ssid).length>32)throw Error('网络名称须为1至32字节');$('wifi-passphrase').value='';showWifi(await auth({op:'wifi_begin',idempotency_key:crypto.randomUUID(),ssid,passphrase}));}
-async function wifiAction(op){if(!wifiTrial)throw Error('没有当前试连接');try{showWifi(await auth({op,trial_id:wifiTrial.trial_id}));if(op==='wifi_confirm'&&wifiTrial.state==='saved'){configurationOpen=false;void configurationIndicator.set(false);}}catch(error){if(token){$('wifi-confirm').disabled=true;$('wifi-state').textContent='本次查询未确认；保留试连接编号，请重新查询，设备计时回退仍有效。';}throw error;}}
+function showWifiForm(show){
+ $('wifi-connect-form').hidden=!show;
+ $('wifi-manual').setAttribute('aria-expanded',String(show));
+}
+function stopWifiPanel(){
+ clearWifiNetworks();
+ clearTimeout(wifiStatusTimer);
+ $('wifi-ssid').value='';
+ $('wifi-passphrase').value='';
+ showWifiForm(false);
+}
+function clearWifi(){
+ stopWifiPanel();
+ $('wifi-section').open=false;
+ wifiReceipt=null;
+ wifiTrial=null;
+ $('wifi-status').hidden=true;
+ $('wifi-begin').disabled=false;
+ $('wifi-state').textContent='';
+ $('wifi-login').hidden=true;
+}
+function wifiDenied(error){return ['denied','forbidden'].includes(error?.coreCode)||[401,403].includes(error?.httpStatus);}
+function renderWifiNetwork(n,generation){
+ const item=document.createElement('li'),button=document.createElement('button');
+ const name=document.createElement('strong'),description=document.createElement('small'),signal=document.createElement('span');
+ button.type='button';
+ button.className='station-wifi-network';
+ name.textContent=n.ssid;
+ description.textContent=[n.connected?'当前连接':null,n.frequency_mhz<3000?'2.4 GHz':n.frequency_mhz<5925?'5 GHz':'6 GHz',
+  {wpa2_personal:'WPA2',open:'开放网络 · 暂不支持',unsupported:'加密方式暂不支持'}[n.security]].filter(Boolean).join(' · ');
+ signal.className='station-wifi-signal';
+ signal.textContent=n.strength+'%';
+ const meter=document.createElement('progress');
+ meter.max=100;
+ meter.value=n.strength;
+ meter.setAttribute('aria-label','Wi-Fi 信号强度');
+ signal.append(meter);
+ button.disabled=n.connected||!n.selectable;
+ button.append(name,signal,description);
+ button.onclick=()=>{
+  if(button.disabled||generation!==wifiCatalogueGeneration||!token||wifiConnecting())return;
+  $('wifi-ssid').value=n.ssid;
+  $('wifi-passphrase').value='';
+  showWifiForm(true);
+  $('wifi-passphrase').focus();
+ };
+ item.append(button);
+ $('wifi-networks').append(item);
+}
+async function loadWifiNetworks(){
+ if(!token||!$('wifi-section').open||$('wifi-networks-refresh').disabled||wifiConnecting())return;
+ const generation=++wifiCatalogueGeneration;
+ $('wifi-networks').replaceChildren();
+ $('wifi-networks-refresh').disabled=true;
+ $('wifi-login').hidden=true;
+ $('wifi-networks-state').textContent='正在扫描附近的 Wi-Fi…';
+ try{
+  let result,scanned=false;
+  try{
+   const scan=await auth({op:'wifi_scan'});
+   scanned=scan?.scan_requested===true;
+   result=checkedWifiCatalogue(scan,scanned);
+  }catch(error){
+   if(generation!==wifiCatalogueGeneration)return;
+   scanned=false;
+   result=checkedWifiCatalogue(await auth({op:'wifi_networks'}),false);
+  }
+  if(generation!==wifiCatalogueGeneration)return;
+  for(const n of result.networks)renderWifiNetwork(n,generation);
+  $('wifi-networks-state').textContent=!result.wifi_enabled?'设备的 Wi-Fi 已关闭。':scanned
+   ?(result.networks.length?'':'本次未发现网络，可尝试手动添加。')
+   :(result.networks.length?'实时扫描暂未完成，显示上次发现的网络。':'实时扫描暂未完成，可稍后重试或手动添加。');
+  if(result.truncated)$('wifi-networks-state').textContent+=' 仅显示前 32 个网络。';
+ }catch(error){
+  if(generation!==wifiCatalogueGeneration)return;
+  $('wifi-networks-state').textContent=wifiDenied(error)?'请重新登录后扫描。':'暂时无法读取附近网络，可稍后重试或手动添加。';
+  $('wifi-login').hidden=!wifiDenied(error);
+ }finally{if(generation===wifiCatalogueGeneration)$('wifi-networks-refresh').disabled=false;}
+}
+function rememberWifi(receipt){
+ wifiReceipt=receipt;
+ try{
+  if(receipt)sessionStorage.setItem(WIFI_RECEIPT,JSON.stringify(receipt));
+  else sessionStorage.removeItem(WIFI_RECEIPT);
+ }catch{}
+}
+function restoreWifi(){
+ if(wifiReceipt?.pin===authenticatedDevicePin)return;
+ wifiReceipt=null;
+ try{
+  const entry=JSON.parse(sessionStorage.getItem(WIFI_RECEIPT));
+  if(entry?.pin===authenticatedDevicePin&&typeof entry.key==='string'&&/^[a-f0-9-]{36}$/.test(entry.key)&&
+     Number.isSafeInteger(entry.started)&&entry.started<=Date.now()&&Date.now()-entry.started<300000)wifiReceipt=entry;
+ }catch{}
+}
+function wifiConnecting(){return !!wifiReceipt&&!wifiTerminal.has(wifiTrial?.state)&&Date.now()-wifiReceipt.started<WIFI_STATUS_WINDOW;}
+function drawWifiStatus(state){
+ const messages={starting:'正在开始连接…',connecting:'正在连接…',ready:'连接成功，正在保存…',saving:'正在保存…',saved:'已连接并保存。',rolled_back:'连接失败，已恢复原 Wi-Fi。',unknown:'连接结果未确认，请先检查设备；可查询结果。'};
+ $('wifi-state').textContent=messages[state]||'网页暂时未收到确认。可查询进度，设备会继续完成连接或回退。';
+ $('wifi-begin').disabled=wifiConnecting();
+ $('wifi-status').hidden=!wifiReceipt;
+}
+function showWifi(result){
+ if(!result||!['starting','connecting','ready','saving','saved','rolled_back','unknown'].includes(result.state))throw Error('连接状态无效');
+ wifiTrial=result;
+ if(['saved','rolled_back'].includes(result.state))rememberWifi(null);
+ drawWifiStatus(result.state);
+}
+function scheduleWifiQuery(){
+ clearTimeout(wifiStatusTimer);
+ if(token&&$('wifi-section').open&&wifiConnecting())wifiStatusTimer=setTimeout(()=>void checkWifiConnection(),1500);
+}
+async function checkWifiConnection(){
+ if(!wifiReceipt||!token||wifiQuerying)return;
+ const receipt=wifiReceipt;
+ wifiQuerying=true;
+ try{
+  const result=await auth({op:'wifi_connect_status',idempotency_key:receipt.key});
+  if(wifiReceipt===receipt){
+   $('wifi-login').hidden=true;
+   showWifi(result);
+  }
+ }catch(error){
+  if(wifiReceipt===receipt){
+   $('wifi-login').hidden=!wifiDenied(error);
+   drawWifiStatus(wifiConnecting()?null:'unknown');
+  }
+ }finally{
+  wifiQuerying=false;
+  scheduleWifiQuery();
+ }
+}
+async function beginWifi(){
+ if(!token||wifiConnecting()||$('wifi-networks-refresh').disabled)return;
+ const ssid=$('wifi-ssid').value,passphrase=$('wifi-passphrase').value;
+ if(!ssid||new TextEncoder().encode(ssid).length>32||/[\u0000-\u001f\u007f-\u009f]/u.test(ssid))throw Error('Wi-Fi 名称须为 1–32 字节。');
+ if(!/^[\x20-\x7e]{8,63}$/.test(passphrase)&&!/^[a-fA-F0-9]{64}$/.test(passphrase))throw Error('请输入 8–63 位 WPA2 密码或 64 位十六进制密钥。');
+ const receipt={key:crypto.randomUUID(),pin:authenticatedDevicePin,started:Date.now()};
+ wifiTrial=null;
+ rememberWifi(receipt);
+ drawWifiStatus('starting');
+ $('wifi-passphrase').value='';
+ try{
+  const result=await auth({op:'wifi_begin',ssid,passphrase,idempotency_key:receipt.key,save_when_ready:true});
+  if(wifiReceipt===receipt)showWifi(result);
+ }catch(error){
+  if(wifiReceipt!==receipt)return;
+  if(error?.coreCode||[401,403].includes(error?.httpStatus)){
+   rememberWifi(null);
+   $('wifi-begin').disabled=false;
+   $('wifi-status').hidden=true;
+   $('wifi-login').hidden=!wifiDenied(error);
+   $('wifi-state').textContent=wifiDenied(error)?'请重新登录后连接。':'设备暂时无法开始连接，请稍后再试。';
+  }else drawWifiStatus(null);
+ }finally{scheduleWifiQuery();}
+}
+function openWifiPanel(){
+ restoreWifi();
+ if(wifiReceipt){drawWifiStatus(wifiTrial?.state);void checkWifiConnection();}
+ void loadWifiNetworks();
+}
 function clearHistory(){historyView++;historyPreview++;invalidatePage('history');historyCursor=null;$('history-list').replaceChildren();$('history-detail').textContent='';$('more-history').disabled=true;}
 function historyTypes(){clearHistory();$('history-entity').replaceChildren();const source=historySources.find(s=>s.source===$('history-source').value);for(const entity of source?.entities||[]){const option=document.createElement('option');option.value=entity;option.textContent={sms:'短信',calls:'通话',contacts:'联系人'}[entity]||'未知类型';$('history-entity').append(option);}}
 async function historyPage(reset=false){
@@ -297,16 +526,17 @@ async function loadHistory(){
  const result=await auth({op:'history_sources'});if(generation!==historySourcesView)throw Error('历史来源已变化，请重新刷新');
  historySources=result.sources;for(const [index,source] of historySources.entries()){const option=document.createElement('option');option.value=source.source;option.textContent=`历史库 ${index+1} · ${source.source.slice(0,8)}`;$('history-source').append(option);}historyTypes();await historyPage(true);
 }
-async function refresh(){
+async function refresh(currentHealth){
  smsManager.reset();await smsManager.permissions();
  eventSync.reset();$('events').textContent='已重置补同步位置；可点击“补同步事件”追赶历史变化';
- const epoch=viewEpoch;const health=await auth({op:'health'});current(epoch);
+ const epoch=viewEpoch;const health=currentHealth??await auth({op:'health'});current(epoch);
+ $('wifi-section').hidden=health.wifi_provisioning_api!==true;
+ if(health.wifi_provisioning_api!==true)clearWifi();
  const line=await auth({op:'line_status'});current(epoch);
  async function optional(op){try{return await auth({op});}catch(error){current(epoch);return {available:false,reason:'暂不可用或未授予此项权限'};}}
  const call=await optional('call_status');const network=await optional('network_status');current(epoch);
  $('status').textContent=JSON.stringify({line,call,network},null,2);await inboxPage(true);await callsPage(true);
  $('history-section').hidden=health.history_read_api!==true;if(health.history_read_api===true)await loadHistory();else clearHistory();
- $('wifi-section').hidden=health.wifi_provisioning_api!==true;if(health.wifi_provisioning_api!==true)clearWifi();
  showAudio();
 }
 async function sync(){
@@ -481,188 +711,57 @@ async function restoreTestDraft(){
 function smsLength(){$('sms-length').textContent=`正文 ${new TextEncoder().encode($('text').value).length} / 4096 字节`;} $('text').oninput=smsLength;
 async function act(fn){if(busy)return;if(apConfigurator?.working||apConfigurator?.managing){notice('请先在 Wi-Fi 配置区查询或结束当前配置');return;}if(dailyPhone?.working||dailyPhone?.managing){notice('请先在电话区结束当前操作或通话');return;}const generation=++actionGeneration,epoch=viewEpoch;busy=true;showPending();try{await fn();}catch(error){if(epoch===viewEpoch&&generation===actionGeneration)notice(error.message||'操作失败');}finally{if(generation===actionGeneration){busy=false;showPending();}}}
 function bind(id,fn){$(id).onclick=()=>act(fn);}
-const bluetoothLabels={airsim:'AirSIM 手机蓝牙',nassimhub:'NasSimHub 蓝牙'};
-const bluetoothErrors={
- bluetooth_call_busy:'有通话进行中，挂断后再切换。',
- bluetooth_switch_failed:'切换失败，请刷新状态核对。',
- bluetooth_recovery_required:'蓝牙服务需要维护恢复。',
- bluetooth_nas_not_ready:'请先在维护端配置 N1 蓝牙配对。',
- bluetooth_mode_stale:'设备模式已变化，请刷新状态。',
- bluetooth_mode_unavailable:'蓝牙模式服务暂不可用，请稍后刷新。'
-};
-let bluetoothState=null,bluetoothTarget=null,bluetoothMessage='';
-let bluetoothRead=null,bluetoothChange=null,bluetoothNeedsLogin=false,bluetoothVerified=false;
-let nasBinding=null,nasCodeTimer=null;
-function nasModeReady(){return !!token&&bluetoothState?.effective==='nassimhub'&&!bluetoothState.pending;}
-function clearNasCode(){
- clearTimeout(nasCodeTimer);nasCodeTimer=null;
- $('bt-nas-binding-status').textContent=nasBinding?.pairings?.length?'已绑定一台 NasSimHub。':nasBinding?'尚未绑定。':'请读取绑定状态。';
-}
-function drawNasBinding(){
- const ready=nasModeReady();
- $('bt-nas-binding').hidden=!ready;
- if(!ready&&nasCodeTimer)clearNasCode();
- $('bt-nas-binding-read').disabled=!ready;
- $('bt-nas-binding-code').disabled=!ready||!nasBinding||nasBinding.pairings.length!==0;
- $('bt-nas-binding-revoke').hidden=!ready||nasBinding?.pairings?.length!==1;
-}
-function nasBindingCommand(op,fields={}){
- if(!nasModeReady())throw Error('请先登录并启用 NasSimHub 蓝牙模式。');
- return api({op:'nas_bluetooth',request:{...fields,token,op}});
-}
-async function readNasBinding(){
- const status=await nasBindingCommand('airsim_status');
- if(!status||typeof status.enabled!=='boolean'||!Array.isArray(status.pairings)||
-  status.pairings.length>1||status.pairings.some(item=>!/^[a-f0-9]{24}$/.test(item?.id)))throw Error('绑定状态无效。');
- nasBinding=status;clearNasCode();drawNasBinding();
-}
-async function showNasCode(){
- await readNasBinding();
- if(nasBinding.pairings.length)throw Error('已绑定。更换 NasSimHub 前需先解除绑定。');
- if(!nasBinding.enabled)await nasBindingCommand('airsim_configure',{enabled:true,pcm_rate:8000});
- const result=await nasBindingCommand('airsim_open_pairing');
- if(!nasModeReady())return;
- if(!/^[0-9]{6}$/.test(result?.code)||!Number.isSafeInteger(result?.expires_at))throw Error('配对码结果无效。');
- $('bt-nas-binding-status').textContent='一次性配对码 '+result.code+'。在 N1 输入，2 分钟内有效。';
- nasCodeTimer=setTimeout(clearNasCode,120000);
-}
-async function revokeNasBinding(){
- await readNasBinding();
- const pairing=nasBinding.pairings[0];
- if(!pairing||!confirm('解除当前 NasSimHub 绑定？原连接将失效。'))return;
- const result=await nasBindingCommand('airsim_revoke',{pairing_id:pairing.id});
- if(result?.revoked!==true)throw Error('未确认解除绑定，请刷新核对。');
- await readNasBinding();
-}
-function resetBluetoothMode(){
- bluetoothState=null;bluetoothTarget=null;bluetoothMessage='';
- bluetoothRead=null;bluetoothChange=null;bluetoothNeedsLogin=false;bluetoothVerified=false;
- nasBinding=null;clearNasCode();
- drawBluetoothMode();
-}
-function drawBluetoothMode(){
- const state=bluetoothState;
- const waiting=!!(bluetoothRead||bluetoothChange||state?.pending);
- drawNasBinding();
- const locked=!token||!bluetoothVerified||waiting||bluetoothNeedsLogin||state?.can_switch!==true;
- for(const name of Object.keys(bluetoothLabels)){
-  const button=$('bt-mode-'+name);
-  button.disabled=locked||(name==='nassimhub'&&!state.nas_configured);
-  button.setAttribute('aria-pressed',String(!!state&&bluetoothTarget===name));
+const bluetooth=bindBluetooth({
+ $,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,
+ nasAuth:(op,fields)=>api({op:'nas_bluetooth',request:{...fields,token,op}}),
+ login:async()=>{
+  if(!token){dashboard.go('login');return;}
+  if(lease)throw Error('请先结束通话');
+  await login({destination:'ble'});
  }
- $('bt-airsim-state').textContent=!state?'待查询':state.effective==='airsim'?'使用中':'未启用';
- $('bt-nas-state').textContent=!state?'待查询':state.effective==='nassimhub'?'使用中':state.nas_configured?'已配置':'未配置 N1';
- $('bt-mode-read').disabled=!token||!!(bluetoothRead||bluetoothChange);
- const loginButton=$('bt-mode-login');
- loginButton.hidden=!!token&&!bluetoothNeedsLogin;
- loginButton.disabled=!!(bluetoothRead||bluetoothChange);
- loginButton.textContent=token?'重新验证所有者':'所有者登录';
- const apply=$('bt-mode-apply');
- apply.disabled=locked||!bluetoothTarget||(bluetoothTarget==='nassimhub'&&!state.nas_configured)||
-  (state.healthy&&bluetoothTarget===state.mode);
- apply.textContent=apply.disabled?'切换模式':'切换到 '+bluetoothLabels[bluetoothTarget];
- $('bt-mode-status').textContent=bluetoothMessage||
-  (!token?'请先用所有者身份登录。':!state?'正在读取设备状态…':
-   state.pending?'正在切换到 '+bluetoothLabels[state.pending]+'…':
-   (state.effective?'当前使用 '+bluetoothLabels[state.effective]:'蓝牙服务未运行')+
-   (state.last_error?'。'+(bluetoothErrors[state.last_error]||'切换未确认，请刷新状态。'):
-    state.nas_configured?'。':'。NasSimHub 需要先配置 N1 配对。'));
-}
-function showBluetoothMode(info,keepSelection=false){
- if(!info||!Object.hasOwn(bluetoothLabels,info.mode)||typeof info.nas_configured!=='boolean'||
-  (info.pending!=null&&!Object.hasOwn(bluetoothLabels,info.pending)))throw Error('蓝牙模式响应无效');
- const kept=keepSelection&&bluetoothState?.mode===info.mode&&bluetoothTarget;
- bluetoothState=info;bluetoothVerified=true;
- bluetoothTarget=info.pending||(kept&&(kept!=='nassimhub'||info.nas_configured)?kept:info.mode);
-}
-function bluetoothReadTemporary(error){
- return error?.coreCode==='busy'||[429,502,503,504].includes(error?.httpStatus)||
-  error?.name==='AbortError'||error instanceof TypeError;
-}
-async function fetchBluetoothMode(valid){
- for(const delay of [0,180,550,1100]){
-  if(delay)await new Promise(resolve=>setTimeout(resolve,delay));
-  if(!valid())return null;
-  try{return await auth({op:'bluetooth_mode_status'});}
-  catch(error){if(!bluetoothReadTemporary(error)||delay===1100)throw error;}
- }
-}
-function explainBluetoothError(error,fallback){
- const code=error?.coreCode;
- if(code==='denied'||code==='owner_reauthentication_required'){
-  bluetoothNeedsLogin=true;
-  return code==='denied'?'当前会话无法管理蓝牙，请用所有者身份登录。':'请重新验证所有者身份。';
- }
- return bluetoothErrors[code]||fallback;
-}
-async function readBluetoothMode(){
- if(!token){drawBluetoothMode();return;}
- if(bluetoothRead||bluetoothChange)return;
- const epoch=viewEpoch,job={};
- const valid=()=>bluetoothRead===job&&epoch===viewEpoch&&!!token;
- bluetoothRead=job;bluetoothMessage='正在读取设备状态…';drawBluetoothMode();
- try{
-  const state=await fetchBluetoothMode(valid);
-  if(!valid())return;
-  showBluetoothMode(state,true);bluetoothNeedsLogin=false;bluetoothMessage='';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'暂时读不到蓝牙状态，请稍后刷新。');
-  if(bluetoothNeedsLogin){bluetoothState=null;bluetoothTarget=null;}
- }finally{
-  if(bluetoothRead===job){bluetoothRead=null;drawBluetoothMode();}
- }
-}
-async function applyBluetoothMode(){
- const expected=bluetoothState?.mode,mode=bluetoothTarget,epoch=viewEpoch;
- if($('bt-mode-apply').disabled||!expected||!Object.hasOwn(bluetoothLabels,mode))return;
- if(!confirm('切换到 '+bluetoothLabels[mode]+'？当前蓝牙连接将断开。'))return;
- const job={},valid=()=>bluetoothChange===job&&epoch===viewEpoch&&!!token;
- bluetoothChange=job;bluetoothMessage='正在提交切换…';drawBluetoothMode();
- try{
-  const initial=await auth({op:'bluetooth_mode_set',expected,mode});
-  if(!valid())return;
-  showBluetoothMode(initial);bluetoothMessage='';drawBluetoothMode();
-  if(!initial.pending)return;
-  for(let i=0;i<50;i++){
-   await new Promise(resolve=>setTimeout(resolve,800));
-   if(!valid())return;
-   const state=await fetchBluetoothMode(valid);
-   if(!valid())return;
-   showBluetoothMode(state);drawBluetoothMode();
-   if(!state.pending)return;
-  }
-  bluetoothMessage='切换仍在进行，请刷新状态确认。';
- }catch(error){
-  if(!valid())return;
-  bluetoothVerified=false;
-  bluetoothMessage=explainBluetoothError(error,'切换结果未确认，请刷新状态。');
- }finally{
-  if(bluetoothChange===job){bluetoothChange=null;drawBluetoothMode();}
- }
-}
-for(const name of Object.keys(bluetoothLabels)){
- const button=$('bt-mode-'+name);
- button.onclick=()=>{if(!button.disabled){bluetoothTarget=name;drawBluetoothMode();}};
-}
-$('bt-mode-read').onclick=()=>void readBluetoothMode();
-bind('bt-mode-login',async()=>{
- if(!token){dashboard.go('login');return;}
- try{await login({destination:'ble'});await readBluetoothMode();}
- catch(error){drawBluetoothMode();throw error;}
 });
-bind('bt-mode-apply',applyBluetoothMode);
-bind('bt-nas-binding-read',readNasBinding);
-bind('bt-nas-binding-code',showNasCode);
-bind('bt-nas-binding-revoke',revokeNasBinding);
-bind('initialize-owner',initializeOwner);bind('password-login',passwordLogin);bind('browser-login',browserLogin);bind('pair',pair);bind('login',login);$('logout').onclick=()=>{viewEpoch++;actionGeneration++;busy=false;dashboard.reset();for(const controller of requests)controller.abort();requests.clear();token=null;lease=null;resetBluetoothMode();clearHistory();historySources=[];$('history-source').replaceChildren();$('history-entity').replaceChildren();$('history-section').hidden=true;for(const id of ['sms-detail','recipient','text','number','dtmf','events','setup-code']){const element=$(id);if('value' in element)element.value='';else element.textContent='';}$('inbox').replaceChildren();$('calls').replaceChildren();$('call-id').replaceChildren();$('status').textContent='未登录';$('lease').textContent='没有控制租约';notice('已退出；设备租约到期后清理呼叫');showPending();};bind('refresh',refresh);bind('sync',sync);
+function readBluetoothMode(){return bluetooth.read();}
+function resetBluetoothMode(){return bluetooth.reset();}
+const { read:readUsbShare, reset:resetUsbShare } = bindUsbShare({ $, auth, signedIn:()=>!!token, sessionEpoch:()=>viewEpoch });
+
+const roamingPanel=bindDataRoaming({$,auth,signedIn:()=>!!token,sessionEpoch:()=>viewEpoch,run:act,login:async()=>{
+ if(!token){dashboard.go('login');return;}
+ if(lease)throw Error('请结束当前通话后再验证身份');
+ await login({destination:'sim'});
+}});
+function readDataRoaming(){return roamingPanel.read();}
+function resetDataRoaming(){roamingPanel.reset();}
+setInterval(()=>{if(dashboard.page==='sim'&&token&&!document.hidden)void roamingPanel.poll();},10000);
+function clearConsoleSession(message){
+ viewEpoch++;actionGeneration++;busy=false;
+ for(const controller of requests)controller.abort();
+ requests.clear();token=null;authenticatedDevicePin=null;lease=null;updatePackage.reset();
+ dashboard.reset();resetBluetoothMode();resetDataRoaming();clearHistory();
+ historySources=[];$('history-source').replaceChildren();$('history-entity').replaceChildren();$('history-section').hidden=true;
+ for(const id of ['sms-detail','call-detail','recipient','text','number','dtmf','events']){
+  const element=$(id);if('value' in element)element.value='';else element.textContent='';
+ }
+ for(const id of ['inbox','calls','call-id'])$(id).replaceChildren();
+ $('status').textContent='未登录';$('lease').textContent='没有控制租约';notice(message);showPending();showAudio();
+}
+$('owner-login-form').onsubmit=event=>{
+ event.preventDefault();
+ if(ownerSetup===false)void act(passwordLogin);
+};
+$('show-owner-password').onclick=()=>{
+ const input=$('owner-password'),show=input.type==='password',button=$('show-owner-password');
+ input.type=show?'text':'password';
+ button.textContent=show?'隐藏':'显示';
+ button.setAttribute('aria-pressed',String(show));
+};
+bind('browser-login',browserLogin);bind('pair',pair);bind('login',login);
+$('logout').onclick=()=>{restoreCachedConsole=false;forgetTabSession();clearConsoleSession('已退出；设备租约到期后清理呼叫');};
+bind('refresh',refresh);bind('sync',sync);
 bind('sms-login',async()=>{await login();$('sms-management-state').textContent=smsManager.available?'已重新登录，请重新选择短信后管理。':'当前浏览器没有所有者管理权限，请使用已认领的所有者浏览器。';});
 bind('daily-login',login);$('daily-logout').onclick=()=>$('logout').onclick();bind('sms-refresh',()=>inboxPage(true));bind('send-sms',dailySendSms);bind('sms-query',query);bind('sms-close',closeSms);
-bind('forwarding-login',async()=>{await login();await forwardingPanel.action(g=>forwardingPanel.read(g));});
-bind('forwarding-history-login',async()=>{await login();await forwardingHistory.action(g=>forwardingHistory.read(g));});
+$('forwarding-history-refresh').onclick=()=>forwardingHistory.action(g=>forwardingHistory.read(g));
 const forwardingPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{forwardingPanel.reset();forwardingHistory.reset();forwardingPreviousLogout();};
-$('forwarding-panel').ontoggle=()=>{if(!$('forwarding-panel').open){forwardingPanel.suspend();forwardingHistory.reset();}};
+$('forwarding-panel').ontoggle=()=>{if(!$('forwarding-panel').open){forwardingPanel.suspend();forwardingHistory.reset();}else if(dashboard.page==='forwarding'){void forwardingPanel.enter();}};
 bind('test-restore-draft',restoreTestDraft);
 bind('network-login',login);const networkPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{networkPanel.stop();networkPreviousLogout();};
 const syncPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{eventSync.reset();smsView++;smsPreview++;callsView++;callsPreview++;historySourcesView++;invalidatePage('sms');invalidatePage('calls');inboxCursor=null;callsCursor=null;$('call-detail').textContent='';$('more-inbox').disabled=true;$('more-calls').disabled=true;syncPreviousLogout();};
@@ -670,7 +769,16 @@ const smsPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{smsManager.
 const phonePreviousLogout=$('logout').onclick;$('logout').onclick=()=>{dailyPhone.reset();phonePreviousLogout();};
 const sessionPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{sessionKeeper.reset();sessionPreviousLogout();};
 bind('refresh-history',loadHistory);bind('more-history',()=>historyPage());$('history-source').onchange=()=>{historyTypes();return act(()=>historyPage(true));};$('history-entity').onchange=()=>{clearHistory();return act(()=>historyPage(true));};
-bind('wifi-login',login);bind('wifi-networks-refresh',loadWifiNetworks);bind('wifi-begin',beginWifi);bind('wifi-status',()=>wifiAction('wifi_status'));bind('wifi-confirm',()=>wifiAction('wifi_confirm'));bind('wifi-cancel',()=>wifiAction('wifi_cancel'));const previousLogout=$('logout').onclick;$('logout').onclick=()=>{clearWifi();$('wifi-section').hidden=true;previousLogout();};
+bind('wifi-login',async()=>{await login({destination:'network'});if($('wifi-section').open)openWifiPanel();});
+$('wifi-section').addEventListener('toggle',()=>{if($('wifi-section').open)openWifiPanel();else stopWifiPanel();});
+$('wifi-networks-refresh').onclick=()=>void loadWifiNetworks();
+$('wifi-manual').onclick=()=>{
+ if(wifiConnecting())return;
+ $('wifi-ssid').value='';$('wifi-passphrase').value='';showWifiForm(true);$('wifi-ssid').focus();
+};
+$('wifi-connect-form').onsubmit=event=>{event.preventDefault();void act(beginWifi);};
+$('wifi-status').onclick=()=>void checkWifiConnection();
+const previousLogout=$('logout').onclick;$('logout').onclick=()=>{clearWifi();$('wifi-section').hidden=true;previousLogout();};
 bind('more-inbox',()=>inboxPage());bind('more-calls',()=>callsPage());bind('prepare-sms',()=>prepare('sms','send'));for(const action of ['dial','accept','hangup','dtmf'])bind('prepare-'+action,()=>prepare('call',action));bind('submit',submit);bind('query',query);bind('clear',async()=>{if(!pending||!['submitted','cancelled'].includes(pending.state))throw Error('当前结果必须保留查询');pending=null;await save('pending',null);showPending();});
 bind('archive-ended-call',async()=>{const epoch=viewEpoch,old=pending;await archiveEndedOperation({pending:old,request:command=>auth(command),archivePending,setPending:async value=>{current(epoch);await save('pending',value);current(epoch);pending=value;},current:()=>{current(epoch);if(pending?.id!==old?.id&&pending!==null)throw Error('当前操作已变化');}});showPending();notice('已核对呼叫结束并保存不确定操作记录；未重拨，设备原记录保持');});
 setInterval(()=>{if(token&&lease&&!busy&&!callTest.running&&!dailyPhone.managing)act(async()=>{try{const r=await auth({op:'renew_call',lease});lease=r.lease;$('lease').textContent='控制租约已续期';showAudio();}catch(e){lease=null;void audioLink.stop();showAudio();$('lease').textContent='控制租约已失效；核心清理正在处理';throw e;}});},10000);
@@ -692,7 +800,7 @@ const audioPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{void call
 addEventListener('pagehide',()=>{void callTest.stop(false);void audioLink.stop();});
 const indicatorPreviousLogout=$('logout').onclick;
 $('logout').onclick=()=>{configurationOpen=false;void configurationIndicator.set(false);indicatorPreviousLogout();};
-bind('configuration-done',async()=>{configurationOpen=false;await configurationIndicator.set(false);notice('已结束本页配置');});
+bind('configuration-done',async()=>{for(const panel of document.querySelectorAll('details[data-configuration]'))panel.open=false;configurationOpen=false;await configurationIndicator.set(false);notice('已结束本页配置');});
 for(const panel of document.querySelectorAll('details[data-configuration]'))panel.addEventListener('toggle',()=>{if(token){configurationOpen=configurationVisible();void configurationIndicator.set(configurationOpen&&!document.hidden);}});
 setInterval(()=>{if(token&&configurationOpen&&!document.hidden)void configurationIndicator.set(true);},10000);
 document.addEventListener('visibilitychange',()=>{if(token)void configurationIndicator.set(configurationOpen&&!document.hidden);});
@@ -704,17 +812,26 @@ addEventListener('pagehide',()=>dailyPhone.reset());
 addEventListener('pagehide',()=>sessionKeeper.reset());
 addEventListener('pagehide',()=>{forwardingPanel.reset();forwardingHistory.reset();});
 const clientsPanel=new ClientsPanel({document,request:command=>auth(command),confirm:message=>confirm(message)});
+addEventListener('pagehide',event=>{
+ if(!event.persisted||!token&&!restoreCachedConsole)return;
+ restoreCachedConsole=true;
+ clientsPanel.reset();
+ clearConsoleSession('返回页面后将核对原登录会话');
+});
+addEventListener('pageshow',event=>{
+ if(!event.persisted||!restoreCachedConsole)return;
+ const epoch=viewEpoch,generation=actionGeneration;
+ void (async()=>{
+  const identity=await api({op:'identity'},epoch);
+  if(epoch===viewEpoch&&generation===actionGeneration)await resumeBrowserSession(identity,null);
+  if(epoch===viewEpoch&&generation===actionGeneration&&!token)notice('原登录会话暂不可用，请重新登录');
+ })().catch(()=>{
+  if(epoch===viewEpoch&&generation===actionGeneration&&!token)notice('暂时读不到设备，可重新登录');
+ }).finally(()=>{if(epoch===viewEpoch)restoreCachedConsole=false;});
+});
 const clientsPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{clientsPanel.reset();clientsPreviousLogout();};
 nasBridgePanel=new NasBridgePanel({document,request:command=>auth(command),confirm:message=>confirm(message),crypto,getDevicePin:()=>authenticatedDevicePin,
- loadPending:()=>stored('nas-binding-pending'),savePending:(value,expected)=>atomicStored('nas-binding-pending',saved=>{
-  if(JSON.stringify(nasPendingInput(saved))!==JSON.stringify(nasPendingInput(expected)))throw Error('NAS记录已由另一页面更新');return nasPendingInput(value);
- }),archivePending:async entry=>{
-  const epoch=viewEpoch,record=nasReceiptInput(entry);await atomicStored('nas-binding-receipts',saved=>{current(epoch);const rows=saved??[];
-   if(!Array.isArray(rows)||rows.length>64)throw Error('NAS核对回执不可用');const receipts=rows.map(nasReceiptInput);
-   const previous=receipts.find(r=>r.intent.id===record.intent.id);if(previous){if(JSON.stringify(previous)!==JSON.stringify(record))throw Error('NAS回执与原记录冲突');return receipts;}
-    if(receipts.length>=64)throw Error('NAS核对回执已满，请先导出并清理已留存回执');return [...receipts,record];});current(epoch);
-  },loadJournal:guard=>{const epoch=viewEpoch;return readNasJournal(db,()=>{current(epoch);guard();});},
-  clearJournal:(exported,guard)=>{const epoch=viewEpoch;return clearNasJournal(db,exported,authenticatedDevicePin,()=>{current(epoch);guard();});}});
+ ...nasJournal({stored, atomicStored, getDb:()=>db, getDevicePin:()=>authenticatedDevicePin, getEpoch:()=>viewEpoch, current})});
 const nasPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{authenticatedDevicePin=null;nasBridgePanel.reset();nasPreviousLogout();};
 addEventListener('pagehide',()=>nasBridgePanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nasBridgePanel.reset();});
@@ -800,17 +917,7 @@ addEventListener('pageshow',()=>publishSupportState());
 document.addEventListener('visibilitychange',()=>{if(document.hidden){supportPanels.configuration.read=null;supportPanels.configuration.reset();supportPanels.usage.read=null;supportPanels.usage.reset();}else publishSupportState();});
 
 const nknProductPanel=new NknProductPanel({document,root:$('support-nkn'),request:command=>auth(command),getToken:()=>token,login:()=>login(),confirm:message=>confirm(message),copy:text=>navigator.clipboard.writeText(text),crypto,
- loadPending:()=>stored('nkn-control-pending'),
- savePending:async(value,expected)=>{
-  const record=nknPendingInput(value);await atomicStored('nkn-control-pending',saved=>{const old=nknPendingInput(saved);if((old?.id??null)!==expected)throw Error('引擎操作记录已由另一页面更新，请先核对');return record;});
-  if(JSON.stringify(nknPendingInput(await stored('nkn-control-pending')))!==JSON.stringify(record))throw Error('引擎记录未能读回，本次不提交');
- },
- archivePending:async value=>{
-  const entry=nknArchiveInput(value),record=entry.record;
-  await atomicStored('nkn-control-receipts',saved=>{const raw=saved??[];if(!Array.isArray(raw)||raw.length>64)throw Error('引擎回执不可用');const rows=raw.map(nknArchiveInput);const old=rows.find(r=>r.record?.id===record.id);if(old?.state==='accepted'&&entry.state==='unknown')throw Error('已确认回执不能覆盖为不确定');const next=rows.filter(r=>r.record?.id!==record.id);if(next.length>=64){const index=next.findIndex(r=>r.state==='accepted');if(index<0)throw Error('不确定回执已满，请保留并通过维护入口导出');next.splice(index,1);}return [...next,entry];});
-  const rows=await stored('nkn-control-receipts');if(!Array.isArray(rows)||!rows.some(r=>JSON.stringify(r)===JSON.stringify(entry)))throw Error('引擎归档未能读回；原待核对记录保留');
- }
-});
+ ...nknJournal({stored, atomicStored})});
 const nknPreviousLogout=$('logout').onclick;$('logout').onclick=()=>{nknPreviousLogout();nknProductPanel.reset();};
 addEventListener('pagehide',()=>nknProductPanel.reset());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)nknProductPanel.reset();});

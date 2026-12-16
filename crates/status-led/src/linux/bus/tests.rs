@@ -414,6 +414,27 @@ async fn offline_portal_cellular_ipv6_and_other_interfaces_never_use_global_conn
             (wifi_connected, cellular_connected, internet)
         );
     }
+    // Wi-Fi online + cellular activated without its own cached internet must stay Blue.
+    let (_server, c, _) = fixture(Options {
+        devices: vec![
+            wifi(),
+            Device {
+                kind: 8,
+                ip4: 0,
+                ip6: 0,
+                ..wifi()
+            },
+        ],
+        ..Options::default()
+    })
+    .await;
+    let input = probe(&c, true).await.unwrap();
+    assert!(input.wifi_connected && input.wifi_internet && input.internet);
+    assert!(input.cellular_connected && !input.cellular_internet);
+    assert_eq!(
+        rustsimhub_status_led::Policy::default().frame(input, 0, None),
+        rustsimhub_status_led::Color::Blue
+    );
 }
 #[tokio::test]
 async fn a_stalled_property_is_bounded_without_any_fallback_command() {

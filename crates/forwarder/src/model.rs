@@ -306,12 +306,31 @@ pub struct Target {
     pub destination: Destination,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Share {
     Notice,
     MaskedText,
     FullText,
+    /// Dedicated, opt-in call event. Never matches an SMS or SMS history.
+    MissedCall,
+    AnsweredCall,
+    RejectedCall,
+    OutgoingCall,
+}
+impl Share {
+    pub fn is_call(self) -> bool {
+        self.call_title().is_some()
+    }
+    pub(crate) fn call_title(self) -> Option<&'static str> {
+        match self {
+            Self::MissedCall => Some("RustSimHub 未接来电"),
+            Self::AnsweredCall => Some("RustSimHub 已接来电"),
+            Self::RejectedCall => Some("RustSimHub 主动拒接"),
+            Self::OutgoingCall => Some("RustSimHub 主动呼叫"),
+            Self::Notice | Self::MaskedText | Self::FullText => None,
+        }
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -392,7 +411,11 @@ impl Policy {
             target.destination.validate()?;
         }
         let mut rules = HashSet::new();
+        let mut call_kinds = HashSet::new();
         for rule in &self.rules {
+            if rule.share.is_call() && (!rule.call_only() || !call_kinds.insert(rule.share)) {
+                return Err(Error::Invalid);
+            }
             let mut seen = HashSet::new();
             if !uuid(&rule.id)
                 || !rules.insert(&rule.id)
@@ -426,7 +449,8 @@ impl Policy {
     }
 }
 
-// Trusted Core input from a committed SMS detail, not a browser event or raw AT payload.
+// Trusted Core projection of a committed SMS or call. The entry point
+// selects the event type; neither an SMS body nor a sender can select it.
 pub struct Message {
     pub id: String,
     pub line: LineEpoch,
@@ -452,10 +476,18 @@ impl Message {
 }
 impl Rule {
     pub fn extended(&self) -> bool {
-        self.conditions.is_some() || self.share == Share::MaskedText
+        self.conditions.is_some() || self.share == Share::MaskedText || self.share.is_call()
+    }
+    fn call_only(&self) -> bool {
+        self.share.is_call()
+            && self.sender_equals.is_none()
+            && self.body_contains.is_none()
+            && self.line.is_none()
+            && self.conditions.is_none()
     }
     pub fn matches(&self, m: &Message) -> bool {
-        m.validate().is_ok()
+        !self.share.is_call()
+            && m.validate().is_ok()
             && !m.binary
             && !m.duplicate_candidate
             && self.sender_equals.as_ref().is_none_or(|s| s == &m.sender)
@@ -559,12 +591,78 @@ pub(crate) fn prepare_with_date(
     delivery_id: &str,
     #[cfg(feature = "smtp-production-candidate")] header_date: time::OffsetDateTime,
 ) -> Result<PreparedDelivery> {
+    if !rule.matches(m) {
+        return Err(Error::Invalid);
+    }
+    prepare_delivery(
+        target,
+        rule,
+        m,
+        delivery_id,
+        #[cfg(feature = "smtp-production-candidate")]
+        header_date,
+    )
+}
+
+/// Only the committed call stream may use this entry point.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn prepare_call_notification(
+    target: &Target,
+    rule: &Rule,
+    m: &Message,
+    delivery_id: &str,
+) -> Result<PreparedDelivery> {
+    if !rule.call_only() {
+        return Err(Error::Invalid);
+    }
+    prepare_delivery(
+        target,
+        rule,
+        m,
+        delivery_id,
+        #[cfg(feature = "smtp-production-candidate")]
+        time::OffsetDateTime::now_utc(),
+    )
+}
+
+fn phone_number(sender: &str) -> Option<&str> {
+    // Do not turn arbitrary caller-ID strings into links, group mentions or lines.
+    let number = sender.trim();
+    let digits = number.strip_prefix('+').unwrap_or(number);
+    (!digits.is_empty() && digits.len() <= 32 && digits.bytes().all(|b| b.is_ascii_digit()))
+        .then_some(number)
+}
+
+pub(crate) fn call_body(m: &Message, share: Share) -> Result<String> {
+    if !m.body.is_empty() || m.binary || m.duplicate_candidate {
+        return Err(Error::Invalid);
+    }
+    time::OffsetDateTime::parse(&m.timestamp, &time::format_description::well_known::Rfc3339)
+        .map_err(|_| Error::Invalid)?;
+    Ok(format!(
+        "{}：{}\n时间：{}",
+        if share == Share::OutgoingCall {
+            "所拨号码"
+        } else {
+            "来电号码"
+        },
+        phone_number(&m.sender).unwrap_or("未知号码"),
+        m.timestamp
+    ))
+}
+
+fn prepare_delivery(
+    target: &Target,
+    rule: &Rule,
+    m: &Message,
+    delivery_id: &str,
+    #[cfg(feature = "smtp-production-candidate")] header_date: time::OffsetDateTime,
+) -> Result<PreparedDelivery> {
     m.validate()?;
     target.destination.validate()?;
     if !uuid(delivery_id)
         || !uuid(&target.id)
         || !uuid(&rule.id)
-        || !rule.matches(m)
         || !rule.targets.contains(&target.id)
     {
         return Err(Error::Invalid);
@@ -579,7 +677,11 @@ pub(crate) fn prepare_with_date(
             header_date,
         );
     }
+    let title = rule.share.call_title().unwrap_or(TITLE);
     let safe_body = match rule.share {
+        Share::MissedCall | Share::AnsweredCall | Share::RejectedCall | Share::OutgoingCall => {
+            call_body(m, rule.share)?
+        }
         Share::FullText => m.body.clone(),
         Share::MaskedText => crate::masked_text(&m.body),
         Share::Notice => "收到一条新短信，请在 RustSimHub 查看。".into(),
@@ -592,7 +694,12 @@ pub(crate) fn prepare_with_date(
         #[cfg(feature = "smtp-production-candidate")]
         Destination::Email { .. } => return Err(Error::Invalid),
         Destination::Webhook { url, bearer } => {
-            let mut value = serde_json::json!({"format":1,"event":"sms_received","delivery_id":delivery_id,"message_id":m.id,"line":m.line,"notice":"new_sms"});
+            let mut value = if rule.share.is_call() {
+                serde_json::json!({"format":1,"event":rule.share,"delivery_id":delivery_id,
+                    "call_id":m.id,"line":m.line,"number":phone_number(&m.sender),"timestamp":m.timestamp})
+            } else {
+                serde_json::json!({"format":1,"event":"sms_received","delivery_id":delivery_id,"message_id":m.id,"line":m.line,"notice":"new_sms"})
+            };
             if rule.share == Share::FullText {
                 value["sender"] = m.sender.clone().into();
                 value["timestamp"] = m.timestamp.clone().into();
@@ -611,14 +718,19 @@ pub(crate) fn prepare_with_date(
         Destination::Bark { server, key } => (
             format!("{}/push", server.trim_end_matches('/')),
             None,
-            serde_json::json!({"device_key":key.expose(),"title":"RustSimHub 新短信","body":content,"group":"RustSimHub"}),
+            serde_json::json!({"device_key":key.expose(),"title":title,"body":content,"group":"RustSimHub"}),
             Acknowledgement::Bark,
         ),
         Destination::Telegram { bot_token, chat_id } => {
             // Telegram accepts at most 4096 text characters. Preserve the
             // complete bounded body rather than truncating it or retrying a
             // split message; omit the metadata prefix only when it won't fit.
-            let content = if content.encode_utf16().count() > 4096 {
+            // Telegram's text field is also its title.
+            let telegram;
+            let content = if rule.share.is_call() {
+                telegram = format!("{title}\n{content}");
+                telegram.as_str()
+            } else if content.encode_utf16().count() > 4096 {
                 safe_body.as_str()
             } else {
                 content.as_str()
@@ -651,7 +763,7 @@ pub(crate) fn prepare_with_date(
             (
                 url,
                 None,
-                serde_json::json!({"msgtype":"text","text":{"content":format!("{TITLE}\n{content}")}}),
+                serde_json::json!({"msgtype":"text","text":{"content":format!("{title}\n{content}")}}),
                 Acknowledgement::ErrcodeZero,
             )
         }
@@ -661,11 +773,11 @@ pub(crate) fn prepare_with_date(
                 key.expose()
             ),
             None,
-            serde_json::json!({"msgtype":"text","text":{"content":format!("{TITLE}\n{content}")}}),
+            serde_json::json!({"msgtype":"text","text":{"content":format!("{title}\n{content}")}}),
             Acknowledgement::ErrcodeZero,
         ),
         Destination::Feishu { hook, secret } => {
-            let mut value = serde_json::json!({"msg_type":"text","content":{"text":format!("{TITLE}\n{content}")}});
+            let mut value = serde_json::json!({"msg_type":"text","content":{"text":format!("{title}\n{content}")}});
             if let Some(secret) = secret {
                 let now = unix_now().as_secs();
                 value["timestamp"] = now.to_string().into();
@@ -684,13 +796,13 @@ pub(crate) fn prepare_with_date(
         Destination::Serverchan { send_key } => (
             format!("https://sctapi.ftqq.com/{}.send", send_key.expose()),
             None,
-            serde_json::json!({"title":TITLE,"desp":content}),
+            serde_json::json!({"title":title,"desp":content}),
             Acknowledgement::CodeZero,
         ),
         Destination::Pushplus { token } => (
             "https://www.pushplus.plus/send".to_string(),
             None,
-            serde_json::json!({"token":token.expose(),"title":TITLE,"content":content,"template":"txt"}),
+            serde_json::json!({"token":token.expose(),"title":title,"content":content,"template":"txt"}),
             // PushPlus 与 Bark 相同：JSON `code == 200`。
             Acknowledgement::Bark,
         ),
@@ -701,7 +813,7 @@ pub(crate) fn prepare_with_date(
                 token.expose()
             ),
             None,
-            serde_json::json!({"title":TITLE,"message":content,"priority":5}),
+            serde_json::json!({"title":title,"message":content,"priority":5}),
             Acknowledgement::Http2xx,
         ),
     };
@@ -789,6 +901,101 @@ pub fn prepare_test(
         | Destination::Serverchan { .. }
         | Destination::Pushplus { .. }
         | Destination::Gotify { .. } => {}
+        #[cfg(feature = "smtp-production-candidate")]
+        Destination::Email { .. } => return Err(Error::Invalid),
+    }
+    request.body = Secret::new(serde_json::to_string(&value)?);
+    Ok(delivery)
+}
+
+/// Prepare a metadata-only notice (e.g. prepaid SIM activation countdown) for an
+/// existing forwarding target without altering SMS/call forwarding rules or scope.
+pub fn prepare_notice(
+    target: &Target,
+    request_id: &str,
+    title: &str,
+    text: &str,
+    event: &str,
+    line: LineEpoch,
+) -> Result<PreparedDelivery> {
+    target.destination.validate()?;
+    if !uuid(&target.id)
+        || !uuid(request_id)
+        || title.trim().is_empty()
+        || title.len() > 128
+        || text.trim().is_empty()
+        || text.len() > 1024
+        || event.trim().is_empty()
+        || event.len() > 64
+    {
+        return Err(Error::Invalid);
+    }
+    let message = Message {
+        id: request_id.into(),
+        line,
+        sender: title.into(),
+        timestamp: String::new(),
+        body: text.into(),
+        duplicate_candidate: false,
+        binary: false,
+    };
+    let rule = Rule {
+        id: "00000000-0000-4000-8000-000000000297".into(),
+        targets: vec![target.id.clone()],
+        sender_equals: None,
+        body_contains: None,
+        line: None,
+        share: Share::FullText,
+        conditions: None,
+    };
+    #[cfg(feature = "smtp-production-candidate")]
+    if matches!(target.destination, Destination::Email { .. }) {
+        return crate::smtp_candidate::prepare_email(
+            &target.destination,
+            &message,
+            Share::FullText,
+            request_id,
+            time::OffsetDateTime::now_utc(),
+        );
+    }
+    let mut delivery = prepare(target, &rule, &message, request_id)?;
+    #[cfg(feature = "smtp-production-candidate")]
+    let request = match &mut delivery {
+        PreparedDelivery::Https { request } => request,
+        _ => return Err(Error::Invalid),
+    };
+    #[cfg(not(feature = "smtp-production-candidate"))]
+    let request = &mut delivery;
+    let mut value: serde_json::Value = serde_json::from_str(request.body.expose())?;
+    match target.destination {
+        Destination::Webhook { .. } => {
+            value = serde_json::json!({"format":1,"event":event,"delivery_id":request_id,"title":title,"text":text});
+        }
+        Destination::Bark { .. } => {
+            value["title"] = title.into();
+            value["body"] = text.into();
+        }
+        Destination::Telegram { .. } => {
+            value["text"] = format!("{title}\n{text}").into();
+        }
+        Destination::Dingtalk { .. } | Destination::Wecom { .. } => {
+            value["text"]["content"] = format!("{title}\n{text}").into();
+        }
+        Destination::Feishu { .. } => {
+            value["content"]["text"] = format!("{title}\n{text}").into();
+        }
+        Destination::Serverchan { .. } => {
+            value["title"] = title.into();
+            value["desp"] = text.into();
+        }
+        Destination::Pushplus { .. } => {
+            value["title"] = title.into();
+            value["content"] = text.into();
+        }
+        Destination::Gotify { .. } => {
+            value["title"] = title.into();
+            value["message"] = text.into();
+        }
         #[cfg(feature = "smtp-production-candidate")]
         Destination::Email { .. } => return Err(Error::Invalid),
     }

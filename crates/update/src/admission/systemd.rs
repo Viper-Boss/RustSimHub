@@ -26,23 +26,29 @@ impl MaintenanceSnapshot {
         if self.product_qualified {
             return effective_product(self);
         }
-        effective(&show()?, self.root_mode)?;
+        effective_qualified(&show()?, self.root_mode, false, self.web_health_ap)?;
         self.revalidate()
     }
 }
 
+#[cfg(test)]
 fn effective(output: &[u8], mode: Mode) -> Result<()> {
-    effective_qualified(output, mode, false)
+    effective_qualified(output, mode, false, false)
 }
 pub(super) fn effective_product(snapshot: &MaintenanceSnapshot) -> Result<()> {
     let present = std::fs::symlink_metadata(
         "/etc/systemd/system/rustsimhub-core.service.d/50-product-profile.conf",
     )
     .is_ok();
-    effective_qualified(&show()?, snapshot.root_mode, present)?;
+    effective_qualified(&show()?, snapshot.root_mode, present, false)?;
     snapshot.revalidate()
 }
-fn effective_qualified(output: &[u8], mode: Mode, product: bool) -> Result<()> {
+fn effective_qualified(
+    output: &[u8],
+    mode: Mode,
+    product: bool,
+    web_health_ap: bool,
+) -> Result<()> {
     let text = std::str::from_utf8(output).map_err(|_| Error::Integrity)?;
     let mut values = BTreeMap::new();
     for line in text.lines() {
@@ -60,6 +66,9 @@ fn effective_qualified(output: &[u8], mode: Mode, product: bool) -> Result<()> {
         Mode::SetupAp => &["30-forwarding.conf", "50-setup-ap.conf"],
     };
     let mut expected = expected.to_vec();
+    if web_health_ap {
+        expected.push(super::WEB_HEALTH_DROP_NAME);
+    }
     if product {
         if std::fs::symlink_metadata(
             "/etc/systemd/system/rustsimhub-core.service.d/55-product-health.conf",
@@ -164,7 +173,29 @@ impl MaintenanceSnapshot {
     }
 }
 
-fn runtime_capture(mut command: Command, budget: Duration) -> Result<Vec<u8>> {
+pub(super) fn web_trial_stopped() -> Result<()> {
+    for index in 0..4 {
+        let output = MaintenanceSnapshot::runtime_unit(index)?;
+        let properties = std::str::from_utf8(&output).map_err(|_| Error::Invalid)?;
+        let mut active_state = None;
+        for line in properties.lines() {
+            if let Some(state) = line.strip_prefix("ActiveState=") {
+                if active_state.replace(state).is_some() {
+                    return Err(Error::Integrity);
+                }
+            }
+        }
+        if !matches!(active_state, Some("inactive" | "failed"))
+            || !properties.lines().any(|line| line == "MainPID=0")
+            || !properties.lines().any(|line| line == "NeedDaemonReload=no")
+        {
+            return Err(Error::Busy);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn runtime_capture(mut command: Command, budget: Duration) -> Result<Vec<u8>> {
     let mut child = Reap(command.spawn().map_err(|_| Error::Denied)?);
     let mut pipe = child.0.stdout.take().ok_or(Error::Io)?;
     let flags = rustix::fs::fcntl_getfl(&pipe).map_err(|_| Error::Io)?;

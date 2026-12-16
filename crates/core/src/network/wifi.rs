@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Bounded Wi-Fi cache for a recent owner or an approved `network.manage` client.
-//! Never requests a scan or changes a connection.
+//! Bounded Wi-Fi catalogue and station scanning for an authorized network manager.
 use super::*;
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const WIRELESS: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const ACCESS_POINT: &str = "org.freedesktop.NetworkManager.AccessPoint";
 const AP_PREFIX: &str = "/org/freedesktop/NetworkManager/AccessPoint/";
 static CATALOGUES: Semaphore = Semaphore::const_new(1);
+static LAST_REQUEST: AtomicU64 = AtomicU64::new(0);
+const SCAN_INTERVAL_MS: u64 = 10_000;
 
 #[derive(Clone, Serialize)]
 struct Network {
@@ -49,15 +51,37 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = rustsimhub_auth::Result<Catalogue>>,
 {
+    bounded(auth, token, Duration::from_secs(5), read).await
+}
+async fn bounded<F, Fut>(
+    auth: Arc<Mutex<Auth>>,
+    token: String,
+    budget: Duration,
+    read: F,
+) -> rustsimhub_auth::Result<Value>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = rustsimhub_auth::Result<Catalogue>>,
+{
     let before = manager(auth.clone(), token.clone()).await?;
     let _slot = CATALOGUES.try_acquire().map_err(|_| Error::Busy)?;
-    let catalogue = timeout(Duration::from_secs(5), read())
-        .await
-        .map_err(|_| Error::Busy)??;
+    let catalogue = timeout(budget, read()).await.map_err(|_| Error::Busy)??;
     if manager(auth, token).await? != before {
         return Err(Error::Forbidden);
     }
     serde_json::to_value(catalogue).map_err(|_| Error::InvalidInput)
+}
+pub(crate) async fn scan(auth: Arc<Mutex<Auth>>, token: String) -> rustsimhub_auth::Result<Value> {
+    bounded(auth, token, Duration::from_secs(13), || async {
+        let c = zbus::Connection::system().await.map_err(|_| Error::Io)?;
+        if let Ok(_network) = crate::coordination::global().network() {
+            if let Ok(Ok(catalogue)) = timeout(Duration::from_secs(8), probe_mode(&c, true)).await {
+                return Ok(catalogue);
+            }
+        }
+        probe(&c).await
+    })
+    .await
 }
 pub(crate) async fn authorized(
     auth: Arc<Mutex<Auth>>,
@@ -330,6 +354,61 @@ fn catalogue(rows: Vec<Network>, omitted: usize, known: bool) -> Catalogue {
     }
 }
 async fn probe(c: &zbus::Connection) -> rustsimhub_auth::Result<Catalogue> {
+    probe_mode(c, false).await
+}
+fn last_scan(p: &HashMap<String, OwnedValue>) -> rustsimhub_auth::Result<i64> {
+    p.get("LastScan")
+        .and_then(|v| i64::try_from(v).ok())
+        .filter(|v| *v >= -1)
+        .ok_or(Error::Io)
+}
+fn uptime_ms() -> rustsimhub_auth::Result<u64> {
+    rustsimhub_setup_ap::channel::uptime_ms().map_err(|_| Error::Io)
+}
+fn scan_completed(before: i64, stamp: i64, started: u64, now: u64) -> bool {
+    stamp > before && u64::try_from(stamp).is_ok_and(|stamp| (started..=now).contains(&stamp))
+}
+fn seen_during_scan(p: &HashMap<String, OwnedValue>, started: u64, stamp: i64) -> bool {
+    p.get("LastSeen")
+        .and_then(|v| i32::try_from(v).ok())
+        .and_then(|v| u64::try_from(v).ok())
+        .is_some_and(|seen| (started / 1000..=stamp as u64 / 1000).contains(&seen))
+}
+async fn request_scan(
+    c: &zbus::Connection,
+    service: &str,
+    path: &str,
+    wifi: &zbus::Proxy<'_>,
+    wireless: &HashMap<String, OwnedValue>,
+) -> rustsimhub_auth::Result<(u64, i64)> {
+    if !matches!(u32prop(wireless, "Mode")?, 0 | 2) {
+        return Err(Error::Forbidden);
+    }
+    let before = last_scan(wireless)?;
+    let started = uptime_ms()?;
+    let previous = LAST_REQUEST.load(Ordering::Relaxed);
+    if previous != 0 && started.saturating_sub(previous) < SCAN_INTERVAL_MS {
+        return Err(Error::Busy);
+    }
+    // The catalogue semaphore serializes scan requests, including uncertain ones.
+    LAST_REQUEST.store(started, Ordering::Relaxed);
+    wifi.call::<_, _, ()>("RequestScan", &(HashMap::<String, OwnedValue>::new(),))
+        .await
+        .map_err(|_| Error::Io)?;
+    loop {
+        let current = properties(c, service, path, WIRELESS).await?;
+        let stamp = last_scan(&current)?;
+        let now = uptime_ms()?;
+        if !matches!(u32prop(&current, "Mode")?, 0 | 2) || stamp < before {
+            return Err(Error::Busy);
+        }
+        if scan_completed(before, stamp, started, now) {
+            return Ok((started, stamp));
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+async fn probe_mode(c: &zbus::Connection, scan: bool) -> rustsimhub_auth::Result<Catalogue> {
     let bus = zbus::fdo::DBusProxy::new(c).await.map_err(|_| Error::Io)?;
     let name = zbus::names::BusName::try_from(NAME).map_err(|_| Error::Io)?;
     let service = bus
@@ -370,11 +449,19 @@ async fn probe(c: &zbus::Connection) -> rustsimhub_auth::Result<Catalogue> {
             let wifi = zbus::Proxy::new(c, service.as_str(), path.as_str(), WIRELESS)
                 .await
                 .map_err(|_| Error::Io)?;
-            let wireless = properties(c, service.as_str(), path.as_str(), WIRELESS).await?;
-            let stamp = wireless
-                .get("LastScan")
-                .and_then(|v| i64::try_from(v).ok())
-                .ok_or(Error::Io)?;
+            let mut wireless = properties(c, service.as_str(), path.as_str(), WIRELESS).await?;
+            let started = if scan {
+                let (started, stamp) =
+                    request_scan(c, service.as_str(), path.as_str(), &wifi, &wireless).await?;
+                wireless = properties(c, service.as_str(), path.as_str(), WIRELESS).await?;
+                if last_scan(&wireless)? != stamp || !matches!(u32prop(&wireless, "Mode")?, 0 | 2) {
+                    return Err(Error::Busy);
+                }
+                Some(started)
+            } else {
+                None
+            };
+            let stamp = last_scan(&wireless)?;
             let active: OwnedObjectPath = wireless
                 .get("ActiveAccessPoint")
                 .ok_or(Error::Io)?
@@ -396,20 +483,25 @@ async fn probe(c: &zbus::Connection) -> rustsimhub_auth::Result<Catalogue> {
             let mut omitted = 0;
             for ap in aps {
                 let p = properties(c, service.as_str(), ap.as_str(), ACCESS_POINT).await?;
+                if ap != active && started.is_some_and(|start| !seen_during_scan(&p, start, stamp))
+                {
+                    omitted += 1;
+                    continue;
+                }
                 match network(&p, ap == active)? {
                     Some(row) => rows.push(row),
                     None => omitted += 1,
                 }
             }
             let after = properties(c, service.as_str(), path.as_str(), WIRELESS).await?;
-            let after = after
-                .get("LastScan")
-                .and_then(|v| i64::try_from(v).ok())
-                .ok_or(Error::Io)?;
-            if after != stamp {
+            if last_scan(&after)? != stamp || (scan && !matches!(u32prop(&after, "Mode")?, 0 | 2)) {
                 return Err(Error::Busy);
             }
             result = catalogue(rows, omitted, stamp >= 0);
+            if started.is_some() {
+                result.source = "station_scan";
+                result.scan_requested = true;
+            }
         }
     }
     if bus.get_name_owner(name).await.map_err(|_| Error::Io)? != service {

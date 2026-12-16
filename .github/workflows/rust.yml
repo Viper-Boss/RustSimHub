@@ -2,6 +2,9 @@ name: Rust
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: rust-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   native-audio:
     runs-on: ubuntu-latest
@@ -9,23 +12,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Native toolchain and libraries
         run: |
-          rustup toolchain install 1.98.0 --profile minimal --component clippy
+          rustc --version && cargo --version
           sudo apt-get update -q
           sudo apt-get install -y libasound2-dev libopus-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/audio-alsa -> target
       - name: Native audio and fixed platform routes
         run: cargo test --manifest-path native/audio-alsa/Cargo.toml --locked
       - name: Native lint
         run: cargo clippy --manifest-path native/audio-alsa/Cargo.toml --all-targets --locked -- -D warnings
-  test:
+
+  scripts-and-web:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install pinned toolchain
-        run: rustup toolchain install 1.98.0 --profile minimal --component rustfmt --component clippy
-      - name: Toolchain version
-        run: rustc --version && cargo --version
-      - name: Format
-        run: cargo fmt --all -- --check
+      - name: Source privacy pattern audit
+        run: python3 tools/audit-source.py --revision HEAD
       - name: Rootfs tooling fixtures
         run: |
           sh -n tools/rootfs/scripts/build-rootfs.sh tools/recovery-fastboot-probe.sh
@@ -85,8 +88,6 @@ jobs:
           node tools/test-web-usage-stats.mjs
           node tools/test-web-usage-participation.mjs
           node tools/test-web-nkn-product.mjs
-      - name: Usage permission through original Owner RPC
-        run: cargo test -p rustsimhub-core --features product-providers-candidate nkn_product::tests::participation_
       - name: Web Owner forwarding configuration and receipt recovery
         run: |
           node tools/test-web-forwarding.mjs
@@ -109,8 +110,32 @@ jobs:
         run: |
           sh -n tools/field/rsh-readonly-snapshot.sh
           python3 -m unittest discover -s tools/field -p 'test_*.py'
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain version
+        run: rustc --version && cargo --version
+      - uses: Swatinem/rust-cache@v2
+      - name: Format
+        run: cargo fmt --all -- --check
+      - name: Usage permission through original Owner RPC
+        run: cargo test -p rustsimhub-core --features product-providers-candidate nkn_product::tests::participation_
       - name: Test
         run: cargo test --workspace --all-features --locked
+      - name: Check production feature set
+        run: cargo check -p rustsimhub-core --no-default-features --locked
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  privileged-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain version
+        run: rustc --version && cargo --version
+      - uses: Swatinem/rust-cache@v2
       - name: Forwarding actual filesystem ENOSPC in a bounded private tmpfs
         run: |
           cargo test -p rustsimhub-forwarder --lib --all-features --locked --no-run --message-format=json > /tmp/rustsimhub-forwarder-test-artifacts.json
@@ -128,7 +153,10 @@ jobs:
       - name: Optional updater indicator under actual thread exhaustion
         run: |
           cargo build -p rustsimhub-update --example indicator-resource --locked
-          sudo -n python3 tools/test-update-indicator-resource.py --fixture target/debug/examples/indicator-resource
+          # Cargo hard-links examples into deps. Preserve the single-link fixture guard.
+          fixture_dir="$(mktemp -d)"
+          install -m 0555 target/debug/examples/indicator-resource "$fixture_dir/indicator-resource"
+          sudo -n python3 tools/test-update-indicator-resource.py --fixture "$fixture_dir/indicator-resource"
       - name: Separate signed setup AP maintenance material
         run: |
           python3 tools/test-setup-ap-package.py
@@ -170,7 +198,3 @@ jobs:
           for phase in dns tls http late_ack; do
             sudo -n unshare --net python3 tools/test-forwarding-supervisor.py --core target/debug/rustsimhub-core --worker target/debug/rustsimhub-forwarder --managed --close-at "$phase"
           done
-      - name: Check production feature set
-        run: cargo check -p rustsimhub-core --no-default-features --locked
-      - name: Lint
-        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings

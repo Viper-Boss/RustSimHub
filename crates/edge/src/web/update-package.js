@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+const MAX_BYTES = 24 * 1024 * 1024 + 8192 + 76;
+const RECHECK_MS = 3000;
+const WATCH_MS = 480000;
+const HASH = /^[0-9a-f]{64}$/;
+const REQUEST = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const messages = {
+  400: '更新包读取失败，请重新选择文件。',
+  401: '请以所有者身份登录。',
+  403: '请以所有者身份登录。',
+  408: '传输超时，请重试。',
+  413: '更新包超过大小限制。',
+  422: '更新包验证失败，请核对文件和设备型号。',
+  429: '设备正在处理另一个请求，请稍后重试。',
+  507: '设备的上传暂存空间不足，请刷新状态核对。'
+};
+
+function denied(error) {
+  return [401,403].includes(error?.httpStatus) || ['denied','reauth_required'].includes(error?.coreCode);
+}
+
+function statusProblem(error) {
+  if (denied(error)) return '当前会话没有更新权限，请以所有者身份登录后刷新状态。';
+  if (error?.coreCode === 'unsupported' || error?.httpStatus === 404)
+    return '设备未启用网页安装服务。可选择更新包进行签名检查。';
+  if (error?.coreCode === 'update_pending') return '另有更新请求正在处理，请稍后刷新状态。';
+  if (error?.coreCode === 'busy') return '设备忙，请稍后刷新状态。';
+  return '尚未确认安装能力，请刷新状态。';
+}
+
+function validReference(value) {
+  return validVersion(value) && typeof value.request_id === 'string' && REQUEST.test(value.request_id);
+}
+
+function sameUpdate(left, right) {
+  return left?.request_id === right.request_id && left.epoch === right.epoch &&
+    left.manifest_sha256 === right.manifest_sha256;
+}
+
+function terminal(receipt) {
+  return receipt?.phase === 'confirmed' || receipt?.phase === 'restored';
+}
+
+function receiptText(receipt) {
+  const name = '固件 ' + receipt.epoch;
+  if (receipt.phase === 'confirmed') return name + ' 已安装并通过健康检查。';
+  if (receipt.phase === 'restored') return name + ' 未完成安装，设备已恢复原版本。';
+  if (receipt.phase === 'running') return '正在安装' + name + '，网页可能暂时断开。';
+  return '已受理' + name + '，正在等待设备安装。';
+}
+
+function validFile(file) {
+  return file && file.size > 0 && file.size <= MAX_BYTES && /\.rshapp$/i.test(file.name);
+}
+
+function validVersion(value) {
+  return Number.isSafeInteger(value?.epoch) && value.epoch > 0 && typeof value.manifest_sha256 === 'string' && HASH.test(value.manifest_sha256);
+}
+
+function checkedUploadSpace(value) {
+  const available = value?.available_bytes, reserve = value?.reserve_bytes;
+  return Number.isSafeInteger(available) && available >= 0 &&
+    Number.isSafeInteger(reserve) && reserve >= 0 && reserve <= Number.MAX_SAFE_INTEGER - MAX_BYTES
+    ? {available,reserve} : null;
+}
+
+function spaceLabel(value) {
+  return value < 1024 * 1024 ? Math.ceil(value / 1024) + ' KiB' : (value / (1024 * 1024)).toFixed(2) + ' MiB';
+}
+
+export class UpdatePackage {
+  constructor({
+    document, getToken, request, reconnect, getDevicePin = () => null, storage = () => globalThis.sessionStorage,
+    confirm = message => globalThis.confirm(message),
+    fetch = (url, options) => globalThis.fetch(url, options),
+    now = Date.now,
+    schedule = (callback, delay) => globalThis.setTimeout(callback, delay),
+    cancel = timer => globalThis.clearTimeout(timer)
+  }) {
+    const find = name => document.getElementById('update-package' + name);
+    this.file = find('');
+    this.previewButton = find('-preview');
+    this.status = find('-state');
+    this.result = find('-result');
+    this.epoch = find('-epoch');
+    this.schema = find('-schema');
+    this.space = find('-space');
+    this.submitButton = find('-submit');
+    this.queryButton = find('-query');
+    this.progress = find('-progress');
+    this.receiptLine = find('-receipt');
+    this.currentVersion = find('-current');
+    this.retentionPanel = find('-retention');
+    this.retentionState = find('-retention-state');
+    this.backupList = find('-backups');
+    this.document = document;
+    this.token = getToken;
+    this.devicePin = getDevicePin;
+    this.storage = storage;
+    this.request = request;
+    this.reconnect = reconnect;
+    this.confirm = confirm;
+    this.fetch = fetch;
+    this.now = now;
+    this.schedule = schedule;
+    this.cancel = cancel;
+    this.file.onchange = () => {
+      this.candidate = null;
+      this.message = '';
+      this.render();
+      return this.preview();
+    };
+    this.previewButton.onclick = () => this.preview();
+    this.submitButton.onclick = () => this.submit();
+    this.queryButton.onclick = () => this.query();
+    this.reset();
+  }
+
+  reset() {
+    this.action?.controller.abort();
+    this.cancel(this.pollTimer);
+    this.pollTimer = null;
+    this.action = this.lookup = this.candidate = this.pending = this.receipt = null;
+    this.retention = this.backupDeletion = this.uploadSpace = null;
+    this.uploadSpaceRejected = false;
+    this.file.value = '';
+    this.message = '';
+    this.watchUntil = 0;
+    this.reconnected = false;
+    this.canSubmit = this.unauthorized = false;
+    this.installStatus = '等待设备确认安装能力。';
+    this.journalKey = this.journalError = '';
+    if (this.token()) this.restoreSubmission();
+    this.render();
+  }
+
+  // Keep only the operation reference across reloads of this tab. No file,
+  // token or installation authority is restored from browser storage.
+  restoreSubmission() {
+    this.journalError = '';
+    const pin = this.devicePin();
+    if (typeof pin !== 'string' || !HASH.test(pin)) {
+      this.journalError = '未核实设备身份，无法核对上次安装请求。';
+      return;
+    }
+    const key = 'rsh-update-v1:' + pin;
+    if (this.journalKey && this.journalKey !== key) {
+      this.journalError = '设备身份已变化，请重新登录后核对更新状态。';
+      return;
+    }
+    this.journalKey = key;
+    let raw;
+    try { raw = this.storage().getItem(key); }
+    catch { this.journalError = '无法读取当前标签页的安装记录，已暂停提交。'; return; }
+    if (raw === null && !this.pending) return;
+    try {
+      const record = JSON.parse(raw);
+      if (!validReference(record) || Object.keys(record).length !== 3 ||
+          (this.pending && !sameUpdate(record,this.pending))) throw Error();
+      if (!this.pending) {
+        this.pending = record;
+        this.watchUntil = this.now() + WATCH_MS;
+      }
+    } catch {
+      this.journalError = '当前标签页的安装记录损坏或已变化，请核对设备版本，勿重复提交。';
+    }
+  }
+
+  saveSubmission(reference) {
+    this.restoreSubmission();
+    if (this.journalError || this.pending) return false;
+    try {
+      const storage = this.storage(), raw = JSON.stringify(reference);
+      storage.setItem(this.journalKey,raw);
+      if (storage.getItem(this.journalKey) !== raw) throw Error();
+      this.pending = reference;
+      return true;
+    } catch {
+      this.journalError = '无法保存当前标签页的安装记录，已停止提交。请检查浏览器存储后刷新状态。';
+      return false;
+    }
+  }
+
+  clearSubmission() {
+    if (!this.pending) return;
+    this.restoreSubmission();
+    if (this.journalError) return;
+    try {
+      const storage = this.storage();
+      storage.removeItem(this.journalKey);
+      if (storage.getItem(this.journalKey) !== null) throw Error();
+      this.pending = null;
+    } catch { this.journalError = '安装记录未能清除，请刷新状态核对。'; }
+  }
+
+  waiting() {
+    return !!this.pending || (!!this.receipt && !terminal(this.receipt));
+  }
+
+  syncingRetention() {
+    return this.now() < this.watchUntil && this.receipt?.phase === 'confirmed'
+      && (!this.retention || this.retention.current.epoch < this.receipt.epoch);
+  }
+
+  render() {
+    const signedIn = !!this.token();
+    const waiting = this.waiting();
+    const busy = waiting || !!this.action || !!this.lookup || !!this.backupDeletion;
+    const chosen = this.file.files?.[0];
+    const version = this.candidate?.epoch;
+    const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
+    const tooOld = !!version && version <= floor;
+    const available = this.uploadSpace?.available;
+    const required = version && available !== undefined ? this.candidate.file.size + this.uploadSpace.reserve : null;
+    const deficit = required === null ? 0 : Math.max(0, required - available);
+    const spaceBlocked = this.uploadSpaceRejected || deficit > 0;
+    this.file.disabled = !signedIn || busy || this.unauthorized;
+    this.previewButton.hidden = !validFile(chosen) || !!version || busy;
+    this.previewButton.disabled = this.file.disabled;
+    this.submitButton.disabled = !signedIn || busy || !version || tooOld || !this.canSubmit ||
+      spaceBlocked || !!this.journalError;
+    this.submitButton.textContent = version && !tooOld ? '安装 ' + version : '安装更新';
+    this.queryButton.disabled = !signedIn || !!this.action || !!this.lookup;
+    this.progress.hidden = !signedIn || !busy || (waiting && !this.lookup && this.now() >= this.watchUntil);
+    this.result.hidden = !version;
+    this.epoch.textContent = version ? String(version) : '';
+    this.schema.textContent = version ? this.candidate.schema_min + '–' + this.candidate.schema_max : '';
+    this.space.textContent = required === null ? '设备尚未报告' :
+      '可用 ' + spaceLabel(available) + ' / 需要 ' + spaceLabel(required);
+    this.status.textContent = !signedIn ? '以所有者身份登录后即可更新。'
+      : this.journalError || this.message || (waiting ? '设备正在处理更新，页面会自动查看结果。'
+      : !this.canSubmit ? (version ? '固件 ' + version + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
+      : tooOld ? '请选择版本高于 ' + floor + ' 的更新包。'
+      : this.uploadSpaceRejected ? messages[507]
+      : deficit > 0 ? '签名验证通过。上传暂存空间还差 ' + spaceLabel(deficit) + '，请刷新状态核对。'
+      : version ? '固件 ' + version + ' 已验证。安装时设备将核对剩余空间和回退条件。'
+      : chosen && !validFile(chosen) ? '请选择有效的 .rshapp 更新包。'
+      : '选择更新包后自动检查。');
+    this.receiptLine.hidden = !signedIn || !this.receipt || !!this.journalError;
+    this.receiptLine.textContent = signedIn && this.receipt ? receiptText(this.receipt) : '';
+    this.renderRetention();
+  }
+
+  setRetention(value) {
+    const retention = value?.retention;
+    if (retention?.format !== 1 || !validVersion(retention.current) || !Array.isArray(retention.backups)
+      || retention.backups.length > 2 || !retention.backups.every((backup, index) => validVersion(backup)
+        && backup.epoch < (index ? retention.backups[index - 1].epoch : retention.current.epoch)
+        && backup.manifest_sha256 !== retention.current.manifest_sha256
+        && (!index || backup.manifest_sha256 !== retention.backups[index - 1].manifest_sha256))) {
+      this.retention = null;
+      return;
+    }
+    if (this.backupDeletion) {
+      const {epoch, manifest_sha256, expires} = this.backupDeletion;
+      const present = retention.backups.some(backup => backup.manifest_sha256 === manifest_sha256);
+      if (!present || this.now() >= expires) {
+        this.backupDeletion = null;
+        this.message = present ? `固件 ${epoch} 仍在备用列表，请刷新状态。` : `已删除固件 ${epoch}。`;
+      }
+    }
+    this.retention = {...retention, canDelete: value.can_delete_backup === true};
+  }
+
+  renderRetention() {
+    if (this.token() && this.syncingRetention()) {
+      this.currentVersion.hidden = false;
+      this.currentVersion.textContent = '正在核对固件版本';
+      this.retentionPanel.hidden = true;
+      return;
+    }
+    const show = !!this.retention && !!this.token();
+    this.currentVersion.hidden = this.retentionPanel.hidden = !show;
+    if (!show) return;
+    const {current, backups, canDelete} = this.retention;
+    this.currentVersion.textContent = '当前 ' + current.epoch;
+    const pending = this.backupDeletion;
+    this.retentionState.textContent = pending ? '正在核对备用固件 ' + pending.epoch + ' 的删除结果。'
+      : !backups.length ? '暂无备用固件。'
+      : !canDelete ? '请以所有者身份登录后删除备用固件。' : '备用固件';
+    this.backupList.replaceChildren(...backups.map(backup => {
+      const row = this.document.createElement('li');
+      row.textContent = '固件 ' + backup.epoch;
+      const remove = this.document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'pg-btn danger';
+      remove.textContent = '删除固件 ' + backup.epoch;
+      remove.disabled = !canDelete || !!this.journalError || !!this.lookup || !!this.action || this.waiting() || !!pending;
+      remove.onclick = () => this.removeBackup(backup);
+      row.append(remove);
+      return row;
+    }));
+  }
+
+  begin(message) {
+    const action = {token: this.token(), controller: new AbortController()};
+    this.action = action;
+    this.lookup = null;
+    this.message = message;
+    this.render();
+    return action;
+  }
+
+  async upload(endpoint, action, file, headers = {}) {
+    const timer = globalThis.setTimeout(() => action.controller.abort(), 85000);
+    try {
+      return await this.fetch('/api/update/v1/' + endpoint, {
+        method: 'POST', body: file, credentials: 'omit', cache: 'no-store', redirect: 'error',
+        signal: action.controller.signal,
+        headers: {'Content-Type': 'application/octet-stream', 'X-RustSimHub-Request': '2',
+          Authorization: 'Bearer ' + action.token, ...headers}
+      });
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  revokeCapabilities(error) {
+    this.canSubmit = false;
+    this.retention = this.uploadSpace = null;
+    if (denied(error)) this.unauthorized = true;
+    this.installStatus = statusProblem(error);
+  }
+
+  async preview() {
+    const file = this.file.files?.[0];
+    if (!this.token() || this.file.disabled || !validFile(file)) return;
+    const action = this.begin('正在检查固件包…');
+    try {
+      const response = await this.upload('preview', action, file);
+      if (this.action !== action) return;
+      if ([401,403].includes(response.status)) this.revokeCapabilities({httpStatus:response.status});
+      if (!response.ok) throw Error(messages[response.status] || '暂时无法检查更新包，请重试。');
+      const value = await response.json();
+      if (value?.verified !== true || !validVersion(value) ||
+          !Number.isSafeInteger(value.schema_min) || !Number.isSafeInteger(value.schema_max) ||
+          value.schema_min < 0 || value.schema_max < value.schema_min) {
+        throw Error('设备返回的更新包信息无效。');
+      }
+      if (this.action === action) {
+        this.candidate = {...value, file};
+        this.message = '';
+      }
+    } catch (error) {
+      if (this.action === action) this.message = error.name === 'AbortError' ? '检查超时，请重试。'
+        : error instanceof TypeError || error instanceof SyntaxError ? '暂时无法检查更新包，请重试。'
+        : error.message;
+    } finally {
+      if (this.action === action) {
+        this.action = null;
+        this.render();
+      }
+    }
+  }
+
+  async submit() {
+    if (!this.token() || !this.canSubmit || this.submitButton.disabled || this.action || !this.candidate) return;
+    const {file, epoch, manifest_sha256: manifest} = this.candidate;
+    if (!this.confirm('安装固件 ' + epoch + '？安装期间网页会短暂断开。')) return;
+    const id = crypto.randomUUID();
+    if (!this.saveSubmission({request_id:id, epoch, manifest_sha256:manifest})) {
+      this.render();
+      return;
+    }
+    const action = this.begin('正在提交固件 ' + epoch + '…');
+    this.reconnected = false;
+    try {
+      const response = await this.upload('submit', action, file, {
+        'X-RustSimHub-Update-Request': id, 'X-RustSimHub-Update-Manifest': manifest
+      });
+      if (this.action !== action) return;
+      if (response.status === 202) {
+        const receipt = await response.json();
+        if (this.action !== action) return;
+        if (receipt.state !== 'received' || ![undefined,'running'].includes(receipt.phase) || receipt.request_id !== id ||
+            receipt.manifest_sha256 !== manifest || receipt.epoch !== epoch) throw Error();
+        this.receipt = receipt;
+        this.watchUntil = this.now() + WATCH_MS;
+        this.message = '';
+      } else if (response.status === 409) {
+        this.clearSubmission();
+        this.candidate = null;
+        this.message = '设备有其他请求或包已变化，正在刷新状态。';
+      } else if (messages[response.status]) {
+        this.clearSubmission();
+        if ([401,403].includes(response.status)) this.revokeCapabilities({httpStatus:response.status});
+        if (response.status === 507) {
+          this.uploadSpace = null;
+          this.uploadSpaceRejected = true;
+        }
+        this.message = messages[response.status];
+      } else {
+        throw Error();
+      }
+    } catch {
+      if (this.action === action) {
+        this.receipt = null;
+        this.watchUntil = this.now() + WATCH_MS;
+        this.message = '提交结果待确认，正在自动核对。';
+      }
+    } finally {
+      if (this.action === action) {
+        this.action = null;
+        this.render();
+        if (this.waiting() || this.message.includes('正在刷新')) void this.query();
+      }
+    }
+  }
+
+  async query() {
+    if (!this.token() || this.lookup || this.action) return;
+    this.restoreSubmission();
+    const lookup = {};
+    this.lookup = lookup;
+    this.cancel(this.pollTimer);
+    this.pollTimer = null;
+    this.render();
+    try {
+      let value;
+      try {
+        value = await this.request({op: 'update_upload_status'});
+      } catch (error) {
+        if (this.lookup !== lookup || !denied(error) || !this.waiting() || this.reconnected || !this.reconnect) throw error;
+        this.reconnected = true;
+        await this.reconnect();
+        if (this.lookup !== lookup) return;
+        value = await this.request({op: 'update_upload_status'});
+      }
+      if (this.lookup !== lookup) return;
+      if (value?.available === false) throw Object.assign(Error(), {coreCode:'unsupported'});
+      if (value?.available !== true) throw Error();
+      const receipt = value.receipt;
+      if (receipt !== null && (receipt?.state !== 'received' || !validReference(receipt) ||
+          ![undefined,'running','confirmed','restored'].includes(receipt.phase))) throw Error();
+      this.unauthorized = false;
+      this.canSubmit = value.can_submit === true;
+      this.uploadSpace = checkedUploadSpace(value.upload_space);
+      if (this.uploadSpace) this.uploadSpaceRejected = false;
+      this.installStatus = this.canSubmit ? '' : '设备未授权网页安装，仅可检查更新包。';
+      // A missing or unrelated receipt cannot resolve the operation being watched.
+      // Keep the original reference even after automatic polling stops.
+      if (this.waiting() && !sameUpdate(receipt, this.pending || this.receipt)) {
+        this.message = '尚未收到本次更新的匹配回执，请刷新状态核对。';
+        this.retention = null;
+        return;
+      }
+      if (terminal(receipt)) this.clearSubmission();
+      const firstReceipt = receipt && this.receipt?.request_id !== receipt.request_id;
+      this.receipt = receipt;
+      this.message = '';
+      this.setRetention(value);
+      if (firstReceipt && !terminal(receipt)) this.watchUntil = this.now() + WATCH_MS;
+      if (receipt?.phase === 'confirmed' && this.retention?.current.epoch >= receipt.epoch) this.watchUntil = 0;
+
+      if (receipt?.phase === 'confirmed' && this.candidate?.manifest_sha256 === receipt.manifest_sha256) {
+        this.candidate = null;
+        this.file.value = '';
+      }
+    } catch (error) {
+      if (this.lookup === lookup) {
+        this.revokeCapabilities(error);
+        this.message = this.waiting() ? '安装结果待核对。' + this.installStatus : '';
+      }
+    } finally {
+      if (this.lookup === lookup) {
+        this.lookup = null;
+        if (this.backupDeletion && this.now() >= this.backupDeletion.expires) {
+          this.message = `固件 ${this.backupDeletion.epoch} 的删除结果待核对，请刷新状态。`;
+          this.backupDeletion = null;
+        }
+        if ((this.waiting() && this.now() < this.watchUntil) || this.syncingRetention() || this.backupDeletion) {
+          this.pollTimer = this.schedule(() => void this.query(), RECHECK_MS);
+        } else if (this.waiting()) {
+          this.message = '设备尚未返回最终结果，可以在「版本与恢复」里刷新状态。';
+        }
+        this.render();
+      }
+    }
+  }
+
+  async removeBackup(backup) {
+    if (!this.token() || this.journalError || this.lookup || this.action || this.waiting() || this.syncingRetention() || this.backupDeletion || !this.retention?.canDelete
+      || !this.retention.backups.includes(backup)) return;
+    if (!this.confirm('永久删除备用固件 ' + backup.epoch + '？')) return;
+    const action = this.begin('正在请求删除备用固件…');
+    this.backupDeletion = {...backup, expires: this.now() + 91000};
+    this.render();
+    try {
+      const value = await this.request({op: 'delete_update_backup', backup});
+      if (this.action === action && value?.deletion_queued === true && value.epoch === backup.epoch) {
+        this.message = '备用固件 ' + backup.epoch + ' 的删除请求已受理。';
+      }
+    } catch (error) {
+      if (this.action === action) {
+        if (error?.coreCode || denied(error)) {
+          this.backupDeletion = null;
+          this.revokeCapabilities(error);
+          this.message = denied(error) ? '请以所有者身份登录后删除备用固件。'
+            : '设备未受理删除，请刷新版本列表后再试。';
+        } else {
+          this.message = '正在核对备用固件的删除结果。';
+        }
+      }
+    } finally {
+      if (this.action === action) {
+        this.action = null;
+        this.render();
+        this.pollTimer = this.schedule(() => void this.query(), RECHECK_MS);
+      }
+    }
+  }
+}

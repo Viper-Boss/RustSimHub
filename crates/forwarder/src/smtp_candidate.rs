@@ -155,6 +155,12 @@ impl DeliveryOutcomeV1 {
             Self::NotSubmitted { .. } => State::Failed,
         }
     }
+    pub fn failure_reason(self) -> Option<Failure> {
+        match self {
+            Self::Unknown { reason, .. } | Self::NotSubmitted { reason } => Some(reason),
+            Self::Confirmed { .. } => None,
+        }
+    }
     pub fn validate(&self) -> Result<()> {
         match self {
             Self::Confirmed {
@@ -176,6 +182,17 @@ impl DeliveryOutcomeV1 {
     }
     pub fn validate_claim(&self, claim: &Claim) -> Result<()> {
         self.validate()?;
+        if self.failure_reason().is_some_and(Failure::is_dingtalk)
+            && !(matches!(
+                self,
+                Self::Unknown {
+                    observed: Some(ConfirmationV1::Http { status: 200..=299 }),
+                    ..
+                }
+            ) && crate::delivery::dingtalk_claim(claim))
+        {
+            return Err(Error::Invalid);
+        }
         let confirmation = match self {
             Self::Confirmed { confirmation } => Some(*confirmation),
             Self::Unknown { observed, .. } => *observed,

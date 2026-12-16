@@ -330,12 +330,19 @@ impl Worker {
             b.context.clone(),
             b.clone(),
         );
+        let prepaid_fp = b.context.fingerprint;
+        let prepaid_line = b.context.line;
+        let prepaid_id = id.to_owned();
         db(move || {
             h.resolve_sent(key, principal, context, move || {
                 guard.object_valid(path.as_str(), revision)
             })
         })
         .await?;
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::prepaid::record_outbound_sms(prepaid_fp, prepaid_line, &prepaid_id);
+        })
+        .await;
         Ok(())
     }
 }

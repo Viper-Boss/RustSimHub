@@ -1,5 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+
+#[test]
+fn station_scan_requires_a_new_completion_and_omits_stale_access_points() {
+    assert!(scan_completed(8_000, 12_500, 10_500, 12_500));
+    assert!(!scan_completed(8_000, 8_000, 10_500, 12_500));
+    assert!(!scan_completed(8_000, 9_000, 10_500, 12_500));
+    assert!(!scan_completed(8_000, 12_501, 10_500, 12_500));
+    for (seconds, fresh) in [
+        (-1i32, false),
+        (9, false),
+        (10, true),
+        (12, true),
+        (13, false),
+    ] {
+        let ap = HashMap::from([("LastSeen".to_owned(), OwnedValue::from(seconds))]);
+        assert_eq!(seen_during_scan(&ap, 10_500, 12_500), fresh);
+    }
+}
 use ed25519_dalek::{Signer, SigningKey};
 use rustsimhub_auth::Identity;
 use rustsimhub_storage::Store;
@@ -110,9 +128,19 @@ struct Wireless {
     reads: AtomicUsize,
     change: bool,
     invalid_paths: bool,
+    requested_at: AtomicU64,
+    mode: u32,
 }
 #[zbus::interface(name = "org.freedesktop.NetworkManager.Device.Wireless")]
 impl Wireless {
+    fn request_scan(&self, options: HashMap<String, OwnedValue>) -> zbus::fdo::Result<()> {
+        if self.mode != 2 || !options.is_empty() || self.requested_at.load(Ordering::Relaxed) != 0 {
+            return Err(zbus::fdo::Error::Failed("unexpected scan".into()));
+        }
+        self.requested_at
+            .store(uptime_ms().unwrap(), Ordering::Relaxed);
+        Ok(())
+    }
     fn get_all_access_points(&self) -> Vec<OwnedObjectPath> {
         vec![if self.invalid_paths {
             "/foreign/1".to_owned()
@@ -127,7 +155,15 @@ impl Wireless {
         format!("{AP_PREFIX}1").try_into().unwrap()
     }
     #[zbus(property)]
+    fn mode(&self) -> u32 {
+        self.mode
+    }
+    #[zbus(property)]
     fn last_scan(&self) -> i64 {
+        let requested_at = self.requested_at.load(Ordering::Relaxed);
+        if requested_at != 0 {
+            return requested_at as i64;
+        }
         let at = self.reads.fetch_add(1, Ordering::SeqCst);
         if self.change {
             1000 + at as i64
@@ -174,11 +210,13 @@ impl AccessPoint {
 }
 #[tokio::test]
 async fn cached_dbus_catalogue_is_owner_pinned_and_scan_consistent_without_write_methods() {
-    for (owner_change, scan_change, invalid_paths) in [
-        (false, false, false),
-        (true, false, false),
-        (false, true, false),
-        (false, false, true),
+    for (owner_change, scan_change, invalid_paths, scan, mode) in [
+        (false, false, false, false, 2),
+        (true, false, false, false, 2),
+        (false, true, false, false, 2),
+        (false, false, true, false, 2),
+        (false, false, false, true, 3),
+        (false, false, false, true, 2),
     ] {
         let (a, b) = tokio::net::UnixStream::pair().unwrap();
         let server = zbus::connection::Builder::unix_stream(a)
@@ -203,6 +241,8 @@ async fn cached_dbus_catalogue_is_owner_pinned_and_scan_consistent_without_write
                     reads: AtomicUsize::new(0),
                     change: scan_change,
                     invalid_paths,
+                    requested_at: AtomicU64::new(0),
+                    mode,
                 },
             )
             .unwrap()
@@ -211,14 +251,24 @@ async fn cached_dbus_catalogue_is_owner_pinned_and_scan_consistent_without_write
         let client = zbus::connection::Builder::unix_stream(b).p2p();
         let (server, client) = tokio::join!(server.build(), client.build());
         let _server = server.unwrap();
-        let result = probe(&client.unwrap()).await;
-        if owner_change || scan_change || invalid_paths {
+        let result = timeout(Duration::from_secs(2), probe_mode(&client.unwrap(), scan))
+            .await
+            .unwrap();
+        if owner_change || scan_change || invalid_paths || (scan && mode == 3) {
             assert!(result.is_err());
         } else {
             let value = serde_json::to_value(result.unwrap()).unwrap();
             assert_eq!(value["networks"][0]["ssid"], "合成 <img src=x>");
             assert_eq!(value["networks"][0]["connected"], true);
-            assert_eq!(value["scan_requested"], false);
+            assert_eq!(value["scan_requested"], scan);
+            assert_eq!(
+                value["source"],
+                if scan {
+                    "station_scan"
+                } else {
+                    "networkmanager_cache"
+                }
+            );
             assert_eq!(value["hardware_mutations"], false);
             let encoded = value.to_string();
             assert!(!encoded.contains("private synthetic"));

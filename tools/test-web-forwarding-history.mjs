@@ -55,6 +55,32 @@ function fixture({shared={pending:null,archives:[]},full=false,onRequest,onSave,
  const f=fixture();f.status.enabled=false;await f.read();await f.prepare();assert.equal(f.$('forwarding-history-commit').disabled,true);await f.commit();assert.equal(f.calls.filter(c=>c.op==='forwarding_history_commit').length,0);
 }
 {
+ let denied=false;
+ const f=fixture({onRequest:c=>{if(denied&&c.op==='forwarding_status')throw Object.assign(Error(),{httpStatus:403});}});
+ f.status.enabled=false;f.status.delivery_api=false;await f.read();
+ assert.match(f.$('forwarding-history-state').textContent,/设备未提供投递服务/);
+ assert.equal(f.$('forwarding-history-prepare').disabled,false);await f.prepare();
+ assert.ok(f.$('forwarding-history-preview').children.length);assert.equal(f.$('forwarding-history-commit').disabled,true);
+ const saved=clone(f.shared.pending);denied=true;await f.read();
+ assert.match(f.$('forwarding-history-state').textContent,/所有者账号/);
+ assert.equal(f.$('forwarding-history-preview').children.length,0);
+ assert.equal(f.$('forwarding-history-targets').children.length,0);
+ assert.equal(f.$('forwarding-history-query').disabled,true);
+ assert.equal(f.$('forwarding-history-prepare').disabled,true);assert.deepEqual(f.shared.pending,saved);
+ denied=false;await f.read();assert.ok(f.$('forwarding-history-preview').children.length);
+ assert.equal(f.$('forwarding-history-query').disabled,false);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_history_prepare').length,1);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_history_commit').length,0);
+}
+{
+ const f=fixture();await f.read();await f.prepare();await f.commit();await f.archive();
+ assert.ok(f.$('forwarding-history-saved').children.length);
+ let resolve;f.panel.loadPending=()=>new Promise(done=>{resolve=done;});
+ const reading=f.read();f.panel.reset();resolve(f.shared.archives[0].record);await reading;
+ assert.equal(f.panel.pending,null);assert.equal(f.$('forwarding-history-saved').children.length,0);
+ assert.equal(f.$('forwarding-history-query').disabled,true);
+}
+{
  let release;const delayed=new Promise(r=>release=r);const f=fixture({onRequest:async c=>{if(c.op==='forwarding_history_prepare')await delayed;}});await f.read();const running=f.prepare();await new Promise(r=>setImmediate(r));f.panel.reset();release();await running;assert.equal(f.shared.pending.confirmation_id,null);assert.equal(f.$('forwarding-history-commit').disabled,true);assert.equal(f.calls.filter(c=>c.op==='forwarding_history_commit').length,0);
 }
 {
@@ -67,3 +93,12 @@ function fixture({shared={pending:null,archives:[]},full=false,onRequest,onSave,
  await f.panel.action(g=>f.panel.cancel(g));await f.archive();f.$('forwarding-history-after').value='9223372036854775808';await f.prepare();assert.equal(f.calls.filter(c=>c.op==='forwarding_history_prepare').length,1);
 }
 console.log('Historical forwarding UI passed: explicit preview, durable CAS before one commit, full consent, OFF guard, lost responses, Unknown preservation, storage/logout races, cross-tab admission, challenge binding, bounded inputs and explicit archive; synthetic only.');
+
+{
+ const f=fixture({onRequest:c=>c.op==='forwarding_rules'?
+  {enabled:true,generation:1,targets:[{id:target,kind:'dingtalk',credentials_redacted:true}],rules:[{id:rule,targets:[target],share:'missed_call'}]}:undefined});
+ f.status.missed_call_supported=true;
+ await f.read();assert.equal(f.$('forwarding-history-prepare').disabled,true);
+ assert.equal(f.$('forwarding-history-targets').options.length,0);assert.match(f.$('forwarding-history-state').textContent,/通话通知不参与补发/);
+ await f.prepare();assert.ok(!f.calls.some(c=>c.op==='forwarding_history_prepare'));
+}

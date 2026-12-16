@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
 """Actual built candidate in Chromium: CSP, WASM, native crypto and offline SW."""
-import argparse,hashlib,http.server,json,mimetypes,pathlib,select,subprocess,threading,time
-from playwright.sync_api import sync_playwright
+import argparse,hashlib,http.server,json,pathlib,select,subprocess,threading,time
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 BASE='/RustSimHub/configurator/'
+# Keep the candidate's types deterministic across hosts, including WASM streaming.
+ASSET_TYPES={
+    '.html':'text/html', '.css':'text/css', '.js':'text/javascript', '.mjs':'text/javascript',
+    '.json':'application/json', '.svg':'image/svg+xml', '.wasm':'application/wasm',
+    '.webmanifest':'application/manifest+json', '.md':'text/markdown',
+}
+
+
+def asset_type(path):
+    return ASSET_TYPES.get(path.suffix.lower(),'application/octet-stream')
+
+
 def run(site,binary,output):
+    from playwright.sync_api import sync_playwright
     output.mkdir(mode=0o700)
     peer=subprocess.Popen([str(binary)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
     lock=threading.Lock()
@@ -16,7 +28,7 @@ def run(site,binary,output):
             self.send_response(200);self.send_header('Content-Type',mime);self.send_header('Content-Length',str(len(body)));self.send_header('Cache-Control','no-store');self.end_headers();self.wfile.write(body)
         def do_GET(self):
             name=BASE+'index.html' if self.path==BASE else self.path
-            if name in allowed:return self.send(allowed[name].read_bytes(),mimetypes.guess_type(name)[0] or 'application/octet-stream')
+            if name in allowed:return self.send(allowed[name].read_bytes(),asset_type(allowed[name]))
             if name=='/csp-probe.js':return self.send(b"try{eval('1');window.cspBlocked=false}catch{window.cspBlocked=true}",'text/javascript')
             if name=='/product-crypto.js':
                 source=(ROOT/'tools/test-web-recovery-session.mjs').read_text().replace("'/wasm/","'"+BASE+"wasm/").replace("'/configurator/src/","'"+BASE+"src/")

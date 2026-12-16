@@ -10,8 +10,25 @@ const forwardingModule=await readFile(new URL('../crates/edge/src/web/forwarding
 const {ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,pendingInput:forwardingPendingInput}=await import('data:text/javascript;base64,'+forwardingModule.toString('base64'));
 if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto});
 async function module(name){const b=await readFile(new URL('../crates/edge/src/web/'+name,import.meta.url));return import('data:text/javascript;base64,'+b.toString('base64'));}
-const {SessionKeeper}=await module('session.js'),{DailyPhone}=await module('phone.js'),{prove,hex,unhex}=await module('proof.js');
+const {SessionKeeper,saveTabSession,readTabSession,forgetTabSession}=await module('session.js'),{DailyPhone}=await module('phone.js'),{prove,hex,unhex}=await module('proof.js');
 const token='a'.repeat(64),ok={renewed:true,token:'b'.repeat(64),expires_in_seconds:900,recent_owner_login_refreshed:false};
+{
+ const map=new Map(),env={sessionStorage:{getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)}};
+ const pin='c'.repeat(64),clientKey='d'.repeat(64);
+ const value={token,pin,clientKey,remaining:86400000};
+ for(const [device,key,now] of [[pin,clientKey,999],[pin,clientKey,86401000],['e'.repeat(64),clientKey,1300],[pin,'e'.repeat(64),1300]]){
+  saveTabSession(value,env,1000);
+  assert.deepEqual(readTabSession(pin,clientKey,env,1300),{token,pin,clientKey,savedAt:1000,expiresAt:86401000});
+  assert.equal(readTabSession(device,key,env,now),null);
+  assert.equal(map.size,0);
+ }
+ saveTabSession(value,env,1000);
+ forgetTabSession(env);
+ assert.equal(readTabSession(pin,clientKey,env,1300),null);
+ const unavailable={get sessionStorage(){throw Error('storage blocked');}};
+ saveTabSession(value,unavailable,1000);
+ assert.equal(readTabSession(pin,clientKey,unavailable,1000),null);
+}
 const deferred=()=>{let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};};
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 function clock(){let now=0,next=1;const timers=new Map();return {performance:{now:()=>now},setTimeout(fn,ms){const id=next++;timers.set(id,{fn,end:now+ms});return id;},clearTimeout(id){timers.delete(id);},setInterval(){return 0;},clearInterval(){},advance(ms){now+=ms;for(const [id,t] of [...timers])if(t.end<=now){timers.delete(id);t.fn();}},timers};}
@@ -20,6 +37,17 @@ function clock(){let now=0,next=1;const timers=new Map();return {performance:{no
  await k.ensure();assert.equal(requests.length,0);
  for(let i=0;i<4;i++){c.advance(720000);await k.ensure();assert.equal(k.deadline,c.performance.now()-1000+900000);}
  assert.equal(requests.length,4);assert.equal(c.timers.size,0);assert.equal(k.sessionToken,current);assert.notEqual(current,token);assert.equal(new Set(requests).size,4);
+}
+{
+ const c=clock();let requests=0,current=token;
+ const k=new SessionKeeper({env:c,token:()=>current,apply:(_,next)=>{current=next;},
+  renew:async()=>{requests++;return {...ok,expires_in_seconds:86400};}});
+ k.resume(token,86400*1000);
+ assert.equal(k.remaining(),86400000);
+ c.advance(900001);await k.ensure();assert.equal(requests,0);
+ c.advance(86400000-900001-120000);await k.ensure();assert.equal(requests,1);
+ assert.equal(k.deadline,c.performance.now()+86400000);
+ c.advance(86400000);await assert.rejects(k.ensure(),/过期/);assert.equal(requests,1);
 }
 {
  const c=clock(),gate=deferred();let requests=0,current=token;const k=new SessionKeeper({env:c,token:()=>current,apply:(_,next)=>{current=next;},renew:async()=>{requests++;return gate.promise;}});k.start(token,900);c.advance(720001);
@@ -38,7 +66,7 @@ for(const stop of ['timeout','reset','replace']){
  if(stop!=='timeout')gate.resolve(ok);await rejected;if(stop==='timeout')gate.resolve(ok);await turn();assert.equal(c.timers.size,0);
  if(stop==='reset'){k.start(token,900);assert.equal(k.failed,false);assert.equal(k.deadline,c.performance.now()+900000);}
 }
-class Element{constructor(){this.value='';this.textContent='';this.children=[];}setAttribute(name,value){this[name]=String(value);}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}}
+class Element{constructor(){this.value='';this.textContent='';this.children=[];this.dataset={};}append(...items){this.children.push(...items);}replaceChildren(...items){this.children=items;}setAttribute(){}removeAttribute(){}addEventListener(){}}
 const callId='00000000-0000-4000-8000-000000000001',lease={call_id:callId,line:2,boot:'e'.repeat(64),generation:1,expires_in_seconds:30};
 const device=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']),client=await crypto.subtle.generateKey('Ed25519',false,['sign','verify']);
 const pin=new Uint8Array(await crypto.subtle.exportKey('raw',device.publicKey)),pub=new Uint8Array(await crypto.subtle.exportKey('raw',client.publicKey));
@@ -46,7 +74,7 @@ async function appFixture({denied=false,wait=null,owner=false}={}){
  const c=clock(),elements=new Map(),sent=[];const $=id=>{if(!elements.has(id))elements.set(id,new Element());return elements.get(id);};
  const document={getElementById:$,createElement:()=>new Element(),querySelectorAll:()=>[],addEventListener(){}};
  let transcript;const audio={state:'active',stops:0,starts:0,context:{token,lease},async stop(){this.stops++;this.state='closed';},async start(){this.starts++;},updateAuthentication(old,next){assert.equal(this.context.token,old);this.context={...this.context,token:next};},mute(){},async play(){}};
- const context={OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,TextDecoder,AbortController,AbortSignal,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,setInterval:c.setInterval,clearInterval:c.clearInterval,performance:c.performance,addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper,prove,hex,unhex,
+ const context={URLSearchParams,location:new URL('https://fixture.invalid/classic'),OperationReceipt:class{update(){}reset(){}},DiagnosticPanel:class{update(){}reset(){}},ConfigurationState:class{reset(){}},UsageStatsPanel:class{reset(){}},TestCenter:class{update(){}reset(){}},ForwardingPanel,ForwardingQuickTest,ForwardingHistory,historyPendingInput,forwardingPendingInput,document,crypto:webcrypto,TextEncoder,TextDecoder,AbortController,AbortSignal,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,setInterval:c.setInterval,clearInterval:c.clearInterval,performance:c.performance,addEventListener(){},indexedDB:{open:()=>({})},DailyPhone,NasBridgePanel,nasPendingInput,nasReceiptInput,ClientsPanel:class{reset(){}},SessionKeeper,prove,hex,unhex,
   AudioLink:class{constructor(){return audio;}},ConfigurationIndicator:class{async set(){}},CallTest:class{async stop(){}},ConsoleDashboard:class{reset(){}go(){}async signedIn(){}network(){}},NetworkPanel:class{stop(){}start(){}},EventSync:class{reset(){}},SmsManager:class{reset(){}},
   fetch:async(_url,options)=>{
    const body=JSON.parse(options.body),command=body.command;sent.push(command);let result;
@@ -74,9 +102,16 @@ async function appFixture({denied=false,wait=null,owner=false}={}){
  return {...context.fixture,c,$,audio,sent};
 }
 for(const owner of [false,true]){
- const f=await appFixture({owner});const originalContext=f.audio.context;f.c.advance(720001);await f.phone().refresh();
+ const f=await appFixture({owner});const originalContext=f.audio.context;
+ // A long-running call renews its 30-second lease independently of the session.
+ f.c.advance(711001);f.phone().lastRenew=f.c.performance.now();f.c.advance(9000);await f.phone().refresh();
  assert.deepEqual(f.sent.map(c=>c.op),['session_challenge','renew_session','line_status','call_status','renew_call','call_detail']);
  assert.equal(f.token(),ok.token);assert.equal(f.lease().generation,1);assert.equal(f.audio.stops,0);assert.equal(f.audio.starts,0);assert.equal(f.audio.context.lease,originalContext.lease);assert.equal(f.audio.context.token,ok.token);assert.equal(f.keeper().failed,false);
+}
+{
+ const f=await appFixture();f.c.advance(720001);await f.phone().refresh();
+ assert.equal(f.token(),ok.token);assert.equal(f.lease(),null);assert.equal(f.audio.state,'closed');
+ assert.equal(f.sent.some(c=>c.op==='renew_call'),false);
 }
 {
  const f=await appFixture({denied:true});f.c.advance(720001);await f.phone().refresh();assert.equal(f.lease(),null);assert.equal(f.audio.state,'closed');assert.equal(f.sent.filter(c=>c.op==='renew_call').length,0);

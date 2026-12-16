@@ -5,7 +5,7 @@
 //!
 //! The app parses responses itself: exactly one Content-Length, no
 //! Transfer-Encoding, and the connection closed after the body.
-use super::{forward, App, Rate};
+use super::{forward, App};
 use rustsimhub_wire::{
     AuthCommand, AuthRequest, Response as CoreResponse, AIRSIM_MAX_BODY, AUTH_PROTOCOL,
 };
@@ -335,10 +335,7 @@ async fn accept_loop(app: App, listener: TcpListener, control: bool, pcm: bool) 
 pub(super) async fn serve(app: App, local: impl Fn() -> Vec<IpAddr> + Send + 'static) {
     // Own budgets: held long polls must not starve the HTTPS page.
     let app = App {
-        rate: Arc::new(Mutex::new(Rate {
-            since: Instant::now(),
-            remaining: 120,
-        })),
+        rate: Arc::new(Mutex::new(crate::linux::ApiRate::independent())),
         limit: Arc::new(Semaphore::new(12)),
         ..app
     };
@@ -510,9 +507,9 @@ mod tests {
         );
         let wanted = listen_addresses(&[
             ip("127.0.0.1"),
-            ip("192.168.120.167"),
+            ip("192.168.77.167"),
             ip("10.55.0.2"),
-            ip("192.168.120.167"),
+            ip("192.168.77.167"),
         ]);
         let text: Vec<String> = wanted
             .iter()
@@ -521,9 +518,9 @@ mod tests {
         assert_eq!(
             text,
             [
-                "192.168.120.167:7592 true",
-                "192.168.120.167:7594 false",
-                "192.168.120.167:7593 false",
+                "192.168.77.167:7592 true",
+                "192.168.77.167:7594 false",
+                "192.168.77.167:7593 false",
                 "10.55.0.2:7592 true",
                 "10.55.0.2:7594 false",
                 "10.55.0.2:7593 false"
@@ -554,7 +551,7 @@ mod tests {
 
     pub(super) fn app(socket: std::path::PathBuf) -> App {
         let rate = || {
-            Arc::new(Mutex::new(Rate {
+            Arc::new(Mutex::new(crate::linux::Rate {
                 since: Instant::now(),
                 remaining: 120,
             }))
@@ -564,7 +561,7 @@ mod tests {
             uid: std::fs::metadata(socket.parent().unwrap()).unwrap().uid(),
             socket: Arc::new(socket),
             limit: Arc::new(Semaphore::new(8)),
-            rate: rate(),
+            rate: Arc::new(Mutex::new(crate::linux::ApiRate::independent())),
             legacy_compat: false,
             legacy_rate: rate(),
             legacy_limit: Arc::new(Semaphore::new(2)),

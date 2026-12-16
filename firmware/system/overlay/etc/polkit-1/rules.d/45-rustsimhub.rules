@@ -6,6 +6,7 @@ polkit.addRule(function(action, subject) {
     var allowed = ["org.freedesktop.ModemManager1.Messaging",
                    "org.freedesktop.ModemManager1.Voice",
                    "org.freedesktop.NetworkManager.network-control",
+                   "org.freedesktop.NetworkManager.wifi.scan",
                    "org.freedesktop.NetworkManager.checkpoint-rollback",
                    "org.freedesktop.NetworkManager.settings.modify.system"];
     if (subject.user === "rustsimhub-core" && allowed.indexOf(action.id) >= 0) {

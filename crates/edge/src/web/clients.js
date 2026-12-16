@@ -18,7 +18,7 @@ export function clientsInput(rows){
  return rows.map(r=>{if(typeof r?.id!=='string'||!r.id||r.id.length>128||!['owner','client','nas'].includes(r.kind)||typeof r.active!=='boolean'||!Number.isSafeInteger(r.generation)||r.generation<0)throw Error('已授权条目格式无效');return {id:r.id,public_key:[...r.public_key],hex:keyHex(r.public_key),kind:r.kind,scopes:scopeNames(r.scopes),generation:r.generation,active:r.active};});
 }
 export class ClientsPanel {
- constructor({document,request,confirm}){this.doc=document;this.request=request;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
+ constructor({document,request,confirm,onClients=null,onUnavailable=null}){this.doc=document;this.onUnavailable=onUnavailable;this.onClients=onClients;this.request=request;this.confirm=confirm;this.$=id=>document.getElementById(id);this.generation=0;
   this.$('clients-open-pairing').onclick=()=>void this.openPairing();
   this.$('clients-refresh').onclick=()=>void this.refresh();
   this.reset();
@@ -29,7 +29,14 @@ export class ClientsPanel {
  state(text){this.$('clients-state').textContent=text;}
  async run(fn){if(this.busy)return false;const g=this.generation;this.busy=true;this.buttons(true);
   try{await fn(g);return true;}
-  catch(error){if(g===this.generation)this.state(`${error.message||'操作失败'}；如果提示被拒绝，请用所有者重新登录（需最近5分钟内）后再试。`);return false;}
+  catch(error){
+   if(g===this.generation){
+    for(const id of ['clients-pending','clients-list'])this.$(id).replaceChildren();
+    const hint=this.onUnavailable?.(error.cause??error);
+    this.state(!this.uncertain&&typeof hint==='string'?hint:`${error.message||'操作失败'}；如果提示被拒绝，请用所有者重新登录（需最近5分钟内）后再试。`);
+   }
+   return false;
+  }
   finally{if(g===this.generation){this.busy=false;this.buttons(false);}}
  }
  openPairing(){return this.run(async g=>{
@@ -52,6 +59,7 @@ export class ClientsPanel {
  }
  row(parent,lines,label,onClick){const item=this.doc.createElement('div'),text=this.doc.createElement('span');item.className='row';text.className='mono';text.textContent=lines.join('\n');item.append(text);if(onClick){const button=this.doc.createElement('button');button.textContent=label;button.onclick=()=>void onClick();item.append(button);}parent.append(item);}
  render(g,pending,clients){
+  this.onClients?.(clients);
   this.$('clients-pending').replaceChildren();this.$('clients-list').replaceChildren();
   for(const p of pending)this.row(this.$('clients-pending'),[`申请编号：${p.id}`,`类型：${p.kind}（${KINDS[p.kind]}）`,`公钥：${p.hex}`,`权限：${scopeText(p.scopes)}`,`剩余 ${p.expires_in_seconds} 秒`],'核对后批准',()=>this.approve(g,p));
   for(const c of clients.filter(c=>c.active&&c.kind!=='owner'))this.row(this.$('clients-list'),[`类型：${c.kind}（${KINDS[c.kind]}） · 第 ${c.generation} 代`,`公钥：${c.hex}`,`权限：${scopeText(c.scopes)}`],'撤销',()=>this.revoke(g,c));
@@ -61,7 +69,7 @@ export class ClientsPanel {
  approve(view,p){return this.run(async g=>{
   if(view!==g)throw Error('列表已过期，请刷新');
   if(!this.confirm(`批准这台${KINDS[p.kind]}？\n申请编号：${p.id}\n公钥：${p.hex}\n权限：${scopeText(p.scopes)}\n请逐字核对公钥与对方显示的一致。`))return;
-  let r;try{r=await this.request({op:'approve',pairing_id:p.id,public_key:p.public_key,kind:p.kind,scopes:p.scopes});}catch(error){this.current(g);this.uncertain={op:'approve',hex:p.hex};throw Error('批准结果未确认，请点“刷新列表”核对；不会自动重试');}
+  let r;try{r=await this.request({op:'approve',pairing_id:p.id,public_key:p.public_key,kind:p.kind,scopes:p.scopes});}catch(error){this.current(g);this.uncertain={op:'approve',hex:p.hex};throw Error('批准结果未确认，请点“刷新列表”核对；不会自动重试',{cause:error});}
   this.current(g);
   if(!r||!same(r.public_key,p.public_key)||r.kind!==p.kind||r.active!==true||scopeNames(r.scopes).join()!==p.scopes.join()){this.uncertain={op:'approve',hex:p.hex};throw Error('批准回复与申请不一致，请点“刷新列表”核对');}
   await this.load(g);this.state(`已批准：${p.hex}`);
@@ -69,7 +77,7 @@ export class ClientsPanel {
  revoke(view,c){return this.run(async g=>{
   if(view!==g)throw Error('列表已过期，请刷新');
   if(!this.confirm(`撤销这台${KINDS[c.kind]}？撤销后它立即退出，需要重新申请并批准。\n公钥：${c.hex}`))return;
-  let r;try{r=await this.request({op:'revoke',public_key:c.public_key});}catch(error){this.current(g);this.uncertain={op:'revoke',hex:c.hex};throw Error('撤销结果未确认，请点“刷新列表”核对');}
+  let r;try{r=await this.request({op:'revoke',public_key:c.public_key});}catch(error){this.current(g);this.uncertain={op:'revoke',hex:c.hex};throw Error('撤销结果未确认，请点“刷新列表”核对',{cause:error});}
   this.current(g);if(r?.ok!==true){this.uncertain={op:'revoke',hex:c.hex};throw Error('设备未确认撤销，请点“刷新列表”核对');}
   await this.load(g);this.state(`已撤销：${c.hex}`);
  });}

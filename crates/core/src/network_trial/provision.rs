@@ -44,11 +44,12 @@ impl Credentials {
     fn valid(&self) -> bool {
         rustsimhub_wire::wifi_credentials_valid(&self.ssid, &self.passphrase)
     }
-    fn fingerprint(&self) -> [u8; 32] {
+    fn fingerprint(&self, save_when_ready: bool) -> [u8; 32] {
         let mut h = Sha256::new();
         h.update((self.ssid.len() as u64).to_be_bytes());
         h.update(self.ssid.as_bytes());
         h.update(self.passphrase.as_bytes());
+        h.update([u8::from(save_when_ready)]);
         h.finalize().into()
     }
 }
@@ -121,6 +122,7 @@ struct ManagerGate {
     auth: Arc<Mutex<Auth>>,
     token: String,
     expected: Principal,
+    save_when_ready: bool,
 }
 impl Gate for ManagerGate {
     async fn check(&self) -> Result<()> {
@@ -194,6 +196,9 @@ trait ProvisionBackend {
     fn rollback(&mut self) -> impl std::future::Future<Output = Result<()>> + Send;
 }
 trait ProvisionGate: Gate {
+    fn save_when_ready(&self) -> bool {
+        false
+    }
     // Admission and consumption share this original actor's sequence. A
     // rejected/unexecuted pending request is not authority for any effect.
     async fn admit_control(
@@ -221,7 +226,11 @@ trait ProvisionGate: Gate {
         }
     }
 }
-impl ProvisionGate for ManagerGate {}
+impl ProvisionGate for ManagerGate {
+    fn save_when_ready(&self) -> bool {
+        self.save_when_ready
+    }
+}
 trait TrialAudit: Sync {
     fn limit(&self) -> Duration;
     fn deadline(&self) -> Instant {
@@ -244,6 +253,22 @@ impl TrialAudit for Audit {
     async fn finish_trial(&self, state: State, _: Option<&ControlAuthority>) -> Result<()> {
         self.finish(state)
     }
+}
+async fn save_ready_trial(
+    b: &mut impl ProvisionBackend,
+    g: &impl ProvisionGate,
+    c: &Credentials,
+    id: &str,
+    a: &impl TrialAudit,
+    state: &tokio::sync::Mutex<State>,
+    authority: &ControlAuthority,
+) -> Result<bool> {
+    g.check_control(authority, true).await?;
+    a.confirm_control(id, authority).await?;
+    *state.lock().await = State::Saving;
+    b.commit(c).await?;
+    g.check_control(authority, true).await?;
+    Ok(true)
 }
 async fn run_trial(
     b: &mut impl ProvisionBackend,
@@ -272,6 +297,10 @@ async fn run_trial(
             } else {
                 State::Connecting
             };
+            if ready && g.save_when_ready() {
+                pending_authority = Some(ControlAuthority::Normal);
+                return save_ready_trial(b, g, &c, id, a, state, &ControlAuthority::Normal).await;
+            }
             tokio::select! {
                 message=rx.recv()=>{
                     let Some(control)=message else { return Ok(false); };
@@ -281,12 +310,7 @@ async fn run_trial(
                     let authority=pending_authority.as_ref().ok_or(Error::Forbidden)?;
                     if !control.confirm { g.check_control(authority,false).await?; return Ok(false); }
                     if !ready { return Err(Error::Forbidden); }
-                    g.check_control(authority,true).await?;
-                    a.confirm_control(id,authority).await?;
-                    *state.lock().await=State::Saving;
-                    b.commit(&c).await?;
-                    g.check_control(authority,true).await?;
-                    return Ok(true);
+                    return save_ready_trial(b, g, &c, id, a, state, authority).await;
                 }
                 _=g.wait_control_tick()=>{}
             }
@@ -321,12 +345,20 @@ pub async fn authorized(auth: Arc<Mutex<Auth>>, command: AuthCommand) -> Result<
         return Err(Error::Forbidden);
     }
     let hidden = matches!(&command, AuthCommand::WifiBeginHidden { .. });
+    let save_when_ready = matches!(
+        &command,
+        AuthCommand::WifiBegin {
+            save_when_ready: true,
+            ..
+        }
+    );
     match command {
         AuthCommand::WifiBegin {
             token,
             idempotency_key,
             ssid,
             passphrase,
+            ..
         }
         | AuthCommand::WifiBeginHidden {
             token,
@@ -349,10 +381,10 @@ pub async fn authorized(auth: Arc<Mutex<Auth>>, command: AuthCommand) -> Result<
             let fingerprint = if hidden {
                 let mut h = Sha256::new();
                 h.update(b"RustSimHub.USB.HiddenWifi.v1\0");
-                h.update(credentials.fingerprint());
+                h.update(credentials.fingerprint(false));
                 h.finalize().into()
             } else {
-                credentials.fingerprint()
+                credentials.fingerprint(save_when_ready)
             };
             let mut active = ACTIVE.try_lock().map_err(|_| Error::Busy)?;
             if let Some(old) = active.as_ref() {
@@ -399,6 +431,7 @@ pub async fn authorized(auth: Arc<Mutex<Auth>>, command: AuthCommand) -> Result<
                     auth,
                     token,
                     expected: p,
+                    save_when_ready,
                 };
                 let mut backend = NmProvision {
                     hidden,
@@ -445,6 +478,20 @@ pub async fn authorized(auth: Arc<Mutex<Auth>>, command: AuthCommand) -> Result<
             let active = ACTIVE.try_lock().map_err(|_| Error::Busy)?;
             let s = active.as_ref().ok_or(Error::Forbidden)?;
             s.owned_by(&trial_id, &p)?;
+            let state = *s.state.lock().await;
+            Ok(view(&s.id, state, s.deadline))
+        }
+        AuthCommand::WifiConnectStatus {
+            token,
+            idempotency_key,
+        } => {
+            let p = manager(auth, token).await?;
+            let active = ACTIVE.try_lock().map_err(|_| Error::Busy)?;
+            let s = active
+                .as_ref()
+                .filter(|s| s.key == idempotency_key)
+                .ok_or(Error::Forbidden)?;
+            s.owned_by(&s.id, &p)?;
             let state = *s.state.lock().await;
             Ok(view(&s.id, state, s.deadline))
         }
@@ -537,6 +584,7 @@ fn settings_mode(c: &Credentials, id: &str, confirmed: bool, hidden: bool) -> Re
                 ("interface-name".into(), string("wlan0")),
                 ("autoconnect".into(), OwnedValue::from(confirmed)),
                 ("autoconnect-priority".into(), OwnedValue::from(50i32)),
+                ("autoconnect-retries".into(), OwnedValue::from(0i32)),
             ]),
         ),
         (

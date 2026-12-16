@@ -131,12 +131,16 @@ def run(out, cache, scanner):
     stages = {'baseline': stage}
     nominal = out / 'nominal-stage'
     shutil.copytree(stage, nominal)
-    go_mod = (nominal / 'go.mod').read_text()
-    assert go_mod.count(MODULE + ' v1.4.2') == 1
-    (nominal / 'go.mod').write_text(go_mod.replace(MODULE + ' v1.4.2', MODULE + ' v1.5.3'))
-    sums = (nominal / 'go.sum').read_text().splitlines()
-    sums += [MODULE + ' v1.5.3 ' + versions[1]['module_sum'], MODULE + ' v1.5.3/go.mod ' + versions[1]['go_mod_sum']]
+    # The shared template pins the nominal release. Only the disposable
+    # baseline needs the historical version and its verified checksums.
+    go_mod = (stage / 'go.mod').read_text()
+    assert go_mod.count(MODULE + ' v1.5.3') == 1
+    (stage / 'go.mod').write_text(go_mod.replace(MODULE + ' v1.5.3', MODULE + ' v1.4.2'))
+    sums = (stage / 'go.sum').read_text().splitlines()
+    # Match the canonical checksum ordering expected by the downstream stage.
     (nominal / 'go.sum').write_text('\n'.join(sorted(set(sums))) + '\n')
+    sums += [MODULE + ' v1.4.2 ' + versions[0]['module_sum'], MODULE + ' v1.4.2/go.mod ' + versions[0]['go_mod_sum']]
+    (stage / 'go.sum').write_text('\n'.join(sorted(set(sums))) + '\n')
     stages['nominal'] = nominal
     candidate = out / 'backport-stage'
     shutil.copytree(nominal, candidate)
@@ -162,6 +166,10 @@ def run(out, cache, scanner):
     for name, selected in stages.items():
         selected_env = dict(env, RSH_WS_EXPECT_PREDICTABLE='0' if name == 'backport' else '1')
         base.command(['go', 'mod', 'verify'], selected, env, out, name + '-module-verify')
+        resolved_module = json.loads(base.command(['go', 'list', '-mod=readonly', '-m', '-json', MODULE],
+                                                  selected, selected_env, out, name + '-websocket-version'))
+        assert resolved_module['Version'] == ('v1.4.2' if name == 'baseline' else 'v1.5.3')
+        assert ('Replace' in resolved_module) == (name == 'backport')
         # Only the isolated mask test enables legacy Seed semantics; all SDK
         # regressions/builds preserve the session's ordinary runtime settings.
         controlled = dict(selected_env, GODEBUG=env.get('GODEBUG', '') + ',randseednop=0')

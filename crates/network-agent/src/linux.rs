@@ -15,13 +15,16 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-const BASE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/network";
+#[path = "sms_storage.rs"]
+mod sms_storage;
+
+pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+pub(crate) const BASE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/network";
 const OUTPUT: &str = "/run/rustsimhub-network";
-const INPUT: &str = "/run/rustsimhub-network-input";
+pub(crate) const INPUT: &str = "/run/rustsimhub-network-input";
 const LIMIT: usize = rustsimhub_network_agent::MAX_STATE_BYTES;
 
-fn checked(p: &Path, uid: u32, mode: u32) -> Result<Vec<u8>> {
+pub(crate) fn checked(p: &Path, uid: u32, mode: u32) -> Result<Vec<u8>> {
     let f = OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)
@@ -49,7 +52,12 @@ fn directory(p: &str, mode: u32) -> Result<()> {
     }
     Ok(())
 }
-fn publish(dir: &str, name: &str, value: &impl serde::Serialize, mode: u32) -> Result<()> {
+pub(crate) fn publish(
+    dir: &str,
+    name: &str,
+    value: &impl serde::Serialize,
+    mode: u32,
+) -> Result<()> {
     let bytes = serde_json::to_vec(value)?;
     if bytes.len() > LIMIT {
         return Err("network report too large".into());
@@ -69,10 +77,13 @@ fn publish(dir: &str, name: &str, value: &impl serde::Serialize, mode: u32) -> R
     File::open(dir)?.sync_all()?;
     Ok(())
 }
-fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String> {
+pub(crate) fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String> {
     if !["/usr/bin/nmcli", "/usr/bin/mmcli", "/usr/sbin/nft"].contains(&program) {
         return Err("unknown network tool".into());
     }
+    bounded_command(program, args, input)
+}
+fn bounded_command(program: &str, args: &[&str], input: Option<&str>) -> Result<String> {
     let mut child = Command::new(program)
         .args(args)
         .env_clear()
@@ -255,7 +266,7 @@ fn now() -> Result<i64> {
         .as_secs()
         .try_into()?)
 }
-fn uptime_ms() -> Result<u64> {
+pub(crate) fn uptime_ms() -> Result<u64> {
     Ok((fs::read_to_string("/proc/uptime")?
         .split_whitespace()
         .next()
@@ -275,7 +286,32 @@ fn numeric(v: &Value, path: &str) -> Option<f64> {
     let n = v.pointer(path)?.as_str()?.parse::<f64>().ok()?;
     n.is_finite().then_some(n)
 }
-fn collect_radio(salt: &str) -> Result<(Value, String)> {
+fn fill_lte_sinr(cell: &mut Value, modem: &str, mut mmcli: impl FnMut(&[&str]) -> Result<String>) {
+    if cell["technology"] != "lte" || !cell["sinr"].is_null() {
+        return;
+    }
+    let Some(signal) = mmcli(&["-m", modem, "--signal-get", "-J", "--timeout=2"])
+        .ok()
+        .and_then(|response| serde_json::from_str::<Value>(&response).ok())
+    else {
+        return;
+    };
+    // LTE cell info can omit SINR even when ModemManager exposes LTE SNR.
+    if let Some(snr) =
+        numeric(&signal, "/modem/signal/lte/snr").filter(|snr| (-30.0..60.0).contains(snr))
+    {
+        cell["sinr"] = json!(snr);
+    } else if signal
+        .pointer("/modem/signal/refresh/rate")
+        .and_then(Value::as_str)
+        == Some("0")
+    {
+        // Set only the extended signal polling interval. The next sample reads
+        // the result. Leave any existing polling interval in place.
+        let _ = mmcli(&["-m", modem, "--signal-setup=15", "--timeout=2"]);
+    }
+}
+fn collect_modem() -> Result<(String, Value)> {
     let list = command("/usr/bin/mmcli", &["-L"], None)?;
     let paths: Vec<_> = list
         .split_whitespace()
@@ -292,8 +328,11 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
         return Err("one modem required".into());
     }
     let p = paths[0];
-    let all: Value = serde_json::from_str(&command("/usr/bin/mmcli", &["-m", p, "-J"], None)?)?;
-    let sim = text(&all, "/modem/generic/sim", 100).ok_or("SIM unavailable")?;
+    let all = serde_json::from_str(&command("/usr/bin/mmcli", &["-m", p, "-J"], None)?)?;
+    Ok((p.to_owned(), all))
+}
+fn sim_key(all: &Value, salt: &str) -> Result<String> {
+    let sim = text(all, "/modem/generic/sim", 100).ok_or("SIM unavailable")?;
     if !sim.starts_with("/org/freedesktop/ModemManager1/SIM/")
         || !sim
             .rsplit('/')
@@ -310,11 +349,15 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
         &text(&simdata, "/sim/properties/iccid", 32).ok_or("SIM unavailable")?,
     )
     .ok_or("invalid SIM")?;
-    let key = format!(
+    Ok(format!(
         "{:x}",
         Sha256::digest(format!("RustSimHub.NetworkMeter.v1\0{salt}\0{iccid}"))
-    );
-    let cells = command("/usr/bin/mmcli", &["-m", p, "--get-cell-info", "-J"], None)
+    ))
+}
+fn collect_radio(salt: &str) -> Result<(Value, String)> {
+    let (p, all) = collect_modem()?;
+    let key = sim_key(&all, salt)?;
+    let cells = command("/usr/bin/mmcli", &["-m", &p, "--get-cell-info", "-J"], None)
         .ok()
         .and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let mut cell = json!({"available":false,"bandwidth_mhz":null,"bandwidth_note":"ModemManager未提供当前带宽"});
@@ -369,6 +412,7 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
             break;
         }
     }
+    fill_lte_sinr(&mut cell, &p, |args| command("/usr/bin/mmcli", args, None));
     let list_field = |path: &str| -> Vec<String> {
         all.pointer(path)
             .and_then(Value::as_array)
@@ -385,9 +429,46 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
             .unwrap_or_default()
     };
     Ok((
-        json!({"available":true,"operator":text(&all,"/modem/3gpp/operator-name",128),"operator_code":text(&all,"/modem/3gpp/operator-code",8),"registration":text(&all,"/modem/3gpp/registration-state",32),"state":text(&all,"/modem/generic/state",32),"access_technologies":list_field("/modem/generic/access-technologies"),"signal_percent":numeric(&all,"/modem/generic/signal-quality/value"),"configured_bands":list_field("/modem/generic/current-bands"),"supported_bands":list_field("/modem/generic/supported-bands"),"serving_cell":cell}),
+        json!({"available":true,"operator":text(&all,"/modem/3gpp/operator-name",128),"operator_code":text(&all,"/modem/3gpp/operator-code",8),"registration":text(&all,"/modem/3gpp/registration-state",32),"state":text(&all,"/modem/generic/state",32),"access_technologies":list_field("/modem/generic/access-technologies"),"signal_percent":numeric(&all,"/modem/generic/signal-quality/value"),"signal_recent":signal_quality_recent(&all),"configured_bands":list_field("/modem/generic/current-bands"),"supported_bands":list_field("/modem/generic/supported-bands"),"serving_cell":cell}),
         key,
     ))
+}
+
+fn signal_quality_recent(value: &Value) -> Option<bool> {
+    let field = value.pointer("/modem/generic/signal-quality/recent")?;
+    if let Some(flag) = field.as_bool() {
+        return Some(flag);
+    }
+    match field.as_str()?.trim().to_ascii_lowercase().as_str() {
+        "yes" | "true" | "1" => Some(true),
+        "no" | "false" | "0" => Some(false),
+        _ => None,
+    }
+}
+fn mobile_data_radio(salt: &str) -> Result<crate::mobile_data::Radio> {
+    let (_, modem) = collect_modem()?;
+    let sim = sim_key(&modem, salt)?;
+    let mut net_ports = modem
+        .pointer("/modem/generic/ports")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|port| port.as_str()?.strip_suffix(" (net)"));
+    let data_interface = net_ports.next().filter(|name| cellular_interface(name));
+    let data_interface = data_interface
+        .filter(|_| net_ports.next().is_none())
+        .map(str::to_owned);
+    let home = modem
+        .pointer("/modem/3gpp/registration-state")
+        .and_then(Value::as_str)
+        == Some("home");
+    let operator = text(&modem, "/modem/3gpp/operator-code", 8);
+    Ok(crate::mobile_data::Radio {
+        sim,
+        home,
+        operator,
+        data_interface,
+    })
 }
 fn collect_devices() -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
     let raw = command(
@@ -585,6 +666,9 @@ pub fn run() -> Result<()> {
     if args == ["--checkpoint-stop"] {
         return lifecycle(true);
     }
+    if args == ["--sample-sim-sms-storage"] {
+        return sms_storage::collect();
+    }
     if !args.is_empty() {
         return Err("unknown operation".into());
     }
@@ -639,10 +723,17 @@ pub fn run() -> Result<()> {
     let mut sim = String::new();
     let mut applied: Option<(Vec<String>, Option<u64>, String)> = None;
     let mut last_save = Instant::now();
+    let mut roaming = crate::roaming::Monitor::new();
+    let mut mobile = crate::mobile_data::Monitor::new(&boot);
     loop {
         let timestamp = now()?;
         let tick = Instant::now();
-        if last_radio.elapsed() >= Duration::from_secs(15) {
+        let roam_request = roaming.pending(&boot);
+        let mobile_request = mobile.pending(&boot);
+        if roam_request.is_some()
+            || mobile_request.is_some()
+            || last_radio.elapsed() >= Duration::from_secs(15)
+        {
             match collect_radio(&state.salt) {
                 Ok((r, s)) => {
                     radio = r;
@@ -718,7 +809,23 @@ pub fn run() -> Result<()> {
             }
         }
         let (rate_rx, rate_tx) = counter_rates(last_counter, (rx, tx), previous.elapsed());
-        let status = json!({"schema":1,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        let data_roaming = roaming.tick(&sim, roam_request);
+        let mobile_data = mobile.tick(
+            &sim,
+            radio["operator_code"].as_str().filter(|code| {
+                radio["registration"] == "home" && crate::mobile_data::unicom_operator(Some(code))
+            }),
+            mobile_request,
+            crate::mobile_data::Guard {
+                quota_enabled: state.policy.enabled,
+                blocked: state.policy.enabled
+                    && (state.uncertain || usage.limit_reached || usage.remaining_bytes == 0),
+                measured_interfaces: &ifaces,
+            },
+            || mobile_data_radio(&state.salt),
+        );
+        let sms_storage = sms_storage::current(&boot, &sim);
+        let status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
         publish(OUTPUT, "status.json", &status, 0o640)?;
         if last_save.elapsed() >= Duration::from_secs(5) {
             publish(BASE, "meter.json", &state, 0o600)?;

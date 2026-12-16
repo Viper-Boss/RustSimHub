@@ -79,7 +79,7 @@ def dns_server(listener, control, close_at=None):
         listener.close()
 
 
-def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=False, close_at=None):
+def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=False, close_at=None, reject_request=None):
     assert 0 <= response_delay <= 2  # Test-only latency, never a timeout override.
     assert close_at in (None, 'tls', 'http', 'late_ack')
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -162,7 +162,12 @@ def tls_server(listener, control, cert, key, hold, response_delay=0, hold_first=
                     control.send({'event': 'peer_closed'})
                 else:
                     time.sleep(response_delay)
-                    stream.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+                    if len(ids) == reject_request:
+                        refusal = b'{"detail":"SYNTHETIC_REPLY_MUST_NOT_LEAK"}'
+                        headers = f'HTTP/1.1 503 Service Unavailable\r\nContent-Length: {len(refusal)}\r\nConnection: close\r\n\r\n'
+                        stream.sendall(headers.encode('ascii') + refusal)
+                    else:
+                        stream.sendall(b'HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
         assert control.recv() == 'stop'
         control.send({'http_requests': len(ids), 'handshake_failures': handshake_failures})
     finally:
@@ -237,13 +242,17 @@ def run_case(core_binary, worker_binary, mode):
         started = []
         path = str(base / 'runtime/core.sock')
 
-        def rpc(uid, command, protocol=4):
+        def rpc(uid, command, protocol=4, *, poll=False):
             request = {'protocol': protocol, 'id': str(uuid.uuid4()), 'command': command}
             result = subprocess.run([sys.executable, str(base / 'client.py'), '--client', path],
                 input=json.dumps(request), text=True, capture_output=True, timeout=5,
                 preexec_fn=drop(uid), cwd=base)
             assert result.returncode == 0, 'real Core transport failed'
             value = json.loads(result.stdout)
+            # The live worker may hold the queue lock while recording a receipt.
+            # Only the two bounded observations may wait for a busy read.
+            if poll and command['op'] == 'forwarding_receipts' and value.get('error') == 'busy':
+                return None
             assert 'error' not in value, 'real Core refused operation'
             return value
 
@@ -256,9 +265,14 @@ def run_case(core_binary, worker_binary, mode):
             return any(v.get('event') == name and (count is None or v.get('count') == count)
                        for v in events)
 
-        def receipts():
-            return rpc(EDGE, {'op': 'forwarding_receipts', 'token': owner,
-                'after': '0', 'limit': 32}, 2)['receipts']
+        def receipts(*, poll=False):
+            result = rpc(EDGE, {'op': 'forwarding_receipts', 'token': owner,
+                'after': '0', 'limit': 32}, 2, poll=poll)
+            return None if result is None else result['receipts']
+
+        def confirmed(expected):
+            rows = receipts(poll=True)
+            return rows is not None and sum(v['state'] == 'confirmed' for v in rows) == expected
 
         def count_receipts(state):
             return sum(v['state'] == state for v in receipts())
@@ -306,7 +320,7 @@ def run_case(core_binary, worker_binary, mode):
             else:
                 assert worker.wait(timeout=8) == 1
             if mode == 'confirmed':
-                wait_for(lambda: count_receipts('confirmed') == 2)
+                wait_for(lambda: confirmed(2))
             if mode == 'killed_after_post':
                 # No graceful cleanup can acknowledge the already received
                 # request. Kill both processes, then reopen the SAME private
@@ -338,7 +352,7 @@ def run_case(core_binary, worker_binary, mode):
                     worker.stdin.write(json.dumps(settings).encode())
                     worker.stdin.close()
                 wait_for(lambda: event('posted', 2), 8)
-                wait_for(lambda: count_receipts('confirmed') == 1)
+                wait_for(lambda: confirmed(1))
                 assert rpc(0, {'op': 'state'})['unknown'] == 1
             disabled = rpc(EDGE, {'op': 'set_forwarding_enabled', 'token': owner,
                 'expected_generation': 1, 'request_id': str(uuid.uuid4()), 'enabled': False}, 2)

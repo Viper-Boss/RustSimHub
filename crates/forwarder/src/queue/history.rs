@@ -298,7 +298,7 @@ impl Queue {
         id: &str,
         range: HistoryRange,
     ) -> Result<HistoryReceipt> {
-        let binding = Binding::from_recent_owner(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         let meta = self.fence(&binding, generation)?;
         range.validate(&binding.realm)?;
         self.expire_history()?;
@@ -366,7 +366,13 @@ impl Queue {
                     if !preview.range.targets.contains(target_id) || !targets.insert(target_id) {
                         continue;
                     }
-                    let exists: bool = self.conn.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? AND (generation=? OR state IN('queued','in_flight','unknown','confirmed')))", params![sms.id,target_id,generation as i64], |r| r.get(0))?;
+                    let exists: bool = self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? \
+                         AND ((generation=? AND state!='failed') \
+                         OR state IN('queued','in_flight','unknown','confirmed')))",
+                        params![sms.id, target_id, generation as i64],
+                        |r| r.get(0),
+                    )?;
                     if exists {
                         preview.already_queued_or_recorded += 1;
                         continue;
@@ -380,7 +386,16 @@ impl Queue {
                         .iter()
                         .find(|t| &t.id == target_id)
                         .ok_or(Error::Storage)?;
-                    let job_id = Uuid::new_v4().to_string();
+                    let existing_failed: Option<String> = self
+                        .conn
+                        .query_row(
+                            "SELECT id FROM jobs WHERE message_id=? AND target_id=? \
+                             AND generation=? AND line=? AND state='failed'",
+                            params![sms.id, target_id, generation as i64, line.0 as i64],
+                            |r| r.get(0),
+                        )
+                        .optional()?;
+                    let job_id = existing_failed.unwrap_or_else(|| Uuid::new_v4().to_string());
                     #[cfg(feature = "smtp-production-candidate")]
                     let request = crate::model::prepare_with_date(
                         target,
@@ -407,7 +422,7 @@ impl Queue {
             }
         }
         live(reader, &binding, Some(line))?;
-        if Binding::from_recent_owner(auth, token)? != binding {
+        if Binding::from_owner(auth, token)? != binding {
             return Err(Error::Forbidden);
         }
         let plan = serde_json::to_string(&SavedPlan {
@@ -435,7 +450,7 @@ impl Queue {
         id: &str,
         confirmation_id: &str,
     ) -> Result<HistoryReceipt> {
-        let binding = Binding::from_recent_owner(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         self.require_binding(&binding)?;
         self.expire_history()?;
         let (state, saved) = self.saved_history(&binding, id)?.ok_or(Error::Stale)?;
@@ -463,7 +478,7 @@ impl Queue {
         accept_full_text: bool,
     ) -> Result<HistoryReceipt> {
         let (id, confirmation_id) = confirmation;
-        let binding = Binding::from_recent_owner(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         self.require_binding(&binding)?;
         self.expire_history()?;
         let (state, saved) = self.saved_history(&binding, id)?.ok_or(Error::Stale)?;
@@ -541,7 +556,7 @@ impl Queue {
             requests.push(request);
         }
         live(reader, &binding, Some(line))?;
-        if Binding::from_recent_owner(auth, token)? != binding {
+        if Binding::from_owner(auth, token)? != binding {
             return Err(Error::Forbidden);
         }
         let tx = self.conn.transaction()?;
@@ -550,19 +565,72 @@ impl Queue {
             [],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        let mut new_inserts = 0usize;
+        for delivery in &saved.preview.deliveries {
+            let existing: Option<(i64, String, i64)> = tx
+                .query_row(
+                    "SELECT seq,id,line FROM jobs WHERE message_id=? AND target_id=? \
+                     AND generation=? AND state='failed'",
+                    params![delivery.message_id, delivery.target_id, generation as i64],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?;
+            if let Some((_, existing_id, existing_line)) = existing {
+                if existing_id != delivery.id || existing_line != line.0 as i64 {
+                    return Err(Error::Conflict);
+                }
+            } else {
+                new_inserts += 1;
+            }
+        }
         if pending < 0
             || total < 0
             || pending as usize + requests.len() > MAX_PENDING
-            || total as usize + requests.len() > MAX_RECEIPTS
+            || total as usize + new_inserts > MAX_RECEIPTS
         {
             return Err(Error::Full);
         }
         for (delivery, request) in saved.preview.deliveries.iter().zip(&requests) {
-            let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? AND (generation=? OR state IN('queued','in_flight','unknown','confirmed')))", params![delivery.message_id,delivery.target_id,generation as i64], |r| r.get(0))?;
+            let exists: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM jobs WHERE message_id=? AND target_id=? \
+                 AND ((generation=? AND state!='failed') \
+                 OR state IN('queued','in_flight','unknown','confirmed')))",
+                params![delivery.message_id, delivery.target_id, generation as i64],
+                |r| r.get(0),
+            )?;
             if exists {
                 return Err(Error::Conflict);
             }
-            tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
+            // Re-queue a definitively NotSubmitted (`failed`) job in place when
+            // secondary confirmation is bound to its exact original job ID, so
+            // prior batch receipts and archiveability remain intact.
+            let existing_seq: Option<i64> = tx
+                .query_row(
+                    "SELECT seq FROM jobs WHERE id=? AND message_id=? AND target_id=? \
+                     AND generation=? AND line=? AND state='failed'",
+                    params![
+                        delivery.id,
+                        delivery.message_id,
+                        delivery.target_id,
+                        generation as i64,
+                        line.0 as i64
+                    ],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(seq) = existing_seq {
+                let updated = tx.execute(
+                    "UPDATE jobs SET rule_id=?1,state='queued',attempt_id=NULL,request=?2 \
+                     WHERE seq=?3 AND id=?4 AND state='failed'",
+                    params![delivery.rule_id, request.as_str(), seq, delivery.id],
+                )?;
+                if updated != 1 {
+                    return Err(Error::Conflict);
+                }
+                tx.execute("DELETE FROM receipt_failure WHERE seq=?", [seq])?;
+            } else {
+                tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
+            }
         }
         tx.execute(
             "UPDATE history_batches SET state='submitted' WHERE id=? AND state='prepared'",
@@ -584,7 +652,7 @@ impl Queue {
         id: &str,
         confirmation_id: &str,
     ) -> Result<()> {
-        let binding = Binding::from_recent_owner(auth, token)?;
+        let binding = Binding::from_owner(auth, token)?;
         self.fence(&binding, generation)?;
         self.expire_history()?;
         let (state, saved) = self.saved_history(&binding, id)?.ok_or(Error::Stale)?;
