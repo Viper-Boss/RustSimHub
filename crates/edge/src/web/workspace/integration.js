@@ -28,7 +28,38 @@ const $$ = selector => [...document.querySelectorAll(selector)];
 const text = (value, fallback = '—') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
 const applicationVersion = sample => Number.isSafeInteger(sample?.firmware_epoch) && sample.firmware_epoch > 0
-  ? '应用 '+sample.firmware_epoch : null;
+  ? '固件 '+sample.firmware_epoch
+  : Number.isSafeInteger(sample?.build_epoch) && sample.build_epoch > 0 ? '固件 '+sample.build_epoch : null;
+
+function renderAppSpace(sample) {
+  const {app_storage_total_bytes:total, app_storage_free_bytes:free,
+    app_storage_used_bytes:used, app_storage_reserved_bytes:reserved} = sample;
+  const valid = Number.isSafeInteger(total) && total > 0 &&
+    Number.isSafeInteger(free) && free >= 0 && free <= total;
+  // Older devices only supply total and available. The difference includes reserved blocks.
+  const split = valid && Number.isSafeInteger(used) && used >= 0 &&
+    Number.isSafeInteger(reserved) && reserved >= 0 && used === total - free - reserved;
+  const mib = n => (n > 0 && n < 1048576 / 10 ? '<0.1' : (n / 1048576).toFixed(1))+' MiB';
+  const margin = 32 * 1048576;
+  const low = valid && free <= margin;
+  const available = valid ? mib(free) : '';
+  const budget = !valid ? '' : free < margin ? '距 32 MiB 预留线还差 '+mib(margin-free)
+    : free === margin ? '已达 32 MiB 预留线' : '扣除 32 MiB 升级预留后剩余 '+mib(free-margin);
+  for (const prefix of ['appSpace','perfApp']) {
+    const box = $(prefix);
+    box.hidden = !valid;
+    box.setAttribute('data-low',String(low));
+    $(prefix+'Free').textContent = available;
+    $(prefix+'Usage').style.width = valid ? (100 * ((split ? used : total-free) / total))+'%' : '0%';
+    $(prefix+'Reserved').style.width = split ? (100 * (reserved / total))+'%' : '0%';
+    $(prefix+'Budget').textContent = budget;
+  }
+  $('appSpaceTotal').textContent = !valid ? '' : split
+    ? '已用 '+mib(used)+' · 系统预留 '+mib(reserved)+' · 共 '+mib(total)
+    : '已用和系统预留合计 '+mib(total-free)+' / '+mib(total);
+  $('hwAppSpace').textContent = valid ? '可用 '+available+' / '+mib(total) : '—';
+}
+
 const bytes = value => { let n = finite(value); if (n === null || n < 0) return '—'; const units = ['B','KB','MB','GB','TB']; let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; } return `${n.toFixed(i ? 2 : 0)} ${units[i]}`; };
 function rate(value) {
   if (value === null) return '—';
@@ -94,13 +125,15 @@ function currentRadio(line,sample,cachedSignal=null) {
     signal_recent = false;
   } else if (!passive && monitorSignal !== null) {
     signal_percent = monitorSignal;
-    signal_recent = true;
+    // Unknown freshness (including older agents) is never a live gauge.
+    signal_recent = false;
   }
   return {...monitor,...passive,signal_percent,signal_recent,operator:networkView({cellular:{operator}}).operator};
 }
 
 const homeStates = new Set(['home','home-sms-only','home-csfb-not-preferred']);
 const roamingStates = new Set(['roaming','roaming-sms-only','roaming-csfb-not-preferred']);
+const isRegistered = state => homeStates.has(state) || roamingStates.has(state);
 const registrationLabels = new Map([
   ['idle','未注册'], ['home','已注册'], ['searching','搜索中'], ['denied','注册被拒绝'],
   ['roaming','漫游'], ['home-sms-only','仅短信'], ['roaming-sms-only','仅短信漫游'],
@@ -246,9 +279,23 @@ function networkTechnology(c) {
 
 function bindMobileData(view) {
   const toggle = $('topbarDataSwitch'), confirm = $('mobileDataConfirm');
-  let sample, dialog, pending;
+  const help = $('dataUnavailable');
+  let sample, dialog, pending, reason = '';
+  help.addEventListener('click', () => {
+    if (!reason || dialog || pending) return;
+    dialog = {info:reason};
+    $('mobileDataStep').textContent = '蜂窝数据';
+    $('mobileDataTitle').textContent = '为什么无法开启？';
+    $('mobileDataLine').textContent = [$('topbarOperator'),$('topbarLineNumber')].map(el=>el.textContent).join(' · ');
+    $('mobileDataNote').textContent = reason;
+    $('mobileDataCancel').textContent = '知道了';
+    confirm.hidden = confirm.disabled = true;
+    view.openModal('mobileDataModal');
+  });
   function reset() {
     clearInterval(dialog?.timer);
+    confirm.hidden = false;
+    $('mobileDataCancel').textContent = '取消';
     dialog = null;
     confirm.disabled = true;
   }
@@ -261,7 +308,8 @@ function bindMobileData(view) {
   window.addEventListener('hashchange',cancel);
   function paint() {
     toggle.disabled = !sample || !!pending;
-    toggle.title = pending ? '正在等待设备确认' : !sample ? '当前无法控制蜂窝数据' :
+    help.hidden = !reason || !!pending;
+    toggle.title = pending ? '正在等待设备确认' : !sample ? reason || '当前无法控制蜂窝数据' :
       sample.enabled ? '关闭蜂窝数据' : '开启蜂窝数据';
   }
   function finish(message) {
@@ -302,7 +350,7 @@ function bindMobileData(view) {
   });
   confirm.addEventListener('click',async () => {
     const step = dialog;
-    if (!step || confirm.disabled || sample?.version !== step.version || pending) return;
+    if (!step || step.info || confirm.disabled || sample?.version !== step.version || pending) return;
     if (step.token) {
       if (performance.now() >= step.deadline) await submit(true,step.token,step.version);
       return;
@@ -332,11 +380,19 @@ function bindMobileData(view) {
       view.toast('无法准备开启，请核对所有者登录和设备网络状态','info');
     }
   });
-  return (data,state) => {
-    sample = view.real && view.line?.status === 'ready' && data?.available === true &&
+  return (data,state,registration) => {
+    const roaming = roamingStates.has(registration);
+    const noProfile = data?.available === false && data.reason === '需要唯一、停用自动连接且能确认状态的普通蜂窝数据配置';
+    const off = view.real && view.line?.status === 'ready' && state === 'off';
+    reason = off && roaming ? '当前 SIM 卡正在漫游。此版本仅支持在归属网络开启普通蜂窝数据。' +
+      (noProfile ? '设备也没有可用的普通蜂窝数据配置。' : '') + '接收短信不需要打开流量，转发可使用 Wi-Fi。'
+      : off && noProfile ? '没有可用的普通蜂窝数据配置。需要一份关闭自动连接、与当前 SIM 卡匹配的配置。' : '';
+    help.textContent = reason ? roaming ? '漫游受限' : '配置不可用' : '';
+    help.title = reason;
+    sample = !reason && view.real && view.line?.status === 'ready' && data?.available === true &&
       typeof data.enabled === 'boolean' && /^[a-f0-9]{64}$/.test(data.version) ? data : null;
     toggle.setAttribute('aria-checked', String(state === 'on'));
-    if (dialog && (sample?.version !== dialog.version || sample.enabled)) cancel();
+    if (dialog && (dialog.info ? dialog.info !== reason : sample?.version !== dialog.version || sample.enabled)) cancel();
     if (pending && !view.current(pending.epoch)) finish();
     if (pending?.id && data?.request_id === pending.id && ['applied','rejected','unknown'].includes(data.state)) {
       finish(data.state === 'applied' && data.enabled === pending.enabled ?
@@ -408,6 +464,7 @@ export class DeviceIntegration {
     this.airsimPairingTimer = null;
     this.audio = new AudioLink($('callAudio'), (message, state) => {
       $('phone-audio-state').textContent = message;
+      $('phone-audio-state').dataset.normal = String(message === '声音已连接');
       $('phone-audio-state').classList.toggle('call-audio-status',state === 'active');
       if (state === 'active' || state === 'closed') this.phone?.render();
     });
@@ -499,7 +556,10 @@ export class DeviceIntegration {
       keypadInputId:'phone-number', pollWhen:() => (this.activePage === 'phone' && !document.hidden) || this.phone.managing,
       canDial:() => !this.communicationHold(),
       onCallStatus:status => this.renderCallStatus(status),
-      onRender:() => this.renderCallMeta(),
+      onRender:() => {
+        this.renderCallMeta();
+        if (this.pendingCallReveal && this.lastCallPhaseCode != null) this.revealCallControls(false, false);
+      },
       reviewContext:() => this.activePage==='phone'&&!document.hidden ? this.recordsViewEpoch : null,
       confirmManual:message=>confirm(message),
       ensureSession:() => this.api.session.ensure(), context:lease => ({token:this.api.token,lease}),
@@ -526,11 +586,7 @@ export class DeviceIntegration {
       canChange:() => !this.records?.job && !this.records?.needsReview('sms'),
       verifyOwner:() => this.verifySmsAction(),
       reviewButton:$('smsReviewChange'), onReviewChange:() => this.renderRecordActions(),
-      reloadInbox:async () => {
-        const ok = (await this.refreshLists(true))?.sms === true;
-        if (ok && this.activePage === 'messages' && $('trashCard').hidden) void this.readSmsOtp();
-        return ok;
-      },
+      reloadInbox:async () => (await this.refreshLists(true))?.sms === true,
       confirm:message => confirm(message), clearDetail:() => this.clearMessage(), onTrashRows:() => this.renderRecordActions(), onRead:id => this.markSmsRead(id)
     });
     window.addEventListener('pagehide', () => this.smsManager.reset());
@@ -545,7 +601,10 @@ export class DeviceIntegration {
     });
     document.addEventListener('visibilitychange', () => {
       if (this.configurationEnabled) void this.configurationIndicator.set(!document.hidden);
-      if (document.hidden) this.configurationState.reset();
+      if (document.hidden) {
+        this.configurationState.reset();
+        this.resetForwardingHealth();
+      }
       else {
         if (this.real && !this.statusPending) void this.refreshStatus();
         if (this.real && this.activePage === 'phone') void this.phone.refresh();
@@ -577,6 +636,7 @@ export class DeviceIntegration {
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
     this.updateMobileData = bindMobileData(this);
+    click('overviewForwardCheck', () => this.readForwardingHealth());
     click('endSession', () => this.signOut());
     click('accountLogout', () => this.signOut());
     click('accountReauth', () => this.reauthenticateAccount());
@@ -584,9 +644,23 @@ export class DeviceIntegration {
     click('accountCopyBrowser', () => this.copyText(this.browserKey(),'浏览器公钥已复制'));
     click('configurationStart', () => this.setConfiguration(true));
     click('configurationStop', () => this.setConfiguration(false));
+    click('prepaidStrip', () => {
+      if ($('prepaidStrip').hidden || this.activePage !== 'overview') return;
+      const card = $('prepaidCountdownCard');
+      card.hidden = !card.hidden;
+      $('prepaidStrip').setAttribute('aria-expanded', String(!card.hidden));
+      if (!card.hidden) {
+        const y = card.getBoundingClientRect().top - $('.topbar').getBoundingClientRect().bottom - 12;
+        window.scrollBy({top:y,behavior:'instant'});
+      }
+    });
     click('prepaidQuickReset', () => this.resetPrepaid());
     click('prepaidSettingsReset', () => this.resetPrepaid());
     click('prepaidSave', () => this.savePrepaid());
+    for (const id of ['prepaidRetry', 'prepaidOverviewRetry', 'prepaidOverviewCheck', 'prepaidSettingsCheck']) click(id, () => this.readPrepaid());
+    for (const event of ['input','change']) {
+      $('prepaidSettingsCard').addEventListener(event, () => this.editPrepaid());
+    }
     $('prepaidMode')?.addEventListener('change', () => this.syncPrepaidModeFields());
     $('prepaidPreset')?.addEventListener('change', () => this.applyPrepaidPreset());
     click('connectDevice', () => this.real ? location.hash = 'account' : this.openLogin());
@@ -721,8 +795,17 @@ export class DeviceIntegration {
     click('processPrevious', () => this.renderProcesses(this.processPage - 1));
     click('processNext', () => this.renderProcesses(this.processPage + 1));
     click('gnssRefresh', () => this.readGnss());
+    for (const [id,metric] of [['perfCpu','cpu'],['perfMemory','memory'],['overviewTemperature','temp'],['perfData',null],['perfStorage',null]]) {
+      $(id).addEventListener('click',event => {
+        if (event.ctrlKey || event.shiftKey || event.metaKey || event.altKey) return;
+        if ((this.trendMetric || null) !== metric) this.toggleTrendMetric(metric || this.trendMetric);
+      });
+    }
     $$('[data-trend-window]').forEach(button => {
       button.onclick = () => this.setTrendWindow(Number(button.dataset.trendWindow));
+    });
+    $$('[data-trend-metric]').forEach(button => {
+      button.onclick = () => this.toggleTrendMetric(button.dataset.trendMetric);
     });
     $('trendCursor').oninput = event => this.selectTrend(this.trendPoints()[event.target.valueAsNumber]);
     click('trendLive', () => {
@@ -755,6 +838,9 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.clearSystemReadings();
+      this.resetForwardingHealth();
+      this.clearPrepaid();
       this.clearSimPin();
       this.resetWifiEntry();
       this.usbShare.reset();
@@ -762,7 +848,10 @@ export class DeviceIntegration {
       this.smsRead.clear();
       document.documentElement.dataset.session = 'signed-out';
       this.line = null;
+      this.idleCallBadge = null;
       this.lastSignalCache = null;
+      this.lastRadioSample = null;
+      this.lastRadioAt = null;
       this.network = null;
       this.priorLineSample = null;
       this.traffic = new TrafficSamples();
@@ -933,35 +1022,144 @@ export class DeviceIntegration {
     }
     this.syncPrepaidModeFields();
   }
-  syncPrepaidButtons() {
-    const confirmed = Boolean(this.prepaidData?.sim_ready && this.prepaidData?.sim_tag);
-    if ($('prepaidSave')) $('prepaidSave').disabled = !confirmed;
-    const canReset = confirmed && Boolean(this.prepaidData?.enabled) && !this.prepaidResetting;
-    for (const id of ['prepaidQuickReset', 'prepaidSettingsReset']) {
-      if ($(id)) $(id).disabled = !canReset;
+  closePrepaidStrip() {
+    $('prepaidStrip').hidden = $('prepaidCountdownCard').hidden = true;
+    $('prepaidStrip').title = '';
+    $('prepaidStrip').setAttribute('aria-expanded','false');
+    for (const id of ['Alias','Days','Deadline','Reminder']) $('prepaidStrip'+id).textContent = '';
+  }
+  clearPrepaid() {
+    this.prepaidGeneration = (this.prepaidGeneration || 0) + 1;
+    this.prepaidData = this.prepaidDraftTag = this.pendingPrepaidResetId = this.prepaidTag = null;
+    this.prepaidReading = this.prepaidSaving = this.prepaidResetting = false;
+    this.prepaidRefreshAt = 0;
+    this.renderPrepaid({enabled:false,status:'disabled',targets:[]});
+    this.prepaidData = null;
+    this.syncPrepaidButtons();
+    $('prepaidSettingsPill').textContent = '待读取';
+    $('prepaidSettingsStatus').textContent = '等待读取当前 SIM 卡配置。';
+  }
+  editPrepaid() {
+    if (this.prepaidSaving || this.prepaidResetting) return;
+    if (this.prepaidData?.sim_ready && this.prepaidData.sim_tag) {
+      this.prepaidDraftTag = this.prepaidData.sim_tag;
+      this.showPrepaidDraft();
     }
   }
+  showPrepaidDraft() {
+    $('prepaidSettingsPill').textContent = '未保存';
+    $('prepaidSettingsPill').className = 'pill neutral';
+    $('prepaidSettingsStatus').textContent = $('prepaidEnabled').checked
+      ? '请先保存设置，启用后即可重新计时。' : '保存后关闭当前 SIM 卡的倒计时。';
+    this.syncPrepaidButtons();
+  }
+  syncPrepaidButtons() {
+    const confirmed = Boolean(this.prepaidData?.sim_ready && this.prepaidData?.sim_tag);
+    const busy = this.prepaidSaving || this.prepaidResetting || this.prepaidReading;
+    $('prepaidSave').disabled = !confirmed || Boolean(busy);
+    for (const id of ['prepaidRetry', 'prepaidOverviewRetry', 'prepaidOverviewCheck', 'prepaidSettingsCheck']) $(id).disabled = Boolean(busy);
+    $('prepaidRetry').hidden = confirmed && !this.prepaidReadError;
+    for (const field of $('prepaidSettingsCard').querySelectorAll('input,select')) {
+      field.disabled = Boolean(this.prepaidSaving || this.prepaidResetting || (!confirmed && !this.prepaidDraftTag));
+    }
+    const canReset = confirmed && this.prepaidData.enabled && !busy && !this.prepaidDraftTag;
+    for (const id of ['prepaidQuickReset', 'prepaidSettingsReset']) $(id).disabled = !canReset;
+  }
   async readPrepaid() {
-    if (!this.real) return;
+    if (!this.real || this.prepaidSaving || this.prepaidResetting) return;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
+    const current = () => this.current(epoch) && gen === this.prepaidGeneration;
+    this.prepaidReading = true;
+    this.prepaidRefreshAt = Date.now() + 60000;
+    $('prepaidSettingsStatus').textContent = '正在读取当前 SIM 卡配置…';
     this.syncPrepaidButtons();
     try {
-      const data = await this.api.auth({ op: 'prepaid_status' });
-      if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
+      const data = await this.readSnapshot({op:'prepaid_status'}, current);
+      if (!current()) return;
+      if (typeof data?.sim_ready !== 'boolean' || (data.sim_ready && !data.sim_tag)) throw Error('SIM 身份未确认');
       this.renderPrepaid(data);
     } catch {
-      if (this.current(epoch) && gen === this.prepaidGeneration) {
-        this.prepaidData = null;
+      if (!current()) return;
+      this.prepaidData = null;
+      this.prepaidReadError = true;
+      this.closePrepaidStrip();
+      $('prepaidReadWarning').hidden = false;
+      $('prepaidReadReason').textContent = '预付费卡倒计时暂时无法读取';
+      this.prepaidRefreshAt = Date.now() + 15000;
+      this.renderPrepaidReceipt(null);
+      $('prepaidSettingsPill').className = 'pill warning';
+      $('prepaidSettingsPill').textContent = '读取失败';
+      $('prepaidSettingsStatus').textContent = this.prepaidDraftTag
+        ? '读取失败，已保留填写内容。请重新读取，核对当前 SIM 卡后再保存。'
+        : '读取失败，请点击“重新读取”确认当前 SIM 卡。';
+    } finally {
+      if (current()) {
+        this.prepaidReading = false;
         this.syncPrepaidButtons();
-        if ($('prepaidCountdownCard')) $('prepaidCountdownCard').hidden = true;
       }
+    }
+  }
+  renderPrepaidReceipt(data) {
+    const notice = data?.sim_ready && data.enabled && data.last_notice;
+    const labels = {
+      queued: ['等待投递', 'neutral'],
+      in_flight: ['正在投递', 'neutral'],
+      confirmed: ['通道已确认接收', 'success'],
+      failed: ['投递失败，请查看转发记录', 'danger'],
+      cancelled: ['投递已取消', 'neutral'],
+      unknown: ['结果未知，请先核对收件情况', 'warning'],
+      not_queued: ['尚未入队，请检查转发通道', 'warning'],
+      unavailable: ['暂无回执，无法核实投递结果', 'warning']
+    };
+    const state = notice?.state || (notice?.delivered ? 'confirmed' : notice?.queued ? 'unavailable' : 'not_queued');
+    const [result, tone] = Object.hasOwn(labels, state) ? labels[state] : labels.unavailable;
+    const event = notice?.kind === 'prepaid_activation_reset' ? '重新计时通知'
+      : notice?.kind === 'prepaid_activation_daily_reminder' ? '到期提醒' : '提醒通知';
+    const when = Number.isSafeInteger(notice?.at) && notice.at > 0 && notice.at < 8640000000000
+      ? new Date(notice.at * 1000).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false}) : '';
+    for (const place of ['Overview', 'Settings']) {
+      const prefix = 'prepaid'+place;
+      const row = $(prefix+'Receipt');
+      row.hidden = !notice;
+      row.dataset.tone = tone;
+      $(prefix+'Event').textContent = notice ? '最近'+event+(when ? ' · '+when : '') : '';
+      $(prefix+'Result').textContent = notice ? result : '';
     }
   }
   renderPrepaid(data) {
     if (!data || !$('prepaidCountdownCard')) return;
+    const previousTag = this.prepaidTag;
+    const keepDraft = this.prepaidDraftTag && (!data.sim_ready || this.prepaidDraftTag === data.sim_tag);
+    const changed = this.prepaidDraftTag && !keepDraft;
+    if (!keepDraft) this.prepaidDraftTag = null;
+    if (data.sim_ready) {
+      if (this.prepaidTag !== data.sim_tag) this.pendingPrepaidResetId = null;
+      this.prepaidTag = data.sim_tag;
+    }
     this.prepaidData = data;
+    this.renderPrepaidReceipt(data);
+    this.prepaidReadError = false;
     const card = $('prepaidCountdownCard');
-    card.hidden = !data.enabled;
+    const waiting = data.sim_ready === false && this.line?.status === 'ready';
+    $('prepaidReadWarning').hidden = !waiting;
+    $('prepaidReadReason').textContent = waiting ? '正在确认倒计时对应的 SIM 卡' : '';
+    const strip = $('prepaidStrip');
+    if (!data.enabled || !data.sim_ready || !data.sim_tag) this.closePrepaidStrip();
+    else {
+      if (strip.hidden || previousTag !== data.sim_tag) {
+        card.hidden = true;
+        strip.setAttribute('aria-expanded','false');
+      }
+      strip.hidden = false;
+      strip.dataset.state = data.status || 'needs_setup';
+      $('prepaidStripAlias').textContent = text(data.alias,'当前 SIM 卡');
+      $('prepaidStripDays').textContent = data.status === 'expired' ? '已到期'
+        : Number.isInteger(data.remaining_days) ? data.remaining_days+' 天' : '待设置';
+      $('prepaidStripDeadline').textContent = data.effective_deadline || '待设置';
+      $('prepaidStripReminder').textContent = data.next_reminder_date || '—';
+      strip.title = [$('prepaidStripAlias').textContent,'预计到期 '+$('prepaidStripDeadline').textContent,
+        '下次提醒 '+$('prepaidStripReminder').textContent].join(' · ');
+    }
     card.dataset.prepaidState = data.status || 'disabled';
     if ($('prepaidAliasLabel')) $('prepaidAliasLabel').textContent = data.alias || (data.sim_tag ? `SIM-${data.sim_tag.slice(0, 6)}` : '当前 SIM 卡');
     const pillMap = {
@@ -978,6 +1176,8 @@ export class DeviceIntegration {
       el.textContent = pillText;
       el.className = `pill ${pillCls}`;
     }
+    $('prepaidRemainingCaption').textContent = data.mode === 'days' && Number.isInteger(data.days)
+      ? '剩余时间 · ' + data.days + ' 天周期' : '剩余时间';
     if ($('prepaidRemainingDays')) {
       if (data.status === 'expired') $('prepaidRemainingDays').textContent = '已到期';
       else if (typeof data.remaining_days === 'number') $('prepaidRemainingDays').textContent = `${data.remaining_days} 天`;
@@ -998,20 +1198,25 @@ export class DeviceIntegration {
       else if (data.status === 'expired') $('prepaidOverviewNote').textContent = '预计截止日已到，请核实运营商实际状态（本设备不推断已停机）。';
       else if (data.dropped_pending_notices > 0) $('prepaidOverviewNote').textContent = `存在 ${data.pending_notices_count || 0} 条待重发通知，另有 ${data.dropped_pending_notices} 条历史通知因队列上限被合并丢弃，请检查转发通道。`;
       else if (data.pending_notices_count > 0) $('prepaidOverviewNote').textContent = `有 ${data.pending_notices_count} 条通知待重试投递，本地重计状态已保留。`;
-      else if (data.last_notice && !data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = `最近一次推送未入队（${data.last_notice.error || '通道不可用'}），本地重计状态已保留。`;
-      else if (data.last_notice && data.last_notice.queued && !data.last_notice.delivered) $('prepaidOverviewNote').textContent = '最近一次推送已入转发队列，等待投递回执。';
       else $('prepaidOverviewNote').textContent = '';
     }
+    if (keepDraft) {
+      this.showPrepaidDraft();
+      if (!data.sim_ready) $('prepaidSettingsStatus').textContent = 'SIM 卡未就绪，已保留填写内容，请重新读取。';
+      return;
+    }
+    if (!data.sim_ready) $('prepaidSettingsPill').textContent = '等待 SIM 卡';
     if ($('prepaidEnabled')) $('prepaidEnabled').checked = Boolean(data.enabled);
     if ($('prepaidAlias')) $('prepaidAlias').value = data.alias || '';
     if ($('prepaidPreset')) $('prepaidPreset').value = data.preset || '180d';
     if ($('prepaidMode')) $('prepaidMode').value = data.mode || 'days';
-    if ($('prepaidDays') && data.days) $('prepaidDays').value = String(data.days);
-    if ($('prepaidMonths') && data.months) $('prepaidMonths').value = String(data.months);
+    $('prepaidDays').value = String(data.days || 180);
+    $('prepaidMonths').value = String(data.months || 6);
     if ($('prepaidLastDate')) $('prepaidLastDate').value = data.last_activity_date || '';
     if ($('prepaidPlanExpiry')) $('prepaidPlanExpiry').value = data.plan_expiry_date || '';
     if ($('prepaidHardDeadline')) $('prepaidHardDeadline').value = data.hard_deadline || '';
-    if ($('prepaidTimezone') && typeof data.timezone_offset_minutes === 'number') $('prepaidTimezone').value = String(data.timezone_offset_minutes);
+    $('prepaidTimezone').value = String(data.timezone_offset_minutes ?? 480);
+    $('prepaidPresetNote').textContent = '';
     if ($('prepaidActionHint')) $('prepaidActionHint').value = data.action_hint || '';
     const select = $('prepaidTargetId');
     if (select) {
@@ -1027,12 +1232,20 @@ export class DeviceIntegration {
         opt.textContent = `${t.kind} · ${t.id.slice(0, 8)}`;
         select.append(opt);
       }
+      if (data.target_id && !targets.some(target => target.id === data.target_id)) {
+        const old = document.createElement('option');
+        old.value = data.target_id;
+        old.textContent = '原提醒通道（暂不可用）';
+        select.append(old);
+      }
       select.value = data.target_id || '';
       if ($('prepaidTargetWarning')) {
-        const missing = data.enabled && (!data.forwarding_enabled || !targets.length || !select.value);
+        const missing = data.enabled && (data.forwarding_available === false || !data.forwarding_enabled || !targets.some(target => target.id === select.value));
         $('prepaidTargetWarning').hidden = !missing;
         if (missing) {
-          $('prepaidTargetWarning').textContent = !targets.length
+          $('prepaidTargetWarning').textContent = data.forwarding_available === false
+            ? '暂时无法读取转发通道，请稍后刷新。'
+            : !targets.length
             ? '当前尚未配置转发目标，请先在「短信转发」中配置钉钉等现有渠道。'
             : !data.forwarding_enabled
               ? '转发服务当前处于关闭状态，提醒推送将无法发出。'
@@ -1043,25 +1256,46 @@ export class DeviceIntegration {
     this.syncPrepaidModeFields();
     this.syncPrepaidButtons();
     if ($('prepaidSettingsStatus')) {
-      $('prepaidSettingsStatus').textContent = data.sim_ready ? '已按本机稳定 SIM 身份加载配置。' : '当前未检测到就绪 SIM 卡。';
+      $('prepaidSettingsStatus').textContent = !data.sim_ready ? 'SIM 卡未就绪，请重新读取。'
+        : changed ? 'SIM 卡已更换，已加载新卡配置，请重新填写。'
+        : data.enabled ? '已加载当前 SIM 卡的倒计时设置。' : '勾选并保存后即可重新计时。';
     }
   }
   async savePrepaid() {
     this.requireLogin();
     const button = $('prepaidSave');
     if (button.disabled || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
-    button.disabled = true;
+    for (const [id, label, limit] of [['prepaidAlias','卡别名',48],['prepaidActionHint','操作说明',160]]) {
+      if (new TextEncoder().encode($(id).value.trim()).length > limit) {
+        $('prepaidSettingsStatus').textContent = label+'过长，请缩短到 '+limit+' 字节以内。';
+        $(id).focus();
+        return;
+      }
+    }
+    const mode = $('prepaidMode').value;
+    const days = Number($('prepaidDays').value), months = Number($('prepaidMonths').value);
+    const period = mode === 'days' ? [days,3650,'prepaidDays','天数']
+      : mode === 'months' ? [months,60,'prepaidMonths','月数'] : null;
+    if (period) {
+      const [value,max,id,label] = period;
+      if (!Number.isInteger(value) || value < 1 || value > max) {
+        $('prepaidSettingsStatus').textContent = '有效'+label+'请填写 1 到 '+max+' 之间的整数。';
+        $(id).focus();
+        return;
+      }
+    }
+    this.prepaidSaving = true;
+    this.syncPrepaidButtons();
+    $('prepaidSettingsStatus').textContent = '正在保存设置…';
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     try {
-      const mode = $('prepaidMode').value;
       const config = {
         expected_sim_tag: this.prepaidData?.sim_tag || null,
         enabled: $('prepaidEnabled').checked,
         alias: $('prepaidAlias').value.trim(),
         preset: $('prepaidPreset').value,
         mode,
-        days: Number($('prepaidDays').value) || 180,
-        months: Number($('prepaidMonths').value) || 6,
+        ...(mode === 'days' ? {days} : mode === 'months' ? {months} : {}),
         last_activity_date: $('prepaidLastDate').value || null,
         plan_expiry_date: $('prepaidPlanExpiry').value || null,
         hard_deadline: $('prepaidHardDeadline').value || null,
@@ -1071,18 +1305,29 @@ export class DeviceIntegration {
       };
       const data = await this.api.auth({ op: 'prepaid_configure', config });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
-      this.pendingPrepaidResetId = null;
+      if (!data?.sim_ready || data.sim_tag !== config.expected_sim_tag || data.enabled !== config.enabled)
+        throw Error('未确认当前 SIM 卡的保存结果，请重新读取。');
+      this.prepaidDraftTag = this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
-      $('prepaidSettingsStatus').textContent = '预付费卡倒计时设置已保存。';
+      $('prepaidSettingsStatus').textContent = data.enabled ? '设置已保存，倒计时已启用。' : '设置已保存，倒计时已关闭。';
     } catch (error) {
-      if (this.current(epoch)) $('prepaidSettingsStatus').textContent = `保存失败：${error.message}`;
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
+        this.prepaidReadError = true;
+        $('prepaidSettingsStatus').textContent = error.coreCode === 'busy'
+          ? '设备忙，设置未保存，请稍后再试。' : '保存结果未确认，请重新读取。'+error.message;
+      }
     } finally {
-      button.disabled = false;
+      if (this.current(epoch)) {
+        this.prepaidSaving = false;
+        this.syncPrepaidButtons();
+        if (gen !== this.prepaidGeneration && this.line?.status === 'ready') void this.readPrepaid();
+      }
     }
   }
   async resetPrepaid() {
     this.requireLogin();
-    if (this.prepaidResetting || !this.prepaidData?.sim_ready || !this.prepaidData?.sim_tag) return;
+    if (this.prepaidResetting || this.prepaidReading || this.prepaidSaving || this.prepaidDraftTag ||
+        !this.prepaidData?.enabled || !this.prepaidData.sim_ready || !this.prepaidData.sim_tag) return;
     this.prepaidResetting = true;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
@@ -1097,18 +1342,26 @@ export class DeviceIntegration {
         expected_sim_tag: this.prepaidData.sim_tag,
       });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
+      if (!data?.sim_ready || data.sim_tag !== this.prepaidData.sim_tag || !data.enabled)
+        throw Error('未确认当前 SIM 卡的重计结果，请重新读取。');
       this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
-      if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = '已完成重新计时并尝试推送通知。';
+      const detail = !data.target_id ? '未设置推送渠道。'
+        : data.pending_notices_count > 0 ? '有通知待重试，请检查转发通道。'
+        : data.last_notice ? '' : '通知状态待核对。';
+      $('prepaidSettingsStatus').textContent = '已重新计时。'+detail;
     } catch (error) {
-      if (this.current(epoch)) {
+      if (this.current(epoch) && gen === this.prepaidGeneration) {
         const msg = `重计结果待核对（${error.message}），请刷新或重试（将沿用原请求编号不重复推送）。`;
         if ($('prepaidOverviewNote')) $('prepaidOverviewNote').textContent = msg;
         if ($('prepaidSettingsStatus')) $('prepaidSettingsStatus').textContent = msg;
       }
     } finally {
-      this.prepaidResetting = false;
-      this.syncPrepaidButtons();
+      if (this.current(epoch)) {
+        this.prepaidResetting = false;
+        this.syncPrepaidButtons();
+        if (gen !== this.prepaidGeneration && this.line?.status === 'ready') void this.readPrepaid();
+      }
     }
   }
   async readConfiguration({signal}) {
@@ -1226,7 +1479,15 @@ export class DeviceIntegration {
     const phoneOp = op?.type === 'call' ? op : (this.activeCallOperation?.type === 'call' ? this.activeCallOperation : null);
     $('pendingOperationCard').hidden = !op;
     $('pendingPhoneLink').hidden = !phoneOp;
-    $('phoneReceipt').hidden = !phoneOp;
+    const receipt = $('phoneReceipt');
+    receipt.hidden = !phoneOp;
+    // Keep recovery actions in view for a pending or unresolved operation.
+    if (receipt.dataset) {
+      const mode = !phoneOp ? 'none' : phoneOp.state === 'submitted' && phoneOp.id === this.activeCallOperation?.id && this.phone?.managing ? 'live' : 'review';
+      if (receipt.dataset.mode !== mode || receipt.dataset.op !== phoneOp?.id) receipt.open = mode === 'review';
+      receipt.dataset.mode = mode;
+      receipt.dataset.op = phoneOp?.id || '';
+    }
     $('pendingOperationQuery').hidden = $('pendingOperationClear').hidden = op?.type === 'call';
     $('phone-sms-pending').hidden = op?.type !== 'sms';
     $('pendingSmsReview').hidden = !this.reviewableSms();
@@ -1323,6 +1584,7 @@ export class DeviceIntegration {
   async afterLogin() {
     const epoch = ++this.viewEpoch;
     this.real = true;
+    this.clearPrepaid();
     this.resetWifiEntry();
     this.nknPanel.reset();
     this.firmware.reset();
@@ -1348,6 +1610,7 @@ export class DeviceIntegration {
     this.systemPrev = this.trendSelection = this.trendUptime = null;
     this.resources = [];
     this.statusIssue = '';
+    this.resetSmsOtp();
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
@@ -1377,7 +1640,27 @@ export class DeviceIntegration {
 
   }
 
+  clearSystemReadings() {
+    // The shell survives logout. Drop the previous session's samples before
+    // rendering placeholders, without adding a fake sample to the next graph.
+    this.systemPrev = this.trendSelection = this.trendUptime = null;
+    this.resources = [];
+    this.renderSystem(null);
+    this.resources = [];
+    $('settingsSample').textContent = $('perfTime').textContent = '等待设备采样';
+    $('hwTempState').textContent = $('hwTrendState').textContent = '等待采样';
+    $('trendTime').textContent = $('trendEnd').textContent = '';
+    $('trendCursor').setAttribute('aria-valuetext','等待采样');
+    $('settingsDeviceReading').textContent = '待读取';
+    $('overviewTemperature').querySelector('.pill').textContent = '待读取';
+    for (const name of ['Cpu','Memory','Storage','Data']) {
+      $('hw'+name+'State').textContent = '等待采样';
+      for (const prefix of ['perf','settings']) $(prefix+name).querySelector('small').textContent = '等待采样';
+    }
+  }
   prepareRealModeView() {
+    this.clearSystemReadings();
+    this.resetForwardingHealth();
     this.renderDeviceAddress(location.hostname);
     this.renderDeviceLine();
     this.renderDeviceNetwork();
@@ -1417,6 +1700,9 @@ export class DeviceIntegration {
       if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
       void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
+      if (this.activePage === 'overview' && !this.prepaidReading &&
+          (this.prepaidReadError || this.prepaidData?.enabled || this.prepaidData?.sim_ready === false) &&
+          Date.now() >= this.prepaidRefreshAt) void this.readPrepaid();
     }, 12000);
   }
   stopPolling() { this.pollGeneration = (this.pollGeneration || 0) + 1; clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
@@ -1426,6 +1712,10 @@ export class DeviceIntegration {
       this.recordsViewEpoch++;
       this.records.reset();
       this.closeCallDetail();
+    }
+    if (this.activePage === 'overview' && page !== 'overview') {
+      $('prepaidCountdownCard').hidden = true;
+      $('prepaidStrip').setAttribute('aria-expanded','false');
     }
     if (this.activePage === 'messages' && page !== 'messages') {
       this.messageDetailGeneration++;
@@ -1474,6 +1764,7 @@ export class DeviceIntegration {
       this.nknPanel.reset();
     }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
+    if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
     if (page === 'phone') this.hydrateCallNumbers();
     if (page === 'messages') void this.readSmsOtp();
@@ -1504,13 +1795,13 @@ export class DeviceIntegration {
 
   async refreshAll() {
     if (!this.real) { this.openLogin(); return; }
-    const reads = [this.refreshStatus(true), this.refreshLists()];
+    const reads = [this.refreshStatus(true), this.refreshLists(false,true)];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
-    if (this.activePage === 'forwarding' && !this.forwardPanel.view && !this.forwardPanel.draft &&
-        !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
+    if (this.activePage === 'forwarding') reads.push(this.forwardPanel.refresh());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
-    if (this.activePage === 'settings') reads.push(this.usbShare.read());
+    if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid());
+    if (this.activePage === 'overview') reads.push(this.readPrepaid());
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
     if (this.activePage === 'sim') {
       reads.push(this.readSimPin());
@@ -1518,7 +1809,6 @@ export class DeviceIntegration {
     }
     if (this.activePage === 'bluetooth') reads.push(this.bluetoothPanel.read());
     if (this.activePage === 'account') this.renderAccount();
-    if (this.activePage === 'messages' && $('trashCard').hidden) reads.push(this.readSmsOtp());
     if (this.activePage === 'tools') {
       reads.push(this.readTestCapabilities(), this.readForwardingHealth());
     }
@@ -1623,7 +1913,7 @@ export class DeviceIntegration {
     }
     if (!responded) {
       this.mediaCapabilityKnown = false;
-      this.forwardingHealth = null;
+      this.resetForwardingHealth();
     }
     const simReady = line.status === 'fulfilled' && this.line?.status === 'ready';
     let callHealth = this.lastCallHealth || { label: '待确认', ok: false };
@@ -1634,8 +1924,13 @@ export class DeviceIntegration {
         callHealth = { label: '仅只读', ok: false };
       } else if (!simReady) {
         callHealth = { label: '待就绪', ok: false };
+      } else if (['home-sms-only','roaming-sms-only'].includes(this.registration)) {
+        callHealth = { label: '仅短信', ok: false };
+      } else if (call.value.control_api !== true || !isRegistered(this.registration)) {
+        callHealth = { label: '待确认', ok: false };
       } else {
-        callHealth = { label: '可用', ok: true };
+        // The control API does not establish IMS registration or call completion.
+        callHealth = { label: '可控制', ok: true };
       }
       this.lastCallHealth = callHealth;
     } else if (!simReady) {
@@ -1643,25 +1938,62 @@ export class DeviceIntegration {
     }
     this.renderServiceHealth({
       api: responded,
-      sim: line.status === 'fulfilled' ? this.line?.status : 'error',
       network: network.status === 'fulfilled' && network.value?.available === true,
       call: callHealth,
     });
   }
+  paintForwardingHealth(label,detail,state='unknown') {
+    const pill = $('healthForwarding');
+    pill.textContent = label;
+    pill.classList.toggle('success',state === 'online');
+    pill.classList.toggle('neutral',state !== 'online');
+    $('overviewForward').dataset.state = state;
+    $('overviewForwardState').textContent = label;
+    $('overviewForwardDetail').textContent = detail;
+    $('overviewForwardCheck').disabled = state === 'loading';
+  }
+  resetForwardingHealth() {
+    this.fwHealthGen = (this.fwHealthGen || 0) + 1;
+    clearTimeout(this.fwExpiry);
+    this.paintForwardingHealth('待刷新','查看投递队列与服务状态');
+  }
   async readForwardingHealth() {
-    if (!this.real) return;
-    const epoch = this.viewEpoch, gen = (this.fwHealthGen = (this.fwHealthGen || 0) + 1);
-    try {
-      const status = await this.api.auth({ op: 'forwarding_status' });
-      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
-      this.forwardingHealth = status && typeof status === 'object'
-        ? { enabled: status.enabled === true, state: status.state || '', available: status.available === true }
-        : null;
-    } catch {
-      if (!this.current(epoch) || gen !== this.fwHealthGen) return;
-      this.forwardingHealth = null;
+    if (!this.real || document.hidden) return;
+    if (this.phoneBusy() || this.callTest?.running) {
+      this.toast?.('正在处理通话，请结束后再刷新转发状态','info');
+      return;
     }
-    this.renderServiceHealth();
+    this.resetForwardingHealth();
+    const epoch = this.viewEpoch, gen = this.fwHealthGen, token = this.api.token;
+    this.paintForwardingHealth('读取中','正在核对投递服务','loading');
+    let status;
+    try { status = await this.api.auth({op:'forwarding_status'},4000); } catch {}
+    if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+    if (token !== this.api.token || document.hidden) return this.resetForwardingHealth();
+    if (status?.available !== true || status.configuration_api !== true ||
+        !Number.isSafeInteger(status.generation) || status.generation < 0 || typeof status.enabled !== 'boolean') {
+      this.paintForwardingHealth('读取失败','请核对登录权限或稍后重试','attention');
+      return;
+    }
+    // No background request or retry. Retire the displayed evidence when it ages out.
+    this.fwExpiry = setTimeout(() => {
+      if (this.current(epoch) && gen === this.fwHealthGen) this.resetForwardingHealth();
+    },30000);
+    const verified = status.service_management_api === true && status.process_state_verified === true &&
+      status.service_action === 'completed';
+    const running = verified && status.enabled && status.state === 'running' && status.delivery_api === true;
+    const count = n => Number.isSafeInteger(n) && n >= 0;
+    const {failed,unknown,queued,in_flight} = status;
+    const issues = [count(failed) && failed && '失败 '+failed, count(unknown) && unknown && '结果不明 '+unknown].filter(Boolean);
+    const tasks = [count(queued) && queued && '待发 '+queued, count(in_flight) && in_flight && '递送中 '+in_flight].filter(Boolean);
+    if (status.quick_test_active === true) this.paintForwardingHealth('测试中','临时测试不代表已开启转发');
+    else if (!status.enabled) {
+      const stopped = verified && status.state === 'disabled';
+      this.paintForwardingHealth(stopped?'已关闭':'策略关闭',stopped?'转发服务已停止':'进程状态待确认');
+    } else if (!running) this.paintForwardingHealth('待确认','策略已开启 · 服务未核实','attention');
+    else if (issues.length) this.paintForwardingHealth('待核对',issues.join(' · '),'attention');
+    else if (![failed,unknown,queued,in_flight].every(count)) this.paintForwardingHealth('服务运行中','队列信息不完整');
+    else this.paintForwardingHealth('运行中',tasks.join(' · ') || '队列为空 · 查看转发记录','online');
   }
   renderServiceHealth(probe = {}) {
     const paint = (id, label, ok) => {
@@ -1672,21 +2004,12 @@ export class DeviceIntegration {
       el.classList?.toggle?.('neutral', ok !== true);
     };
     if (probe.api !== undefined) paint('healthApi', probe.api ? '正常' : '异常', probe.api);
-    if (probe.sim !== undefined) {
-      const simOk = probe.sim === 'ready';
-      paint('healthSim', simOk ? '已就绪' : probe.sim === 'error' ? '读取失败' : (LINE[probe.sim] || '待确认'), simOk);
-    }
     if (probe.network !== undefined) paint('healthNetwork', probe.network ? '正常' : '待确认', probe.network);
     const smsOk = !this.listNotice?.sms && this.inboxTotal !== undefined && this.inboxTotal !== null;
     paint('healthSms', this.listNotice?.sms ? '异常' : smsOk ? '正常' : '待读取', smsOk);
     if (probe.call !== undefined) paint('healthCall', probe.call.label, probe.call.ok);
     const mediaLabel = probe.api === false || !this.mediaCapabilityKnown ? '待确认' : (this.mediaAvailable ? '已启用' : '未启用');
     paint('healthMedia', mediaLabel, probe.api !== false && this.mediaCapabilityKnown === true && this.mediaAvailable === true);
-    const fw = this.forwardPanel?.view || this.forwardingHealth;
-    if (!fw) paint('healthForwarding', '待读取', false);
-    else if (fw.enabled && fw.state === 'running') paint('healthForwarding', '已运行', true);
-    else if (fw.enabled) paint('healthForwarding', '已开启（待确认）', false);
-    else paint('healthForwarding', '默认关闭', false);
   }
   closeMessage() {
     this.messageDetailGeneration++;
@@ -1703,6 +2026,7 @@ export class DeviceIntegration {
       rows.splice(0);
       if (sms) {
         this.inboxTotal=this.inboxCursor=this.inboxVisibility=null;
+        this.resetSmsOtp();
         this.smsRead.clear();
         this.closeMessage();
         $('moreMessages').hidden=true;
@@ -1716,10 +2040,14 @@ export class DeviceIntegration {
     this.renderRecordActions();
     this.emit(label+'更新失败：'+(error?.message || '请求失败'),'n');
   }
-  async refreshLists(force = false) {
+  async refreshLists(force = false, refreshOtp = false) {
     if (!this.real) return;
-    if (this.listsInFlight && !force) return this.listsInFlight;
+    if (this.listsInFlight && !force) {
+      if (refreshOtp) this.otpRefreshRequested=true;
+      return this.listsInFlight;
+    }
     this.listsBusy = true;
+    this.otpRefreshRequested=refreshOtp || force;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
     const current=()=>this.current(epoch)&&generation===this.listGeneration;
     const job = (async () => {
@@ -1728,6 +2056,7 @@ export class DeviceIntegration {
           this.readSnapshot({op,before:null,limit:16},current)));
         if (!current()) return;
         const results={sms:false,call:false};
+        let syncOtp=this.otpRefreshRequested || !!this.smsOtpIssue;
         for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
           try {
             if (result.status==='rejected') throw result.reason;
@@ -1735,13 +2064,17 @@ export class DeviceIntegration {
             if (!Array.isArray(page?.[field]) || !Number.isSafeInteger(page.total) || page.total<page[field].length)
               throw Error('设备返回的记录列表不完整');
             this.listNotice[kind]='';
-            if (kind==='sms') this.applyInbox(page,force);
+            if (kind==='sms') syncOtp=this.applyInbox(page,force) || syncOtp;
             else this.applyCalls(page,force);
             results[kind]=true;
           } catch (error) { this.listReadFailed(kind,error); }
         }
         this.renderServiceHealth();
-        return results;
+        if (results.sms && syncOtp) {
+          await this.readSmsOtp();
+          if (this.listNotice.sms) results.sms=false;
+        }
+        if (current()) return results;
       } finally {
         if (generation === this.listGeneration) {
           this.listsBusy = false;
@@ -1757,9 +2090,10 @@ export class DeviceIntegration {
     this.smsOtp=null;
     this.smsOtpIssue='';
     $('moreOtpMessages').hidden=true;
+    $('moreOtpMessages').disabled=false;
   }
   async readSmsOtp(more=false) {
-    if (!this.real || this.activePage!=='messages' || !$('trashCard').hidden) return;
+    if (!this.real || !this.inboxCursor || this.activePage!=='messages' || !$('trashCard').hidden) return;
     if (more && (this.smsOtpJob || !this.smsOtp?.hasMore)) return;
     const job={}, epoch=this.viewEpoch, view=this.recordsViewEpoch;
     const current=()=>this.current(epoch) && this.recordsViewEpoch===view && this.smsOtpJob===job;
@@ -1779,10 +2113,11 @@ export class DeviceIntegration {
           !sequence(page.visibility_seq) || !sequence(cursor?.seq) ||
           typeof cursor.db_epoch!=='string' || !cursor.db_epoch || cursor.db_epoch.length>64 ||
           page.has_more && !page.messages.length) throw Error('验证码列表响应无效');
-      if (previous && (page.visibility_seq!==previous.visibility || cursor.db_epoch!==previous.cursor.db_epoch)) {
-        this.resetSmsOtp();
-        return await this.readSmsOtp();
-      }
+      // Both views are read in separate transactions. Never append or publish
+      // a folder from a different database or delete/restore revision.
+      if (page.visibility_seq!==this.inboxVisibility || cursor.db_epoch!==this.inboxCursor?.db_epoch ||
+          previous && (page.visibility_seq!==previous.visibility || cursor.db_epoch!==previous.cursor.db_epoch))
+        throw Error('短信列表已变化');
       if (previous && page.messages.length && BigInt(cursor.seq)>=BigInt(previous.cursor.seq)) throw Error('验证码分页未继续');
       const rows=previous?[...previous.rows]:[], ids=new Set(rows.map(row=>row.id));
       for (const message of page.messages) {
@@ -1797,8 +2132,12 @@ export class DeviceIntegration {
       this.renderRecordActions();
     } catch (error) {
       if (!current()) return;
+      if (error?.coreCode==='denied' || [401,403].includes(error?.httpStatus)) {
+        this.listReadFailed('sms',error);
+        return;
+      }
       this.smsOtp=null;
-      this.smsOtpIssue='设备验证码列表读取失败，暂显示已加载的短信。';
+      this.smsOtpIssue='验证码列表同步失败，仅显示已加载短信中的验证码。';
       button.hidden=true;
       this.renderRecordActions();
     } finally {
@@ -1885,6 +2224,14 @@ export class DeviceIntegration {
     const uptimeText = uptime(s.uptime_seconds);
     const sampled = sample ? new Date(at).toLocaleTimeString('zh-CN',{hour12:false}) : null;
     const cpuText = cpu !== null ? cpu+'%' : hasCpuCounters(s) ? '采样中' : '—';
+    // Keep fractional occupancy in the bar and reserve 0% and 100% for
+    // genuinely empty and full partitions, including small persistent stores.
+    const occupancy = (total,used) => {
+      const percent = used / total * 100;
+      const label = percent > 0 && percent < 1 ? '<1%'
+        : percent > 99 && percent < 100 ? '>99%' : Math.round(percent)+'%';
+      return {percent,label};
+    };
     const capacity = (total,free) => {
       const percent = usedPercent(total,free);
       if (percent === null) return {percent,detail:'暂无读数'};
@@ -1897,14 +2244,13 @@ export class DeviceIntegration {
         Number.isSafeInteger(reserved) && reserved >= 0 &&
         used + reserved + available === total;
       if (validBreakdown) {
-        const percent = Math.max(0, Math.min(100, Math.round((used / total) * 100)));
         const detail = reserved > 0 ?
           `系统预留 ${bytes(reserved)} · 可用 ${bytes(available)}` :
           `可用 ${bytes(available)}`;
-        return {percent, usage:`已用 ${bytes(used)} / ${bytes(total)}`, detail};
+        return {...occupancy(total,used), usage:`已用 ${bytes(used)} / ${bytes(total)}`, detail};
       }
       return {
-        percent: fallbackPercent,
+        ...occupancy(total,total-available),
         usage: bytes(total - available) + ' / ' + bytes(total),
         detail: total > available ? `含系统预留 · 可用 ${bytes(available)}` : `可用 ${bytes(available)}`
       };
@@ -1917,7 +2263,7 @@ export class DeviceIntegration {
     const readings = {Cpu:{percent:cpu,detail:cpuDetail}, Memory:memory, Storage:storage, Data:data};
     const keepUnitsTogether = value => value.replace(/(\d) ([KMGT]?B)\b/g,'$1\u00a0$2');
     for (const [name,reading] of Object.entries(readings)) {
-      const value = name==='Cpu' ? cpuText : reading.percent===null ? '—' : reading.percent+'%';
+      const value = name==='Cpu' ? cpuText : reading.percent===null ? '—' : (reading.label ?? reading.percent+'%');
       const width = (reading.percent ?? 0)+'%';
       const state = reading.percent !== null ? 'ready' : value === '采样中' ? 'sampling' : 'missing';
       const usageText = keepUnitsTogether(reading.usage ?? '');
@@ -1926,7 +2272,7 @@ export class DeviceIntegration {
         const tile = $(prefix+name);
         const usage = tile.querySelector('.performance-usage');
         tile.querySelector('strong').textContent = value;
-        tile.querySelector('small').textContent = detail;
+        tile.querySelector('small').textContent = keepUnitsTogether(detail);
         usage.hidden = !usageText;
         usage.textContent = usageText;
         tile.setAttribute('data-reading',state);
@@ -1948,18 +2294,19 @@ export class DeviceIntegration {
     $('hwCores').textContent = cores;
     $('hwUptime').textContent = $('.hero-footer strong').textContent = uptimeText;
     const model = text(s.model,'RustSimHub 设备');
+    renderAppSpace(s);
     const app = applicationVersion(s), software = text(s.firmware_version,'');
     const softwareVersion = software ? '软件 v'+software : '';
-    $('settingsRelease').textContent = app || (sample ? '应用版本未报告' : '版本待读取');
+    $('settingsRelease').textContent = app || (sample ? '固件版本未报告' : '固件待读取');
     $('settingsVersion').textContent = sample ?
-      [app ? '正在运行'+app : '应用版本未报告',softwareVersion].filter(Boolean).join(' · ') :
+      [app || '固件版本未报告',softwareVersion].filter(Boolean).join(' · ') :
       '暂未读取到版本。';
     $('hwModel').textContent = sample ? model : '—';
     $('heroModel').textContent = $('.workspace-card strong').textContent = model;
     $('hwOs').textContent = text(s.os);
     $('hwKernel').textContent = text(s.kernel);
     $('hwVersion').textContent = sample ? app || '未报告' : '—';
-    $('.sidebar-footer b').textContent = app || '应用版本未知';
+    $('.sidebar-footer b').textContent = app || '固件版本未知';
     $('heroSystem').textContent = !sample ? '系统读数更新失败' :
       [text(s.os,''),app,softwareVersion].filter(Boolean).join(' · ') || '系统信息未提供';
     $('.hero-footer span:nth-child(2) strong').textContent = uptimeValid ?
@@ -2027,18 +2374,46 @@ export class DeviceIntegration {
     this.renderTrendWindow();
   }
 
+  toggleTrendMetric(metric) {
+    if (!['cpu','memory','temp'].includes(metric)) return;
+    this.trendMetric=this.trendMetric===metric ? null : metric;
+    $$('[data-trend-metric]').forEach(button => {
+      const selected=button.dataset.trendMetric===this.trendMetric;
+      button.setAttribute('aria-pressed',String(selected));
+      button.title=selected?'再次点击查看 CPU 和内存对比':'单独查看此项趋势';
+    });
+    this.renderTrendWindow();
+  }
+
   renderTrendWindow() {
     const points=this.trendPoints();
+    const solo=this.trendMetric, thermal=solo==='temp';
+    const temps=points.map(point=>point.temp).filter(Number.isFinite);
     const bounds={width:600,top:6,bottom:154,min:0,max:100};
+    // Keep four equal intervals with integer labels, including for flat traces.
+    if (thermal && temps.length) {
+      const min=Math.min(...temps), max=Math.max(...temps);
+      const step=Math.ceil((max-min+2)/4), center=Math.round((min+max)/2);
+      bounds.min=center-2*step;
+      bounds.max=center+2*step;
+    }
+    this.trendBounds=bounds;
+    Array.from($('trendAxis').children).forEach((tick,index)=>{
+      const value=bounds.max-index*(bounds.max-bounds.min)/4;
+      tick.textContent=thermal ? (temps.length ? value+'°C' : '') : value+'%';
+    });
+    const label={cpu:'CPU 占用百分比',memory:'内存占用百分比',temp:'设备温度（°C）'}[solo]||'CPU 与内存占用百分比';
+    $('trendGraph').setAttribute('aria-label','按采样顺序显示'+label);
     for (const name of ['Cpu','Memory']) {
       const values=points.map(point=>point[name.toLowerCase()]);
       const valid=values.filter(Number.isFinite);
       $('trend'+name+'Peak').textContent=valid.length ? Math.max(...valid)+'%' : '—';
-      if (name==='Cpu') drawSeries('hwTrendPath','hwAreaPath',values,bounds);
-      else drawSeries('hwMemoryTrendPath',null,values,bounds);
+      const samples=!solo||solo===name.toLowerCase()?values:[];
+      if (name==='Cpu') drawSeries('hwTrendPath','hwAreaPath',samples,bounds);
+      else drawSeries('hwMemoryTrendPath',null,samples,bounds);
     }
-    const temps=points.map(point=>point.temp).filter(Number.isFinite).map(Math.round);
-    const low=Math.min(...temps), high=Math.max(...temps);
+    drawSeries('hwTempTrendPath',null,thermal ? points.map(point=>point.temp) : [],bounds);
+    const low=Math.round(Math.min(...temps)), high=Math.round(Math.max(...temps));
     $('trendTempRange').textContent=temps.length ? (low===high ? low : low+'–'+high)+' °C' : '—';
     this.selectTrend(this.trendSelection);
   }
@@ -2063,10 +2438,11 @@ export class DeviceIntegration {
     cursor.setAttribute('aria-valuetext',clock(point)+'，CPU '+cpu+'，内存 '+memory+'，温度 '+temp);
     guide.hidden=last<1;
     guide.style.left=position+'%';
-    for (const [id,value] of [['trendCpuDot',point.cpu],['trendMemoryDot',point.memory]]) {
-      const dot=$(id);
-      dot.hidden=value===null;
-      if (value!==null) dot.style.top=((154-1.48*value)/160*100)+'%';
+    const {min,max,top,bottom}=this.trendBounds;
+    for (const name of ['Cpu','Memory','Temp']) {
+      const key=name.toLowerCase(), value=point[key], dot=$('trend'+name+'Dot');
+      dot.hidden=!Number.isFinite(value)||(this.trendMetric ? this.trendMetric!==key : key==='temp');
+      if (!dot.hidden) dot.style.top=(bottom-(value-min)/(max-min)*(bottom-top))/160*100+'%';
     }
     $('trendCpu').textContent=cpu;
     $('trendMemory').textContent=memory;
@@ -2076,7 +2452,9 @@ export class DeviceIntegration {
     $('trendTime').textContent=(live?'最新 · ':'历史 · ')+clock(point);
     $('trendLive').hidden=live;
     $('trendHint').hidden=!live || last<1;
-    $('hwTrendState').textContent=point.cpu===null && point.memory===null?'该次占用读数缺失':
+    $('trendHint').textContent=this.trendMetric?'再次点击所选项返回对比':'拖动查看历史 · 点击指标单独查看';
+    const missing=this.trendMetric ? point[this.trendMetric]===null : point.cpu===null && point.memory===null;
+    $('hwTrendState').textContent=missing?'该次读数缺失':
       last<1?'等待更多样本':live?'最近 '+points.length+' 次采样':'第 '+(index+1)+' / '+points.length+' 次';
   }
 
@@ -2089,22 +2467,31 @@ export class DeviceIntegration {
     const previous=this.communicationHold(), oldLine=this.line;
     this.line = line;
     this.renderDeviceLine(line);
-    if (line.status !== oldLine?.status || line.line !== oldLine?.line) {
+    if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
+        this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
+      this.idleCallBadge = null;
+      this.lastCallHealth = null;
       this.roaming?.syncLine?.();
-      this.mobileData?.(null, 'unknown');
+      if (oldLine && this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
+        this.resetForwardingHealth();
+        // Retire stale reads and never display one card's deadline on another.
+        this.prepaidGeneration = (this.prepaidGeneration || 0) + 1;
+        this.prepaidReading = false;
+        this.prepaidData = null;
+        this.closePrepaidStrip();
+        $('prepaidReadWarning').hidden = true;
+        this.renderPrepaidReceipt(null);
+        this.syncPrepaidButtons();
+        if (line.status === 'ready' && ['overview','settings'].includes(this.activePage)) void this.readPrepaid();
+      }
       this.renderDeviceNetwork();
       // Clear the previous SIM before the asynchronous network read returns.
       this.renderCellular();
       if (oldLine) {
-        if (Number.isSafeInteger(this.network?.sample_unix_seconds)) {
-          this.priorLineSample = this.network.sample_unix_seconds;
-        }
+        // A failed poll must not erase the boundary between SIMs.
+        if (this.lastRadioSample) this.priorLineSample = this.lastRadioSample;
         this.network = null;
-        this.traffic.cellular = [[null,null]];
-        this.traffic.available = false;
-        this.renderTraffic();
-        $('networkTestCellular').checked = false;
-        this.renderNetworkTestLinks();
+        this.resetCellularTraffic(null);
         if (line.line !== oldLine.line) {
           this.callNumbers?.clear();
           this.closeCallDetail();
@@ -2113,9 +2500,23 @@ export class DeviceIntegration {
         }
       }
     } else if (line.status === 'ready') {
-      const radio = currentRadio(line,this.networkForLine(this.network),this.cachedSignal());
-      this.renderRadioIndicators(radio);
-      this.renderRegistration(radio);
+      // The previous network reply can still describe the serving band, but
+      // must not turn an old monitor reading into a fresh signal sample.
+      const sample = this.networkForLine(this.network, oldLine?.radio);
+      if (sample !== this.network && this.network?.available === true) {
+        // The current line no longer agrees with the last serving network.
+        // Keep Wi-Fi but retire the cellular snapshot even if Core later omits radio.
+        if (this.lastRadioSample) this.priorLineSample = this.lastRadioSample;
+        this.renderDeviceNetwork(sample);
+        // This is the old Wi-Fi sample, so do not append a second point to its chart.
+        this.network = sample;
+        this.renderCellular(sample);
+        this.resetCellularTraffic(sample);
+        renderNetworkLinks(sample);
+        void this.networkPolicy.observe(sample);
+      } else {
+        this.renderRadioSummary(sample, this.cellularDataState, true);
+      }
     }
     if (previous!==this.communicationHold()) {
       this.onSmsChange?.();
@@ -2144,23 +2545,46 @@ export class DeviceIntegration {
   renderRegistration(radio) {
     const roaming = roamingStates.has(radio.registration);
     $('topbarOperatorLabel').textContent = roaming ? '漫游网络' : '运营商';
+    this.registration = radio.registration;
+    // The network read often follows the call read. Update only the idle badge.
+    if (this.idleCallBadge) this.idleCallBadge.textContent = registrationLabels.get(this.registration) || '驻网待确认';
+    const ready = this.line?.status === 'ready';
+    const registered = ready && isRegistered(radio.registration);
+    const label = ready ? registrationLabels.get(radio.registration) || '驻网待确认' :
+      LINE[this.line?.status] || 'SIM 状态未知';
+    for (const id of ['overviewRegistration','healthSim','simRegistration']) {
+      const el = $(id);
+      el.textContent = id === 'simRegistration' && !registrationLabels.has(radio.registration) ? '—' : label;
+      el.classList.toggle('success',registered);
+      el.classList.toggle('neutral',!registered);
+    }
     const smsOnly = ['home-sms-only','roaming-sms-only'].includes(radio.registration);
-    $('phoneLineState').textContent = smsOnly ? registrationLabels.get(radio.registration)
-      : roaming ? '漫游中 · 通话可能收费' : LINE[this.line?.status] || 'SIM 状态未知';
+    $('phoneLineState').textContent = roaming && !smsOnly ? '漫游中 · 通话可能收费' :
+      registered && !smsOnly ? 'SIM 已注册' : label;
   }
 
   renderDeviceLine(line) {
     $('topbarLineNumber').textContent = displayOwnNumber(line) || '号码未提供';
   }
 
-  networkForLine(sample) {
+  networkForLine(sample, previousRadio) {
     // Unlike Core radio readings, network-agent observations have no line
     // epoch. Never reuse the same snapshot after a swap, even on one carrier.
     if (sample?.available !== true) return sample;
-    const operator = this.line?.radio?.operator_code;
-    const stale = this.priorLineSample != null && this.priorLineSample === sample.sample_unix_seconds;
-    const mismatch = operator && sample.cellular?.operator_code && operator !== sample.cellular.operator_code;
+    const {operator_code:operator,registration} = this.line?.radio || {};
+    const prior = this.priorLineSample;
+    const last = this.lastRadioSample, boot = sample.boot_id ?? '', time = sample.sample_unix_seconds;
+    const stale = (prior && boot === prior.boot && (!Number.isSafeInteger(time) || time <= prior.time)) ||
+      (last && boot === last.boot && Number.isSafeInteger(time) && time < last.time);
+    // A cached snapshot may omit cellular fields. During a line refresh
+    // also compare against the preceding line's registration and operator.
+    const changed = radio => (operator && radio?.operator_code && operator !== radio.operator_code) ||
+      (registration && radio?.registration && registration !== radio.registration);
+    const mismatch = changed(sample.cellular) || changed(previousRadio);
     if (this.line?.status === 'ready' && !stale && !mismatch) return sample;
+    if (!sample.cellular && !sample.mobile_data && !sample.usage && !sample.policy &&
+        sample.rx_bytes_per_second == null && sample.tx_bytes_per_second == null &&
+        Array.isArray(sample.devices) && !sample.devices.some(d=>d?.kind === 'cellular')) return sample;
     return {...sample,cellular:null,mobile_data:null,usage:null,policy:null,
       rx_bytes_per_second:null,tx_bytes_per_second:null,
       devices:Array.isArray(sample.devices) ? sample.devices.filter(d=>d?.kind !== 'cellular') : []};
@@ -2173,7 +2597,7 @@ export class DeviceIntegration {
     this.renderRegistration(radio);
     const data = this.line?.status === 'ready' && sample?.available === true ? sample.mobile_data : null;
     const state = ordinaryDataStatus(this.line,sample,basic);
-    this.updateMobileData?.(data,state);
+    this.updateMobileData?.(data,state,radio.registration);
     const generation = radioGeneration(radio.access_technologies);
     $('deviceTopbar').dataset.dataState = state;
     $('topbarDataLabel').textContent = generation ? `${generation} 数据` : '蜂窝数据';
@@ -2199,8 +2623,13 @@ export class DeviceIntegration {
     bars.forEach((bar, i) => bar.classList.toggle('on', i < active));
     const quality = stale ? (rounded === null ? '待更新' : '上次读数') :
       rounded === null ? '未知' : rounded >= 75 ? '优秀' : rounded >= 50 ? '良好' : rounded >= 25 ? '一般' : '较弱';
-    $$('.signal-card .pill').forEach(pill => { pill.textContent = quality; pill.classList.toggle('success', !stale && rounded !== null && rounded >= 50); pill.classList.toggle('neutral', stale || rounded === null || rounded < 50); });
-    return quality;
+    const good = !stale && rounded !== null && rounded >= 50;
+    for (const id of ['overviewQuality','simQuality']) {
+      const pill = $(id);
+      pill.textContent = quality;
+      pill.classList.toggle('success',good);
+      pill.classList.toggle('neutral',!good);
+    }
   }
 
   renderWifiLink(link) {
@@ -2288,7 +2717,22 @@ export class DeviceIntegration {
     this.renderWifiLink(wifi ? {connected:online(wifi),interface:wifi.interface,
       ipv4:Array.isArray(addresses) ? String(addresses[0] || '').split('/')[0] : ''} :
       linksKnown ? {connected:false} : this.systemPrev?.wifi);
-    const usage = sample.usage || {}, policy = sample.policy || {};
+    this.renderCellularUsage(sample);
+  }
+
+  resetCellularTraffic(sample) {
+    this.renderCellularUsage(sample);
+    this.traffic.cellular = [[null,null]];
+    this.traffic.lastCellularAt = null;
+    this.traffic.available = false;
+    this.renderTraffic();
+    $('networkTestCellular').checked = false;
+    this.renderNetworkTestLinks(sample);
+  }
+
+  renderCellularUsage(sample) {
+    const detailed = sample?.available === true;
+    const usage = sample?.usage || {}, policy = sample?.policy || {};
     const total = detailed && finite(usage.total_bytes)!==null && usage.total_bytes>=0 ? usage.total_bytes : null;
     const limit = detailed && policy.enabled===true && finite(policy.limit_bytes)>0 ? policy.limit_bytes : null;
     const metric = $('#page-overview .metric-card:nth-child(3)');
@@ -2393,15 +2837,14 @@ export class DeviceIntegration {
     return `${line.line ?? ''}|${line.line_epoch ?? ''}|${line.sim_tag ?? ''}`;
   }
 
-  cachedSignal() {
+  cachedSignal(radio) {
     const last = this.lastSignalCache;
-    const radio = this.line?.radio;
-    const registered = homeStates.has(radio?.registration) || roamingStates.has(radio?.registration);
+    const registered = isRegistered(radio?.registration);
     if (!last) return null;
     const age = Date.now() - last.at;
     if (last.lineKey !== this.currentLineCacheKey() ||
         !last.operator || last.operator !== radio?.operator_code ||
-        !registered || age < 0 || age > 60_000) {
+        !registered || last.registration !== radio.registration || age < 0 || age > 60_000) {
       this.lastSignalCache = null;
       return null;
     }
@@ -2420,33 +2863,73 @@ export class DeviceIntegration {
     if (stale && signal !== null && this.lastSignalCache) {
       this.lastSignalCache.percent = signal;
     }
-    const {registration: state, operator_code: operator} = this.line?.radio ?? {};
-    if (lineKey && operator && (homeStates.has(state) || roamingStates.has(state)) && signal !== null && !stale) {
-      this.lastSignalCache = { lineKey, operator, percent: signal, at: Date.now() };
+    const {registration: state, operator_code: operator} = radio;
+    if (lineKey && operator && isRegistered(state) && signal !== null && !stale) {
+      this.lastSignalCache = { lineKey, operator, registration: state, percent: signal, at: Date.now() };
     }
-    const registration = registrationLabels.get(radio.registration) || text(radio.registration);
-    $('simRegistration').textContent = registration;
-    $('simReg').textContent = registration;
+    $('simReg').textContent = registrationLabels.get(radio.registration) || text(radio.registration);
     $('simPercent').textContent = signal === null ? (stale ? '待更新' : '—') :
       stale ? `上次读数 ${Math.round(signal)}%` : `${Math.round(signal)}%`;
-    $('simQuality').textContent = this.applySignal(signal, stale);
+    this.applySignal(signal, stale);
     return { signal, stale };
   }
 
-  renderCellular(sample,basic) {
-    const c = currentRadio(this.line,sample,this.cachedSignal());
-    const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
+  renderRadioSummary(sample,state,reused) {
+    const radio = this.line?.radio;
+    const registered = isRegistered(radio?.registration);
+    const monitor = sample?.cellular;
+    // Core may omit radio after 15s while a previously accepted monitor
+    // snapshot is still available. Only carry a matching, bounded reading
+    // across that gap. Keep this fallback out of mobile-data decisions.
+    const fallback = !radio && reused && sample?.available === true && monitor?.available === true &&
+      Number.isSafeInteger(sample.sample_unix_seconds);
+    const cached = this.cachedSignal(radio || monitor);
+    const age = Date.now() - this.lastRadioAt;
+    const previousOnly = monitor && monitor.signal_recent !== true &&
+      validSignalPercent(monitor.signal_percent) !== null && age >= 0 && age <= 60_000 &&
+      monitor.operator_code && isRegistered(monitor.registration);
+    if (radio?.registration && !registered) sample = null;
+    else if (reused && previousOnly && (fallback || registered && radio.operator_code === monitor.operator_code)) {
+      // Keep a previous reading across the line poll, without ever refreshing its timestamp.
+      sample = {...sample,cellular:{...monitor,signal_recent:false}};
+    } else if (fallback && cached !== null) {
+      sample = {...sample,cellular:{...monitor,signal_percent:cached,signal_recent:false}};
+    } else if (reused && monitor) {
+      const sameNetwork = registered && radio.operator_code && monitor.operator_code === radio.operator_code;
+      sample = sameNetwork ? {...sample,cellular:{...monitor,signal_percent:null,signal_recent:null}} : null;
+    }
+    const c = currentRadio(this.line,sample,cached);
     const tech = networkTechnology(c);
     const { signal, stale } = this.renderRadioIndicators(c);
-    const state = ordinaryDataStatus(this.line,sample,basic);
+    this.renderRegistration(c);
+    $('topbarOperator').textContent = c.operator || '未知';
     this.renderOverviewCell(state,c,tech,signal,stale);
     $('flowRadio').textContent = tech.split(' / ')[0] || '—';
     $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
     $('.signal-meta>div:nth-child(2) span').textContent = roamingStates.has(c.registration) ? '漫游网络' : '运营商';
     $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
     $('.signal-meta>div:first-child strong').textContent = tech || '—';
+    $('simOperator').textContent = text(c.operator);
+    $('simTech').textContent = tech || '—';
+    return c;
+  }
+
+  renderCellular(sample,basic) {
+    const state = ordinaryDataStatus(this.line,sample,basic);
+    this.cellularDataState = state;
+    const time = sample?.sample_unix_seconds, boot = sample?.boot_id ?? '';
+    const prior = this.lastRadioSample;
+    const stamped = sample?.available === true && Number.isSafeInteger(time);
+    const reused = stamped && prior?.boot === boot && prior.time === time;
+    if (stamped && (!prior || prior.boot !== boot || time > prior.time)) {
+      if (prior && prior.boot !== boot) this.lastSignalCache = null;
+      this.lastRadioSample = {boot,time};
+      this.lastRadioAt = Date.now();
+    }
+    const c = this.renderRadioSummary(sample,state,reused);
+    const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
     const frequencies=servingFrequencies(cell);
-    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:tech || '—', simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simModem:text(c.state), simPlmn:text(c.operator_code), simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:state === 'on' ? '已连接' : state === 'off' ? '未连接' : '状态未确认' };
+    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simModem:text(c.state), simPlmn:text(c.operator_code), simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:state === 'on' ? '已连接' : state === 'off' ? '未连接' : '状态未确认' };
     Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
     const modem = $('cellularStatus');
     modem.textContent = values.simData;
@@ -2462,11 +2945,10 @@ export class DeviceIntegration {
     $('overviewCell').dataset.state = noSim || locked ? 'offline' : link ? 'online' : linksKnown ? 'offline' : 'unknown';
     $('overviewCellState').textContent = noSim || locked ? LINE[simState] :
       link ? '已连接' : linksKnown ? '未连接' : '状态未确认';
-    const roaming = roamingStates.has(cell.registration)
-      ? registrationLabels.get(cell.registration) : '';
+    const registration = registrationLabels.get(cell.registration);
     const signalText = stale ? (signal === null ? '信号待更新' : '上次信号 '+Math.round(signal)+'%') :
       (signal === null ? '' : '信号 '+Math.round(signal)+'%');
-    const operator = [text(cell.operator,''),technology,roaming,signalText].filter(Boolean).join(' · ');
+    const operator = [text(cell.operator,''),technology,registration,signalText].filter(Boolean).join(' · ');
     $('overviewCellDetail').textContent = noSim || locked ? '查看 SIM 与调制解调器' :
       operator || (linksKnown ? '查看调制解调器' : '蜂窝链路尚未核对');
   }
@@ -2546,6 +3028,13 @@ export class DeviceIntegration {
   }
   applyInbox(page,force = false) {
     const rows=this.getMessages(),list=Array.isArray(page.messages)?page.messages.map(message=>this.mapMessage(message)):[];
+    // New arrivals may leave visibility_seq unchanged. A delete plus a
+    // restore can leave the total and every row on the first page unchanged.
+    const changedFolder=page.visibility_seq!==this.inboxVisibility ||
+      page.cursor?.db_epoch!==this.inboxCursor?.db_epoch;
+    const syncOtp=changedFolder || page.total!==this.inboxTotal || rows[0]?.id!==list[0]?.id;
+    // Drop stale detail sources and fence pending pages before rendering.
+    if (changedFolder) this.resetSmsOtp();
     const latestIds=new Set(list.map(message=>message.id));
     const preserve=!force && rows.length>16 && list.length===16 && typeof page.visibility_seq==='string' &&
       page.visibility_seq===this.inboxVisibility && typeof page.cursor?.db_epoch==='string' &&
@@ -2559,6 +3048,7 @@ export class DeviceIntegration {
     this.renderRecordActions();
     $('moreMessages').hidden=!this.inboxCursor || rows.length>=Number(this.inboxTotal);
     $('#page-overview .metric-card:first-child .metric-bottom strong').textContent=Number.isSafeInteger(page.total)?String(page.total):'—';
+    return syncOtp;
   }
   markSmsRead(id) {
     if (this.smsRead.size>=1024) this.smsRead.delete(this.smsRead.values().next().value);
@@ -2772,6 +3262,7 @@ export class DeviceIntegration {
     if (this.records.job) return;
     this.recordsViewEpoch++;
     this.records.reset();
+    this.resetSmsOtp();
     this.messageDetailGeneration++;
     this.smsManager.select(null);
     this.clearMessage();
@@ -2793,7 +3284,10 @@ export class DeviceIntegration {
     this.smsManager.preview++;
     $('trash-detail').textContent = '';
     if (wasVisible) { this.recordsViewEpoch++; this.records.reset(); }
-    if (wasVisible && returnFocus) $('trashButton').focus();
+    if (wasVisible && returnFocus) {
+      $('trashButton').focus();
+      void this.refreshLists(false,true);
+    }
   }
 
   visibleRecordIds(kind) {
@@ -2855,7 +3349,6 @@ export class DeviceIntegration {
     }
     const result=await this.refreshLists(true);
     if (!result?.[kind==='call'?'call':'sms']) throw Error('未能重新读取设备记录');
-    if (kind!=='call' && $('trashCard').hidden) await this.readSmsOtp();
   }
   async runRecordAction(kind,all,ids) {
     this.requireLogin();
@@ -3135,9 +3628,11 @@ export class DeviceIntegration {
     const label = phase ? phase[2] : idle ? (readOnly ? '电话只读' : '当前空闲') :
       this.line?.status !== 'ready' ? LINE[this.line?.status] || '状态未知' : '状态未知';
     metric.querySelector('.metric-bottom strong').textContent = label;
-    metric.querySelector('.pill').textContent = readOnly ? '控制未启用' :
+    const badge = metric.querySelector('.pill');
+    this.idleCallBadge = idle && !readOnly ? badge : null;
+    badge.textContent = readOnly ? '控制未启用' :
       phase ? (calls.length > 1 ? calls.length + ' 路呼叫' : '实时状态') :
-      idle ? 'SIM 就绪' : available ? '待核对' : '暂不可用';
+      idle ? registrationLabels.get(this.registration) || '驻网待确认' : available ? '待核对' : '暂不可用';
     $('phoneActivity').hidden = !phase || this.callTest.running;
     $('phoneActivity').textContent = label+' · 打开电话';
     const phoneLayout = $('#page-phone .phone-layout');
@@ -3150,18 +3645,35 @@ export class DeviceIntegration {
     this.lastCallMetaArgs = [calls, phase];
     this.renderCallMeta(calls, phase);
     const returnedToIdle = wasActive && idle;
-    if ((enteredLiveControl || returnedToIdle) && this.activePage === 'phone' && typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
-      const target = returnedToIdle ? $('#page-phone .page-heading') || $('phone-state') : $('phone-hangup') || $('#page-phone .live-phone-card');
-      const rect = target?.getBoundingClientRect?.();
-      if (rect && (rect.height > 0 || rect.width > 0)) {
-        // On narrow screens the sticky header wraps to several rows.
-        const top = Math.max(0, $('.topbar')?.getBoundingClientRect?.().bottom || 0) + 12;
-        const nav = $('.mobile-nav')?.getBoundingClientRect?.();
-        const bottom = (nav?.height ? nav.top : window.innerHeight) - 12;
-        if (rect.top < top || rect.bottom > bottom) {
-          window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - top), behavior: 'instant' });
-        }
-      }
+    if (!isActive) this.pendingCallReveal = false;
+    if (returnedToIdle) this.revealCallControls(true);
+    if (enteredLiveControl) this.revealCallControls();
+  }
+
+  // Status arrives before DailyPhone renders the current call's buttons.
+  // Retry only that transition, so later polls never pull users off the keypad.
+  revealCallControls(idle = false, afterRender = true) {
+    this.pendingCallReveal = false;
+    if (this.activePage !== 'phone' || typeof window === 'undefined' || !window.scrollTo) return;
+    const incoming = this.lastCallPhaseCode === 3;
+    const action = incoming ? $('#phone-live .phone-call button') : $('phone-hangup');
+    const meta = $('phoneCallMeta');
+    let target = idle ? $('#page-phone .page-heading') : action;
+    if (!idle && !action?.getClientRects?.().length) {
+      this.pendingCallReveal = afterRender;
+      target = meta;
+    }
+    const rect = target?.getBoundingClientRect?.();
+    if (!rect?.height) return;
+    const viewport = window.visualViewport;
+    const offset = viewport?.offsetTop || 0;
+    const nav = $('.mobile-nav')?.getBoundingClientRect?.();
+    const top = Math.max(offset, $('.topbar')?.getBoundingClientRect?.().bottom || 0) + 12;
+    const bottom = Math.min(nav?.height ? nav.top : Infinity, offset + (viewport?.height || window.innerHeight)) - 12;
+    const start = !idle && !meta?.hidden ? meta?.getBoundingClientRect?.().top : rect.top;
+    const first = Math.max(start ?? rect.top, rect.bottom - Math.max(0, bottom - top));
+    if (first < top || rect.bottom > bottom) {
+      window.scrollTo({ top: Math.max(0, window.scrollY + first - top), behavior:'instant' });
     }
   }
   renderCallMeta(calls, phase) {
@@ -3171,6 +3683,7 @@ export class DeviceIntegration {
     const active = phase && Array.isArray(calls) ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
     meta.hidden = !active;
     if (!active) {
+      $('phoneMetaNumber').textContent = '';
       if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
       this.callConnectedSince = null;
       this.callConnectedId = null;
@@ -3179,7 +3692,18 @@ export class DeviceIntegration {
     const dir = active.direction === 1 ? '来电' : active.direction === 2 ? '去电' : '未知';
     const matchedPhoneNumber = this.phone?.number?.id === active.id && this.phone?.number?.line === active.line ? this.phone.number.value : '';
     const cachedNumber = this.callNumbers?.get(this.callNumberKey(active.id, active.line)) || '';
-    $('phoneMetaNumber').textContent = text(active.number, '') || text(matchedPhoneNumber, '') || text(cachedNumber, '') || '号码未知';
+    const number = text(active.number, '') || text(matchedPhoneNumber, '') || text(cachedNumber, '');
+    $('phoneMetaNumber').textContent = displayOwnNumber({status:'ready',own_number:number}) || number || '号码未知';
+    // Collapse the repeated caller label only for the same single incoming call.
+    const observed = this.phone?.calls;
+    if (meta.dataset) meta.dataset.incoming = String(active.modem_state === 3 && calls.length === 1 &&
+      observed?.length === 1 && observed[0].id === active.id && observed[0].line === active.line &&
+      observed[0].modem_state === 3 && observed[0].direction === 1 && active.direction === 1);
+    // Keep the full list when the call is ambiguous or managed elsewhere.
+    const own = this.phone?.lease;
+    if (meta.dataset) meta.dataset.single = String(calls.length === 1 && active.id === own?.call_id &&
+      active.line === own?.line && this.phone?.calls?.length === 1 && this.phone.calls[0].id === active.id &&
+      active.modem_state !== 3);
     $('phoneMetaDirection').textContent = dir;
     $('phoneMetaStage').textContent = phase[2];
     const audioState = this.audio?.state || 'closed';
@@ -3205,7 +3729,9 @@ export class DeviceIntegration {
       audioDown = '待建立';
     }
     $('phoneMetaMic').textContent = micLabel;
-    $('phoneMetaAudio').textContent = `上行：${audioUp} / 下行：${audioDown}`;
+    $('phoneAudioUp').textContent = '上行 ' + audioUp;
+    $('phoneAudioDown').textContent = '下行 ' + audioDown;
+    if (meta.dataset) meta.dataset.playing = String(audioDown === '播放中' && audioState === 'active');
     const isConnected = active.modem_state === 4 || (active.modem_state === 5 && this.callConnectedId === active.id);
     if (isConnected) {
       if (this.callConnectedId !== active.id) {
@@ -3216,7 +3742,7 @@ export class DeviceIntegration {
         const secs = Math.max(0, Math.floor((Date.now() - (this.callConnectedSince || Date.now())) / 1000));
         const el = $('phoneMetaDuration');
         const fmt = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
-        if (el) el.textContent = active.modem_state === 5 ? `${fmt}（保持中）` : fmt;
+        if (el) el.textContent = fmt;
       };
       updateDuration();
       if (!this.callDurationTimer && typeof window !== 'undefined' && typeof window.setInterval === 'function') this.callDurationTimer = window.setInterval(updateDuration, 1000);

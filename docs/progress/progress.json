@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-15T16:04:57.462627+00:00",
+  "updated_at": "2026-12-16T16:21:23.633232+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -1004,7 +1004,7 @@
             "user"
           ],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -1260,7 +1260,7 @@
             "user"
           ],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -1467,7 +1467,7 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -6115,6 +6115,222 @@
       ],
       "evidence": [
         "docs/VALIDATION-CALL-ANSWER-20261216.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T00:52:55.010832+00:00",
+      "type": "state",
+      "title": "CALL-10 · 状态更新：最终电话一键回归与记录",
+      "detail": "应用 189 已在两个板型的三台设备上确认。模拟首次音频激活请求等待 309 至 325 毫秒，真人双向听感与首句仍待验。",
+      "task_ids": [
+        "CALL-10"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-189.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T01:32:45.141654+00:00",
+      "type": "state",
+      "title": "CALL-10 · 状态更新：最终电话一键回归与记录",
+      "detail": "189 的网页外拨首句已获确认。190 更新通话页和漫游信号显示，三台均已确认。真人双向通话、异常释放与新版新短信实投待验。",
+      "task_ids": [
+        "CALL-10"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-190.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T01:51:26.448254+00:00",
+      "type": "state",
+      "title": "NET-03 · 状态更新：网络信息缺值与显示核对",
+      "detail": "已核对三台的精简网络字段并回放。修复历史读数闪烁、注册冲突和换卡后旧数据重现。实际部署和完整网络状态核验待做。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-ROAMING-SNAPSHOT.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:09:25.180689+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "应用 191 倒计时读取与保存回归通过，两台完成安装和网页核验，另一台待腾出应用空间。未改真实卡的倒计时。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-191.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:18:50.486730+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "转发页面同步核对投递状态和队列，已确认停止的测试不再误报升级忙。离线验证通过，未部署。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-FORWARDING-AFTER-191.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:31:46.826033+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "三台均确认应用 191，网页资源、回退材料和转发服务复核通过。倒计时模拟卡保存与重计通过，真实卡配置与定时推送未验。后续转发修改未部署。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-191.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T13:51:24.903401+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "本地验证倒计时配置损坏保护、换卡、重计通知恢复和表单周期校验。真实提醒投递未验，现有设备不变。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-PREPAID-RECOVERY.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T14:00:02.874783+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "本地验证钉钉、企业微信与飞书的倒计时提醒和重新计时通知保留通道设置所建议的关键词。实际投递未验。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-PREPAID-BOTS.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T14:11:11.127938+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "本地验证预付费提醒回执查询、卡片与通道匹配、换卡及两种屏宽的草稿保留。未实投。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-PREPAID-RECEIPTS.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T14:26:21.508941+00:00",
+      "type": "state",
+      "title": "CALL-04 · 状态更新：撤权、页面关闭与后台挂起",
+      "detail": "本地验证控制到期、迟到回复隔离、音频丢失和页面退出。实际撤权与浏览器休眠尚待真机验收。",
+      "task_ids": [
+        "CALL-04"
+      ],
+      "evidence": [
+        "docs/VALIDATION-CALL-LIFECYCLE.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T15:02:51.019645+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "本地通过窄屏来电、总览顶部布局、固件版本标识和漫游受限说明检查。待设备验收。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-OVERVIEW-COUNTDOWN.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T15:02:51.515147+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "本地通过顶部倒计时、重读、换卡迟到响应隔离和退出清理测试。实际提醒送达待验。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-OVERVIEW-COUNTDOWN.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T15:39:45.663831+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "本地验证设备监测、固件空间与转发范围在七种屏宽下的布局，三组只读采样回放通过，未部署。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-FIRMWARE-HEALTH.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T15:39:46.234468+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "本地验证转发范围、队列未知值和迟到响应处理，未改设备或转发策略，新短信送达待自然来信核对。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-FIRMWARE-HEALTH.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T16:02:04.246121+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "本机浏览器通过九种宽度下的驻网、信号和转发状态排版检查，未验实机页面。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-RADIO-AND-SERVICE.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T16:02:04.770188+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "区分驻网与 SIM 识别、转发策略与已核验服务。已核对旧读数失效和失败状态，新消息实投按当前策略分别验收。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/VALIDATION-RADIO-AND-SERVICE.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T16:21:23.132029+00:00",
+      "type": "state",
+      "title": "SMS-01 · 状态更新：独立第二客户端同步",
+      "detail": "本地模拟两窗口删除与恢复通过。已阻止过时验证码和正文回显，实机独立授权、断线和已读追赶待验。",
+      "task_ids": [
+        "SMS-01"
+      ],
+      "evidence": [
+        "docs/VALIDATION-SMS-SYNC.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T16:21:23.633232+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "已核对验证码列表、删除范围提示和回收站返回，覆盖窄屏和宽屏。实机焦点与触控仍待核验。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-SMS-SYNC.md"
       ]
     }
   ],

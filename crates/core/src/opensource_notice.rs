@@ -194,12 +194,15 @@ fn tick_once(
     let Ok(guard) = auth.try_lock() else {
         return;
     };
-    let (enabled, targets) = forwarding.notice_targets(&guard);
-    if !enabled || targets.is_empty() {
+    let snapshot = forwarding.notice_snapshot(&guard, None);
+    if !snapshot.available || !snapshot.enabled {
         return;
     }
+    let Some((target_id, _)) = snapshot.targets.first() else {
+        return;
+    };
     let mut state = load_state(state_path);
-    match evaluate_tick(&mut state, enabled, true, now_unix) {
+    match evaluate_tick(&mut state, snapshot.enabled, true, now_unix) {
         TickAction::Noop => {}
         TickAction::SaveOnly => {
             let _ = save_state(state_path, &state);
@@ -208,7 +211,7 @@ fn tick_once(
             if forwarding
                 .enqueue_prepaid_notice(
                     &guard,
-                    &targets[0].0,
+                    target_id,
                     &dedup_key,
                     line_view.line,
                     NOTICE_TITLE,

@@ -229,3 +229,78 @@ for (const ttl of [2, 5, 8]) {
 }
 
 console.log('PASS PR #292 phone regressions: line-swap, audio-drop, DTMF lease renewal, reconnect fence, reload after DTMF, short-TTL renew');
+
+// A delayed renewal, a stalled reader or throttling must not extend microphone use.
+for (const cause of ['stalled', 'late', 'overload', 'reset', 'renewed']) {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const h = makeHarness({deferTimers:true, onRequest:cmd => {
+    if (cmd.op === 'renew_call') return pending;
+  }});
+  await h.phone.run(() => h.phone.begin('dial'));
+  await h.phone.refresh();
+  assert.equal(h.audio.state, 'active');
+  const stream = h.audio.stream, old = h.getLease();
+  const poll = h.timers.find(t => t.ms === 4000);
+  const deadline = h.timers.find(t => t.ms === 30000 && !t.cleared);
+  h.advance(8000);
+  const renewal = h.phone.renewLeaseIfDue(h.phone.generation);
+  assert.equal(h.sent.filter(c => c.op === 'renew_call').length, 1);
+  const reply = {lease:{...old, expires_in_seconds:30}};
+  if (cause === 'renewed') {
+    release(reply); await renewal;
+    h.advance(22000);
+    deadline?.fn();
+    assert.equal(h.audio.state, 'active');
+    assert.notEqual(h.getLease(), old);
+    assert.equal(h.phone.leaseRemainingMs(), 8000);
+    h.phone.reset();
+  } else {
+    h.advance(22000);
+    if (cause === 'reset') h.phone.reset();
+    if (cause === 'late') { release(reply); await renewal; }
+    if (cause === 'overload') {
+      h.phone.nextPollAt = 60000;
+      h.phone.working = true;
+      poll.fn();
+    }
+    if (cause === 'stalled') deadline?.fn();
+    assert.equal(h.audio.state, 'closed', cause+' did not close expired audio');
+    assert.equal(h.getLease(), null);
+    release(reply); await renewal;
+    assert.equal(h.getLease(), null, 'late response cannot restore control');
+    if (cause !== 'reset') assert.match(h.document.getElementById('phone-state').textContent, /到期/);
+    h.phone.reset();
+  }
+  assert(stream.getTracks()[0].stopped);
+  assert(h.document.getElementById('phone-connect').disabled);
+  assert(h.document.getElementById('phone-tone-send').disabled);
+  assert.equal(h.sent.filter(c => c.op === 'submit_call').length, 1);
+  assert(!h.timers.some(t => !t.cleared), 'reset releases all live timers');
+}
+console.log('PASS call control deadline, delayed renewal, overload, stale expiry and reset');
+// A stale monitor or lease reply must not disturb a recovered call.
+{
+  const pending=[];
+  const h=makeHarness({deferTimers:true,onRequest:cmd=>cmd.op==='renew_call'
+    ?new Promise(resolve=>pending.push(()=>resolve({lease:{...cmd.lease,expires_in_seconds:30}}))):null});
+  await h.phone.run(()=>h.phone.begin('dial'));
+  await h.phone.refresh();
+  h.advance(8000);
+  const first=h.phone.renewLeaseIfDue(h.phone.generation);
+  h.phone.reset();
+  h.phone.start();
+  await h.phone.run(()=>h.phone.query());
+  await h.phone.run(()=>h.phone.connect());
+  h.advance(8000);
+  const second=h.phone.renewLeaseIfDue(h.phone.generation);
+  assert.equal(pending.length,2);
+  pending[0]();await first;
+  assert.equal(h.audio.state,'active');
+  const duplicate=h.phone.renewLeaseIfDue(h.phone.generation);
+  assert.equal(pending.length,2);
+  pending[1]();await second;await duplicate;
+  assert.equal(h.phone.leaseRemainingMs(),30000);
+  h.phone.reset();
+}
+console.log('PASS late renewal cannot interrupt the next control session');

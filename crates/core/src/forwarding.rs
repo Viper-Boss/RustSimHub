@@ -33,6 +33,13 @@ struct Management {
     quick: Option<String>,
     quick_stop: Option<(String, bool)>,
 }
+#[derive(Default)]
+pub(crate) struct NoticeSnapshot {
+    pub enabled: bool,
+    pub targets: Vec<(String, String)>,
+    pub state: Option<rustsimhub_forwarder::State>,
+    pub available: bool,
+}
 impl Controller {
     /// Does not create files, start a task, read SMS or touch an interface.
     pub fn new(state: &Path, reader: Handle) -> Self {
@@ -55,24 +62,46 @@ impl Controller {
     pub fn service_management(&self) -> bool {
         self.1.is_some()
     }
-    pub(crate) fn notice_targets(&self, auth: &Auth) -> (bool, Vec<(String, String)>) {
+    pub(crate) fn notice_snapshot(
+        &self,
+        auth: &Auth,
+        lookup: Option<(&str, &str, &str)>,
+    ) -> NoticeSnapshot {
         let Ok(mut state) = self.0.try_lock() else {
-            return (false, Vec::new());
+            return NoticeSnapshot::default();
         };
         if state.queue.is_none() {
-            if fs::symlink_metadata(&state.directory).is_err() {
-                return (false, Vec::new());
-            }
-            match Queue::open_current(&state.directory, auth) {
-                Ok(queue) => state.queue = Some(queue),
-                Err(_) => return (false, Vec::new()),
+            match fs::symlink_metadata(&state.directory) {
+                Ok(_) => match Queue::open_current(&state.directory, auth) {
+                    Ok(queue) => state.queue = Some(queue),
+                    Err(_) => return NoticeSnapshot::default(),
+                },
+                Err(err) => {
+                    return NoticeSnapshot {
+                        available: err.kind() == std::io::ErrorKind::NotFound,
+                        ..NoticeSnapshot::default()
+                    }
+                }
             }
         }
-        state
-            .queue
-            .as_ref()
-            .and_then(|queue| queue.notice_targets_current(auth).ok())
-            .unwrap_or((false, Vec::new()))
+        let Some(queue) = state.queue.as_ref() else {
+            return NoticeSnapshot::default();
+        };
+        let Ok((enabled, targets)) = queue.notice_targets_current(auth) else {
+            return NoticeSnapshot::default();
+        };
+        let receipt = lookup.and_then(|(id, target, prefix)| {
+            queue
+                .notice_state_current(auth, id, target, prefix)
+                .ok()
+                .flatten()
+        });
+        NoticeSnapshot {
+            enabled,
+            targets,
+            state: receipt,
+            available: true,
+        }
     }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn enqueue_prepaid_notice(

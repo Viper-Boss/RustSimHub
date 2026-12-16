@@ -93,7 +93,9 @@ jobs:
           node tools/test-web-forwarding.mjs
           node tools/test-web-forwarding-history.mjs
       - name: Web daily calls and bounded ownership
-        run: node tools/test-web-daily-phone.mjs
+        run: |
+          node tools/test-web-daily-phone.mjs
+          node tools/test-web-phone-regressions-292.mjs
       - name: Web signed session continuation
         run: node tools/test-web-session.mjs
       - name: Web owner pairing approval and revocation

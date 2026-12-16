@@ -43,6 +43,7 @@ function setup(options={}){
   if(body.command.op==='poll'&&activated&&monitorBusy-->0)return{ok:false,status:options.monitorStatus||429};
   const phase=forcedPhase||(body.command.op==='poll'&&activated?'active':{connect:'handshaking',prepare:'handshaking',poll:'verified',activate:'active',stop:'closed'}[body.command.op]);
   if(body.command.op==='activate')activated=true;
+  if(body.command.op==='stop')activated=false;
   return{ok:true,json:async()=>({protocol:1,id:options.wrongId?'wrong':body.id,result:{session:body.command.session,phase,answer:['prepare','connect'].includes(body.command.op)?'synthetic_answer':null,pcm_opened:phase==='active',failure:null}})};
  };
  const states=[];const link=new AudioLink(audio,(text,state)=>states.push(state),env);
@@ -157,3 +158,63 @@ for(const [status,code,hint] of [[410,'media_preflight_expired',/已过期/],[40
  assert(f.input.stopped&&f.peers[0].closed);assert.equal(f.calls.filter(op=>op==='activate').length,0);
 }
 console.log('Web media lifecycle passed: single activation, authentication rotation without reconnect, late permission cancellation, mute, close, lost replies, identity and secure-context gates');
+
+// The audio device and the call can stop independently. Never show a closed
+// device as a working microphone just because the transport is still active.
+for(const fault of [{pcm_opened:false}, {failure:'synthetic_failure'}]){
+ for(const during of ['activate','monitor']){
+  const f=setup();
+  const fetch=f.env.fetch;
+  const observed=deferred();
+  f.env.fetch=async (url,req)=>{
+   const reply=await fetch(url,req);
+   const op=JSON.parse(req.body).command.op;
+   if((during==='activate'&&op==='activate')||(during==='monitor'&&op==='poll'&&f.link.state==='active')){
+    const payload=await reply.json();Object.assign(payload.result,fault);
+    observed.resolve();return {...reply,json:async()=>payload};
+   }
+   return reply;
+  };
+  if(during==='activate'){
+   await assert.rejects(f.link.start(context),/未就绪/);
+   assert(!f.states.includes('active'));
+  }else{
+   const wait=f.link.wait.bind(f.link);
+   f.link.wait=(ms,g)=>ms===1000?wait(1,g):wait(ms,g);
+   await f.link.start(context);
+   await observed.promise;await turn();
+  }
+  assert.equal(f.link.state,'closed',during+' must verify that PCM is open');
+  assert(f.input.stopped && f.output.stopped && f.peers[0].closed);
+  assert.equal(f.audio.srcObject,null);
+  assert.equal(f.calls.filter(c=>c==='activate').length,1);
+  assert.equal(f.calls.filter(c=>c==='stop').length,1);
+  assert.equal(f.getMedia(),1);
+  assert(!f.link.lastMessage.includes('synthetic_failure'));
+ }
+}
+console.log('PASS audio rejects contradictory activation and closes on device loss without reconnecting');
+// A stale monitor must neither use the new session nor close its microphone.
+{
+ const f=setup(),response=deferred(),entered=deferred();
+ await f.link.start(context);
+ const old=f.link.generation;
+ const wait=f.link.wait,poll=f.link.poll;
+ f.link.wait=async()=>{};
+ f.link.poll=()=>{entered.resolve();return response.promise;};
+ const monitor=f.link.monitor(old);
+ await entered.promise;
+ f.link.wait=wait;f.link.poll=poll;
+ await f.link.stop();
+ f.input.stopped=false;f.input.readyState='live';
+ await f.link.start({...context,token:'c'.repeat(64)});
+ response.resolve({phase:'closed',pcm_opened:false});
+ await monitor;
+ assert.equal(f.link.state,'active');
+ assert.equal(f.input.stopped,false);
+ const before=f.calls.length;
+ await assert.rejects(f.link.poll(old),/取消/);
+ assert.equal(f.calls.length,before,'stale poll reached the next session');
+ await f.link.stop();
+}
+console.log('PASS stale monitor isolation');
