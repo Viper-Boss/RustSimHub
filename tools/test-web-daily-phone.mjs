@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {installAppImports,appVmSource,assertNknAssembly} from './fixtures/web3-web/app-imports.mjs';
+import { displayOwnNumber } from '../crates/edge/src/web/console.js';
 import { NasBridgePanel, pendingInput as nasPendingInput, receiptInput as nasReceiptInput } from '../crates/edge/src/web/nas-bridge.js';
 // Production controller with synthetic IPC, durable writes, microphone and clock.
 import assert from 'node:assert/strict';
@@ -547,7 +548,7 @@ const integrationSource=await readFile(new URL('../crates/edge/src/web/workspace
 function workspacePhone(f){
  const buttons=['outgoing','incoming','sms'].map(test=>({dataset:{test}}));
  const document={getElementById:f.$,querySelector:()=>({querySelector:f.$}),querySelectorAll:()=>buttons};
- const Controller=vm.runInNewContext(integrationSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,confirm:()=>true});
+ const Controller=vm.runInNewContext(integrationSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;', {document,displayOwnNumber,confirm:()=>true});
  const ui=Object.assign(Object.create(Controller.prototype),{phone:f.phone,line:{status:'ready',line},real:true,viewEpoch:1,
   callTest:{running:false},mediaAvailable:true,apWifi:{},wifiReceipt:()=>null,restorePendingOperation:async()=>{}});
  f.phone.onCallStatus=status=>ui.renderCallStatus(status);
