@@ -1464,3 +1464,112 @@ fn clearing_the_forwarding_log_preserves_delivery_and_test_replay_receipts() {
     );
     assert_eq!(queue.receipts(0, 16).unwrap().len(), 3);
 }
+
+#[test]
+fn notice_keys_remain_private_and_do_not_hide_sms_with_the_same_rule_id() {
+    let (dir, mut q) = queue();
+    let mut p = policy();
+    p.rules[0].id = NOTICE_RULE.into();
+    q.configure(&binding(), 0, &id(), p, head(5)).unwrap();
+    let sms = message();
+    q.ingest(&binding(), 1, head(6), Some(&sms)).unwrap();
+    let daily = "prepaid-daily:0123456789abcdef:2026-12-30";
+    let reset = format!("prepaid-reset:0123456789abcdef:manual:{}", id());
+    let enqueue = |q: &mut Queue, key: &str| {
+        q.enqueue_notice(
+            &binding(),
+            &id(),
+            key,
+            TARGET,
+            LineEpoch(2),
+            "Reminder",
+            "Synthetic",
+            "prepaid",
+        )
+        .unwrap()
+    };
+    let first = enqueue(&mut q, daily);
+    let second = enqueue(&mut q, &reset);
+    assert_eq!(first.message_id, first.id);
+    assert_eq!(enqueue(&mut q, daily).id, first.id);
+    let filter = |kind: &str| LogFilter {
+        kind: Some(kind.into()),
+        ..LogFilter::default()
+    };
+    let page = q.log_page(filter("sms"), None, 16).unwrap();
+    assert_eq!(page.records.len(), 1);
+    let ordinary = &page.records[0].receipt;
+    assert_eq!(ordinary.message_id, sms.id);
+    assert!(!ordinary.notice);
+    assert!(serde_json::to_value(ordinary)
+        .unwrap()
+        .get("notice")
+        .is_none());
+    assert_eq!(
+        q.cancel_queued_notices(&binding(), "prepaid-daily:")
+            .unwrap(),
+        1
+    );
+    let cleared = |q: &Queue| {
+        q.conn
+            .query_row(
+                "SELECT request IS NULL FROM jobs WHERE id=?",
+                [&first.id],
+                |row| row.get::<_, bool>(0),
+            )
+            .unwrap()
+    };
+    assert!(cleared(&q));
+    // Simulate a cancelled reminder retained by the old writer.
+    q.conn
+        .execute(
+            "UPDATE jobs SET request='old payload' WHERE id=?",
+            [&first.id],
+        )
+        .unwrap();
+    drop(q);
+    let mut q = Queue::open(dir.path(), binding()).unwrap();
+    assert!(cleared(&q));
+    let records = q.receipts(0, 16).unwrap();
+    assert_eq!(records.len(), 3);
+    let mut reverse = q.recent_receipts(None, 16).unwrap();
+    reverse.reverse();
+    assert_eq!(
+        serde_json::to_value(&records).unwrap(),
+        serde_json::to_value(&reverse).unwrap()
+    );
+    assert_eq!(records[0].state, State::Queued);
+    assert_eq!(records[1].state, State::Cancelled);
+    assert_eq!(records[2].state, State::Queued);
+    for r in &records[1..] {
+        assert!(r.notice && !r.synthetic && r.call_kind.is_none());
+        assert_eq!(r.message_id, r.id);
+        assert_eq!(r.rule_id, NOTICE_RULE);
+    }
+    let page = q.log_page(filter("notice"), None, 16).unwrap();
+    assert_eq!(page.records.len(), 2);
+    assert_eq!(page.removable, 1);
+    assert_eq!(page.records[0].receipt.message_id, second.id);
+    assert_eq!(page.records[1].receipt.message_id, first.id);
+    let json = serde_json::to_string(&page).unwrap();
+    assert!(!json.contains("0123456789abcdef"));
+    assert!(json.contains(r#""notice":true"#));
+    assert_eq!(
+        q.clear_log(
+            &binding(),
+            filter("notice"),
+            page.through.parse().unwrap(),
+            None
+        )
+        .unwrap(),
+        1
+    );
+    assert_eq!(
+        q.log_page(filter("notice"), None, 16)
+            .unwrap()
+            .records
+            .len(),
+        1
+    );
+    assert_eq!(enqueue(&mut q, daily).id, first.id);
+}

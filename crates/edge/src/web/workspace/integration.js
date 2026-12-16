@@ -763,6 +763,7 @@ export class DeviceIntegration {
       document.documentElement.dataset.session = 'signed-out';
       this.line = null;
       this.lastSignalCache = null;
+      this.lastRadioSample = null;
       this.network = null;
       this.priorLineSample = null;
       this.traffic = new TrafficSamples();
@@ -2089,7 +2090,8 @@ export class DeviceIntegration {
     const previous=this.communicationHold(), oldLine=this.line;
     this.line = line;
     this.renderDeviceLine(line);
-    if (line.status !== oldLine?.status || line.line !== oldLine?.line) {
+    if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
+        this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
       this.roaming?.syncLine?.();
       this.mobileData?.(null, 'unknown');
       this.renderDeviceNetwork();
@@ -2113,9 +2115,10 @@ export class DeviceIntegration {
         }
       }
     } else if (line.status === 'ready') {
-      const radio = currentRadio(line,this.networkForLine(this.network),this.cachedSignal());
-      this.renderRadioIndicators(radio);
-      this.renderRegistration(radio);
+      // The previous network reply can still describe the serving band, but
+      // must not turn an old monitor reading into a fresh signal sample.
+      const sample = this.networkForLine(this.network);
+      this.renderRadioSummary(sample, this.cellularDataState, true);
     }
     if (previous!==this.communicationHold()) {
       this.onSmsChange?.();
@@ -2433,20 +2436,42 @@ export class DeviceIntegration {
     return { signal, stale };
   }
 
-  renderCellular(sample,basic) {
+  renderRadioSummary(sample,state,reused) {
+    const radio = this.line?.radio;
+    const registered = homeStates.has(radio?.registration) || roamingStates.has(radio?.registration);
+    const monitor = sample?.cellular;
+    if (radio?.registration && !registered) sample = null;
+    else if (reused && monitor) {
+      const sameNetwork = registered && radio.operator_code && monitor.operator_code === radio.operator_code;
+      sample = sameNetwork ? {...sample,cellular:{...monitor,signal_percent:null,signal_recent:null}} : null;
+    }
     const c = currentRadio(this.line,sample,this.cachedSignal());
-    const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
     const tech = networkTechnology(c);
     const { signal, stale } = this.renderRadioIndicators(c);
-    const state = ordinaryDataStatus(this.line,sample,basic);
+    this.renderRegistration(c);
+    $('topbarOperator').textContent = c.operator || '未知';
     this.renderOverviewCell(state,c,tech,signal,stale);
     $('flowRadio').textContent = tech.split(' / ')[0] || '—';
     $('.connection-flow .flow-node:last-child strong').textContent = text(c.operator,'运营商');
     $('.signal-meta>div:nth-child(2) span').textContent = roamingStates.has(c.registration) ? '漫游网络' : '运营商';
     $('.signal-meta>div:nth-child(2) strong').textContent = text(c.operator, '未知');
     $('.signal-meta>div:first-child strong').textContent = tech || '—';
+    $('simOperator').textContent = text(c.operator);
+    $('simTech').textContent = tech || '—';
+    return c;
+  }
+
+  renderCellular(sample,basic) {
+    const state = ordinaryDataStatus(this.line,sample,basic);
+    this.cellularDataState = state;
+    const stamp = Number.isSafeInteger(sample?.sample_unix_seconds)
+      ? `${sample.boot_id ?? ''}|${sample.sample_unix_seconds}` : null;
+    const reused = stamp !== null && stamp === this.lastRadioSample && sample.cellular?.signal_recent !== false;
+    if (stamp !== null) this.lastRadioSample = stamp;
+    const c = this.renderRadioSummary(sample,state,reused);
+    const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
     const frequencies=servingFrequencies(cell);
-    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simOperator:text(c.operator), simTech:tech || '—', simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simModem:text(c.state), simPlmn:text(c.operator_code), simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:state === 'on' ? '已连接' : state === 'off' ? '未连接' : '状态未确认' };
+    const values = { simDownlink:frequencies.downlink??'—',simUplink:frequencies.uplink??'—',simBandwidth:frequencies.bandwidth??'—',simRsrp:finite(cell.rsrp) === null ? '—' : `${cell.rsrp} dBm`, simRsrq:finite(cell.rsrq) === null ? '—' : `${cell.rsrq} dB`, simSinr:finite(cell.sinr) === null ? '—' : `${cell.sinr} dB`, simBand:Number.isInteger(cell.channel_derived?.band) ? `Band ${cell.channel_derived.band}` : '—', simEarfcn:Number.isInteger(cell.earfcn) ? String(cell.earfcn) : '—', simPci:cell.physical_cell_id == null ? '—' : String(cell.physical_cell_id), simCell:/^[0-9a-f]+$/i.test(String(cell.cell_id ?? '')) ? `0x${cell.cell_id}` : '—', simTac:/^[0-9a-f]+$/i.test(String(cell.tracking_area_code ?? '')) ? `0x${cell.tracking_area_code}` : '—', simModem:text(c.state), simPlmn:text(c.operator_code), simBands:(Array.isArray(c.configured_bands) && c.configured_bands.join(', ')) || '—', simData:state === 'on' ? '已连接' : state === 'off' ? '未连接' : '状态未确认' };
     Object.entries(values).forEach(([id, value]) => { if ($(id)) $(id).textContent = value; });
     const modem = $('cellularStatus');
     modem.textContent = values.simData;

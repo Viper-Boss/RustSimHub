@@ -139,6 +139,35 @@ impl LegacyPreview {
         }
     }
 }
+// Format 3 kept prepaid dedup keys in jobs.message_id. Only the
+// device-produced formats are exceptions to canonical SMS UUIDs.
+fn prepaid_notice_key(key: &str) -> bool {
+    let Some((kind, rest)) = key.split_once(':') else {
+        return false;
+    };
+    let Some((tag, event)) = rest.split_once(':') else {
+        return false;
+    };
+    if tag.len() != 16
+        || !tag
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return false;
+    }
+    match kind {
+        "prepaid-reset" => event.split_once(':').is_some_and(|(action, id)| {
+            matches!(action, "sms" | "call" | "manual") && model::uuid(id)
+        }),
+        "prepaid-daily" if event.len() == 10 => {
+            let timestamp = format!("{event}T00:00:00Z");
+            time::OffsetDateTime::parse(&timestamp, &time::format_description::well_known::Rfc3339)
+                .is_ok_and(|date| (1970..=2100).contains(&date.year()))
+        }
+        _ => false,
+    }
+}
+
 /// Validate ALL old business values before the first mutation. Requests are
 /// wrapped as-is; no encoder, clock, new recipient or delivery ID is invoked.
 fn convert(conn: &mut Connection, before_commit: impl FnOnce() -> Result<()>) -> Result<()> {
@@ -257,8 +286,11 @@ fn convert(conn: &mut Connection, before_commit: impl FnOnce() -> Result<()>) ->
             let request: Option<String> = row.get(5)?;
             let ids = [row.get::<_, String>(6)?, row.get(7)?, row.get(8)?];
             let purpose: String = row.get(9)?;
+            let notice = purpose == "sms" && ids[2] == NOTICE_RULE && prepaid_notice_key(&ids[0]);
             if !model::uuid(&id)
-                || ids.iter().any(|s| !model::uuid(s))
+                || (!notice && !model::uuid(&ids[0]))
+                || !model::uuid(&ids[1])
+                || !model::uuid(&ids[2])
                 || attempt.as_deref().is_some_and(|s| !model::uuid(s))
                 || g < 1
                 || g > generation
@@ -298,6 +330,11 @@ fn convert(conn: &mut Connection, before_commit: impl FnOnce() -> Result<()>) ->
                     Ok(wrapped)
                 })
                 .transpose()?;
+            let wrapped = if notice && state == State::Cancelled {
+                None
+            } else {
+                wrapped
+            };
             changes.push((id, wrapped));
         }
     }
@@ -428,6 +465,30 @@ fn migrate(
     drop(conn);
     drop(inspection);
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn only_device_prepaid_notice_keys_can_replace_a_message_uuid() {
+    let id = "00000000-0000-4000-8000-000000000001";
+    for kind in ["manual", "call", "sms"] {
+        assert!(prepaid_notice_key(&format!(
+            "prepaid-reset:1234567890abcdef:{kind}:{id}"
+        )));
+    }
+    assert!(prepaid_notice_key(
+        "prepaid-daily:1234567890abcdef:2028-02-29"
+    ));
+    for invalid in [
+        "other:1234567890abcdef:2028-02-29",
+        "prepaid-daily:1234567890abcdeg:2028-02-29",
+        "prepaid-daily:1234567890abcdef:2027-02-29",
+        "prepaid-daily:1234567890abcdef:2028-02-29:extra",
+        "prepaid-reset:1234567890abcdef:manual:invalid",
+        "prepaid-reset:1234567890abcdef:other:00000000-0000-4000-8000-000000000001",
+    ] {
+        assert!(!prepaid_notice_key(invalid));
+    }
 }
 
 #[cfg(test)]

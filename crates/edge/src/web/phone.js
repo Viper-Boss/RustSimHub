@@ -262,7 +262,9 @@ export class DailyPhone {
      }
      if(own.modem_state===4&&own.state==='active')this.connectedCall=own.id;
      this.expirePreflight();
-     if(this.confirmedControl&&own.state==='active'&&own.modem_state===4&&!this.audioAttempted){
+     // Observation may finish a prepared connection, never request a new microphone.
+     if(this.confirmedControl&&own.state==='active'&&own.modem_state===4&&!this.audioAttempted&&
+        this.stream&&['ready','primed'].includes(this.audio.state)){
       this.audioAttempted=true;this.stopAnswerWatch();
       try{await this.audio.start(this.context(this.lease),{stream:this.stream});this.current(g,a);}
       catch(error){this.current(g,a);this.say('电话已接通，声音未连接：'+error.message+'；可手动连接声音');}
@@ -499,6 +501,7 @@ export class DailyPhone {
  hangup(){
   // Cancel setup/permission work immediately; a late permission grant or reply
   // cannot submit or overwrite a newer hangup. Lost submits remain journaled.
+  this.audioAttempted=true;
   if(this.working){++this.action;this.working=false;void this.closeMedia();if(!this.lease){this.say('已停止本地准备；若提交已发出，请查询原操作，设备租约到期后清理');this.render();return Promise.resolve();}}
   if(!this.lease){void this.closeMedia();this.say('没有可确认控制权的通话；请查询当前操作');return Promise.resolve();}
   const target=this.lease.call_id,g=this.generation;void this.closeMedia();return this.run(async()=>{
@@ -524,7 +527,17 @@ export class DailyPhone {
   const live=op.line===snapshot.line&&snapshot.calls.some(call=>call.id===op.call_id);
   const lease=live?boundLease(result.lease,op.call_id,snapshot.line):null;
   if(lease){
-   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=op.state==='submitted';this.audioAttempted=true;this.scheduleLeaseRenewal();
+   // A read of the same live operation preserves the user's pending audio intent.
+   // Restored control after a reload or lease change still requires manual audio.
+   const previous=this.lease;
+   const sameControl=this.confirmedControl&&op.state==='submitted'&&this.hasLiveLease()&&
+    previous.call_id===lease.call_id&&previous.line===lease.line&&
+    previous.boot===lease.boot&&previous.generation===lease.generation;
+   if(!sameControl){
+    this.audioAttempted=true;
+    if(previous)void this.closeMedia();
+   }
+   this.lease=lease;this.managing=true;this.setLease(lease);this.lastRenew=this.now();this.confirmedControl=op.state==='submitted';this.scheduleLeaseRenewal();
    if(op.state==='submitted'&&['dial','accept'].includes(old.action))await this.saveActiveCall(updated,g,a);
   }else if(op.line!==snapshot.line||!live||!lease){
    await this.saveActiveCall(null,g,a);

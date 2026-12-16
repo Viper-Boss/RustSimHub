@@ -340,12 +340,16 @@ for(const stage of ['prepare_call','submit_call']){
 // audio to an unverified call, retaining a stale timer or submitting twice.
 const answerTimer=f=>[...f.intervals].find(t=>t.ms<4000);
 const liveAnswer={id:callId,line,direction:2,state:'active',modem_state:4,availability:'observed',number:'12025550123'};
-for(const incoming of [false,true]){
+for(const incoming of [false,true])for(const query of [false,true]){
  const f=fixture({ringing:true,incoming});
  f.phone.start();await turn();assert(!answerTimer(f));
  if(incoming)await f.$('phone-live').children[0].children[1].onclick();
  else await f.$('phone-dial').onclick();
  const check=answerTimer(f);assert(check.ms>0&&check.ms<=500);
+ if(query){
+  await f.$('phone-query').onclick();
+  assert.equal(answerTimer(f),check,'A receipt read must preserve the original answer watch');
+ }
  if(!incoming){
   const before=f.sent.length;
   f.advance(check.ms);await check.fn();
@@ -359,6 +363,26 @@ for(const incoming of [false,true]){
  assert.equal(f.audioSteps.filter(x=>x==='start').length,1);
  assert.equal(f.sent.filter(x=>x.op==='submit_call').length,1);
  assert.equal(f.intervals.size,1);
+}
+for(const change of ['lost','boot','generation','expired','uncertain']){
+ const f=fixture({ringing:true,respond:async (c,{backend})=>{
+  if(c.op!=='call_operation')return;
+  const result=await backend(c);
+  if(change==='lost')result.lease=null;
+  if(change==='boot')result.lease.boot='b'.repeat(64);
+  if(change==='generation')result.lease.generation++;
+  if(change==='uncertain')result.operation.state='unknown';
+  return result;
+ }});
+ await f.$('phone-dial').onclick();
+ const check=answerTimer(f);
+ if(change==='expired')f.advance(31000);
+ await f.$('phone-query').onclick();
+ assert(!answerTimer(f));assert(f.tracks[0].stopped);assert.equal(f.audio.state,'closed');
+ f.setCalls([liveAnswer]);await check.fn();await f.phone.refresh();
+ assert(!f.audioSteps.includes('start'),change);
+ assert.equal(f.audioSteps.filter(step=>step==='input').length,1);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
 }
 {
  const read=deferred();let interrupt=false;
@@ -431,7 +455,12 @@ for(const incoming of [false,true]){
  assert.match(f.$('phone-state').textContent,/挂断未提交/);
  assert.equal(f.lease().call_id,callId);
  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
- overloaded=false;await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
+ overloaded=false;f.setCalls([liveAnswer]);f.advance(11000);f.poll();await turn();
+ assert.equal(f.audio.state,'closed');assert(f.tracks[0].stopped);
+ assert(!f.audioSteps.includes('start'),'A failed hangup cannot reopen the microphone when the peer answers');
+ assert.equal(f.audioSteps.filter(step=>step==='input').length,1);
+ assert(!f.$('phone-hangup').disabled);assert(!f.$('phone-connect').disabled);
+ await f.$('phone-hangup').onclick();assert.equal(f.lease(),null);
  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
 }
 {

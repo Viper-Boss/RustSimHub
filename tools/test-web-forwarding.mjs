@@ -635,6 +635,19 @@ const callRow=(f,kind='missed_call')=>f.panel.callRows.find(row=>row.kind===kind
  assert.deepEqual(f.calls.at(-1).filter,{kind:'missed_call'});
  f.panel.reset();assert.equal(f.$('fw-calls').hidden,true);
 }
+{
+ const notice={seq:'5',id:other,message_id:other,target_id:id,synthetic:false,notice:true,state:'confirmed'};
+ const sms={seq:'4',id:rule,message_id:id,target_id:id,synthetic:false,state:'confirmed'};
+ const f=fixture({existing:true,onRequest:c=>c.op==='forwarding_log_page'?
+  {through:'5',removable:1,records:c.filter.kind==='notice'?[notice]:[notice,sms]}:undefined});
+ await f.read();
+ assert.deepEqual(f.panel.receiptRows.map(r=>r.notice),[true,false]);
+ assert.match(allText(f),/系统提醒/);
+ f.$('fw-log-kind').value='notice';await f.$('fw-log-kind').onchange();
+ assert.deepEqual(f.calls.at(-1).filter,{kind:'notice'});
+ assert.equal(f.panel.receiptRows.length,1);
+ assert.equal(f.panel.receiptRows[0].notice,true);
+}
 console.log('PASS: missed call opt-in, consent, channel retention, SMS isolation, master switch, receipt filter and legacy rejection.');
 
 {

@@ -793,7 +793,7 @@ export class ForwardingPanel {
  }
  renderReceipts(){
   this.$('forwarding-receipts').replaceChildren(...this.receiptRows.map(r=>{
-   const {row,actions}=this.listRow(r.synthetic?'测':r.call_kind?'电':'信',r.synthetic?'合成测试':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
+   const {row,actions}=this.listRow(r.synthetic?'测':r.notice?'醒':r.call_kind?'电':'信',r.synthetic?'合成测试':r.notice?'系统提醒':r.call_kind?callKinds[r.call_kind]:'短信转发',this.channelName(r.target_id)+' · '+(r.recorded_at===null?'记录 #'+r.seq:new Date(r.recorded_at*1000).toLocaleString()));
    const badge=this.element('span',r.state==='unknown'?'待核对':states[r.state]);badge.className='fw-receipt-status fw-'+r.state;
    actions.append(badge,this.button('详情',event=>this.receiptDetails(r,event.currentTarget)));
    return row;
@@ -803,7 +803,7 @@ export class ForwardingPanel {
  receiptDetails(r,trigger){
   this.lastTrigger=trigger;this.openReceipt=r;
   this.$('fw-dialog-remove').disabled=this.blocked||!this.canClearLog(r);
-  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
+  this.$('fw-dialog-title').textContent=r.synthetic?'合成测试详情':r.notice?'系统提醒详情':r.call_kind?callKinds[r.call_kind]+'通知详情':'转发详情';
   this.$('fw-dialog-remove').hidden=!this.terminalReceipt(r);this.$('fw-dialog-remove').textContent='删除记录';this.$('forwarding-save').hidden=true;this.$('fw-dialog-cancel').textContent='完成';
   const fields=this.element('dl');fields.className='fw-details';
   for(const [label,value] of [
@@ -834,11 +834,13 @@ export class ForwardingPanel {
     (cursor===null||BigInt(r.seq)<BigInt(cursor))&&uuid(r.id)&&uuid(r.message_id)&&uuid(r.target_id)&&Object.hasOwn(states,r.state));
    requireValue(BigInt(r.seq)<=BigInt(result.through));
    requireValue(r.call_kind==null||(!r.synthetic&&Object.hasOwn(callKinds,r.call_kind)));
-   const kind=r.synthetic?'test':r.call_kind??'sms';
+   requireValue(r.notice==null||typeof r.notice==='boolean');
+   if(r.notice)requireValue(!r.synthetic&&r.call_kind==null&&r.message_id===r.id);
+   const kind=r.synthetic?'test':r.notice?'notice':r.call_kind??'sms';
    requireValue((!filter.target||r.target_id===filter.target)&&(!filter.kind||kind===filter.kind)&&
     (!filter.state||(filter.state==='pending'?!this.terminalReceipt(r):r.state===filter.state)));
    cursor=r.seq;
-   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
+   return {seq:r.seq,id:r.id,target_id:r.target_id,state:r.state,synthetic:r.synthetic===true,notice:r.notice===true,call_kind:r.call_kind??null,line:generation(r.line)?r.line:'—',recorded_at:generation(r.recorded_at)?r.recorded_at:null,failureHint:failureHint(r)};
   });
   // Publish the deletion boundary only once the entire first page validates.
   if(reset){

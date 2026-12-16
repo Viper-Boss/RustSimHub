@@ -17,6 +17,13 @@ use uuid::Uuid;
 
 const APP_ID: i64 = OUTBOX_APPLICATION_ID;
 const FORMAT: i64 = OUTBOX_CURRENT_FORMAT;
+const NOTICE_RULE: &str = "00000000-0000-4000-8000-000000000297";
+// Legacy notices use the SMS storage class, but store a private dedup key
+// instead of a canonical UUID. A user can choose the same rule ID for SMS.
+// Use one predicate for all receipt projections, filters and cleanup.
+const IS_NOTICE: &str = "j.purpose='sms' AND j.rule_id='00000000-0000-4000-8000-000000000297'
+ AND (j.message_id NOT GLOB '????????-????-????-????-????????????'
+      OR j.message_id GLOB '*[^0-9a-f-]*' OR length(replace(j.message_id,'-',''))<>32)";
 type CachedPolicy = ([u8; 32], Arc<Policy>);
 mod call_notifications;
 mod history;
@@ -82,6 +89,8 @@ pub struct Receipt {
     pub generation: u64,
     pub state: State,
     pub synthetic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub notice: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_kind: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -359,6 +368,11 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         // A temporary OFF-state probe never resumes after Core restarts.
         // Ordinary policy and its cursor remain unchanged.
         conn.execute("UPDATE jobs SET state='cancelled',request=NULL WHERE state='queued' AND purpose='test' AND (SELECT enabled FROM meta WHERE singleton=1)=0", [])?;
+        // Older versions retained the prepared payload when cancelling a reminder.
+        conn.execute(
+            &format!("UPDATE jobs AS j SET request=NULL WHERE state='cancelled' AND request IS NOT NULL AND {IS_NOTICE}"),
+            [],
+        )?;
         // A restart can only expire unconfirmed previews, never enqueue them.
         conn.execute(
             "UPDATE history_batches SET state='expired' WHERE state='prepared'",
@@ -979,13 +993,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         if after < 0 || !(1..=32).contains(&limit) {
             return Err(Error::Invalid);
         }
-        self.read_receipts(
-            "SELECT j.seq,id,message_id,target_id,rule_id,generation,state,purpose='test',f.reason,(SELECT kind FROM receipt_call m WHERE m.seq=j.seq)
-             FROM jobs j LEFT JOIN receipt_failure f ON f.seq=j.seq
-             WHERE j.seq>? ORDER BY j.seq LIMIT ?",
-            after,
-            limit,
-        )
+        self.read_receipts("WHERE j.seq>? ORDER BY j.seq LIMIT ?", after, limit)
     }
 
     pub fn recent_receipts(&self, before: Option<i64>, limit: usize) -> Result<Vec<Receipt>> {
@@ -993,16 +1001,17 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             return Err(Error::Invalid);
         }
         self.read_receipts(
-            "SELECT j.seq,id,message_id,target_id,rule_id,generation,state,purpose='test',f.reason,(SELECT kind FROM receipt_call m WHERE m.seq=j.seq)
-             FROM jobs j LEFT JOIN receipt_failure f ON f.seq=j.seq
-             WHERE j.seq<=? ORDER BY j.seq DESC LIMIT ?",
+            "WHERE j.seq<=? ORDER BY j.seq DESC LIMIT ?",
             before.map_or(i64::MAX, |seq| seq - 1),
             limit,
         )
     }
 
-    fn read_receipts(&self, query: &str, bound: i64, limit: usize) -> Result<Vec<Receipt>> {
-        let mut statement = self.conn.prepare(query)?;
+    fn read_receipts(&self, window: &str, bound: i64, limit: usize) -> Result<Vec<Receipt>> {
+        let mut statement = self.conn.prepare(&format!(
+            "SELECT j.seq,id,CASE WHEN {IS_NOTICE} THEN id ELSE message_id END,target_id,rule_id,generation,state,purpose='test',f.reason,(SELECT kind FROM receipt_call m WHERE m.seq=j.seq),({IS_NOTICE})
+             FROM jobs j LEFT JOIN receipt_failure f ON f.seq=j.seq {window}"
+        ))?;
         let rows = statement.query_map(params![bound, limit as i64], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -1015,6 +1024,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 r.get::<_, bool>(7)?,
                 log::parse_failure(r.get(8)?),
                 r.get::<_, Option<String>>(9)?,
+                r.get::<_, bool>(10)?,
             ))
         })?;
         rows.map(|row| {
@@ -1029,6 +1039,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 synthetic,
                 failure_reason,
                 call_kind,
+                notice,
             ) = row?;
             let generation = u64::try_from(generation)
                 .ok()
@@ -1045,6 +1056,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 synthetic,
                 failure_reason,
                 call_kind,
+                notice,
             })
         })
         .collect()
@@ -1165,6 +1177,7 @@ impl Queue {
         }
         if !model::uuid(request_id)
             || !model::uuid(target_id)
+            || model::uuid(dedup_key)
             || dedup_key.is_empty()
             || dedup_key.len() > 128
         {
@@ -1208,7 +1221,7 @@ impl Queue {
                 request_id,
                 dedup_key,
                 target_id,
-                "00000000-0000-4000-8000-000000000297",
+                NOTICE_RULE,
                 meta.generation,
                 line.0 as i64,
                 request.as_str(),
@@ -1234,7 +1247,7 @@ impl Queue {
         }
         let pattern = format!("{prefix}%");
         let changed = self.conn.execute(
-            "UPDATE jobs SET state='cancelled' WHERE state='queued' AND rule_id='00000000-0000-4000-8000-000000000297' AND message_id LIKE ?",
+            &format!("UPDATE jobs AS j SET state='cancelled',request=NULL WHERE state='queued' AND {IS_NOTICE} AND message_id LIKE ?"),
             [pattern],
         )?;
         Ok(changed)
