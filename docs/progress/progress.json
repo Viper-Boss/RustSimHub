@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-15T16:04:57.462627+00:00",
+  "updated_at": "2026-12-16T00:52:55.010832+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6115,6 +6115,18 @@
       ],
       "evidence": [
         "docs/VALIDATION-CALL-ANSWER-20261216.md"
+      ]
+    },
+    {
+      "at": "2026-12-16T00:52:55.010832+00:00",
+      "type": "state",
+      "title": "CALL-10 · 状态更新：最终电话一键回归与记录",
+      "detail": "应用 189 已在两个板型的三台设备上确认。模拟首次音频激活请求等待 309 至 325 毫秒，真人双向听感与首句仍待验。",
+      "task_ids": [
+        "CALL-10"
+      ],
+      "evidence": [
+        "docs/VALIDATION-APPLICATION-189.md"
       ]
     }
   ],
