@@ -791,10 +791,15 @@ console.log('PASS inbox refresh exits mobile detail when a selected or loading m
   const overlap=deferred();
   page=overlap.promise;
   const poll=ui.refreshLists();
+  page=inbox('9',22,'replaced');
+  codes=otp('9',22,'replaced');
   const manual=ui.refreshLists(false,true);
+  const repeated=ui.refreshLists(false,true);
   const before=reads.length;
   overlap.resolve(inbox('9',21,'replaced'));
-  await Promise.all([poll,manual]);
+  await Promise.all([poll,manual,repeated]);
+  assert.equal(messages[0].id,id(22),'manual refresh must fetch a newer inbox after an older poll');
+  assert.equal(ui.smsOtp.rows[0].id,id(22));
   assert.equal(reads.length,before+1,'manual refresh during poll should read OTP once');
   ui.api.auth=async()=>{throw Object.assign(Error('denied'),{coreCode:'denied'});};
   await ui.readSmsOtp();

@@ -2043,11 +2043,15 @@ export class DeviceIntegration {
   async refreshLists(force = false, refreshOtp = false) {
     if (!this.real) return;
     if (this.listsInFlight && !force) {
-      if (refreshOtp) this.otpRefreshRequested=true;
-      return this.listsInFlight;
+      if (!refreshOtp) return this.listsInFlight;
+      // A manual refresh needs a snapshot taken after the click. Share the
+      // follow-up read with other waiters and yield to a newer forced read.
+      const epoch=this.viewEpoch, generation=this.listGeneration;
+      await this.listsInFlight;
+      if (!this.current(epoch)) return;
+      if (generation!==this.listGeneration) return this.listsInFlight;
     }
     this.listsBusy = true;
-    this.otpRefreshRequested=refreshOtp || force;
     const epoch = this.viewEpoch, generation = ++this.listGeneration;
     const current=()=>this.current(epoch)&&generation===this.listGeneration;
     const job = (async () => {
@@ -2056,7 +2060,7 @@ export class DeviceIntegration {
           this.readSnapshot({op,before:null,limit:16},current)));
         if (!current()) return;
         const results={sms:false,call:false};
-        let syncOtp=this.otpRefreshRequested || !!this.smsOtpIssue;
+        let syncOtp=refreshOtp || force || !!this.smsOtpIssue;
         for (const [kind,result,field] of [['sms',inbox,'messages'],['call',calls,'calls']]) {
           try {
             if (result.status==='rejected') throw result.reason;
