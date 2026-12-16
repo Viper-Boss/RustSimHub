@@ -38,7 +38,7 @@ for(const input of [null,[],{serving_cell:null},{serving_cell:{channel_derived:{
  assert.doesNotMatch(values,/NaN|Infinity|undefined|\[object Object\]/);
 }
 {
- const valid=rowMap(radioRows({operator:'<img src=x onerror=alert(1)>',registration:'future-state',signal_percent:0,
+ const valid=rowMap(radioRows({operator:'<img src=x onerror=alert(1)>',registration:'future-state',signal_percent:0,signal_recent:true,
   access_technologies:['lte'],configured_bands:['eutran-1'],serving_cell:{cell_id:'00af',tracking_area_code:'0',physical_cell_id:'0',earfcn:0,rsrp:-95.5,rsrq:-10,sinr:0,
   channel_derived:{band:3,downlink_mhz:1815,uplink_mhz:1720}}}));
  assert.equal(valid['信号质量'],'0%');assert.match(valid['下行频率'],/1815.0 MHz（按信道计算）/);
@@ -47,7 +47,7 @@ for(const input of [null,[],{serving_cell:null},{serving_cell:{channel_derived:{
  assert.equal(rowMap(radioRows({signal_percent:101}))['信号质量'],null);
  assert.equal(rowMap(radioRows({available:false,signal_percent:90}))['信号质量'],null);
  const missingCell=rowMap(radioRows({available:true,signal_percent:0,serving_cell:{available:false,rsrp:-90,channel_derived:{band:3,downlink_mhz:1815}}}));
- assert.equal(missingCell['信号质量'],'0%');
+ assert.equal(missingCell['信号质量'],'上次读数 0%');
  for(const name of ['RSRP','下行频率','当前驻留频段'])assert.equal(missingCell[name],null);
  assert.equal(rowMap(radioRows({serving_cell:{bandwidth_mhz:-1}}))['当前带宽'],'设备暂未提供');
  assert.doesNotMatch(rate(Number.MAX_VALUE),/Infinity/);
@@ -281,7 +281,7 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
    traffic:new TrafficSamples(),phone:{render:noop},updateTestButtons:noop});
  const device={kind:'cellular',interface:'wwan0',state:'100 (connected)',ipv4:['192.0.2.3/24'],dns_ipv4:['192.0.2.53']};
  const reading={available:true,devices:[{...device,apn:'internet'}],rx_bytes_per_second:100,tx_bytes_per_second:25,
-   cellular:{available:true,signal_percent:81,operator:'CHN-UNICOM',operator_code:'46001',registration:'home',
+   cellular:{available:true,signal_recent:true,signal_percent:81,operator:'CHN-UNICOM',operator_code:'46001',registration:'home',
      access_technologies:['lte'],serving_cell:{earfcn:123,channel_derived:{band:3}}}};
  const render=(sample,basic)=>{ui.renderDeviceNetwork(sample,basic);ui.renderNetwork(sample,basic);};
  const check=(state,label,overview=label)=>{
@@ -351,7 +351,7 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  assert.match(get('overviewCellDetail').textContent,/上次信号 62%/);
  assert.equal(get('.signal-meta>div:nth-child(2) span').textContent,'漫游网络');
  const sampledAt=ui.lastSignalCache.at;
- render({...reading,cellular:{...reading.cellular,signal_percent:58,signal_recent:false}});
+ render({...reading,sample_unix_seconds:40,cellular:{...reading.cellular,registration:'roaming',signal_percent:58,signal_recent:false}});
  missing();
  assert.equal(get('simPercent').textContent,'上次读数 58%');
  assert.equal(ui.lastSignalCache.at,sampledAt);
@@ -424,10 +424,10 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  ui.renderLine({...gap,radio:{...gap.radio,registration:'searching'}});
  assert.equal(get('simPercent').textContent,'—');
  assert.doesNotMatch(get('overviewCellDetail').textContent,/漫游|82%/);
- render({...monitor,sample_unix_seconds:51});
+ render({...monitor,sample_unix_seconds:56});
  assert.equal(get('simPercent').textContent,'—');
  ui.renderLine(gap);
- const previous={...monitor,sample_unix_seconds:52,cellular:{...monitor.cellular,signal_recent:false}};
+ const previous={...monitor,sample_unix_seconds:57,cellular:{...monitor.cellular,signal_recent:false}};
  render(previous);
  render({...previous});
  assert.equal(get('simPercent').textContent,'上次读数 82%');
@@ -455,10 +455,10 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  assert.equal(get('topbarOperatorLabel').textContent,'运营商');
  assert.equal(get('phoneLineState').textContent,'SIM 就绪');
  ui.renderLine({...gap,line:4,sim_tag:'a'});
- render({...monitor,sample_unix_seconds:55});
+ render({...monitor,sample_unix_seconds:58});
  ui.renderLine({...gap,line:4,sim_tag:'b'});
  assert.equal(get('simPercent').textContent,'—');
- render({...monitor,sample_unix_seconds:55});
+ render({...monitor,sample_unix_seconds:58});
  assert.equal(get('simPercent').textContent,'—');
  render({...monitor,sample_unix_seconds:60});
  assert.equal(get('simPercent').textContent,'82%');
@@ -474,5 +474,50 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
    }
    assert.equal(ui.networkTestLinks.length,0);
  }
+ // A monitor-only previous reading must survive the intervening line poll.
+ const alone={status:'ready',line:7};
+ const old={...monitor,boot_id:'boot-a',sample_unix_seconds:100,
+   cellular:{...monitor.cellular,signal_recent:false,signal_percent:78},
+   usage:{total_bytes:42},mobile_data:{available:true,enabled:true}};
+ ui.renderLine(alone);
+ render(old);
+ ui.renderLine(alone);
+ assert.equal(get('simPercent').textContent,'上次读数 78%');
+ assert.match(get('phoneLineState').textContent,/漫游/);
+ assert.equal(ui.lastSignalCache,null);
+ ui.lastRadioAt-=61000;
+ render(old);
+ assert.equal(get('simPercent').textContent,'—');
+ render({...old,sample_unix_seconds:101});
+ assert.equal(get('simPercent').textContent,'上次读数 78%');
+ render({available:false});
+ ui.renderLine({...alone,line:8});
+ render({...old,sample_unix_seconds:101});
+ check('unknown','状态未确认');
+ assert.equal(ui.network.usage,null);
+ assert.equal(ui.network.mobile_data,null);
+ assert.equal(get('simPercent').textContent,'—');
+ render(old);
+ assert.equal(ui.network.usage,null);
+ ui.renderLine({...alone,line:9});
+ render({...old,sample_unix_seconds:101});
+ assert.equal(ui.network.usage,null,'a late response cannot move the SIM boundary backwards');
+ ui.renderLine({...alone,line:8});
+ const reboot={...old,boot_id:'boot-b',sample_unix_seconds:101,
+   cellular:{...old.cellular,signal_recent:null}};
+ render(reboot);
+ assert.equal(ui.lastSignalCache,null);
+ assert.equal(get('simPercent').textContent,'上次读数 78%');
+ ui.renderLine({...alone,line:8,radio:{operator_code:'46001',registration:'roaming'}});
+ render({...reading,sample_unix_seconds:105,cellular:{...reading.cellular,signal_recent:true,signal_percent:96}});
+ assert.equal(get('simPercent').textContent,'—');
+ assert.equal(ui.lastSignalCache,null);
+ render({...monitor,sample_unix_seconds:110,usage:{total_bytes:5000}});
+ assert.notEqual(get('.metric-bottom strong').textContent,'—');
+ ui.renderLine({...alone,line:9});
+ assert.equal(get('.metric-bottom strong').textContent,'—');
+ assert.equal(get('simBand').textContent,'—');
+ assert.equal(get('simPercent').textContent,'—');
+
 }
 console.log('PASS: workspace ordinary data excludes IMS, stale radio values and SIM transitions clear across panels');

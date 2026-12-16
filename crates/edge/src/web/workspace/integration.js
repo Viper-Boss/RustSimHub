@@ -94,7 +94,8 @@ function currentRadio(line,sample,cachedSignal=null) {
     signal_recent = false;
   } else if (!passive && monitorSignal !== null) {
     signal_percent = monitorSignal;
-    signal_recent = true;
+    // Unknown freshness (including older agents) is never a live gauge.
+    signal_recent = false;
   }
   return {...monitor,...passive,signal_percent,signal_recent,operator:networkView({cellular:{operator}}).operator};
 }
@@ -774,6 +775,7 @@ export class DeviceIntegration {
       this.line = null;
       this.lastSignalCache = null;
       this.lastRadioSample = null;
+      this.lastRadioAt = null;
       this.network = null;
       this.priorLineSample = null;
       this.traffic = new TrafficSamples();
@@ -2147,10 +2149,10 @@ export class DeviceIntegration {
       // Clear the previous SIM before the asynchronous network read returns.
       this.renderCellular();
       if (oldLine) {
-        if (Number.isSafeInteger(this.network?.sample_unix_seconds)) {
-          this.priorLineSample = this.network.sample_unix_seconds;
-        }
+        // A failed poll must not erase the boundary between SIMs.
+        if (this.lastRadioSample) this.priorLineSample = this.lastRadioSample;
         this.network = null;
+        this.renderCellularUsage(null);
         this.traffic.cellular = [[null,null]];
         this.traffic.available = false;
         this.renderTraffic();
@@ -2209,9 +2211,13 @@ export class DeviceIntegration {
     // Unlike Core radio readings, network-agent observations have no line
     // epoch. Never reuse the same snapshot after a swap, even on one carrier.
     if (sample?.available !== true) return sample;
-    const operator = this.line?.radio?.operator_code;
-    const stale = this.priorLineSample != null && this.priorLineSample === sample.sample_unix_seconds;
-    const mismatch = operator && sample.cellular?.operator_code && operator !== sample.cellular.operator_code;
+    const {operator_code:operator,registration} = this.line?.radio || {};
+    const prior = this.priorLineSample;
+    const last = this.lastRadioSample, boot = sample.boot_id ?? '', time = sample.sample_unix_seconds;
+    const stale = (prior && boot === prior.boot && (!Number.isSafeInteger(time) || time <= prior.time)) ||
+      (last && boot === last.boot && Number.isSafeInteger(time) && time < last.time);
+    const mismatch = (operator && sample.cellular?.operator_code && operator !== sample.cellular.operator_code) ||
+      (registration && sample.cellular?.registration && registration !== sample.cellular.registration);
     if (this.line?.status === 'ready' && !stale && !mismatch) return sample;
     return {...sample,cellular:null,mobile_data:null,usage:null,policy:null,
       rx_bytes_per_second:null,tx_bytes_per_second:null,
@@ -2340,7 +2346,12 @@ export class DeviceIntegration {
     this.renderWifiLink(wifi ? {connected:online(wifi),interface:wifi.interface,
       ipv4:Array.isArray(addresses) ? String(addresses[0] || '').split('/')[0] : ''} :
       linksKnown ? {connected:false} : this.systemPrev?.wifi);
-    const usage = sample.usage || {}, policy = sample.policy || {};
+    this.renderCellularUsage(sample);
+  }
+
+  renderCellularUsage(sample) {
+    const detailed = sample?.available === true;
+    const usage = sample?.usage || {}, policy = sample?.policy || {};
     const total = detailed && finite(usage.total_bytes)!==null && usage.total_bytes>=0 ? usage.total_bytes : null;
     const limit = detailed && policy.enabled===true && finite(policy.limit_bytes)>0 ? policy.limit_bytes : null;
     const metric = $('#page-overview .metric-card:nth-child(3)');
@@ -2493,9 +2504,16 @@ export class DeviceIntegration {
     // across that gap. Keep this fallback out of mobile-data decisions.
     const fallback = !radio && reused && sample?.available === true && monitor?.available === true &&
       Number.isSafeInteger(sample.sample_unix_seconds);
-    const cached = this.cachedSignal(fallback ? monitor : radio);
+    const cached = this.cachedSignal(radio || monitor);
+    const age = Date.now() - this.lastRadioAt;
+    const previousOnly = monitor && monitor.signal_recent !== true &&
+      validSignalPercent(monitor.signal_percent) !== null && age >= 0 && age <= 60_000 &&
+      monitor.operator_code && (homeStates.has(monitor.registration) || roamingStates.has(monitor.registration));
     if (radio?.registration && !registered) sample = null;
-    else if (fallback && cached !== null) {
+    else if (reused && previousOnly && (fallback || registered && radio.operator_code === monitor.operator_code)) {
+      // Keep a previous reading across the line poll, without ever refreshing its timestamp.
+      sample = {...sample,cellular:{...monitor,signal_recent:false}};
+    } else if (fallback && cached !== null) {
       sample = {...sample,cellular:{...monitor,signal_percent:cached,signal_recent:false}};
     } else if (reused && monitor) {
       const sameNetwork = registered && radio.operator_code && monitor.operator_code === radio.operator_code;
@@ -2520,10 +2538,15 @@ export class DeviceIntegration {
   renderCellular(sample,basic) {
     const state = ordinaryDataStatus(this.line,sample,basic);
     this.cellularDataState = state;
-    const stamp = Number.isSafeInteger(sample?.sample_unix_seconds)
-      ? `${sample.boot_id ?? ''}|${sample.sample_unix_seconds}` : null;
-    const reused = stamp !== null && stamp === this.lastRadioSample && sample.cellular?.signal_recent !== false;
-    if (stamp !== null) this.lastRadioSample = stamp;
+    const time = sample?.sample_unix_seconds, boot = sample?.boot_id ?? '';
+    const prior = this.lastRadioSample;
+    const stamped = sample?.available === true && Number.isSafeInteger(time);
+    const reused = stamped && prior?.boot === boot && prior.time === time;
+    if (stamped && (!prior || prior.boot !== boot || time > prior.time)) {
+      if (prior && prior.boot !== boot) this.lastSignalCache = null;
+      this.lastRadioSample = {boot,time};
+      this.lastRadioAt = Date.now();
+    }
     const c = this.renderRadioSummary(sample,state,reused);
     const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};
     const frequencies=servingFrequencies(cell);

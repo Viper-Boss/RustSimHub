@@ -17,7 +17,7 @@ assert.equal(maskNumber('+8613812345678'),'+86 138****5678');assert.equal(maskNu
 assert.equal(callView({direction:1,state:'ended',number:'13812345678'}).label,'来电 · 已结束');assert.equal(callView({direction:2,state:'active'}).live,true);assert.doesNotMatch(JSON.stringify(callView({direction:1,state:'ended'})),/未接/,'calls carry no answered flag');assert.equal(callView(null).number,'号码未知');
 assert.equal(bytesText(1.2e9),'1.20 GB');assert.equal(bytesText(-1),'—');assert.equal(uptimeText(90061),'1 天 01:01:01');assert.equal(uptimeText(-1),'—');assert.equal(shortTime('garbage'),'时间未知');assert.equal(shortTime(null),'时间未知');
 {const c=deviceClock(1000,1000000,1003000);assert.equal(c.time.getTime(),1003000);assert.equal(c.synced,true);assert.equal(deviceClock(1000,1061001,0).synced,false);assert.equal(deviceClock('x',0,0),null);}
-{const v=networkView({cellular:{operator:'中国联通',registration:'home',access_technologies:['lte'],signal_percent:60,serving_cell:{rsrp:-92,rsrq:-11,sinr:14,channel_derived:{band:3}}},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']},{kind:'cellular',state:'30 (disconnected)',ipv4:['10.0.0.1/8']}]});
+{const v=networkView({cellular:{operator:'中国联通',registration:'home',access_technologies:['lte'],signal_percent:60,signal_recent:true,serving_cell:{rsrp:-92,rsrq:-11,sinr:14,channel_derived:{band:3}}},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']},{kind:'cellular',state:'30 (disconnected)',ipv4:['10.0.0.1/8']}]});
  assert.deepEqual([v.operator,v.tech,v.registration,v.band,v.signal.bars,v.rsrp,v.rsrq,v.sinr,v.wifi.online,v.wifi.ip,v.data.online,v.data.ip],['中国联通','4G (LTE)','已注册','Band 3',3,-92,-11,14,true,'192.168.8.1',false,null],'a disconnected modem never shows an address');
  const empty=networkView({cellular:{operator:'x'.repeat(99),signal_percent:'90'},devices:'bad'});assert.equal(empty.operator.length,32);assert.equal(empty.signal.bars,0);assert.equal(empty.data.online,false);assert.equal(networkView(null).operator,null);}
 {
@@ -61,7 +61,7 @@ function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=ne
  assert.equal($('c-otp-list').children.length,2);assert.equal($('c-sms-list').children.length,1);assert.equal($('c-call-list').children.length,1);assert.equal($('c-sim').textContent,'SIM 就绪');assert.equal($('c-model').textContent,'UFI003');assert.equal($('c-online').lastChild.textContent,'设备在线');
  assert.equal($('c-cpu').textContent,'采样中','single sample never claims a load');assert.equal($('c-mem').textContent.includes('(60%)'),true);assert.equal($('c-disk').textContent.includes('(75%)'),true);assert.equal($('c-temp').textContent,'46°C');assert.equal($('c-uptime').textContent,'1 天 01:01:01');
  h.renderSystem(sys(150,1200));assert.equal($('c-cpu').textContent,'25%');
- const now=Date.UTC(2026,10,7,12,0,0)/1000;h.network({sample_unix_seconds:now,cellular:{operator:'中国联通',signal_percent:80,serving_cell:{rsrp:-78}},usage:{rx_bytes:1.05e9,tx_bytes:.15e9},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']}]});
+ const now=Date.UTC(2026,10,7,12,0,0)/1000;h.network({sample_unix_seconds:now,cellular:{operator:'中国联通',signal_percent:80,signal_recent:true,serving_cell:{rsrp:-78}},usage:{rx_bytes:1.05e9,tx_bytes:.15e9},devices:[{kind:'wifi',interface:'wlan0',state:'100 (connected)',ipv4:['192.168.8.1/24']}]});
  assert.equal($('c-cell-op').textContent,'中国联通');assert.equal($('c-rsrp').textContent,'−78 dBm');assert.equal($('c-sync').hidden,true);assert.equal($('c-wifi-ip').textContent,'192.168.8.1');assert.match($('c-cell-usage').textContent,/1\.05 GB/);assert.equal($('c-rsrp-dots').children.filter(d=>d.classList.contains('on')).length,4);assert.equal($('c-data-pill').firstChild.textContent,'未连接');
  assert.equal($('c-nav-model').textContent,'UFI003');
  assert.equal($('c-nav-status').textContent,'设备在线');
@@ -91,7 +91,13 @@ function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=ne
 {let now=10000;const {h,$}=harness(()=>{throw Error('busy');},{clock:()=>now});await h.signedIn();assert.match($('c-sms-empty').textContent,/短信暂不可用/);assert.match($('c-call-empty').textContent,/通话记录暂不可用/);assert.equal($('c-cpu').textContent,'—');
  assert.equal($('c-online').lastChild.textContent,'设备在线','a successful login is recent contact');
  now+=31000;h.tick();assert.equal($('c-online').lastChild.textContent,'暂时读不到设备');assert.equal($('c-online-short').textContent,'状态待同步');
- h.network({sample_unix_seconds:31,cellular:{signal_percent:70}});assert.equal($('c-online').lastChild.textContent,'设备在线');assert.equal($('c-online-short').textContent,'在线');
+ for(const recent of [null,undefined,false]){
+  h.network({sample_unix_seconds:30,cellular:{signal_percent:70,signal_recent:recent}});
+  assert.equal($('c-sm-pct').textContent,'上次读数 70%');
+  assert.equal($('c-quality').textContent,'上次读数');
+  assert.equal(networkView({cellular:{signal_percent:70,signal_recent:recent}}).signal.bars,0);
+ }
+ h.network({sample_unix_seconds:31,cellular:{signal_percent:70,signal_recent:true}});assert.equal($('c-online').lastChild.textContent,'设备在线');assert.equal($('c-online-short').textContent,'在线');
  h.network(null);assert.equal($('c-online-short').textContent,'在线','a transient loss of network status does not imply the device is unreachable');}
 {let reads=0;const {h,$}=harness(c=>{
  if(c.op==='system_status'&&++reads===1)throw Object.assign(Error('busy'),{coreCode:'busy'});

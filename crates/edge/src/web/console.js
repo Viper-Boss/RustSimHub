@@ -57,12 +57,14 @@ function operatorName(value){
 }
 export function networkView(sample,wlan){
  const s=record(sample),c=record(s.cellular),cell=record(c.serving_cell),band=record(cell.channel_derived).band,devices=Array.isArray(s.devices)?s.devices.map(record):[];
+ // A percentage needs a freshness flag before it can light the live gauge.
+ const recent=c.signal_percent==null ? c.signal_recent!==false : c.signal_recent===true;
  const wifi=devices.find(d=>d.kind==='wifi'),modem=devices.find(d=>d.kind==='cellular');
  const link=record(wlan),known=typeof link.connected==='boolean';
  const wifiState=known?{online:link.connected,present:true,name:text(link.interface,32),ip:link.connected?text(link.ipv4,64):null}:
   {online:connected(wifi),present:!!wifi,name:text(wifi?.interface||wifi?.device,32),ip:connected(wifi)?firstAddress(wifi):null};
  const tech=Array.isArray(c.access_technologies)?c.access_technologies.filter(t=>typeof t==='string').slice(0,3).map(t=>t.toUpperCase()==='LTE'?'4G (LTE)':t.toUpperCase()).join(' / '):'';
- return {operator:operatorName(c.operator),tech:tech||null,registration:({home:'已注册',roaming:'漫游',searching:'正在搜索',denied:'注册被拒绝'})[c.registration]||null,band:Number.isInteger(band)&&band>0?`Band ${band}`:null,signal:signalLabel(c.signal_percent,c.signal_recent),signal_recent:typeof c.signal_recent==='boolean'?c.signal_recent:null,rsrp:finite(cell.rsrp),rsrq:finite(cell.rsrq),sinr:finite(cell.sinr),
+ return {operator:operatorName(c.operator),tech:tech||null,registration:({home:'已注册',roaming:'漫游',searching:'正在搜索',denied:'注册被拒绝'})[c.registration]||null,band:Number.isInteger(band)&&band>0?`Band ${band}`:null,signal:signalLabel(c.signal_percent,recent),signal_recent:typeof c.signal_recent==='boolean'?c.signal_recent:null,rsrp:finite(cell.rsrp),rsrq:finite(cell.rsrq),sinr:finite(cell.sinr),
   wifi:wifiState,data:{online:connected(modem),ip:connected(modem)?firstAddress(modem):null}};
 }
 // 设备时间：采样时间加上收到后经过的时间；与本机差超过60秒提示未同步。
@@ -753,7 +755,7 @@ export class ConsoleDashboard{
   const u=record(sample?.usage);this.$('c-cell-usage').textContent=!sample?'—':u.uncertain===true?'计量不确定':`↓ ${bytesText(u.rx_bytes)} ↑ ${bytesText(u.tx_bytes)} (本月)`;
   [...this.$('c-cell-bars').children].forEach((b,i)=>b.classList.toggle('on',i<v.signal.bars));this.$('c-cell-bars').setAttribute('aria-label',`信号 ${v.signal.bars}/4 格`);this.$('c-cell-state').textContent=`信号：${v.signal.label}`;
   const percent=finite(sample?.cellular?.signal_percent);
-  const signalStale=sample?.cellular?.signal_recent===false;
+  const signalStale=v.signal_recent===false || (v.signal_recent!==true && percent!==null);
   const hasPercent=percent!==null&&percent>=0&&percent<=100;
   this.$('c-gauge-percent').textContent=hasPercent?String(Math.round(percent)):'—';
   this.$('c-gauge-unit').hidden=!hasPercent;

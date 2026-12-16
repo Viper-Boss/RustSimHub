@@ -157,12 +157,12 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   const applied=mode==='network-applied'&&policyWrite;
   const report=mode==='network-samples'||mode==='network-dual';
   if(mode==='network-bad-signal'||mode==='network-zero-signal')return {available:true,schema:1,devices:[],
-    cellular:{available:true,signal_percent:mode==='network-zero-signal'?0:139,access_technologies:[],configured_bands:[]}};
+    cellular:{available:true,signal_recent:true,signal_percent:mode==='network-zero-signal'?0:139,access_technologies:[],configured_bands:[]}};
   if(mode==='network-disconnected')return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'30 (disconnected)',ipv4:[]}],policy:{enabled:true,limit_bytes:500000000,reset_day:1},usage:{total_bytes:200000000}};
   const mobile=mode==='network-test-links'?[{interface:'wwan2',kind:'cellular',state:'100 (connected)',ipv4:['10.0.0.5/30'],dns_ipv4:['192.0.2.53']},{interface:'wifi-new',kind:'wifi',state:'30 (disconnected)',ipv4:['192.168.1.7/24'],dns_ipv4:['192.168.1.1']}]:[];
   return {available:true,schema:1,devices:[{interface:'wlan0',kind:'wifi',state:'100 (connected)',ipv4:['192.168.1.9/24'],dns_ipv4:['192.168.1.1']},...mobile],
     wifi_counters,rx_bytes_per_second:report?1250000:-1,tx_bytes_per_second:report?625000:null,
-    cellular:report?{signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
+    cellular:report?{signal_recent:true,signal_percent:81,operator:'Fixture Mobile',access_technologies:['lte'],
       serving_cell:{bandwidth_mhz:10,earfcn:1650,channel_derived:{band:3,downlink_mhz:1850,uplink_mhz:1755}}}:null,
     policy:applied?policyWrite:{enabled:false,limit_bytes:5000000000,reset_day:1},
     usage:{uncertain:!applied,period_start:'2026-12-01',period_end:'2027-01-01',total_bytes:1000,rx_bytes:700,tx_bytes:300,remaining_bytes:1000000},
