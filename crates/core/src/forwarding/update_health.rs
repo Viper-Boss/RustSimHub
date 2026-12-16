@@ -11,7 +11,9 @@ impl Controller {
         work: &mut dyn FnMut(ForwarderLease) -> HealthResult<()>,
     ) -> HealthResult<()> {
         let state = self.0.try_lock().map_err(|_| HealthError::Busy)?;
-        if state.quick.is_some() || state.quick_stop.is_some() {
+        // Keep a verified stop receipt available for queries without treating
+        // it as an active probe. The worker lease is checked separately below.
+        if state.quick.is_some() || matches!(state.quick_stop, Some((_, false))) {
             return Err(HealthError::Busy);
         }
         let idle_guard = if let Some(q) = &state.queue {

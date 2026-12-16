@@ -1635,8 +1635,7 @@ export class DeviceIntegration {
     if (!this.real) { this.openLogin(); return; }
     const reads = [this.refreshStatus(true), this.refreshLists()];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
-    if (this.activePage === 'forwarding' && !this.forwardPanel.view && !this.forwardPanel.draft &&
-        !this.forwardPanel.pending && !this.forwardPanel.openReceipt) reads.push(this.forwardPanel.enter());
+    if (this.activePage === 'forwarding') reads.push(this.forwardPanel.refresh());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
     if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid());

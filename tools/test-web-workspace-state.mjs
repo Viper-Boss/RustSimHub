@@ -378,13 +378,8 @@ console.log('PASS header IP, own-number and modem observations; ordinary data ex
   ui.refreshStatus=ui.refreshLists=()=>{};
   ui.activePage='forwarding';
   let reads=0;
-  ui.forwardPanel={enter:()=>{reads++;}};
+  ui.forwardPanel={view:{},refresh:()=>{reads++;}};
   await ui.refreshAll();
-  for(const key of ['view','draft','openReceipt','pending']){
-    ui.forwardPanel[key]={};
-    await ui.refreshAll();
-    delete ui.forwardPanel[key];
-  }
   assert.equal(reads,1);
 }
 console.log('PASS slow refresh cannot override phone state or discard a forwarding draft');

@@ -172,7 +172,7 @@ export class ForwardingPanel {
   for(const [id,fn] of [
    ['forwarding-refresh',g=>this.read(g)],['forwarding-toggle',g=>this.toggle(g)],
    ['forwarding-query',g=>this.query(g)],['forwarding-archive',g=>this.archiveUnknown(g)],
-   ['forwarding-receipts-refresh',g=>this.refreshRecords(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
+   ['forwarding-receipts-refresh',g=>this.read(g)],['forwarding-receipts-more',g=>this.receipts(g,false)],
   ])this.$(id).onclick=()=>this.action(fn);
   const recoverBtn=this.$('forwarding-recover');
   if(recoverBtn)recoverBtn.onclick=()=>this.action(g=>this.recover(g));
@@ -338,17 +338,23 @@ export class ForwardingPanel {
  }
  async read(g){
   this.current(g);
+  const filter=this.logFilter();
   await this.load(g,true);
   this.message(!this.ready?'当前设备尚未启用完整的转发管理。':
    this.sample.service_management_api!==true?'可保存通道和规则。设备当前未提供投递服务。':
    this.sample.quick_test_route_ready===false?quickRouteHint:
    this.sample.enabled===true&&!(this.sample.state==='running'&&this.sample.process_state_verified===true)?serviceCheckHint:'');
   if(this.pending&&this.ready)await this.query(g);
-  if(this.page==='records')await this.receipts(g,true);
+  if(this.page==='records'){
+   // Never silently widen the log and its deletion boundary when a target
+   // disappeared or the refreshed service no longer supports a call filter.
+   requireValue(this.sameLogFilter(filter),'可用筛选项已变化，请核对筛选范围后刷新记录。');
+   await this.receipts(g,true);
+  }
  }
- async refreshRecords(g){
-  if(!this.view||this.pending){await this.read(g);return;}
-  await this.receipts(g,true);
+ refresh(){
+  if(this.draft||this.openReceipt||this.pending||!this.getToken())return;
+  return this.action(g=>this.read(g));
  }
  element(tag,text){const e=this.doc.createElement(tag);if(text!==undefined)e.textContent=text;return e;}
  label(text,input,cls=''){const label=this.element('label',text);if(cls)label.className=cls;label.append(input);return label;}

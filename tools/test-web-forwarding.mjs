@@ -846,3 +846,39 @@ for(const htmlPath of ['../crates/edge/src/web/index.html','../crates/edge/src/w
  }
 }
 console.log('PASS: both legacy and workspace consoles expose explicit forwarding recovery and status breakdown markup.');
+
+{
+ let running=false;
+ const f=fixture({existing:true,onRequest:c=>{
+  if(c.op==='forwarding_status')return {...f.status(),process_state_verified:running,
+   state:running?'running':'awaiting_service',queued:running?0:2};
+ }});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ f.$('fw-log-target').value=id;
+ f.$('fw-log-kind').value='sms';
+ for(const up of [true,false]){
+  running=up;
+  await f.$('forwarding-receipts-refresh').onclick();
+  assert.equal(f.$('forwarding-status-badge').textContent,up?'转发已开启':'等待投递服务');
+  assert.equal(f.$('forwarding-recover').hidden,up);
+  assert.match(f.$('fw-queue-state').textContent,up?/待发 0/:/待发 2/);
+  assert.equal(f.panel.rowActions.find(a=>a.test).button.disabled,!up);
+  assert.deepEqual(f.calls.at(-1).filter,{target:id,kind:'sms'});
+ }
+ const count=f.calls.length;
+ for(const key of ['draft','openReceipt','pending']){
+  f.panel[key]={};
+  await f.panel.refresh();
+  f.panel[key]=null;
+ }
+ assert.equal(f.calls.length,count);
+ f.apply({enabled:false,targets:[],rules:[]},2);
+ await f.panel.refresh();
+ assert.equal(f.panel.sample.generation,2);
+ assert.equal(f.panel.receiptsLoaded,false);
+ assert.equal(f.$('fw-log-clear').disabled,true);
+ assert.match(f.$('forwarding-state').textContent,/筛选/);
+ assert.ok(f.calls.every(c=>['forwarding_rules','forwarding_status','forwarding_log_page'].includes(c.op)));
+}
+console.log('PASS: refreshing logs observes outages, service recovery and changed filters without writes.');
