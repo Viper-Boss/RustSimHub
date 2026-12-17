@@ -1,287 +1,169 @@
 <div align="center">
 
-<a href="README.en.md">
-  <img src="docs/assets/hero-en.svg" alt="RustSimHub — Independent Open-Source SIM Communication System for MSM8916" width="100%">
-</a>
+# RustSimHub
 
-<p>
-  <a href="README.md">简体中文</a> · <strong>English</strong> · <a href="https://viper-boss.github.io/RustSimHub-progress/">Live Progress Dashboard</a> · <a href="#real-interface-gallery">Screenshots</a> · <a href="#system-architecture">Architecture</a> · <a href="#local-development--verification">Quickstart</a>
-</p>
+**Leave the SIM in a 4G USB stick. Read texts and take calls in your browser.**
 
-<p>
-  <a href="https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml"><img src="https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg" alt="Rust CI"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-0d9488?style=flat-square" alt="License AGPL-3.0-only"></a>
-  <img src="https://img.shields.io/badge/Hardware-MSM8916%20%C2%B7%20UFI003%20%2F%20UFI001C-1d4ed8?style=flat-square" alt="Hardware MSM8916 UFI003 / UFI001C">
-  <img src="https://img.shields.io/badge/Rust-23%20Crates%20%C2%B7%20forbid(unsafe__code)-ea580c?style=flat-square" alt="23 Crates forbid(unsafe_code)">
-  <a href="docs/PROGRESS.md"><img src="https://img.shields.io/badge/Milestone-P0--P7%20%C2%B7%2081.5%25-0f766e?style=flat-square" alt="Milestone 81.5%"></a>
-  <a href="https://viper-boss.github.io/RustSimHub-progress/"><img src="https://img.shields.io/badge/Dashboard-Live%20Progress-0891b2?style=flat-square" alt="Live Progress Dashboard"></a>
-</p>
+[简体中文](README.md) · [Setup](#connect-a-device) · [Field tests](#field-tests) · [Code](#development)
 
-<p>
-  <strong>Turn a Qualcomm 4G USB dongle with a SIM card into an independent communication hub 100% under your control.</strong><br>
-  Powered by Snapdragon 410 (MSM8916) · Debian ARM64 &amp; Safe Rust · SMS · Browser WebRTC Voice · 10-Channel Forwarding · Prepaid Guard
-</p>
-
-</div>
-
----
-
-<div align="center">
+[![Rust CI](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml)
+[![License](https://img.shields.io/badge/AGPL--3.0--only-006b62.svg)](LICENSE)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/overview-arctic.png">
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/screenshots/overview-porcelain.png">
-  <img src="docs/assets/screenshots/overview-porcelain.png" alt="RustSimHub Workspace Console Real UI" width="94%">
+  <img src="docs/assets/screenshots/overview-porcelain.png" alt="RustSimHub dashboard showing a prepaid SIM countdown, cellular signal, Wi-Fi, forwarding status and temperature" width="100%">
 </picture>
 
-<p><sub>▲ High-DPI screenshots captured directly from the actual frontend assets (<code>crates/edge/src/web/workspace/</code>) running in headless Chromium with <strong>100% synthetic demo data</strong> (zero real phone numbers, IMSI/ICCIDs, SMS content, or credentials). Automatically adapts to GitHub's light/dark theme. <em>(Note: built-in workspace UI strings are currently localized in Simplified Chinese.)</em></sub></p>
+<sub>Console screenshots with sample data · <a href="docs/assets/screenshots/overview-porcelain.png">Light</a> / <a href="docs/assets/screenshots/overview-arctic.png">Dark</a> / <a href="docs/assets/screenshots/mobile-overview.png">Mobile</a></sub>
 
 </div>
 
-> [!NOTE]
-> **100% Free & Open-Source Notice**: RustSimHub is freely created by **Viper Boss** and open-sourced under **AGPL-3.0-only** at [Viper-Boss/RustSimHub](https://github.com/Viper-Boss/RustSimHub). There is no paid license, activation key, or commercial edition — if you were charged to purchase this software, you were scammed. When SMS forwarding is enabled, a built-in bilingual open-source notice is scheduled by default at 2 weeks, 2 months, 6 months, and annually thereafter.
+RustSimHub is open-source firmware for Qualcomm MSM8916 devices. Insert a SIM, power the stick and connect it to Wi-Fi. Open the local console from a phone or computer on the same network. **The stick stores your inbox, call history and forwarding rules.** It keeps forwarding new messages when you close the browser. You can use it without a NAS or a cloud account.
 
----
+> **Developer preview** · Testing focuses on UFI003_MB_V02 and UFI001C boards. This repository contains source and build tools. A general-purpose firmware image is still under evaluation. RustSimHub is free and the project sells no activation keys. [Official repository](https://github.com/Viper-Boss/RustSimHub)
 
-## Why RustSimHub?
+## Three ways to use a spare SIM
 
-| Design Pillar | Implementation & Safety Guarantees |
-| :--- | :--- |
-| **🔒 Local-First Ownership** | First-owner enrollment runs over trusted USB or a one-time setup code. Browser sessions authenticate via **Ed25519** signatures with private keys kept locally on the client. Messages, call history, and policies stay in on-device SQLite with zero mandatory cloud dependency. |
-| **🦀 Memory-Safe Core** | All 23 workspace Rust crates enforce `#![forbid(unsafe_code)]`. Only the isolated `native/audio-alsa/` worker links C libraries (`ALSA` / `Opus`), preventing audio driver faults from affecting core modem operations. |
-| **🛡️ Explicit Operation Fences** | Outbound SMS never silently retries on uncertain receipts (explicit `Unknown` state awaits operator verification). Message forwarding ships **disabled by default** with read-only inbox access. Cellular data and roaming toggles require explicit confirmation and state-settle guards to prevent unintended data usage. |
-| **🔌 Dual-Board & Zero-Node UI** | Supports both **UFI003_MB_V02** and **UFI001C** (including dual-board voice audio routing, cold-boot VoLTE synchronization, and LED status control). The Web Console is statically embedded into `rustsimhub-edge` — **no Node.js runtime on device**, featuring 6 responsive themes for desktop and mobile. |
+### Receive texts while roaming and forward them over Wi-Fi
 
----
+Suppose you keep a SIM from another country for bank alerts and carrier messages. Once the SIM registers on a local mobile network, the stick can receive texts with mobile data off. Wi-Fi carries the notifications to the destination you choose.
 
-## Real Interface Gallery
+1. Go to **SMS forwarding → Channels** (短信转发 → 发送通道). Add a DingTalk bot, Bark or another destination. Click **Test** (测试) and check for the sample notification at the destination.
+2. Under **Rules** (转发规则), choose the sender, keywords and how much to share. For a group chat, you can send a notification only. Choose full text to include the message and sender.
+3. Enable forwarding in **Settings & replay** (设置与补发). When a matching text arrives, check **Delivery history** (转发记录) for the result.
 
-Every screenshot below was captured directly from the live `crates/edge/src/web/workspace/` implementation rendered with synthetic demo fixtures:
+Forwarding is off by default. **Test button disabled?** Check the forwarding service on the dashboard. The console can save a destination before the delivery service is installed and running. A successful test confirms the channel works. Incoming texts also need to match an enabled rule.
 
 <table>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/overview-porcelain.png" alt="Workspace Overview (Porcelain Light Theme)" width="100%"><br>
-      <strong>Workspace Overview (Porcelain Light)</strong><br>
-      <sub>Top bar with prepaid SIM countdown, read-only NKN active counts, local line number, and cellular data switch; cards track LTE signal gauge, temperature sparklines, and live link paths.</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/overview-arctic.png" alt="Workspace Overview (Arctic Dark Theme)" width="100%"><br>
-      <strong>Workspace Overview (Arctic Dark)</strong><br>
-      <sub>Ships with multiple curated color systems (Porcelain, Arctic, Ember, Violet, Rose, Dark) across desktop and mobile viewports.</sub>
-    </td>
+    <td width="50%"><a href="docs/assets/screenshots/sms-workspace.png"><img src="docs/assets/screenshots/sms-workspace.png" alt="Three columns with the inbox, selected text and verification codes"></a></td>
+    <td width="50%"><a href="docs/assets/screenshots/forwarding-records.png"><img src="docs/assets/screenshots/forwarding-records.png" alt="Delivery history in dark mode showing events, destinations and individual results"></a></td>
   </tr>
   <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/sms-workspace.png" alt="SMS Inbox, Detail View, and Dedicated OTP Column" width="100%"><br>
-      <strong>SMS Inbox · OTP Column · Recycle Bin</strong><br>
-      <sub>Three-pane workspace with unread/OTP filtering, one-click copy/reply, duplicate-candidate comparison, dedicated OTP panel, and local soft-delete recycle bin.</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/phone-workspace.png" alt="Voice Dialpad, Call Controls, and Call History" width="100%"><br>
-      <strong>Dialer &amp; Two-Way Browser Audio</strong><br>
-      <sub>Full DTMF keypad, prepare/submit fencing against accidental dials, WebRTC two-way audio (ALSA + Opus), and dual-board UFI003 / UFI001C voice support.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/forwarding-workspace.png" alt="SMS and Call Notification Forwarding Settings" width="100%"><br>
-      <strong>10-Channel Forwarding &amp; Call Alerts</strong><br>
-      <sub>Supports explicit outage recovery + bounded 15s / 60s / 180s auto-recovery, 4 independent call alert rules (missed/answered/rejected/outgoing), and batched history backfill.</sub>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/forwarding-records.png" alt="Forwarding Delivery Audit Log (Arctic Dark)" width="100%"><br>
-      <strong>Delivery Receipts &amp; In-Place Retry</strong><br>
-      <sub>Every SMS, call notification, and system alert delivery state (Queued / In-flight / Confirmed / Failed / Unknown) is durably logged and auditable.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center">
-      <img src="docs/assets/screenshots/network-workspace.png" alt="Network Management, Wi-Fi Scan, and Cellular Monthly Quota" width="82%"><br>
-      <strong>Network Control · Safe Wi-Fi Trial Rollback · Monthly Quota</strong><br>
-      <sub>Wi-Fi scanning with rollback-protected trial connections, live throughput meters, and on-device cellular byte accounting with automatic cap enforcement.</sub>
-    </td>
+    <td valign="top"><strong>Find a verification code</strong><br>On a wide screen, read the message beside the code. On a phone, open the Codes tab (验证码). Restore deleted messages from the trash.</td>
+    <td valign="top"><strong>Check a delivery</strong><br>Each destination has its own receipt. If the result is unknown, check the original operation and the destination before sending again.</td>
   </tr>
 </table>
 
 <details>
-<summary><strong>📱 View Responsive Mobile Screenshots (390×844 Mobile Viewport)</strong></summary>
-<br>
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/mobile-overview.png" alt="Mobile Overview (Arctic Theme)" width="320"><br>
-      <strong>Mobile · Overview (Arctic)</strong>
-    </td>
-    <td width="50%" align="center">
-      <img src="docs/assets/screenshots/mobile-messages.png" alt="Mobile SMS Inbox (Porcelain Theme)" width="320"><br>
-      <strong>Mobile · Messages (Porcelain)</strong>
-    </td>
-  </tr>
-</table>
+<summary><strong>Notification channels and what they receive</strong></summary>
+
+| Use | Destinations |
+| --- | --- |
+| Personal notifications | Bark, Gotify, ServerChan, PushPlus |
+| Chats and bots | DingTalk, WeCom, Feishu, Telegram |
+| Your own service | HTTPS webhook |
+| Email | SMTP over TLS, built with `smtp-production-candidate` |
+
+SMS rules can send a notice, masked text or the full message. **Missed, answered, declined and outgoing calls** have separate switches. After a call ends, selected destinations receive the other party’s number and the time.
+
+While forwarding is enabled, the device also sends a free and open-source notice to the first available destination. It schedules these notices for days 14, 60 and 180 after initial activation, then every 365 days. [Scheduling logic](crates/core/src/opensource_notice.rs)
+
 </details>
 
----
+### Use your computer headset for cellular calls
 
-## Core Capabilities
+Open **Phone** (电话) and allow microphone access. WebRTC carries audio between the browser and the stick. The SIM places and receives the cellular call. Once connected, use the keypad to navigate voice menus. The console shows call state, microphone status and audio playback separately.
 
-- **Workspace Web Console (`crates/edge/src/web/workspace/`)**
-  - 14 integrated pages: **Overview, Messages, Phone, Network, Hardware, SIM & Modem, Bluetooth & Provisioning, GNSS, Forwarding, Access & Security, Processes, Events, Tools & Diagnostics, and Settings**.
-  - **7-domain health summary, coalesced polling, and offline backoff**, monitoring CPU, memory, thermal readings, system storage, data partition, and the application update partition (with a 32 MiB upgrade reserve guard).
-  - **Zero-dependency serving**: HTML/CSS/ESM bundles are embedded directly into the Rust binary with strict `Content-Security-Policy` headers.
+**A strong 4G signal can coexist with SMS-only service.** If a call stays on “Dialing”, check network registration under **SIM & modem** (SIM 与调制解调器). VoLTE also depends on carrier provisioning, the modem’s voice profile and IMS registration. If the call connects but you hear silence, check browser playback permissions and the audio connection. [View the dialer](docs/assets/screenshots/phone-workspace.png)
 
-- **SMS & OTP Management**
-  - Paginated inbox, unread/OTP filters, mark-all-read, single/batch move-to-trash, restore, and purge with **soft-delete suppression** so deleted items do not reappear on modem re-sync.
-  - **One-shot durable submission (`Unknown` receipt fencing)**: network drops during submission preserve the pending operation receipt for inspection rather than blindly resending paid SMS.
+### Track the next deadline for each prepaid SIM
 
-- **Voice Calls & Two-Way Browser Audio**
-  - Dial, answer, reject, hang up, send extended `A–D` DTMF tones, and execute two-step prepare/commit calls with full state-machine fencing across page refreshes.
-  - Streams two-way WebRTC audio through the isolated `native/audio-alsa/` Opus/ALSA worker, supporting both **UFI003** and **UFI001C** (including cold-boot VoLTE/QMI race mitigation).
+Open **System settings → Prepaid SIM countdown** (系统设置 → 预付费卡激活倒计时). Enable reminders for the current SIM, enter the last qualifying activity date and select an existing notification channel. The dashboard shows days remaining and the estimated deadline. Daily reminders start **15 days before the deadline** and run through the day before it.
 
-- **10-Channel SMS & Call Forwarding (`crates/forwarder`)**
-  - **Isolated native Rust delivery worker** (disabled by default): **Webhook, Bark, Telegram, DingTalk, WeCom, Feishu, ServerChan, PushPlus, Gotify, and SMTP TLS Email**.
-  - **Granular rules**: match by sender, substring, regex, SIM generation, UTC time window, and 3 sharing modes (full text, masked text, or notice-only), plus **4 independent call notification rules** (missed, answered, rejected, outgoing).
-  - **Resilient recovery**: explicit outage recovery plus bounded 15s / 60s / 180s auto-recovery, controlled historical backfill, in-place retry for failed jobs, and the scheduled bilingual open-source notice.
-
-- **Prepaid SIM Activation Countdown (`#297`)**
-  - Tracks per-SIM keep-alive windows (days / months / plan expiry + optional hard deadline) with **daily alerts starting 15 days before expiry**. Valid outbound SMS or calls automatically reset the countdown and push a receipt through configured channels.
-
-- **Network, Hardware & Optional Extensions**
-  - **Wi-Fi / USB LAN HTTPS access**, Wi-Fi scan & rollback-safe connection trials, standalone Setup AP onboarding, explicit cellular data & roaming guards, monthly quota cap, SIM PIN & auto-unlock, dual-board status LEDs (`crates/status-led`), GNSS capability inspection, signed app updates with rollback (`crates/update`), **AirSIM** Bluetooth/LAN pairing, optional read-only **NAS compatibility bridge** (`crates/compat`), and optional **NKNGuard** remote access.
-
----
-
-## System Architecture
-
-### Connection Topologies
-
-```mermaid
-flowchart LR
-    subgraph Client["User Client (Desktop / Mobile Browser)"]
-        B["Workspace Console<br/>Ed25519 Signed Session"]
-        A["AirSIM Client<br/>LAN Voice & SMS"]
-    end
-
-    subgraph Dongle["MSM8916 4G Dongle (UFI003 / UFI001C)"]
-        EDGE["rustsimhub-edge<br/>HTTPS / WebRTC / CSP"]
-        CORE["rustsimhub-core<br/>State Machines · Policy · Audit"]
-    end
-
-    subgraph Integrations["Optional Integrations"]
-        FW["10-Channel Outbox<br/>TG / Bark / DingTalk / WeCom / Feishu / SMTP / Webhook ..."]
-        NAS["NasSimHub Bridge<br/>Read-Only SMS & Call Sync"]
-        NKN["NKNGuard (On-Demand)<br/>Encrypted Remote Tunnel"]
-    end
-
-    B <-->|"USB RNDIS/ECM or Wi-Fi HTTPS"| EDGE
-    A <-->|"LAN Direct / BLE Pairing"| EDGE
-    EDGE <--> CORE
-    CORE -->|"Default OFF · Explicit Opt-In"| FW
-    CORE -.->|"Read-Only Compat"| NAS
-    CORE -.->|"Isolated Supervisor"| NKN
-```
-
-### On-Device Layers & 23-Crate Workspace Map
-
-```mermaid
-flowchart TB
-    WEB["Static Web UI crates/edge/src/web/<br/>HTML/CSS/ESM · Zero Node.js"] --> EDGE["rustsimhub-edge<br/>API v2 · Auth · Media · Compat"]
-    CLI["rustsimhub-ctl<br/>On-Device CLI"] --> CORE
-    EDGE <--> CORE["rustsimhub-core<br/>Core Orchestration & Fencing"]
-    CORE <--> DB[("SQLite Storage<br/>rustsimhub-storage")]
-    CORE --> FW["rustsimhub-forwarder<br/>Isolated Worker · Systemd Credentials"]
-    CORE --> AUDIO["native/audio-alsa<br/>Isolated ALSA / Opus PCM Worker"]
-    CORE --> LED["rustsimhub-status-led<br/>UFI003 / UFI001C Dual-Board LEDs"]
-    CORE --> NET["ModemManager / NetworkManager<br/>rustsimhub-network-agent"]
-    UPD["rustsimhub-update / recovery<br/>Signed Updates · Rollback · Recovery"] -.-> CORE
-```
+In activity mode, a confirmed outgoing text, a connected outgoing call or a manual reset starts a new period and triggers a notification. **180 days and six calendar months are separate options.** If your plan requires a top-up or renewal, set a fixed deadline. A free call may reset the local timer even when your carrier’s expiry date stays the same. [Countdown rules and tests](docs/prepaid-activation-countdown.md)
 
 <details>
-<summary><strong>📦 View All 23 Rust Workspace Crates &amp; Native Module</strong></summary>
+<summary><strong>More screenshots of the mobile console, call controls, forwarding and networking</strong></summary>
 
-| Layer | Crates / Module | Responsibility |
-| :--- | :--- | :--- |
-| **Domain & Wire** | `domain`, `wire`, `policy`, `auth` | Core communication types, protocol parsers, `Unknown` fencing policies, Ed25519 auth & scopes |
-| **Core & Storage** | `core`, `core-launcher`, `storage`, `ctl` | Primary orchestrator, privileged service launcher, SQLite persistence (soft-delete & prepaid state), CLI |
-| **Edge & Bridges** | `edge`, `media`, `compat`, `airsim`, `ble`, `mdns` | HTTPS console & WebRTC signaling, media control, read-only NAS bridge, AirSIM/BLE pairing, mDNS |
-| **Daemons & I/O** | `forwarder`, `network-agent`, `status-led`, `setup-ap` | Isolated 10-channel forwarder, NM/quota policy agent, dual-board LED driver, first-setup AP |
-| **Updates & Ops** | `update`, `recovery`, `recovery-session`, `nkn-agent`, `usage-stats` | Signed app upgrades & retention rollback, EDL/recovery flows, optional NKN tunnel & anonymous counts |
-| **Isolated C-FFI** | `native/audio-alsa` *(separate manifest)* | Standalone process bridging WebRTC Opus streams with hardware ALSA PCM devices |
+<p align="center">
+  <img src="docs/assets/screenshots/mobile-overview.png" alt="Mobile dashboard in dark mode" width="36%">
+  <img src="docs/assets/screenshots/mobile-messages.png" alt="Mobile inbox in light mode" width="36%">
+</p>
+
+![Dialer, audio controls and recent calls](docs/assets/screenshots/phone-workspace.png)
+
+![Forwarding settings and four independent call notifications](docs/assets/screenshots/forwarding-workspace.png)
+
+![Wi-Fi networks, live transfer rates and the mobile data allowance](docs/assets/screenshots/network-workspace.png)
 
 </details>
 
----
+## Connect a device
 
-## Hardware Baseline, Milestone Progress & Safety Boundaries
+If the stick **already runs RustSimHub**, start with USB.
 
-RustSimHub targets **Qualcomm Snapdragon 410 (MSM8916)** ARM64 Debian devices, primarily **UFI003_MB_V02** and **UFI001C** (see [Hardware Baseline](docs/HARDWARE-BASELINE.md)).
+1. Connect it to a computer with a data cable. Once the USB network adapter appears, open the console address supplied with the installation. The generic USB configuration defaults to `https://10.55.0.2:8443`.
+2. Verify the device certificate against the installation record. On first use, enter the device setup code to create the owner account. Returning users can sign in directly.
+3. Open **Network** (网络), select a Wi-Fi network and try the connection. Confirm that the new address works before saving. On **Overview** (总览), check SIM registration, Wi-Fi connectivity and the forwarding service separately.
 
-> [!WARNING]
-> **Release Scope & Flashing Safety**:
-> 1. All 16 automated CI jobs (Rust workspace tests, browser contract suites, privileged Linux namespace/integration tests, and CodeQL) continuously verify `main`. However, **general-purpose end-user release images are not yet published**, and multi-device long-run hardware acceptance is still underway (see [Progress](docs/PROGRESS.md) and [Remaining Work](docs/progress/remaining.md)).
-> 2. Before flashing any stick, **always perform a full EDL backup first**, and confirm your board revision (`UFI003` vs. `UFI001C` use distinct audio/LED hardware configurations).
+Use **Network** to set a monthly data allowance and reset day. On the dashboard, select CPU, memory or temperature to see trends. Check free space on the application partition before an update. [Network diagnostics](docs/network-diagnostics.md) · [Device monitoring](docs/VALIDATION-FIRMWARE-HEALTH.md)
 
-### Original P0–P7 Milestone Progress (**81.5% Complete**, mirrored from [`docs/progress/progress.json`](docs/progress/progress.json))
+If the stick **still runs factory firmware**, identify the board, verify a full backup and confirm the recovery procedure first. Boards with the same chipset can have different partition layouts and voice profiles. Use files that match your board. [Hardware baseline](docs/HARDWARE-BASELINE.md) · [Installation package](docs/generic-flash-pack.md) · [Setup and maintenance](docs/release/web5-local-operations.md)
 
-| Milestone | Domain | Done / Weight | Completion | Current Highlights & Notes |
-| :--- | :--- | :---: | :---: | :--- |
-| **P0** | Hardware & Recovery | `7.0 / 8` | 87.5% | Kernel provenance, rootfs tooling, and EDL recovery baseline established |
-| **P1** | Identity & Core | `15.0 / 15` | **100%** | First-owner claim, Ed25519 signed sessions, pairing approval & revocation complete |
-| **P2** | SMS & Messaging | `16.0 / 17` | 94.1% | Inbox, OTP folder, trash suppression, 10-channel forwarding & backfill implemented |
-| **P3** | Voice & Media | `15.5 / 20` | 77.5% | Two-way WebRTC audio, DTMF, and UFI003/UFI001C dual-board voice ready; long-call field soaking pending |
-| **P4** | Network & Remote | `8.5 / 12` | 70.8% | Wi-Fi trial rollback, cellular quota & roaming guards implemented; Setup AP & remote extensions in validation |
-| **P5** | NAS Compatibility | `5.0 / 8` | 62.5% | Read-only NAS bridge ready; awaiting final release switch alignment with N1 host |
-| **P6** | System & Updates | `10.0 / 12` | 83.3% | Signed app upgrades/rollback, dual-board LEDs & prepaid countdown implemented; device rollout drill pending |
-| **P7** | Release Quality | `4.5 / 8` | 56.3% | CodeQL scanning, browser suites & isolated process integration active; multi-SIM endurance acceptance pending |
-| **Total** | **P0–P7 Fixed Baseline** | **`81.5 / 100`** | **81.5%** | 👉 Explore granular module breakdowns on the [**Live Progress Dashboard**](https://viper-boss.github.io/RustSimHub-progress/) |
+## Field tests
 
----
+| Question | What we observed |
+| --- | --- |
+| Did a real text reach a chat? | A UFI001C forwarded an incoming carrier reply. The device recorded a delivery receipt and the recipient confirmed it in the group chat. [Firmware 181](docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md) |
+| Could the caller hear the opening words? | On one outgoing browser call, audio activated about **0.58 seconds** after connection. The caller heard the entire greeting. Longer calls and more carriers still need testing. [Call notes](docs/VALIDATION-APPLICATION-190.md) |
+| What survived an upgrade? | Three devices across two board types completed a signed update. We verified 43 web assets per device, retained three prior versions and confirmed the forwarding service was running on all three. [Firmware 191](docs/VALIDATION-APPLICATION-191.md) |
+| How far have reminder tests gone? | Simulated time and destinations covered SIM swaps, resets, duplicate events and receipts. Daily delivery through a real plan’s expiry window still needs field testing. [Reminder receipts](docs/VALIDATION-PREPAID-RECEIPTS.md) |
 
-## Local Development & Verification
+<details>
+<summary><strong>Why did the first few words go missing?</strong></summary>
 
-With Rust 1.98+, Node.js 20+, and Python 3.9+ installed (see [`.github/workflows/rust.yml`](.github/workflows/rust.yml) for the full CI matrix):
+On one outgoing call, 4.28 seconds elapsed between the modem reporting a connection and audio becoming active. Starting the audio itself took about 145 milliseconds. The browser was checking call state every four seconds. If someone answered just after a check, their greeting could be over by the next one.
 
-```bash
-# 1. Full Rust workspace test suite
-cargo test --workspace --all-features --locked
+The browser controlling the call now checks every 350 milliseconds for the first 10.5 seconds after dialing or answering, then slows down. The 0.58-second result above comes from a subsequent call. [Investigation and implementation](docs/VALIDATION-CALL-ANSWER-20261216.md)
 
-# 2. Production minimal feature-set check
-cargo check -p rustsimhub-core --no-default-features --locked
+</details>
 
-# 3. Formatting & strict Clippy lints
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+[Remaining work](docs/progress/remaining.md) · [Milestone definitions](docs/PROGRESS-SCALE.md) · [Progress dashboard](https://viper-boss.github.io/RustSimHub-progress/)
 
-# 4. Isolated ALSA/Opus audio worker (Linux requires libasound2-dev libopus-dev pkg-config)
-cargo test --manifest-path native/audio-alsa/Cargo.toml --locked
+## Development
 
-# 5. Source privacy & credential pattern audit
-python3 tools/audit-source.py --revision HEAD
+To work on the console, start with these three tests on **Node.js 22**. They use fixtures and run without a SIM or device.
 
-# 6. Web Console & safety contract tests (synthetic loopback fixtures)
-node tools/test-web-indicator.mjs
-node tools/test-web-forwarding.mjs
+```sh
+git clone https://github.com/Viper-Boss/RustSimHub.git
+cd RustSimHub
+node tools/test-web-daily-sms.mjs
 node tools/test-web-daily-phone.mjs
+node tools/test-web-forwarding.mjs
 ```
 
----
+Edge embeds the console assets, so the stick runs without Node.js. To trace a forwarded text, start with the first three rows.
 
-## Documentation Index
+| Component | Source | What to look for |
+| --- | --- | --- |
+| Browser | [Workspace](crates/edge/src/web/workspace/) · [Edge](crates/edge/) | UI state, HTTPS requests, sessions and permissions |
+| Incoming messages | [Core](crates/core/) · [Storage](crates/storage/) | SIM identity, persistence, read and deletion markers |
+| Delivery | [Forwarder](crates/forwarder/) | Matching rules, queue, retries and receipts |
+| Calls and audio | [Media](crates/media/) · [ALSA / Opus](native/audio-alsa/) | Call ownership, WebRTC and two-way audio |
+| System services | [Networking](crates/network-agent/) · [LEDs](crates/status-led/) · [Updates](crates/update/) | Link state, indicator priorities and signed rollback |
 
-| Topic | Path | Description |
-| :--- | :--- | :--- |
-| **Hardware Baseline** | [`docs/HARDWARE-BASELINE.md`](docs/HARDWARE-BASELINE.md) | MSM8916, UFI003_MB_V02 & UFI001C partitions, pins, and serial notes |
-| **Progress & Remaining** | [`docs/PROGRESS.md`](docs/PROGRESS.md) · [`docs/progress/remaining.md`](docs/progress/remaining.md) | Milestone tracking, action ledger, and remaining acceptance gates |
-| **Security & Interfaces** | [`SECURITY.md`](SECURITY.md) · [`docs/security/interface-inventory.md`](docs/security/interface-inventory.md) | Private vulnerability disclosure, privilege boundaries & API inventory |
-| **SMS & Persistence** | [`docs/sim-inbox.md`](docs/sim-inbox.md) · [`docs/sms-send.md`](docs/sms-send.md) · [`docs/storage.md`](docs/storage.md) | `Unknown` receipt fencing, soft-delete suppression & SQLite schema |
-| **Web Audio & Prepaid** | [`docs/web-media.md`](docs/web-media.md) · [`docs/prepaid-activation-countdown.md`](docs/prepaid-activation-countdown.md) | WebRTC worker isolation & prepaid SIM activation countdown |
-| **Wi-Fi & Status LEDs** | [`docs/wifi-provisioning.md`](docs/wifi-provisioning.md) · [`docs/status-led.md`](docs/status-led.md) | Setup AP onboarding, Wi-Fi trial rollback & UFI003/UFI001C LED states |
-| **Runtime & Recovery** | [`docs/platform-runtime.md`](docs/platform-runtime.md) · [`docs/recovery-clients.md`](docs/recovery-clients.md) | System services, NAS client compatibility & recovery procedures |
+<details>
+<summary><strong>Linux workspace, native audio and browser tests</strong></summary>
 
----
+Run these commands from the repository root with the [pinned Rust toolchain](rust-toolchain.toml). The native audio tests also require `pkg-config`, `libasound2-dev` and `libopus-dev`.
 
-## Security Policy, License & Credits
+```sh
+cargo fmt --all -- --check
+cargo check -p rustsimhub-core --no-default-features --locked
+cargo test --workspace --all-features --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --manifest-path native/audio-alsa/Cargo.toml --locked
+```
 
-- **Security Disclosure**: Please report vulnerabilities privately following [`SECURITY.md`](SECURITY.md). Never paste raw scanner traces, device keys, or sensitive fixtures in public issues or PRs.
-- **License**: Released under **`AGPL-3.0-only`** (see [`LICENSE`](LICENSE) and [`NOTICE.md`](NOTICE.md)). Any modified or network-hosted deployment must comply with AGPL-3.0 source availability terms.
-- **Credits**: Initiated and maintained by **Viper Boss**, with design inspiration and ecosystem compatibility credits to **AirSimHub** and **NasSimHub**.
+[Linux CI environment](.github/workflows/rust.yml) · [Chromium and Playwright](.github/workflows/console-browser.yml) · [Cross-compiling for ARM64](docs/local-cross-build.md)
+
+</details>
+
+Most technical notes are in Chinese. [SMS receipts](docs/sms-send.md) · [Browser audio](docs/web-media.md) · [LED patterns](docs/status-led.md) · [NAS compatibility](docs/nas-adapter/README.md) · [Interfaces and permissions](docs/security/interface-inventory.md)
+
+## License and security
+
+Created by **Viper Boss** and released under [AGPL-3.0-only](LICENSE). Thanks to AirSimHub and NasSimHub for their work on board support and communications. See [NOTICE.md](NOTICE.md) for sources and attribution.
+
+Please report security issues privately through [SECURITY.md](SECURITY.md). Remove phone numbers, SIM identifiers, message contents, credentials and raw device logs from public submissions.
