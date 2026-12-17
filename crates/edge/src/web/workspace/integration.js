@@ -441,6 +441,13 @@ export class DeviceIntegration {
     this.listPoll = null;
     this.wifiTrial = null;
     this.callDetailView = 0;
+    this.callDetailId = null;
+    this.callDetailLine = null;
+    this.callNumberGeneration = 0;
+    this.callNumberAuthEpoch = 0;
+    this.callNumberHydrateGen = 0;
+    this.callNumberDeniedScope = null;
+    this.callNumberActiveScope = null;
     this.recordsViewEpoch = 0;
     this.testRunning = false;
     this.testTask = null;
@@ -830,14 +837,19 @@ export class DeviceIntegration {
     window.addEventListener('pagehide', () => this.archive.reset());
     window.addEventListener('pageshow', event => { if (event.persisted && this.real && this.activePage === 'history') void this.archive.open(); });
     $$('[data-refresh-page]').forEach(button => button.addEventListener('click', () => this.refreshAll().catch(error => this.toast(error.message, 'info'))));
-    this.api.onSessionChange = active => {
+    this.api.onSessionChange = (active, oldToken) => {
       if (active) {
+        if (!oldToken) {
+          this.resetCallNumberState({ clearCache: false, bumpAuth: true });
+          if (this.real && this.activePage === 'phone') this.hydrateCallNumbers();
+        }
         if (this.real && this.activePage === 'account') this.renderAccount();
         return;
       }
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
       this.resetForwardingHealth();
       this.clearPrepaid();
@@ -942,8 +954,10 @@ export class DeviceIntegration {
     try {
       await this.api.loginApproved();
       this.requireCurrent(epoch);
+      this.resetCallNumberState({ clearCache: false, bumpAuth: true });
       this.renderAccount();
       $('accountSession').textContent = '已重新验证此浏览器。';
+      if (this.activePage === 'phone') this.hydrateCallNumbers();
     } finally { if (this.current(epoch)) button.disabled = false; }
   }
   async sendConfigurationHint(command,token,epoch) {
@@ -1611,6 +1625,7 @@ export class DeviceIntegration {
     this.resources = [];
     this.statusIssue = '';
     this.resetSmsOtp();
+    this.resetCallNumberState({ clearCache: true, bumpAuth: true });
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
@@ -2496,9 +2511,13 @@ export class DeviceIntegration {
         if (this.lastRadioSample) this.priorLineSample = this.lastRadioSample;
         this.network = null;
         this.resetCellularTraffic(null);
+        const lineSwapped = line.line !== oldLine.line ||
+          this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine);
+        if (lineSwapped || line.status !== oldLine.status) {
+          this.resetCallNumberState({ clearCache: lineSwapped });
+          if (this.callDetailId) this.closeCallDetail();
+        }
         if (line.line !== oldLine.line) {
-          this.callNumbers?.clear();
-          this.closeCallDetail();
           this.renderPendingOperation();
           if (this.real) void this.phone.refresh();
         }
@@ -2531,6 +2550,11 @@ export class DeviceIntegration {
     $('simLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
+    if (this.real && this.activePage === 'phone' && line.status === 'ready' &&
+        (line.line !== oldLine?.line || this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) &&
+        this.getCalls().some(row => row.number === '号码未知' && (row.line === null || row.line === line.line))) {
+      this.hydrateCallNumbers();
+    }
   }
 
   renderDeviceAddress(host,wifi) {
@@ -2966,6 +2990,32 @@ export class DeviceIntegration {
     const resolved = Number.isSafeInteger(line) ? line : (Number.isSafeInteger(this.line?.line) ? this.line.line : 'unknown');
     return `${resolved}:${id}`;
   }
+  callNumberScope() {
+    const line = this.line;
+    const linePart = line
+      ? `${line.status ?? ''}|${Number.isSafeInteger(line.line) ? line.line : ''}|${this.currentLineCacheKey(line) ?? ''}`
+      : 'none';
+    return {
+      linePart,
+      scope: `${this.viewEpoch ?? 0}|${this.callNumberAuthEpoch ?? 0}|${linePart}`,
+    };
+  }
+  resetCallNumberState({ clearCache = false, bumpAuth = false } = {}) {
+    this.callNumberGeneration = (this.callNumberGeneration || 0) + 1;
+    if (bumpAuth) {
+      this.callNumberAuthEpoch = (this.callNumberAuthEpoch || 0) + 1;
+      if (this.callDetailId) this.closeCallDetail();
+    }
+    this.callNumberHydrating = false;
+    this.callNumberHydrateAgain = false;
+    this.callNumberDenied = false;
+    this.callNumberDeniedScope = null;
+    this.callNumberActiveScope = null;
+    this.callNumberActiveLinePart = null;
+    this.callNumberChecked?.clear();
+    this.callNumberRetryAfter?.clear();
+    if (clearCache) this.callNumbers?.clear();
+  }
   mapCall(c) {
     const view=callView(c);
     const line=Number.isSafeInteger(c?.line) ? c.line : null;
@@ -2973,6 +3023,16 @@ export class DeviceIntegration {
     return {id:view.id,line,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
   }
   hydrateCallNumbers() {
+    const { linePart, scope } = this.callNumberScope();
+    if ((this.callNumberActiveLinePart ?? null) !== null && this.callNumberActiveLinePart !== linePart) {
+      this.resetCallNumberState({ clearCache: true });
+    } else if ((this.callNumberActiveScope ?? null) !== null && this.callNumberActiveScope !== scope) {
+      this.resetCallNumberState({ clearCache: false });
+    }
+    if (this.callNumberDenied && this.callNumberDeniedScope !== scope) {
+      this.callNumberDenied = false;
+      this.callNumberDeniedScope = null;
+    }
     if (!this.real || this.activePage!=='phone' || this.callNumberDenied) return;
     if (this.callNumberHydrating) { this.callNumberHydrateAgain=true; return; }
     this.callNumberChecked=this.callNumberChecked || new Set();
@@ -2984,48 +3044,69 @@ export class DeviceIntegration {
     });
     const batch=pending().slice(0, 16);
     if (!batch.length) return;
-    const epoch=this.viewEpoch, lineEpoch=this.line?.line;
+    const epoch=this.viewEpoch, gen=(this.callNumberGeneration || 0)+1;
+    this.callNumberGeneration=gen;
+    this.callNumberHydrateGen=gen;
+    this.callNumberActiveScope=scope;
+    this.callNumberActiveLinePart=linePart;
     this.callNumberHydrating=true;
     this.callNumberHydrateAgain=false;
+    const active=()=>this.current(epoch) && gen===this.callNumberGeneration && this.callNumberScope().scope===scope;
     (async()=>{
       let updated=false;
       try {
         for (const row of batch) {
-          if (!this.current(epoch) || this.line?.line!==lineEpoch || this.activePage!=='phone' || this.callNumberDenied) break;
+          if (!active() || this.activePage!=='phone' || this.callNumberDenied) break;
           const key=this.callNumberKey(row.id, row.line);
           if (this.callNumberChecked.has(key)) continue;
+          const requestToken=this.api?.token ?? '';
           try {
             const reply=await this.api.auth({op:'call_detail',call_id:row.id});
-            if (!this.current(epoch) || this.line?.line!==lineEpoch) break;
+            if (!active()) break;
+            if ((this.api?.token ?? '')!==requestToken) {
+              this.callNumberHydrateAgain=true;
+              continue;
+            }
+            const liveRow=this.getCalls().find(item=>item.id===row.id);
+            if (!liveRow) continue;
             if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
             this.callNumberChecked.add(key);
             this.callNumberRetryAfter.delete(key);
-            if (reply?.id!==row.id || (row.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==row.line)) continue;
+            if (reply?.id!==row.id || (liveRow.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==liveRow.line)) continue;
             const num=text(reply?.number,'');
             if (num) {
+              const cacheKey=this.callNumberKey(liveRow.id, liveRow.line);
               this.callNumbers=this.callNumbers || new Map();
               if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
-              this.callNumbers.set(key,num);
-              row.number=num;
+              this.callNumbers.set(cacheKey,num);
+              liveRow.number=num;
               updated=true;
             }
           } catch (error) {
+            if (!active()) break;
+            if ((this.api?.token ?? '')!==requestToken) {
+              this.callNumberHydrateAgain=true;
+              continue;
+            }
             if (['denied','owner_reauthentication_required'].includes(error?.coreCode) || [401,403].includes(error?.httpStatus)) {
               this.callNumberDenied=true;
+              this.callNumberDeniedScope=scope;
               break;
             }
             if (this.callNumberRetryAfter.size>=512) this.callNumberRetryAfter.delete(this.callNumberRetryAfter.keys().next().value);
             this.callNumberRetryAfter.set(key, Date.now() + 15_000);
           }
         }
-        if (updated && this.current(epoch) && this.line?.line===lineEpoch) {
+        if (updated && active()) {
           this.renderCalls();
         }
       } finally {
-        this.callNumberHydrating=false;
-        if (this.callNumberHydrateAgain && !this.callNumberDenied && this.current(epoch) && this.line?.line===lineEpoch && this.activePage==='phone') {
-          this.callNumberHydrateAgain=false;
-          this.hydrateCallNumbers();
+        if (this.callNumberHydrateGen===gen) {
+          this.callNumberHydrating=false;
+          if (this.callNumberHydrateAgain && !this.callNumberDenied && active() && this.activePage==='phone') {
+            this.callNumberHydrateAgain=false;
+            this.hydrateCallNumbers();
+          }
         }
       }
     })();
@@ -3069,9 +3150,38 @@ export class DeviceIntegration {
     this.getMessages().push(...(page.messages || []).filter(m => !ids.has(m.id)).map(m => this.mapMessage(m)));
     this.renderRecordActions();
   }
+  isCallConfirmedRemoved(detailId, prevRows, prevCursor, page, rows) {
+    const list = Array.isArray(page?.calls) ? page.calls : [];
+    if (!list.length || !page?.cursor || !Number.isSafeInteger(page?.total) || rows.length >= page.total) {
+      return true;
+    }
+    if (typeof prevCursor?.db_epoch === 'string' && typeof page.cursor?.db_epoch === 'string' &&
+        page.cursor.db_epoch !== prevCursor.db_epoch) {
+      return true;
+    }
+    const prevIndex = prevRows.findIndex(row => row.id === detailId);
+    if (prevIndex === -1) return false;
+    const newIndexById = new Map(list.map((call, index) => [call.id, index]));
+    for (let m = prevIndex + 1; m < prevRows.length; m++) {
+      if (newIndexById.has(prevRows[m].id)) return true;
+    }
+    for (let j = 0; j < prevIndex; j++) {
+      const k = newIndexById.get(prevRows[j].id);
+      if (k !== undefined && k + (prevIndex - j) < list.length) return true;
+    }
+    return false;
+  }
+  evictRemovedCallDetail(id, line = null) {
+    const key = this.callNumberKey(id, line);
+    this.callNumbers?.delete(key);
+    this.callNumberChecked?.delete(key);
+    this.callNumberRetryAfter?.delete(key);
+    this.closeCallDetail();
+  }
   applyCalls(page,force = false) {
     const list = Array.isArray(page.calls) ? page.calls : [];
     const rows = this.getCalls();
+    const prevRows = rows.slice(), prevCursor = this.callsCursor;
     // A cursor only describes this snapshot. Keep earlier pages when the
     // first page is still the same set in the same order, updating live calls.
     const preserve = !force && rows.length>16 && list.length===16 && page.total===this.callsTotal &&
@@ -3080,6 +3190,11 @@ export class DeviceIntegration {
     rows.splice(0,preserve ? 16 : rows.length,...list.map(c => this.mapCall(c)));
     if (!preserve) this.callsCursor = page.cursor;
     this.callsTotal = page.total;
+    if (this.callDetailId && !rows.some(row => row.id === this.callDetailId) &&
+        this.isCallConfirmedRemoved(this.callDetailId, prevRows, prevCursor, page, rows)) {
+      const prevRow = prevRows.find(row => row.id === this.callDetailId);
+      this.evictRemovedCallDetail(this.callDetailId, prevRow?.line ?? this.callDetailLine ?? null);
+    }
     this.renderRecordActions();
     this.syncCallPaging();
     this.hydrateCallNumbers();
@@ -3087,6 +3202,10 @@ export class DeviceIntegration {
   appendCalls(page) {
     const ids = new Set(this.getCalls().map(c => c.id));
     this.getCalls().push(...(page.calls || []).filter(c => !ids.has(c.id)).map(c => this.mapCall(c)));
+    const exhausted = !page?.cursor || (Number.isSafeInteger(this.callsTotal) && this.getCalls().length >= this.callsTotal);
+    if (this.callDetailId && exhausted && !this.getCalls().some(row => row.id === this.callDetailId)) {
+      this.evictRemovedCallDetail(this.callDetailId, this.callDetailLine ?? null);
+    }
     this.renderRecordActions();
     this.hydrateCallNumbers();
   }
@@ -3372,6 +3491,8 @@ export class DeviceIntegration {
   }
   closeCallDetail() {
     this.callDetailView=(this.callDetailView || 0)+1;
+    this.callDetailId=null;
+    this.callDetailLine=null;
     const card=$('callDetailCard');
     if (card) card.hidden=true;
     const out=$('callDetailOutput');
@@ -3385,19 +3506,41 @@ export class DeviceIntegration {
     this.requireLogin();
     const active=document.activeElement;
     this.lastCallDetailTrigger=active?.closest?.('#callHistory')?active:null;
-    const epoch=this.viewEpoch, generation=++this.callDetailView;
-    const current=()=>this.current(epoch) && generation===this.callDetailView && this.activePage==='phone';
+    const initialMatch=this.getCalls().find(row=>row.id===id);
+    this.callDetailId=id;
+    this.callDetailLine=initialMatch?.line ?? null;
+    const epoch=this.viewEpoch, generation=this.callDetailView=(this.callDetailView || 0)+1, detailScope=this.callNumberScope().scope;
+    const current=()=>this.current(epoch) && generation===this.callDetailView && this.callDetailId===id &&
+      this.activePage==='phone' && this.callNumberScope().scope===detailScope;
     $('callDetailCard').hidden=false;
     $('callDetailOutput').textContent='正在读取通话详情…';
     try {
-      const reply=await this.api.auth({op:'call_detail',call_id:id});
+      let reply;
+      for (let attempt=0; attempt<2; attempt++) {
+        const requestToken=this.api?.token ?? '';
+        try {
+          const candidate=await this.api.auth({op:'call_detail',call_id:id});
+          if (!current()) return;
+          if ((this.api?.token ?? '')!==requestToken) {
+            if (attempt===0) continue;
+            throw Error('会话已更新，请重新打开该通话记录重试');
+          }
+          reply=candidate;
+          break;
+        } catch (error) {
+          if (!current()) return;
+          if ((this.api?.token ?? '')!==requestToken && attempt===0) continue;
+          throw error;
+        }
+      }
       if (!current()) return;
       if (reply?.id!==id) throw Error('通话详情与所选记录不匹配');
       const view=callView(reply);
       const match=this.getCalls().find(row=>row.id===id);
-      if (match && match.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==match.line) throw Error('通话详情线路与所选记录不匹配');
+      const expectedLine=match?.line ?? this.callDetailLine;
+      if (expectedLine!==null && Number.isSafeInteger(reply?.line) && reply.line!==expectedLine) throw Error('通话详情线路与所选记录不匹配');
       const num=text(reply.number,'');
-      const line=Number.isSafeInteger(reply?.line) ? reply.line : (match?.line ?? null);
+      const line=Number.isSafeInteger(reply?.line) ? reply.line : expectedLine;
       if (num) {
         this.callNumbers=this.callNumbers || new Map();
         const key=this.callNumberKey(id, line);
@@ -3406,7 +3549,13 @@ export class DeviceIntegration {
         this.callNumberChecked.add(key);
         if (match && match.number!==num) { match.number=num; this.renderCalls(); }
       }
+      if (this.callNumberDenied && (!this.callNumberDeniedScope || this.callNumberDeniedScope===detailScope)) {
+        this.callNumberDenied=false;
+        this.callNumberDeniedScope=null;
+        this.hydrateCallNumbers();
+      }
       $('callDetailOutput').textContent=[num || '号码未知',view.label].join('\n');
+      if (!current()) return;
       try { await this.api.auth({op:'notification_read',entity:'calls',record_id:id}); }
       catch (error) { if (current()) this.toast('通话提示未能标为已读：'+error.message,'info'); }
     } catch (error) { if (current()) $('callDetailOutput').textContent=error.message; }

@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const consoleCode=await readFile(new URL('../crates/edge/src/web/console.js', import.meta.url));
-const {PROCESS_NOTES,PROCESS_STATES,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
+const {PROCESS_NOTES,PROCESS_STATES,callView,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
 const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', import.meta.url));
 const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
 const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
@@ -80,7 +80,7 @@ function fixture(hold, Clock=Date, globals={}) {
   }
   const document = {getElementById:get, querySelector:get, createElement:node, documentElement:node()};
   document.querySelectorAll = () => [];
-  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
+  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, callView, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
   const resettable = {reset:noop};
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
@@ -1268,3 +1268,572 @@ console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM r
   assert.equal(get('prepaidStrip').title,'');
 }
 console.log('PASS overview countdown retires late reads across SIM changes and clears on logout');
+
+{
+  // Issue #310 (1): late call_detail response after remote deletion, clear, close, rapid switch, and pagination
+  function makeCallUi() {
+    const {ui, get} = fixture(null);
+    const noop = () => {};
+    const rows = [];
+    const calls = [];
+    Object.assign(ui, {
+      viewEpoch: 1,
+      activePage: 'phone',
+      callDetailView: 0,
+      line: {status: 'ready', line: 1, sim_tag: 'sim-a'},
+      callsTotal: 0,
+      callsCursor: {db_epoch: 'e1', seq: '0'},
+      getCalls: () => rows,
+      renderRecordActions: noop,
+      syncCallPaging: noop,
+      renderCalls: noop,
+      toast: noop,
+      api: {
+        token: 'tok-1',
+        auth: async cmd => { calls.push(cmd); return {ok: true}; },
+      },
+    });
+    return {ui, get, rows, calls};
+  }
+
+  // 1a. Remote deletion confirms removal while call_detail is in-flight -> closes & ignores late response
+  {
+    const {ui, get, rows, calls} = makeCallUi();
+    const gateDetail = deferred();
+    ui.callsTotal = 2;
+    rows.push(
+      {id: 'c2', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false},
+      {id: 'c1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false},
+    );
+    ui.api.auth = async cmd => {
+      calls.push(cmd);
+      if (cmd.op === 'call_detail' && cmd.call_id === 'c1') return gateDetail.promise;
+      return {ok: true};
+    };
+    const opening = ui.openCallDetail('c1');
+    await turn();
+    assert.equal(get('callDetailCard').hidden, false);
+    ui.applyCalls({
+      calls: [{id: 'c2', line: 1, direction: 1, state: 'ended'}],
+      total: 1,
+      cursor: {db_epoch: 'e1', seq: '2'},
+    });
+    assert.equal(get('callDetailCard').hidden, true, 'confirmed removal closes loading detail immediately');
+    assert.equal(get('callDetailOutput').textContent, '');
+    gateDetail.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550191'});
+    await opening;
+    assert.equal(get('callDetailCard').hidden, true, 'late call_detail must not reopen closed card');
+    assert.equal(get('callDetailOutput').textContent, '', 'late call_detail must not write old number');
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false, 'late call_detail must not cache removed record');
+    assert.equal(calls.some(c => c.op === 'notification_read' && c.record_id === 'c1'), false, 'must not mark removed call read');
+  }
+
+  // 1b. Already-open detail closes on single delete, full clear, and allows viewing remaining valid records
+  {
+    const {ui, get, rows} = makeCallUi();
+    ui.callsTotal = 2;
+    rows.push(
+      {id: 'c2', line: 1, number: '+12025550112', label: '去电 · 已结束', ended: true, live: false},
+      {id: 'c1', line: 1, number: '+12025550111', label: '来电 · 已结束', ended: true, live: false},
+    );
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') return {id: cmd.call_id, line: 1, direction: 1, state: 'ended', number: '+12025550111'};
+      return {ok: true};
+    };
+    await ui.openCallDetail('c1');
+    assert.equal(get('callDetailCard').hidden, false);
+    assert.match(get('callDetailOutput').textContent, /\+12025550111/);
+    // Delete single record from another client
+    ui.applyCalls({calls: [{id: 'c2', line: 1, direction: 2, state: 'ended', number: '+12025550112'}], total: 1, cursor: {db_epoch: 'e1', seq: '2'}});
+    assert.equal(get('callDetailCard').hidden, true);
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false);
+    // Valid remaining record still opens cleanly
+    ui.api.auth = async cmd => cmd.op === 'call_detail'
+      ? {id: 'c2', line: 1, direction: 2, state: 'ended', number: '+12025550112'}
+      : {ok: true};
+    await ui.openCallDetail('c2');
+    assert.equal(get('callDetailCard').hidden, false);
+    assert.match(get('callDetailOutput').textContent, /\+12025550112/);
+    // Remote clear removes all records -> closes open detail
+    ui.applyCalls({calls: [], total: 0, cursor: {db_epoch: 'e1', seq: '0'}});
+    assert.equal(get('callDetailCard').hidden, true);
+    assert.equal(get('callDetailOutput').textContent, '');
+  }
+
+  // 1c. Distinguish confirmed deletion from unloaded pagination
+  {
+    const {ui, get, rows} = makeCallUi();
+    const mkPage1 = (start, total) => ({
+      calls: Array.from({length: 16}, (_, i) => ({id: `c${start - i}`, line: 1, direction: 1, state: 'ended', number: `+120255501${String(i).padStart(2, '0')}`})),
+      total,
+      cursor: {db_epoch: 'e1', seq: String(start - 15)},
+    });
+    ui.applyCalls(mkPage1(20, 20));
+    ui.appendCalls({
+      calls: [4, 3, 2, 1].map(n => ({id: `c${n}`, line: 1, direction: 1, state: 'ended', number: `+120255501${String(n).padStart(2, '0')}`})),
+      cursor: {db_epoch: 'e1', seq: '1'},
+    });
+    ui.api.auth = async cmd => cmd.op === 'call_detail'
+      ? {id: cmd.call_id, line: 1, direction: 1, state: 'ended', number: '+12025550103'}
+      : {ok: true};
+    await ui.openCallDetail('c3');
+    assert.equal(get('callDetailCard').hidden, false);
+    // New call arrives (c21), applyCalls reloads page 1 (c21..c6, total 21); c3 is simply on unloaded page 2 -> must stay open!
+    ui.applyCalls(mkPage1(21, 21));
+    assert.equal(get('callDetailCard').hidden, false, 'pagination overflow onto unloaded page 2 must NOT close detail');
+    // Append remaining page 2 (c5, c4, c2, c1) WITHOUT c3 when total=20 -> exhausted and missing -> must close!
+    ui.callsTotal = 20;
+    ui.appendCalls({
+      calls: [5, 4, 2, 1].map(n => ({id: `c${n}`, line: 1, direction: 1, state: 'ended', number: '+12025550100'})),
+      cursor: null,
+    });
+    assert.equal(get('callDetailCard').hidden, true, 'exhausted pagination missing detail closes it');
+
+    // Open detail on 16th item c5 (index 15 of 20), then push it to page 2 by new call c21 -> keep open;
+    // vs deleting c5 while c4 moves up to index 15 -> confirmed removed -> close!
+    ui.applyCalls(mkPage1(20, 20)); // c20..c5
+    ui.api.auth = async () => ({id: 'c5', line: 1, direction: 1, state: 'ended', number: '+12025550105'});
+    await ui.openCallDetail('c5');
+    assert.equal(get('callDetailCard').hidden, false);
+    ui.applyCalls(mkPage1(21, 21)); // c21..c6; c6 (prevIndex 14) is at k=15, 15+(15-14)=16 >= 16 -> might be at index 16!
+    assert.equal(get('callDetailCard').hidden, false, 'record pushed off bottom of page 1 must stay open');
+    // Restore c20..c5, then delete c5 so c20..c6,c4 are on page 1 (total 19)
+    ui.applyCalls(mkPage1(20, 20));
+    ui.applyCalls({
+      calls: [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 4].map(n => ({id: `c${n}`, line: 1, direction: 1, state: 'ended', number: '+12025550100'})),
+      total: 19,
+      cursor: {db_epoch: 'e1', seq: '4'},
+    });
+    assert.equal(get('callDetailCard').hidden, true, 'older record c4 moving onto page 1 proves c5 was deleted');
+  }
+
+  // 1d. Manual close while in-flight & rapid switch between c1 and c2
+  {
+    const {ui, get, rows, calls} = makeCallUi();
+    const g1 = deferred(), g2 = deferred();
+    rows.push(
+      {id: 'c1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false},
+      {id: 'c2', line: 1, number: '号码未知', label: '去电 · 已结束', ended: true, live: false},
+    );
+    ui.api.auth = async cmd => {
+      calls.push(cmd);
+      if (cmd.op === 'call_detail' && cmd.call_id === 'c1') return g1.promise;
+      if (cmd.op === 'call_detail' && cmd.call_id === 'c2') return g2.promise;
+      return {ok: true};
+    };
+    const p1 = ui.openCallDetail('c1');
+    await turn();
+    ui.closeCallDetail();
+    g1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550151'});
+    await p1;
+    assert.equal(get('callDetailCard').hidden, true);
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false);
+    assert.equal(calls.some(c => c.op === 'notification_read'), false);
+
+    const g1b = deferred();
+    ui.api.auth = async cmd => {
+      calls.push(cmd);
+      if (cmd.op === 'call_detail' && cmd.call_id === 'c1') return g1b.promise;
+      if (cmd.op === 'call_detail' && cmd.call_id === 'c2') return g2.promise;
+      return {ok: true};
+    };
+    const slow1 = ui.openCallDetail('c1');
+    const fast2 = ui.openCallDetail('c2');
+    g2.resolve({id: 'c2', line: 1, direction: 2, state: 'ended', number: '+12025550152'});
+    await fast2;
+    g1b.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550151'});
+    await slow1;
+    assert.match(get('callDetailOutput').textContent, /\+12025550152/);
+    assert.doesNotMatch(get('callDetailOutput').textContent, /\+12025550151/);
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false);
+    assert.equal(ui.callNumbers?.get('1:c2'), '+12025550152');
+    assert.deepEqual(
+      calls.filter(c => c.op === 'notification_read').map(c => c.record_id),
+      ['c2'],
+    );
+  }
+}
+console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, ignores late responses/cache/read-ack, preserves pagination');
+
+{
+  // Issue #310 (2): isolate call number hydration across SIM swap, session changes, same-SIM recovery, and 403 backoff
+  function makeHydrationUi() {
+    const {ui, get} = fixture(null);
+    const noop = () => {};
+    const rows = [];
+    let renderCount = 0;
+    Object.assign(ui, {
+      viewEpoch: 1,
+      activePage: 'phone',
+      line: {status: 'ready', line: 1, sim_tag: 'sim-a'},
+      callsTotal: 0,
+      callsCursor: {db_epoch: 'e1', seq: '0'},
+      getCalls: () => rows,
+      renderRecordActions: noop,
+      syncCallPaging: noop,
+      renderCalls: () => { renderCount++; },
+      renderDeviceLine: noop,
+      resetForwardingHealth: noop,
+      closePrepaidStrip: noop,
+      renderPrepaidReceipt: noop,
+      syncPrepaidButtons: noop,
+      renderDeviceNetwork: noop,
+      renderCellular: noop,
+      resetCellularTraffic: noop,
+      renderPendingOperation: noop,
+      updateTestButtons: noop,
+      toast: noop,
+      roaming: {},
+      phone: {render: noop, refresh: noop, reset: noop, start: noop},
+      archive: {reset: noop},
+      records: {reset: noop},
+      smsManager: {reset: noop},
+      eventSync: {reset: noop},
+      networkPolicy: {reset: noop, restore: noop},
+      apWifi: {suspend: noop},
+      clientsPanel: {reset: noop},
+      firmware: {reset: noop},
+      nasPanel: {reset: noop},
+      nknPanel: {reset: noop},
+      bluetoothPanel: {reset: noop},
+      configurationState: {reset: noop},
+      callTest: {running: false, stop: noop},
+      clearSystemReadings: noop,
+      clearPrepaid: noop,
+      clearSimPin: noop,
+      resetWifiEntry: noop,
+      usbShare: {reset: noop},
+      smsRead: new Set(),
+      traffic: {},
+      renderDeviceAddress: noop,
+      stopPolling: noop,
+      resetProcesses: noop,
+      resetSmsOtp: noop,
+      api: {token: 'tok-1', pin: 'fixture', session: {remaining: () => 60000}},
+    });
+    return {ui, get, rows, getRenderCount: () => renderCount};
+  }
+
+  // 2a. SIM swap while old SIM's call_detail is in flight, then old SIM returns 403 or late 200
+  {
+    const {ui, rows} = makeHydrationUi();
+    const oldReq = deferred(), oldSuccess = deferred();
+    const queried = [];
+    rows.push({id: 'old-1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.api.auth = async cmd => {
+      queried.push(cmd);
+      if (cmd.call_id === 'old-1') return oldReq.promise;
+      if (cmd.call_id === 'new-1') return {id: 'new-1', line: 2, number: '+12025550192'};
+      if (cmd.call_id === 'old-2') return oldSuccess.promise;
+      if (cmd.call_id === 'new-2') return {id: 'new-2', line: 3, number: '+12025550193'};
+      return {ok: true};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.deepEqual(queried.map(c => c.call_id), ['old-1']);
+
+    // Swap to SIM 2 and apply new call list; new SIM must hydrate immediately without waiting for SIM 1
+    ui.renderLine({status: 'ready', line: 2, sim_tag: 'sim-b'});
+    ui.applyCalls({calls: [{id: 'new-1', line: 2, direction: 1, state: 'ended'}], total: 1, cursor: {db_epoch: 'e2', seq: '1'}});
+    await turn();
+    // Stale 403 from old SIM settles late -> must NOT set callNumberDenied or affect new SIM
+    oldReq.reject(Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'}));
+    await turn();
+    assert.equal(ui.callNumberDenied, false, 'stale 403 from previous SIM must not deny current SIM');
+    assert.equal(rows.find(r => r.id === 'new-1')?.number, '+12025550192');
+
+    // Also test stale 200 resolving after SIM swap to line 3 -> must NOT pollute line 3 cache or rows
+    rows.splice(0, rows.length, {id: 'old-2', line: 2, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.hydrateCallNumbers();
+    await turn();
+    ui.renderLine({status: 'ready', line: 3, sim_tag: 'sim-c'});
+    ui.applyCalls({calls: [{id: 'new-2', line: 3, direction: 1, state: 'ended'}], total: 1, cursor: {db_epoch: 'e3', seq: '1'}});
+    oldSuccess.resolve({id: 'old-2', line: 2, number: '+12025550188'});
+    await turn();
+    assert.equal(ui.callNumbers?.has('2:old-2') ?? false, false);
+    assert.equal(rows.find(r => r.id === 'new-2')?.number, '+12025550193');
+  }
+
+  // 2b. Legitimate 403 stops repeated polling, then recovers via logout+relogin AND via same-SIM reauth/detail
+  {
+    const {ui, rows} = makeHydrationUi();
+    let mode = 'deny';
+    const queried = [];
+    rows.push({id: 'c1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.api.auth = async cmd => {
+      if (cmd.op !== 'call_detail') return {ok: true};
+      queried.push(cmd.call_id);
+      if (mode === 'deny') throw Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'});
+      return {id: cmd.call_id, line: 1, direction: 1, state: 'ended', number: '+12025550171'};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    assert.equal(queried.length, 1);
+    // Repeated refreshes while denied on same session/SIM must NOT retry call_detail
+    ui.applyCalls({calls: [{id: 'c1', line: 1, direction: 1, state: 'ended'}], total: 1, cursor: {db_epoch: 'e1', seq: '1'}});
+    ui.applyCalls({calls: [{id: 'c1', line: 1, direction: 1, state: 'ended'}], total: 1, cursor: {db_epoch: 'e1', seq: '1'}});
+    await turn();
+    assert.equal(queried.length, 1, 'legitimate 403 must prevent continuous retry during polling');
+
+    // Recovery path 1: Same-SIM reauthenticateAccount() after permissions restored
+    mode = 'allow';
+    ui.api.loginApproved = async () => { ui.api.token = 'tok-2'; };
+    await ui.reauthenticateAccount();
+    await turn();
+    assert.equal(ui.callNumberDenied, false);
+    assert.equal(rows[0].number, '+12025550171');
+    assert.equal(queried.length, 2);
+
+    // Recovery path 2: Denied again -> logout + re-login clears denied state and rehydrates
+    mode = 'deny';
+    rows.push({id: 'c2', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    mode = 'allow';
+    ui.viewEpoch++;
+    ui.api.token = 'tok-3';
+    ui.resetCallNumberState({clearCache: true});
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, false);
+    assert.equal(rows.find(r => r.id === 'c2')?.number, '+12025550171');
+
+    // Recovery path 3: Denied again -> manual openCallDetail() succeeds on same SIM -> clears denied and hydrates remaining
+    mode = 'deny';
+    rows.push(
+      {id: 'c3', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false},
+      {id: 'c4', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false},
+    );
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    mode = 'allow';
+    await ui.openCallDetail('c3');
+    await turn();
+    assert.equal(ui.callNumberDenied, false);
+    assert.equal(rows.find(r => r.id === 'c3')?.number, '+12025550171');
+    assert.equal(rows.find(r => r.id === 'c4')?.number, '+12025550171');
+  }
+
+  // 2c. Batch limit (16 per batch) and 15s transient backoff preserved; stale transient error isolated
+  {
+    const {ui, rows} = makeHydrationUi();
+    const queried = [];
+    for (let i = 1; i <= 20; i++) {
+      rows.push({id: `b${i}`, line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    }
+    const failTransient = new Set(['b1']);
+    ui.api.auth = async cmd => {
+      queried.push(cmd.call_id);
+      if (failTransient.has(cmd.call_id)) throw Error('busy');
+      return {id: cmd.call_id, line: 1, number: '+12025550160'};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(queried.length, 16, 'batch limit of 16 enforced');
+    assert.ok((ui.callNumberRetryAfter.get('1:b1') || 0) > Date.now());
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(queried.slice(16).includes('b1'), false, 'transient failure obeys 15s backoff');
+    assert.deepEqual(queried.slice(16), ['b17', 'b18', 'b19', 'b20'], 'remaining batch runs without retrying backed-off row');
+  }
+
+  // 2d. Codex review (1): historical rows from prior SIMs still hydrate under current SIM + mismatched line rejected
+  {
+    const {ui, rows} = makeHydrationUi();
+    const staleOldReq = deferred();
+    const queried = [];
+    rows.push({id: 'pre-swap', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.api.auth = async cmd => {
+      if (cmd.op !== 'call_detail') return {ok: true};
+      queried.push(cmd.call_id);
+      if (cmd.call_id === 'pre-swap') return staleOldReq.promise;
+      if (cmd.call_id === 'new-2') return {id: 'new-2', line: 2, direction: 2, state: 'ended', number: '+12025550132'};
+      if (cmd.call_id === 'hist-1') return {id: 'hist-1', line: 1, direction: 1, state: 'ended', number: '+12025550131'};
+      if (cmd.call_id === 'hist-bad') return {id: 'hist-bad', line: 2, direction: 1, state: 'ended', number: '+12025550199'};
+      return {ok: true};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.deepEqual(queried, ['pre-swap']);
+
+    ui.renderLine({status: 'ready', line: 2, sim_tag: 'sim-b'});
+    ui.applyCalls({
+      calls: [
+        {id: 'new-2', line: 2, direction: 2, state: 'ended'},
+        {id: 'hist-1', line: 1, direction: 1, state: 'ended'},
+        {id: 'hist-bad', line: 1, direction: 1, state: 'ended'},
+      ],
+      total: 3,
+      cursor: {db_epoch: 'e2', seq: '1'},
+    });
+    await turn();
+    staleOldReq.reject(Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'}));
+    await turn();
+    assert.equal(ui.callNumberDenied, false);
+    assert.equal(rows.find(r => r.id === 'new-2')?.number, '+12025550132');
+    assert.equal(rows.find(r => r.id === 'hist-1')?.number, '+12025550131', 'visible historical SIM-1 call still hydrates under SIM-2');
+    assert.equal(ui.callNumbers?.get('1:hist-1'), '+12025550131');
+    assert.equal(rows.find(r => r.id === 'hist-bad')?.number, '号码未知', 'mismatched reply.line must not hydrate row');
+    assert.equal(ui.callNumbers?.has('1:hist-bad') ?? false, false);
+  }
+
+  for (const change of ['reauthenticate', 'observe']) {
+    const {ui, get, rows} = makeHydrationUi();
+    const pending = deferred();
+    const acks = [];
+    rows.push({id: 'waiting-call', line: 1, number: '+12025550189', ended: true});
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') return pending.promise;
+      acks.push(cmd);
+      return {ok:true};
+    };
+    const opening = ui.openCallDetail('waiting-call');
+    if (change === 'reauthenticate') {
+      ui.api.loginApproved = async () => { ui.api.token = 'renewed-by-owner'; };
+      await ui.reauthenticateAccount();
+    } else {
+      ui.renderLine({status:'observing', line:1});
+    }
+    assert.equal(get('callDetailCard').hidden, true, change+' closes stale detail');
+    pending.resolve({id:'waiting-call', line:1, number:'+12025550190', state:'ended'});
+    await opening;
+    assert.equal(get('callDetailOutput').textContent, '');
+    assert.equal(ui.callNumbers?.has('1:waiting-call') ?? false, false);
+    assert.deepEqual(acks, []);
+  }
+
+  // 2e. Codex review (2): session auto-renewal during openCallDetail retries cleanly, never hangs on loading, and preserves guards
+  {
+    // 2e-1: Auto-renewal while first call_detail resolves late -> stale reply ignored, bounded retry succeeds under new token
+    const {ui, get, rows} = makeHydrationUi();
+    const g1 = deferred(), g2 = deferred();
+    const log = [];
+    rows.push({id: 'c1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    let callDetailSeq = 0;
+    ui.api.auth = async cmd => {
+      log.push({op: cmd.op, id: cmd.call_id ?? cmd.record_id, token: ui.api.token});
+      if (cmd.op === 'call_detail') {
+        callDetailSeq++;
+        return callDetailSeq === 1 ? g1.promise : g2.promise;
+      }
+      return {ok: true};
+    };
+    const opening = ui.openCallDetail('c1');
+    await turn();
+    assert.equal(get('callDetailOutput').textContent, '正在读取通话详情…');
+    // Simulate SessionKeeper silent continuation (oldToken provided)
+    ui.api.token = 'tok-2';
+    ui.onSessionChange?.(true, 'tok-1', 'tok-2');
+    g1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550141'});
+    await turn();
+    // Must not render stale result yet; bounded retry #2 must be in-flight under tok-2
+    assert.equal(callDetailSeq, 2);
+    assert.equal(get('callDetailOutput').textContent, '正在读取通话详情…');
+    g2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550142'});
+    await opening;
+    assert.equal(get('callDetailCard').hidden, false);
+    assert.match(get('callDetailOutput').textContent, /\+12025550142/);
+    assert.equal(ui.callNumbers?.get('1:c1'), '+12025550142');
+    assert.deepEqual(log.filter(x => x.op === 'notification_read'), [{op: 'notification_read', id: 'c1', token: 'tok-2'}]);
+
+    // 2e-2: Auto-renewal while first call_detail rejects 401 -> bounded retry succeeds
+    const g1Fail = deferred(), g2Ok = deferred();
+    let seq2 = 0;
+    ui.api.token = 'tok-2';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') {
+        seq2++;
+        return seq2 === 1 ? g1Fail.promise : g2Ok.promise;
+      }
+      return {ok: true};
+    };
+    const opening2 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-3';
+    g1Fail.reject(Object.assign(Error('expired'), {httpStatus: 401}));
+    await turn();
+    assert.equal(seq2, 2);
+    g2Ok.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550143'});
+    await opening2;
+    assert.match(get('callDetailOutput').textContent, /\+12025550143/);
+
+    // 2e-3: Double token rotation hits retry cap -> shows explicit retryable message (not stuck on loading)
+    const r1 = deferred(), r2 = deferred();
+    let seq3 = 0;
+    const acks3 = [];
+    ui.api.token = 'tok-3';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'notification_read') acks3.push(cmd);
+      if (cmd.op === 'call_detail') {
+        seq3++;
+        return seq3 === 1 ? r1.promise : r2.promise;
+      }
+      return {ok: true};
+    };
+    const opening3 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-4';
+    r1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550144'});
+    await turn();
+    assert.equal(seq3, 2);
+    ui.api.token = 'tok-5';
+    r2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550145'});
+    await opening3;
+    assert.match(get('callDetailOutput').textContent, /会话已更新，请重新打开该通话记录重试/);
+    assert.equal(acks3.length, 0);
+
+    // 2e-4: Record deleted during renewal retry -> detail closes, late retry reply ignored
+    const d1 = deferred(), d2 = deferred();
+    let seq4 = 0;
+    const acks4 = [];
+    ui.api.token = 'tok-5';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'notification_read') acks4.push(cmd);
+      if (cmd.op === 'call_detail') {
+        seq4++;
+        return seq4 === 1 ? d1.promise : d2.promise;
+      }
+      return {ok: true};
+    };
+    ui.callsTotal = 1;
+    const opening4 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-6';
+    d1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550146'});
+    await turn();
+    assert.equal(seq4, 2);
+    ui.applyCalls({calls: [], total: 0, cursor: {db_epoch: 'e1', seq: '0'}});
+    assert.equal(get('callDetailCard').hidden, true);
+    d2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550146'});
+    await opening4;
+    assert.equal(get('callDetailCard').hidden, true);
+    assert.equal(get('callDetailOutput').textContent, '');
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false);
+    assert.equal(acks4.length, 0);
+
+    // 2e-5: Silent token continuation must NOT clear legitimate 403 callNumberDenied
+    rows.push({id: 'denied-row', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    let deniedQueries = 0;
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') {
+        deniedQueries++;
+        throw Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'});
+      }
+      return {ok: true};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    assert.equal(deniedQueries, 1);
+    ui.api.token = 'tok-7';
+    ui.onSessionChange?.(true, 'tok-6', 'tok-7');
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    assert.equal(deniedQueries, 1);
+  }
+}
+console.log('PASS Issue #310 (2): call number hydration isolated across SIM swaps, historical rows, session renewal, same-SIM recovery, 403 & backoff');
