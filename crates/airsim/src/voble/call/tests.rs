@@ -121,3 +121,28 @@ fn pairing_and_control_fragment_envelopes_do_not_interchange() {
         Some(body)
     );
 }
+
+#[test]
+fn packet_nonce_encodes_direction_stream_stamp_and_seq() {
+    let packet = Packet {
+        flags: 0,
+        stream: 7,
+        seq: 0x0102_0304,
+        stamp: 0x0506_0708,
+        count: 1,
+    };
+    let nonce = packet.nonce(2);
+    assert_eq!(
+        nonce,
+        [2, 7, 0, 0, 0x05, 0x06, 0x07, 0x08, 0x01, 0x02, 0x03, 0x04]
+    );
+    assert_ne!(nonce, packet.nonce(1));
+    assert_ne!(
+        nonce,
+        Packet {
+            seq: 0x0102_0305,
+            ..packet
+        }
+        .nonce(2)
+    );
+}

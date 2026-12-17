@@ -2,6 +2,7 @@
 use super::*;
 mod a3_nas;
 use axum::body::Body;
+use rustsimhub_wire::LEGACY_QUERY_MAX_BYTES;
 use tokio::net::UnixListener;
 use tower::ServiceExt;
 pub(super) fn app(path: PathBuf) -> App {
@@ -730,4 +731,34 @@ async fn saturated_api_only_passes_cleanup_to_core_once() {
         StatusCode::SERVICE_UNAVAILABLE
     );
     assert_eq!(send(submit(true)).await.unwrap().status(), limited);
+}
+
+#[tokio::test]
+async fn legacy_read_rejects_malformed_utf8_unknown_fields_and_invalid_bounds_before_forwarding() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path().join("absent.sock"));
+    a.legacy_compat = true;
+    let send = |body: Vec<u8>| {
+        let r = Request::builder()
+            .method("POST")
+            .uri("/compat/v1/read")
+            .header(header::HOST, "localhost:8443")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {}", "a".repeat(64)))
+            .header("x-rsh-legacy-compat", "1")
+            .body(Body::from(body))
+            .unwrap();
+        router(a.clone()).oneshot(r)
+    };
+    for bad in [
+        Vec::new(),
+        vec![0xff, 0xfe],
+        br#"{"entity":"sms","after":null,"limit":1,"extra":true}"#.to_vec(),
+        br#"{"entity":"sms","after":null,"limit":0}"#.to_vec(),
+        br#"{"entity":"sms","after":null,"limit":17}"#.to_vec(),
+        br#"{"entity":"sms_detail","after":null,"limit":1}"#.to_vec(),
+        br#"{"entity":"sms","after":null,"limit":1,"record_id":"abc"}"#.to_vec(),
+    ] {
+        assert_eq!(send(bad).await.unwrap().status(), StatusCode::BAD_REQUEST);
+    }
 }

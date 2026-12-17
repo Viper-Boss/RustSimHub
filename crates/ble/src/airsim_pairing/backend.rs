@@ -105,12 +105,9 @@ pub(super) async fn enroll(code: &str) -> Result<Secret, DynError> {
     let session = info["session_id"].as_str().ok_or_else(invalid)?;
     let server_public = decode_base64url(info["server_public_key"].as_str().ok_or_else(invalid)?)?;
     let server_public: [u8; 32] = server_public.try_into().map_err(|_| invalid())?;
-    let mut private_bytes = Zeroizing::new([0; 32]);
-    let mut secret = Zeroizing::new([0; 32]);
-    let mut nonce = [0; 12];
-    fill(&mut *private_bytes)?;
-    fill(&mut *secret)?;
-    fill(&mut nonce)?;
+    let private_bytes = Zeroizing::new(random_bytes::<32>()?);
+    let secret = Zeroizing::new(random_bytes::<32>()?);
+    let nonce = random_bytes::<12>()?;
     let private = StaticSecret::from(*private_bytes);
     if !private
         .diffie_hellman(&PublicKey::from(server_public))
@@ -198,8 +195,13 @@ fn fill(dst: &mut [u8]) -> io::Result<()> {
     getrandom::fill(dst).map_err(|_| io::Error::other("random source unavailable"))
 }
 
-fn random_nonce() -> io::Result<String> {
-    let mut bytes = [0; 16];
+fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
+    let mut bytes = [0u8; N];
     fill(&mut bytes)?;
+    Ok(bytes)
+}
+
+fn random_nonce() -> io::Result<String> {
+    let bytes = random_bytes::<16>()?;
     Ok(base64url(&bytes))
 }

@@ -266,6 +266,30 @@ fn offer_for_peer(offer: &str, peer: IpAddr) -> std::result::Result<String, Offe
 pub(super) async fn capabilities(State(app): State<App>) -> Response {
     axum::Json(serde_json::json!({"protocol":1,"enabled":app.media.is_some(),"profile":"lan_ipv4","remote_relay":false})).into_response()
 }
+fn parse_media_request(body: &[u8]) -> std::result::Result<RequestBody, StatusCode> {
+    if body.len() > wire::MAX_FRAME {
+        return Err(StatusCode::PAYLOAD_TOO_LARGE);
+    }
+    if body.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let text = std::str::from_utf8(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let request: RequestBody = serde_json::from_str(text).map_err(|_| StatusCode::BAD_REQUEST)?;
+    if request.protocol != 1
+        || !rustsimhub_wire::valid_request_id(&request.id)
+        || !hex64(&request.token)
+        || !wire::session_id(request.command.session())
+    {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    if let Action::Connect { offer, .. } | Action::Prepare { offer, .. } = &request.command {
+        if offer.is_empty() || offer.len() > wire::MAX_FRAME {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    }
+    Ok(request)
+}
+
 pub(super) async fn api(
     State(app): State<App>,
     connection: Option<Extension<Connection>>,
@@ -277,25 +301,16 @@ pub(super) async fn api(
     if !bridge.rate.lock().is_ok_and(|mut r| r.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    if body.len() > wire::MAX_FRAME {
-        return denied(StatusCode::PAYLOAD_TOO_LARGE);
-    }
-    let Ok(request) = serde_json::from_slice::<RequestBody>(&body) else {
-        return denied(StatusCode::BAD_REQUEST);
-    };
-    if request.protocol != 1
-        || !rustsimhub_wire::valid_request_id(&request.id)
-        || !hex64(&request.token)
-        || !wire::session_id(request.command.session())
-    {
-        return denied(StatusCode::BAD_REQUEST);
-    }
     let Some(Extension(connection)) = connection else {
         return denied(StatusCode::FORBIDDEN);
     };
     if !wire::local_ip(connection.peer) || !wire::local_ip(connection.local) {
         return denied(StatusCode::FORBIDDEN);
     }
+    let request = match parse_media_request(&body) {
+        Ok(request) => request,
+        Err(status) => return denied(status),
+    };
     // Serialize signaling, including ambiguous cancelled authorization attempts.
     // The background reaper briefly holds this same lock while inspecting the
     // worker. Wait within the existing bounded HTTP admission instead of
