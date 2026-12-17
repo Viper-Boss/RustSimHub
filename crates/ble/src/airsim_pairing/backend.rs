@@ -191,14 +191,17 @@ async fn request(
     }).await?
 }
 
-fn fill(dst: &mut [u8]) -> io::Result<()> {
-    getrandom::fill(dst).map_err(|_| io::Error::other("random source unavailable"))
-}
-
 fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
-    let mut bytes = [0u8; N];
-    fill(&mut bytes)?;
-    Ok(bytes)
+    let mut out = Vec::with_capacity(N);
+    while out.len() < N {
+        let word = getrandom::u64()
+            .map_err(|_| io::Error::other("random source unavailable"))?
+            .to_ne_bytes();
+        let take = (N - out.len()).min(word.len());
+        out.extend_from_slice(&word[..take]);
+    }
+    out.try_into()
+        .map_err(|_| io::Error::other("random source unavailable"))
 }
 
 fn random_nonce() -> io::Result<String> {
