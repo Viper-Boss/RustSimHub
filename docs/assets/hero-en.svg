@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title desc">
+  <title id="title">RustSimHub — Independent Open-Source SIM Communication System for MSM8916</title>
+  <desc id="desc">Linux + Rust (23 Crates, forbid(unsafe_code)): SMS, WebRTC Voice Calls, 10-Channel Forwarding, Prepaid Countdown, and Local-First Console.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071116"/>
+      <stop offset="55%" stop-color="#0b1a22"/>
+      <stop offset="100%" stop-color="#091319"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="78%" cy="35%" r="48%">
+      <stop offset="0%" stop-color="#1cb5a3" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#0f6b7a" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#071116" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="18%" cy="82%" r="40%">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#071116" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="35%" stop-color="#94a3b8"/>
+      <stop offset="70%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="stickBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22323b"/>
+      <stop offset="50%" stop-color="#111a20"/>
+      <stop offset="100%" stop-color="#0a1014"/>
+    </linearGradient>
+    <linearGradient id="stickRim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#67e8f9" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#1e293b" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="chipGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#67e8f9" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="340" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#grid)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glow1)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glow2)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="21.25" fill="none" stroke="#23434f"/>
+
+  <!-- Left Content -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <!-- Top Pill -->
+    <rect x="52" y="38" width="340" height="30" rx="15" fill="#0f2832" stroke="#225360"/>
+    <circle cx="70" cy="53" r="4.5" fill="#34d399"/>
+    <text x="84" y="58" font-size="12.5" font-weight="600" fill="#7ee8d9" letter-spacing="0.4">LINUX + RUST · MSM8916 (UFI003 / UFI001C)</text>
+
+    <!-- Main Title -->
+    <text x="50" y="132" font-size="60" font-weight="800" fill="#f0f9ff" letter-spacing="-0.8">RustSimHub</text>
+    <text x="52" y="176" font-size="22" font-weight="600" fill="#5eead4">Your SIM, your hardware, 100% under your control.</text>
+    <text x="52" y="214" font-size="15.5" font-weight="400" fill="#9fb6c3">Self-hosted, local-first SIM communication hub for Qualcomm MSM8916 4G dongles</text>
+
+    <!-- Feature Chips -->
+    <g font-size="12" font-weight="600">
+      <rect x="52" y="246" width="106" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="105" y="266" text-anchor="middle" fill="#cbd5e1">SMS &amp; OTP</text>
+
+      <rect x="168" y="246" width="126" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="231" y="266" text-anchor="middle" fill="#cbd5e1">WebRTC Voice</text>
+
+      <rect x="304" y="246" width="142" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="375" y="266" text-anchor="middle" fill="#cbd5e1">10-Channel Forward</text>
+
+      <rect x="456" y="246" width="126" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="519" y="266" text-anchor="middle" fill="#cbd5e1">Prepaid Guard</text>
+
+      <rect x="592" y="246" width="134" height="32" rx="8" fill="#0f2924" stroke="#1e564a"/>
+      <text x="659" y="266" text-anchor="middle" fill="#6ee7b7">AGPL-3.0 · Safe Rust</text>
+    </g>
+  </g>
+
+  <!-- Right Device Card -->
+  <g transform="translate(760, 36)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif">
+    <rect width="388" height="268" rx="20" fill="#0b1820" fill-opacity="0.92" stroke="#224554" stroke-width="1.2"/>
+    <circle cx="310" cy="60" r="110" fill="#2dd4bf" fill-opacity="0.06"/>
+
+    <!-- Card Header -->
+    <text x="24" y="34" font-size="11.5" font-weight="600" fill="#7dd3fc" letter-spacing="0.8">TARGET HARDWARE · ARM64</text>
+    <rect x="284" y="18" width="82" height="24" rx="12" fill="#10322c" stroke="#1d6456"/>
+    <circle cx="297" cy="30" r="3.5" fill="#34d399"/>
+    <text x="307" y="34" font-size="11.5" font-weight="600" fill="#6ee7b7">23 Crates</text>
+
+    <!-- Stylized 4G USB Stick -->
+    <g transform="translate(30, 56) rotate(-8 160 65)">
+      <rect x="8" y="45" width="54" height="36" rx="4" fill="url(#metal)"/>
+      <rect x="15" y="52" width="16" height="8" rx="1.5" fill="#475569"/>
+      <rect x="15" y="66" width="16" height="8" rx="1.5" fill="#475569"/>
+      <line x1="39" y1="49" x2="56" y2="49" stroke="#64748b" stroke-width="1.2"/>
+      <line x1="39" y1="77" x2="56" y2="77" stroke="#64748b" stroke-width="1.2"/>
+
+      <rect x="60" y="35" width="252" height="56" rx="10" fill="#060b0e" opacity="0.7" transform="translate(0, 5)"/>
+      <rect x="60" y="35" width="252" height="56" rx="10" fill="url(#stickBody)" stroke="url(#stickRim)" stroke-width="1.4"/>
+
+      <circle cx="80" cy="48" r="3.4" fill="#34d399"/>
+      <circle cx="80" cy="63" r="3.4" fill="#67e8f9"/>
+      <circle cx="80" cy="78" r="3.4" fill="#475569"/>
+
+      <rect x="98" y="45" width="44" height="36" rx="4" fill="#0a1217" stroke="#334155"/>
+      <rect x="104" y="51" width="32" height="24" rx="2" fill="#16252f"/>
+      <line x1="108" y1="57" x2="132" y2="57" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <line x1="108" y1="63" x2="132" y2="63" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <line x1="108" y1="69" x2="124" y2="69" stroke="#2dd4bf" stroke-opacity="0.45"/>
+
+      <rect x="154" y="45" width="34" height="34" rx="3" fill="url(#metal)" opacity="0.9"/>
+      <rect x="158" y="49" width="26" height="26" rx="1.5" fill="#94a3b8"/>
+
+      <rect x="200" y="44" width="42" height="38" rx="3" fill="url(#chipGold)"/>
+      <rect x="205" y="49" width="32" height="28" rx="1.5" fill="#854d0e" opacity="0.72"/>
+      <path d="M205 58h32 M205 68h32 M215 49v28 M227 49v28" stroke="#fde047" stroke-width="0.9" stroke-opacity="0.8"/>
+
+      <rect x="254" y="46" width="22" height="16" rx="2" fill="#13222b" stroke="#334155"/>
+      <rect x="282" y="46" width="16" height="16" rx="2" fill="#13222b" stroke="#334155"/>
+      <path d="M254 72h42 M254 78h28" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.55"/>
+    </g>
+
+    <!-- Bottom Specs Bar inside Card -->
+    <line x1="24" y1="196" x2="364" y2="196" stroke="#1e3a47"/>
+    <g transform="translate(24, 214)">
+      <rect x="0" y="22" width="7" height="10" rx="2" fill="#2dd4bf"/>
+      <rect x="11" y="16" width="7" height="16" rx="2" fill="#2dd4bf"/>
+      <rect x="22" y="10" width="7" height="22" rx="2" fill="#2dd4bf"/>
+      <rect x="33" y="3" width="7" height="29" rx="2" fill="#67e8f9"/>
+      <text x="52" y="14" font-size="12" fill="#94a3b8">Boards</text>
+      <text x="52" y="31" font-size="13.5" font-weight="700" fill="#f1f5f9">UFI003 · UFI001C</text>
+
+      <text x="208" y="14" font-size="12" fill="#94a3b8">Milestone</text>
+      <text x="208" y="31" font-size="13.5" font-weight="700" fill="#5eead4">81.5% · Active</text>
+    </g>
+  </g>
+</svg>

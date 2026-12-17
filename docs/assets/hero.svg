@@ -1,5 +1,146 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="320" viewBox="0 0 1200 320" role="img" aria-labelledby="title desc">
-<title id="title">RustSimHub — 独立 SIM 通信系统</title><desc id="desc">项目横幅：MSM8916 平台，Linux 与 Rust 用户态，短信、语音和可选 NAS 接入。</desc>
-<defs><radialGradient id="glow"><stop stop-color="#1f5862" stop-opacity=".42"/><stop offset="1" stop-color="#0a101c" stop-opacity="0"/></radialGradient></defs>
-<rect width="1200" height="320" rx="24" fill="#0a101c"/>
-<g font-family="Microsoft YaHei, PingFang SC, Noto Sans CJK SC, Segoe UI, sans-serif"><ellipse cx="1000" cy="150" rx="390" ry="280" fill="url(#glow)"/><rect x="48" y="36" width="142" height="30" rx="15" fill="#142b36" stroke="#284851"/><text x="62" y="56" font-size="12" fill="#65ddd4" font-weight="600">LINUX + RUST</text><text x="48" y="137" font-size="64" fill="#eef5ff" font-weight="700">RustSimHub</text><text x="51" y="182" font-size="24" fill="#65ddd4" font-weight="400">你的 SIM，你的设备，由你掌控。</text><text x="51" y="227" font-size="16" fill="#91a2bb" font-weight="400">面向 MSM8916 的独立 SIM 通信系统</text><text x="51" y="280" font-size="13" fill="#91a2bb" font-weight="600">短信 / 语音 / 本地优先 / 可选 NAS 接入</text><rect x="858" y="48" width="280" height="224" rx="24" fill="#101e2c" stroke="#345366"/><text x="882" y="83" font-size="12" fill="#91a2bb" font-weight="600">设备 / UFI003</text><text x="882" y="133" font-size="25" fill="#eef5ff" font-weight="600">小巧设备。</text><text x="882" y="169" font-size="25" fill="#65ddd4" font-weight="600">独立通信核心。</text><rect x="884" y="228" width="11" height="9" rx="3" fill="#65ddd4" stroke="#65ddd4"/><rect x="906" y="221" width="11" height="16" rx="3" fill="#65ddd4" stroke="#65ddd4"/><rect x="928" y="212" width="11" height="25" rx="3" fill="#65ddd4" stroke="#65ddd4"/><rect x="950" y="202" width="11" height="35" rx="3" fill="#65ddd4" stroke="#65ddd4"/><rect x="972" y="191" width="11" height="46" rx="3" fill="#65ddd4" stroke="#65ddd4"/><text x="1020" y="233" font-size="13" fill="#91a2bb" font-weight="400">ARM64</text></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title desc">
+  <title id="title">RustSimHub — 面向 MSM8916 4G 设备棒的独立开源通信系统</title>
+  <desc id="desc">Linux + Rust (23 Crates, forbid(unsafe_code))：短信、语音通话、10 通道转发、预付费保号倒计时与本地优先工作台。</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#071116"/>
+      <stop offset="55%" stop-color="#0b1a22"/>
+      <stop offset="100%" stop-color="#091319"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="78%" cy="35%" r="48%">
+      <stop offset="0%" stop-color="#1cb5a3" stop-opacity="0.28"/>
+      <stop offset="60%" stop-color="#0f6b7a" stop-opacity="0.10"/>
+      <stop offset="100%" stop-color="#071116" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="18%" cy="82%" r="40%">
+      <stop offset="0%" stop-color="#67e8f9" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#071116" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="metal" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f1f5f9"/>
+      <stop offset="35%" stop-color="#94a3b8"/>
+      <stop offset="70%" stop-color="#cbd5e1"/>
+      <stop offset="100%" stop-color="#475569"/>
+    </linearGradient>
+    <linearGradient id="stickBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#22323b"/>
+      <stop offset="50%" stop-color="#111a20"/>
+      <stop offset="100%" stop-color="#0a1014"/>
+    </linearGradient>
+    <linearGradient id="stickRim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.55"/>
+      <stop offset="50%" stop-color="#67e8f9" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#1e293b" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="chipGold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#facc15"/>
+      <stop offset="100%" stop-color="#a16207"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#67e8f9" stroke-opacity="0.05" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1200" height="340" rx="22" fill="url(#bg)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#grid)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glow1)"/>
+  <rect width="1200" height="340" rx="22" fill="url(#glow2)"/>
+  <rect x="0.75" y="0.75" width="1198.5" height="338.5" rx="21.25" fill="none" stroke="#23434f"/>
+
+  <!-- Left Content -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Segoe UI', sans-serif">
+    <!-- Top Pill -->
+    <rect x="52" y="38" width="332" height="30" rx="15" fill="#0f2832" stroke="#225360"/>
+    <circle cx="70" cy="53" r="4.5" fill="#34d399"/>
+    <text x="84" y="58" font-size="12.5" font-weight="600" fill="#7ee8d9" letter-spacing="0.4">LINUX + RUST · MSM8916 (UFI003 / UFI001C)</text>
+
+    <!-- Main Title -->
+    <text x="50" y="132" font-size="60" font-weight="800" fill="#f0f9ff" letter-spacing="-0.8">RustSimHub</text>
+    <text x="52" y="176" font-size="22" font-weight="600" fill="#5eead4">你的 SIM 卡，你的硬件设备，100% 由你掌控。</text>
+    <text x="52" y="214" font-size="15.5" font-weight="400" fill="#9fb6c3">面向高通 MSM8916 4G 随身 Wi-Fi 棒的独立、安全、本地优先通信工作台</text>
+
+    <!-- Feature Chips -->
+    <g font-size="12.5" font-weight="600">
+      <rect x="52" y="246" width="116" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="110" y="267" text-anchor="middle" fill="#cbd5e1">短信 / 验证码</text>
+
+      <rect x="178" y="246" width="128" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="242" y="267" text-anchor="middle" fill="#cbd5e1">WebRTC 语音通话</text>
+
+      <rect x="316" y="246" width="122" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="377" y="267" text-anchor="middle" fill="#cbd5e1">10 通道通知转发</text>
+
+      <rect x="448" y="246" width="126" height="32" rx="8" fill="#10252e" stroke="#1e424e"/>
+      <text x="511" y="267" text-anchor="middle" fill="#cbd5e1">预付费保号倒计时</text>
+
+      <rect x="584" y="246" width="122" height="32" rx="8" fill="#0f2924" stroke="#1e564a"/>
+      <text x="645" y="267" text-anchor="middle" fill="#6ee7b7">AGPL-3.0 · 零Unsafe</text>
+    </g>
+  </g>
+
+  <!-- Right Device Card -->
+  <g transform="translate(760, 36)" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Segoe UI', sans-serif">
+    <rect width="388" height="268" rx="20" fill="#0b1820" fill-opacity="0.92" stroke="#224554" stroke-width="1.2"/>
+    <circle cx="310" cy="60" r="110" fill="#2dd4bf" fill-opacity="0.06"/>
+
+    <!-- Card Header -->
+    <text x="24" y="34" font-size="11.5" font-weight="600" fill="#7dd3fc" letter-spacing="0.8">TARGET HARDWARE · ARM64</text>
+    <rect x="284" y="18" width="82" height="24" rx="12" fill="#10322c" stroke="#1d6456"/>
+    <circle cx="297" cy="30" r="3.5" fill="#34d399"/>
+    <text x="307" y="34" font-size="11.5" font-weight="600" fill="#6ee7b7">23 Crates</text>
+
+    <!-- Stylized 4G USB Stick -->
+    <g transform="translate(30, 56) rotate(-8 160 65)">
+      <!-- USB Plug -->
+      <rect x="8" y="45" width="54" height="36" rx="4" fill="url(#metal)"/>
+      <rect x="15" y="52" width="16" height="8" rx="1.5" fill="#475569"/>
+      <rect x="15" y="66" width="16" height="8" rx="1.5" fill="#475569"/>
+      <line x1="39" y1="49" x2="56" y2="49" stroke="#64748b" stroke-width="1.2"/>
+      <line x1="39" y1="77" x2="56" y2="77" stroke="#64748b" stroke-width="1.2"/>
+
+      <!-- Main PCB / Shell -->
+      <rect x="60" y="35" width="252" height="56" rx="10" fill="#060b0e" opacity="0.7" transform="translate(0, 5)"/>
+      <rect x="60" y="35" width="252" height="56" rx="10" fill="url(#stickBody)" stroke="url(#stickRim)" stroke-width="1.4"/>
+
+      <!-- Status LEDs -->
+      <circle cx="80" cy="48" r="3.4" fill="#34d399"/>
+      <circle cx="80" cy="63" r="3.4" fill="#67e8f9"/>
+      <circle cx="80" cy="78" r="3.4" fill="#475569"/>
+
+      <!-- SoC & SIM & RF -->
+      <rect x="98" y="45" width="44" height="36" rx="4" fill="#0a1217" stroke="#334155"/>
+      <rect x="104" y="51" width="32" height="24" rx="2" fill="#16252f"/>
+      <line x1="108" y1="57" x2="132" y2="57" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <line x1="108" y1="63" x2="132" y2="63" stroke="#2dd4bf" stroke-opacity="0.45"/>
+      <line x1="108" y1="69" x2="124" y2="69" stroke="#2dd4bf" stroke-opacity="0.45"/>
+
+      <rect x="154" y="45" width="34" height="34" rx="3" fill="url(#metal)" opacity="0.9"/>
+      <rect x="158" y="49" width="26" height="26" rx="1.5" fill="#94a3b8"/>
+
+      <!-- Gold SIM pads -->
+      <rect x="200" y="44" width="42" height="38" rx="3" fill="url(#chipGold)"/>
+      <rect x="205" y="49" width="32" height="28" rx="1.5" fill="#854d0e" opacity="0.72"/>
+      <path d="M205 58h32 M205 68h32 M215 49v28 M227 49v28" stroke="#fde047" stroke-width="0.9" stroke-opacity="0.8"/>
+
+      <!-- RF Traces -->
+      <rect x="254" y="46" width="22" height="16" rx="2" fill="#13222b" stroke="#334155"/>
+      <rect x="282" y="46" width="16" height="16" rx="2" fill="#13222b" stroke="#334155"/>
+      <path d="M254 72h42 M254 78h28" stroke="#38bdf8" stroke-width="1.6" stroke-linecap="round" stroke-opacity="0.55"/>
+    </g>
+
+    <!-- Bottom Specs Bar inside Card -->
+    <line x1="24" y1="196" x2="364" y2="196" stroke="#1e3a47"/>
+    <g transform="translate(24, 214)">
+      <rect x="0" y="22" width="7" height="10" rx="2" fill="#2dd4bf"/>
+      <rect x="11" y="16" width="7" height="16" rx="2" fill="#2dd4bf"/>
+      <rect x="22" y="10" width="7" height="22" rx="2" fill="#2dd4bf"/>
+      <rect x="33" y="3" width="7" height="29" rx="2" fill="#67e8f9"/>
+      <text x="52" y="14" font-size="12" fill="#94a3b8">支持硬件</text>
+      <text x="52" y="31" font-size="13.5" font-weight="700" fill="#f1f5f9">UFI003 · UFI001C</text>
+
+      <text x="208" y="14" font-size="12" fill="#94a3b8">核心里程碑</text>
+      <text x="208" y="31" font-size="13.5" font-weight="700" fill="#5eead4">81.5% · 持续推进</text>
+    </g>
+  </g>
+</svg>
