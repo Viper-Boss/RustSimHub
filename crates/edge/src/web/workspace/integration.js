@@ -2515,9 +2515,9 @@ export class DeviceIntegration {
           this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine);
         if (lineSwapped || line.status !== oldLine.status) {
           this.resetCallNumberState({ clearCache: lineSwapped });
+          if (this.callDetailId) this.closeCallDetail();
         }
         if (line.line !== oldLine.line) {
-          this.closeCallDetail();
           this.renderPendingOperation();
           if (this.real) void this.phone.refresh();
         }
@@ -3002,7 +3002,10 @@ export class DeviceIntegration {
   }
   resetCallNumberState({ clearCache = false, bumpAuth = false } = {}) {
     this.callNumberGeneration = (this.callNumberGeneration || 0) + 1;
-    if (bumpAuth) this.callNumberAuthEpoch = (this.callNumberAuthEpoch || 0) + 1;
+    if (bumpAuth) {
+      this.callNumberAuthEpoch = (this.callNumberAuthEpoch || 0) + 1;
+      if (this.callDetailId) this.closeCallDetail();
+    }
     this.callNumberHydrating = false;
     this.callNumberHydrateAgain = false;
     this.callNumberDenied = false;

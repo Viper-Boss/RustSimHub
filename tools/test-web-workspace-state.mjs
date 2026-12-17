@@ -1680,6 +1680,31 @@ console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, igno
     assert.equal(ui.callNumbers?.has('1:hist-bad') ?? false, false);
   }
 
+  for (const change of ['reauthenticate', 'observe']) {
+    const {ui, get, rows} = makeHydrationUi();
+    const pending = deferred();
+    const acks = [];
+    rows.push({id: 'waiting-call', line: 1, number: '+12025550189', ended: true});
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') return pending.promise;
+      acks.push(cmd);
+      return {ok:true};
+    };
+    const opening = ui.openCallDetail('waiting-call');
+    if (change === 'reauthenticate') {
+      ui.api.loginApproved = async () => { ui.api.token = 'renewed-by-owner'; };
+      await ui.reauthenticateAccount();
+    } else {
+      ui.renderLine({status:'observing', line:1});
+    }
+    assert.equal(get('callDetailCard').hidden, true, change+' closes stale detail');
+    pending.resolve({id:'waiting-call', line:1, number:'+12025550190', state:'ended'});
+    await opening;
+    assert.equal(get('callDetailOutput').textContent, '');
+    assert.equal(ui.callNumbers?.has('1:waiting-call') ?? false, false);
+    assert.deepEqual(acks, []);
+  }
+
   // 2e. Codex review (2): session auto-renewal during openCallDetail retries cleanly, never hangs on loading, and preserves guards
   {
     // 2e-1: Auto-renewal while first call_detail resolves late -> stale reply ignored, bounded retry succeeds under new token
