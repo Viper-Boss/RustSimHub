@@ -201,9 +201,10 @@ struct Packet {
 
 impl Packet {
     fn nonce(self, direction: u8) -> [u8; 12] {
-        let [t0, t1, t2, t3] = self.stamp.to_be_bytes();
-        let [s0, s1, s2, s3] = self.seq.to_be_bytes();
-        [direction, self.stream, 0, 0, t0, t1, t2, t3, s0, s1, s2, s3]
+        let mut bytes = [direction, self.stream, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        bytes[4..8].copy_from_slice(&self.stamp.to_be_bytes());
+        bytes[8..].copy_from_slice(&self.seq.to_be_bytes());
+        bytes
     }
 
     fn aad(self, direction: u8) -> [u8; 11] {
