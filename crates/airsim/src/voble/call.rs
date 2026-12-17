@@ -201,13 +201,9 @@ struct Packet {
 
 impl Packet {
     fn nonce(self, direction: u8) -> [u8; 12] {
-        let mut out = Vec::with_capacity(12);
-        out.push(direction);
-        out.push(self.stream);
-        out.extend_from_slice(&0u16.to_be_bytes());
-        out.extend_from_slice(&self.stamp.to_be_bytes());
-        out.extend_from_slice(&self.seq.to_be_bytes());
-        out.try_into().expect("12-byte packet nonce")
+        let [t0, t1, t2, t3] = self.stamp.to_be_bytes();
+        let [s0, s1, s2, s3] = self.seq.to_be_bytes();
+        [direction, self.stream, 0, 0, t0, t1, t2, t3, s0, s1, s2, s3]
     }
 
     fn aad(self, direction: u8) -> [u8; 11] {

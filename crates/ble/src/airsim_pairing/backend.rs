@@ -105,9 +105,12 @@ pub(super) async fn enroll(code: &str) -> Result<Secret, DynError> {
     let session = info["session_id"].as_str().ok_or_else(invalid)?;
     let server_public = decode_base64url(info["server_public_key"].as_str().ok_or_else(invalid)?)?;
     let server_public: [u8; 32] = server_public.try_into().map_err(|_| invalid())?;
-    let private_bytes = Zeroizing::new(random_bytes::<32>()?);
-    let secret = Zeroizing::new(random_bytes::<32>()?);
-    let nonce = random_bytes::<12>()?;
+    let mut private_bytes = Zeroizing::new([0; 32]);
+    let mut secret = Zeroizing::new([0; 32]);
+    let mut nonce = Zeroizing::new([0; 12]);
+    fill(&mut *private_bytes)?;
+    fill(&mut *secret)?;
+    fill(&mut *nonce)?;
     let private = StaticSecret::from(*private_bytes);
     if !private
         .diffie_hellman(&PublicKey::from(server_public))
@@ -125,7 +128,7 @@ pub(super) async fn enroll(code: &str) -> Result<Secret, DynError> {
         &registration,
         session,
         code,
-        nonce,
+        *nonce,
     )?;
     let claim = serde_json::to_vec(&json!({
         "version":1, "session_id":session, "client_public_key":client_public, "sealed_registration":base64url(&sealed),
@@ -191,20 +194,12 @@ async fn request(
     }).await?
 }
 
-fn random_bytes<const N: usize>() -> io::Result<[u8; N]> {
-    let mut out = Vec::with_capacity(N);
-    while out.len() < N {
-        let word = getrandom::u64()
-            .map_err(|_| io::Error::other("random source unavailable"))?
-            .to_ne_bytes();
-        let take = (N - out.len()).min(word.len());
-        out.extend_from_slice(&word[..take]);
-    }
-    out.try_into()
-        .map_err(|_| io::Error::other("random source unavailable"))
+fn fill(dst: &mut [u8]) -> io::Result<()> {
+    getrandom::fill(dst).map_err(|_| io::Error::other("random source unavailable"))
 }
 
 fn random_nonce() -> io::Result<String> {
-    let bytes = random_bytes::<16>()?;
-    Ok(base64url(&bytes))
+    let mut bytes = Zeroizing::new([0; 16]);
+    fill(&mut *bytes)?;
+    Ok(base64url(&bytes[..]))
 }
