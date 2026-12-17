@@ -1639,5 +1639,176 @@ console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, igno
     assert.equal(queried.slice(16).includes('b1'), false, 'transient failure obeys 15s backoff');
     assert.deepEqual(queried.slice(16), ['b17', 'b18', 'b19', 'b20'], 'remaining batch runs without retrying backed-off row');
   }
+
+  // 2d. Codex review (1): historical rows from prior SIMs still hydrate under current SIM + mismatched line rejected
+  {
+    const {ui, rows} = makeHydrationUi();
+    const staleOldReq = deferred();
+    const queried = [];
+    rows.push({id: 'pre-swap', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    ui.api.auth = async cmd => {
+      if (cmd.op !== 'call_detail') return {ok: true};
+      queried.push(cmd.call_id);
+      if (cmd.call_id === 'pre-swap') return staleOldReq.promise;
+      if (cmd.call_id === 'new-2') return {id: 'new-2', line: 2, direction: 2, state: 'ended', number: '+12025550132'};
+      if (cmd.call_id === 'hist-1') return {id: 'hist-1', line: 1, direction: 1, state: 'ended', number: '+12025550131'};
+      if (cmd.call_id === 'hist-bad') return {id: 'hist-bad', line: 2, direction: 1, state: 'ended', number: '+12025550199'};
+      return {ok: true};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.deepEqual(queried, ['pre-swap']);
+
+    ui.renderLine({status: 'ready', line: 2, sim_tag: 'sim-b'});
+    ui.applyCalls({
+      calls: [
+        {id: 'new-2', line: 2, direction: 2, state: 'ended'},
+        {id: 'hist-1', line: 1, direction: 1, state: 'ended'},
+        {id: 'hist-bad', line: 1, direction: 1, state: 'ended'},
+      ],
+      total: 3,
+      cursor: {db_epoch: 'e2', seq: '1'},
+    });
+    await turn();
+    staleOldReq.reject(Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'}));
+    await turn();
+    assert.equal(ui.callNumberDenied, false);
+    assert.equal(rows.find(r => r.id === 'new-2')?.number, '+12025550132');
+    assert.equal(rows.find(r => r.id === 'hist-1')?.number, '+12025550131', 'visible historical SIM-1 call still hydrates under SIM-2');
+    assert.equal(ui.callNumbers?.get('1:hist-1'), '+12025550131');
+    assert.equal(rows.find(r => r.id === 'hist-bad')?.number, '号码未知', 'mismatched reply.line must not hydrate row');
+    assert.equal(ui.callNumbers?.has('1:hist-bad') ?? false, false);
+  }
+
+  // 2e. Codex review (2): session auto-renewal during openCallDetail retries cleanly, never hangs on loading, and preserves guards
+  {
+    // 2e-1: Auto-renewal while first call_detail resolves late -> stale reply ignored, bounded retry succeeds under new token
+    const {ui, get, rows} = makeHydrationUi();
+    const g1 = deferred(), g2 = deferred();
+    const log = [];
+    rows.push({id: 'c1', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    let callDetailSeq = 0;
+    ui.api.auth = async cmd => {
+      log.push({op: cmd.op, id: cmd.call_id ?? cmd.record_id, token: ui.api.token});
+      if (cmd.op === 'call_detail') {
+        callDetailSeq++;
+        return callDetailSeq === 1 ? g1.promise : g2.promise;
+      }
+      return {ok: true};
+    };
+    const opening = ui.openCallDetail('c1');
+    await turn();
+    assert.equal(get('callDetailOutput').textContent, '正在读取通话详情…');
+    // Simulate SessionKeeper silent continuation (oldToken provided)
+    ui.api.token = 'tok-2';
+    ui.onSessionChange?.(true, 'tok-1', 'tok-2');
+    g1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550141'});
+    await turn();
+    // Must not render stale result yet; bounded retry #2 must be in-flight under tok-2
+    assert.equal(callDetailSeq, 2);
+    assert.equal(get('callDetailOutput').textContent, '正在读取通话详情…');
+    g2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550142'});
+    await opening;
+    assert.equal(get('callDetailCard').hidden, false);
+    assert.match(get('callDetailOutput').textContent, /\+12025550142/);
+    assert.equal(ui.callNumbers?.get('1:c1'), '+12025550142');
+    assert.deepEqual(log.filter(x => x.op === 'notification_read'), [{op: 'notification_read', id: 'c1', token: 'tok-2'}]);
+
+    // 2e-2: Auto-renewal while first call_detail rejects 401 -> bounded retry succeeds
+    const g1Fail = deferred(), g2Ok = deferred();
+    let seq2 = 0;
+    ui.api.token = 'tok-2';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') {
+        seq2++;
+        return seq2 === 1 ? g1Fail.promise : g2Ok.promise;
+      }
+      return {ok: true};
+    };
+    const opening2 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-3';
+    g1Fail.reject(Object.assign(Error('expired'), {httpStatus: 401}));
+    await turn();
+    assert.equal(seq2, 2);
+    g2Ok.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550143'});
+    await opening2;
+    assert.match(get('callDetailOutput').textContent, /\+12025550143/);
+
+    // 2e-3: Double token rotation hits retry cap -> shows explicit retryable message (not stuck on loading)
+    const r1 = deferred(), r2 = deferred();
+    let seq3 = 0;
+    const acks3 = [];
+    ui.api.token = 'tok-3';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'notification_read') acks3.push(cmd);
+      if (cmd.op === 'call_detail') {
+        seq3++;
+        return seq3 === 1 ? r1.promise : r2.promise;
+      }
+      return {ok: true};
+    };
+    const opening3 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-4';
+    r1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550144'});
+    await turn();
+    assert.equal(seq3, 2);
+    ui.api.token = 'tok-5';
+    r2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550145'});
+    await opening3;
+    assert.match(get('callDetailOutput').textContent, /会话已更新，请重新打开该通话记录重试/);
+    assert.equal(acks3.length, 0);
+
+    // 2e-4: Record deleted during renewal retry -> detail closes, late retry reply ignored
+    const d1 = deferred(), d2 = deferred();
+    let seq4 = 0;
+    const acks4 = [];
+    ui.api.token = 'tok-5';
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'notification_read') acks4.push(cmd);
+      if (cmd.op === 'call_detail') {
+        seq4++;
+        return seq4 === 1 ? d1.promise : d2.promise;
+      }
+      return {ok: true};
+    };
+    ui.callsTotal = 1;
+    const opening4 = ui.openCallDetail('c1');
+    await turn();
+    ui.api.token = 'tok-6';
+    d1.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550146'});
+    await turn();
+    assert.equal(seq4, 2);
+    ui.applyCalls({calls: [], total: 0, cursor: {db_epoch: 'e1', seq: '0'}});
+    assert.equal(get('callDetailCard').hidden, true);
+    d2.resolve({id: 'c1', line: 1, direction: 1, state: 'ended', number: '+12025550146'});
+    await opening4;
+    assert.equal(get('callDetailCard').hidden, true);
+    assert.equal(get('callDetailOutput').textContent, '');
+    assert.equal(ui.callNumbers?.has('1:c1') ?? false, false);
+    assert.equal(acks4.length, 0);
+
+    // 2e-5: Silent token continuation must NOT clear legitimate 403 callNumberDenied
+    rows.push({id: 'denied-row', line: 1, number: '号码未知', label: '来电 · 已结束', ended: true, live: false});
+    let deniedQueries = 0;
+    ui.api.auth = async cmd => {
+      if (cmd.op === 'call_detail') {
+        deniedQueries++;
+        throw Object.assign(Error('denied'), {httpStatus: 403, coreCode: 'denied'});
+      }
+      return {ok: true};
+    };
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    assert.equal(deniedQueries, 1);
+    ui.api.token = 'tok-7';
+    ui.onSessionChange?.(true, 'tok-6', 'tok-7');
+    ui.hydrateCallNumbers();
+    await turn();
+    assert.equal(ui.callNumberDenied, true);
+    assert.equal(deniedQueries, 1);
+  }
 }
-console.log('PASS Issue #310 (2): call number hydration isolated across SIM swaps, sessions, same-SIM recovery, 403 & backoff');
+console.log('PASS Issue #310 (2): call number hydration isolated across SIM swaps, historical rows, session renewal, same-SIM recovery, 403 & backoff');

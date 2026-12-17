@@ -444,6 +444,7 @@ export class DeviceIntegration {
     this.callDetailId = null;
     this.callDetailLine = null;
     this.callNumberGeneration = 0;
+    this.callNumberAuthEpoch = 0;
     this.callNumberHydrateGen = 0;
     this.callNumberDeniedScope = null;
     this.callNumberActiveScope = null;
@@ -839,7 +840,7 @@ export class DeviceIntegration {
     this.api.onSessionChange = (active, oldToken) => {
       if (active) {
         if (!oldToken) {
-          this.resetCallNumberState({ clearCache: false });
+          this.resetCallNumberState({ clearCache: false, bumpAuth: true });
           if (this.real && this.activePage === 'phone') this.hydrateCallNumbers();
         }
         if (this.real && this.activePage === 'account') this.renderAccount();
@@ -848,7 +849,7 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
-      this.resetCallNumberState({ clearCache: true });
+      this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
       this.resetForwardingHealth();
       this.clearPrepaid();
@@ -953,7 +954,7 @@ export class DeviceIntegration {
     try {
       await this.api.loginApproved();
       this.requireCurrent(epoch);
-      this.resetCallNumberState({ clearCache: false });
+      this.resetCallNumberState({ clearCache: false, bumpAuth: true });
       this.renderAccount();
       $('accountSession').textContent = '已重新验证此浏览器。';
       if (this.activePage === 'phone') this.hydrateCallNumbers();
@@ -1624,7 +1625,7 @@ export class DeviceIntegration {
     this.resources = [];
     this.statusIssue = '';
     this.resetSmsOtp();
-    this.resetCallNumberState({ clearCache: true });
+    this.resetCallNumberState({ clearCache: true, bumpAuth: true });
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
@@ -2550,7 +2551,8 @@ export class DeviceIntegration {
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
     if (this.real && this.activePage === 'phone' && line.status === 'ready' &&
-        (line.line !== oldLine?.line || this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine))) {
+        (line.line !== oldLine?.line || this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) &&
+        this.getCalls().some(row => row.number === '号码未知' && (row.line === null || row.line === line.line))) {
       this.hydrateCallNumbers();
     }
   }
@@ -2995,11 +2997,12 @@ export class DeviceIntegration {
       : 'none';
     return {
       linePart,
-      scope: `${this.viewEpoch ?? 0}|${this.api?.token ?? ''}|${linePart}`,
+      scope: `${this.viewEpoch ?? 0}|${this.callNumberAuthEpoch ?? 0}|${linePart}`,
     };
   }
-  resetCallNumberState({ clearCache = false } = {}) {
+  resetCallNumberState({ clearCache = false, bumpAuth = false } = {}) {
     this.callNumberGeneration = (this.callNumberGeneration || 0) + 1;
+    if (bumpAuth) this.callNumberAuthEpoch = (this.callNumberAuthEpoch || 0) + 1;
     this.callNumberHydrating = false;
     this.callNumberHydrateAgain = false;
     this.callNumberDenied = false;
@@ -3032,9 +3035,7 @@ export class DeviceIntegration {
     this.callNumberChecked=this.callNumberChecked || new Set();
     this.callNumberRetryAfter=this.callNumberRetryAfter || new Map();
     const now=Date.now();
-    const currentLine = Number.isSafeInteger(this.line?.line) ? this.line.line : null;
     const pending=()=>this.getCalls().filter(row=>{
-      if (row.line!==null && currentLine!==null && row.line!==currentLine) return false;
       const key=this.callNumberKey(row.id, row.line);
       return row.number==='号码未知' && !this.callNumberChecked.has(key) && (this.callNumberRetryAfter.get(key) || 0) <= now;
     });
@@ -3055,9 +3056,14 @@ export class DeviceIntegration {
           if (!active() || this.activePage!=='phone' || this.callNumberDenied) break;
           const key=this.callNumberKey(row.id, row.line);
           if (this.callNumberChecked.has(key)) continue;
+          const requestToken=this.api?.token ?? '';
           try {
             const reply=await this.api.auth({op:'call_detail',call_id:row.id});
             if (!active()) break;
+            if ((this.api?.token ?? '')!==requestToken) {
+              this.callNumberHydrateAgain=true;
+              continue;
+            }
             const liveRow=this.getCalls().find(item=>item.id===row.id);
             if (!liveRow) continue;
             if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
@@ -3066,14 +3072,19 @@ export class DeviceIntegration {
             if (reply?.id!==row.id || (liveRow.line!==null && Number.isSafeInteger(reply?.line) && reply.line!==liveRow.line)) continue;
             const num=text(reply?.number,'');
             if (num) {
+              const cacheKey=this.callNumberKey(liveRow.id, liveRow.line);
               this.callNumbers=this.callNumbers || new Map();
               if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
-              this.callNumbers.set(key,num);
+              this.callNumbers.set(cacheKey,num);
               liveRow.number=num;
               updated=true;
             }
           } catch (error) {
             if (!active()) break;
+            if ((this.api?.token ?? '')!==requestToken) {
+              this.callNumberHydrateAgain=true;
+              continue;
+            }
             if (['denied','owner_reauthentication_required'].includes(error?.coreCode) || [401,403].includes(error?.httpStatus)) {
               this.callNumberDenied=true;
               this.callNumberDeniedScope=scope;
@@ -3501,7 +3512,24 @@ export class DeviceIntegration {
     $('callDetailCard').hidden=false;
     $('callDetailOutput').textContent='正在读取通话详情…';
     try {
-      const reply=await this.api.auth({op:'call_detail',call_id:id});
+      let reply;
+      for (let attempt=0; attempt<2; attempt++) {
+        const requestToken=this.api?.token ?? '';
+        try {
+          const candidate=await this.api.auth({op:'call_detail',call_id:id});
+          if (!current()) return;
+          if ((this.api?.token ?? '')!==requestToken) {
+            if (attempt===0) continue;
+            throw Error('会话已更新，请重新打开该通话记录重试');
+          }
+          reply=candidate;
+          break;
+        } catch (error) {
+          if (!current()) return;
+          if ((this.api?.token ?? '')!==requestToken && attempt===0) continue;
+          throw error;
+        }
+      }
       if (!current()) return;
       if (reply?.id!==id) throw Error('通话详情与所选记录不匹配');
       const view=callView(reply);
