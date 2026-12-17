@@ -1,6 +1,17 @@
 name: Progress dashboard Pages
+# Official public dashboard hosting lives in Viper-Boss/RustSimHub-progress
+# (https://viper-boss.github.io/RustSimHub-progress/). Enabling GitHub Pages
+# on Viper-Boss/RustSimHub is maintainer-controlled via repository Pages
+# settings and repository variable ENABLE_PROGRESS_PAGES == 'true'.
 on:
   push:
+    branches: [main]
+    paths:
+      - 'docs/progress/**'
+      - 'tools/progress/**'
+      - 'docs/PROGRESS-SCALE.md'
+      - '.github/workflows/progress-pages.yml'
+  pull_request:
     branches: [main]
     paths:
       - 'docs/progress/**'
@@ -17,11 +28,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  build:
+  validate:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: read
     steps:
       - uses: actions/checkout@v4
       - name: Validate complete ledger and generated artifacts
@@ -29,11 +39,31 @@ jobs:
           python3 tools/progress/build.py --check
           python3 -m unittest discover -s tools/progress -p 'test_*.py' -v
           node tools/progress/test-dashboard.mjs
+      - name: Verify allowlisted public bundle assembly
+        run: |
+          mkdir -p _site
+          cp docs/progress/index.html _site/index.html
+          cp docs/progress/progress.json _site/progress.json
+          cp docs/progress/remaining.md _site/remaining.md
+          touch _site/.nojekyll
+          test -s _site/index.html
+          test -s _site/progress.json
+          test -s _site/remaining.md
+
+  publish:
+    needs: validate
+    if: github.event_name != 'pull_request' && (github.repository == 'Viper-Boss/RustSimHub-progress' || vars.ENABLE_PROGRESS_PAGES == 'true')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v4
       - name: Configure Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - name: Assemble public allowlisted artifact
         run: |
-          mkdir _site
+          mkdir -p _site
           cp docs/progress/index.html _site/index.html
           cp docs/progress/progress.json _site/progress.json
           cp docs/progress/remaining.md _site/remaining.md
@@ -42,8 +72,9 @@ jobs:
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: _site
+
   deploy:
-    needs: build
+    needs: publish
     runs-on: ubuntu-latest
     permissions:
       pages: write
