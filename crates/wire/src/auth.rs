@@ -2124,7 +2124,7 @@ pub fn wifi_credentials_valid(ssid: &str, passphrase: &str) -> bool {
 }
 pub const LEGACY_QUERY_MAX_BYTES: usize = 4096;
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LegacyQuery {
     pub entity: rustsimhub_domain::NasEntity,
