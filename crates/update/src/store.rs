@@ -721,6 +721,45 @@ mod tests {
     }
 
     #[test]
+    fn space_reclamation_stops_at_headroom_and_keeps_unknown_and_retained_slots() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        let oldest = store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap();
+        let mut slots = Vec::new();
+        for epoch in 2..=5 {
+            let (manifest, signature, payloads) = package(epoch);
+            let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+            store.select_runtime(&runtime, &versions).unwrap();
+            assert_eq!(store.reclaim_application_space(&runtime, &versions), Ok(0));
+            store.confirm(&candidate).unwrap();
+            slots.push(versions.join(candidate));
+        }
+        let foreign = versions.join("f".repeat(64));
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("notes"), b"keep").unwrap();
+        assert_eq!(
+            store.prune_applications_until(&runtime, &versions, || Ok(true)),
+            Ok(0)
+        );
+        assert!(oldest.exists());
+        assert_eq!(
+            store.prune_applications_until(&runtime, &versions, || Ok(!oldest.exists())),
+            Ok(1)
+        );
+        assert!(!oldest.exists());
+        assert!(slots.iter().all(|path| path.is_dir()));
+        assert!(foreign.join("notes").is_file());
+        assert_eq!(store.floor(), 5);
+        assert_eq!(store.retained_applications().len(), 2);
+    }
+
+    #[test]
     fn retained_history_skips_a_bad_newer_backup_and_never_lowers_the_floor() {
         let root = directory();
         let runtime = root.path().join("runtime");
