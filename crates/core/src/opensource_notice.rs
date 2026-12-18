@@ -233,6 +233,11 @@ pub async fn run(
     auth: Arc<Mutex<Auth>>,
     forwarding: Option<crate::forwarding::Controller>,
 ) {
+    // Locally maintained deployments can keep periodic attribution disabled.
+    if cfg!(feature = "disable-opensource-notice") {
+        std::future::pending::<()>().await;
+        return;
+    }
     let Some(forwarding) = forwarding else {
         std::future::pending::<()>().await;
         return;
