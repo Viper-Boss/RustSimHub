@@ -2122,8 +2122,67 @@ pub fn wifi_credentials_valid(ssid: &str, passphrase: &str) -> bool {
             && passphrase.bytes().all(|b| (0x20..=0x7e).contains(&b))
             || passphrase.len() == 64 && passphrase.bytes().all(|b| b.is_ascii_hexdigit()))
 }
+pub const LEGACY_QUERY_MAX_BYTES: usize = 4096;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LegacyQuery {
+    pub entity: rustsimhub_domain::NasEntity,
+    pub after: Option<rustsimhub_domain::InboxCursor>,
+    pub limit: usize,
+    pub record_id: Option<String>,
+}
+
+fn legacy_query_valid(
+    entity: &rustsimhub_domain::NasEntity,
+    after: &Option<rustsimhub_domain::InboxCursor>,
+    limit: &usize,
+    record_id: &Option<String>,
+) -> bool {
+    (1..=16).contains(limit)
+        && after.as_ref().is_none_or(|c| {
+            c.db_epoch.len() == 36
+                && !c.seq.is_empty()
+                && c.seq.len() <= 20
+                && c.seq.bytes().all(|b| b.is_ascii_digit())
+        })
+        && record_id
+            .as_ref()
+            .is_none_or(|v| !v.is_empty() && v.len() <= 128)
+        && (*entity == rustsimhub_domain::NasEntity::SmsDetail) == record_id.is_some()
+}
+
+pub fn parse_legacy_query(body: &[u8]) -> std::io::Result<LegacyQuery> {
+    let invalid = || std::io::Error::new(std::io::ErrorKind::InvalidData, "invalid legacy query");
+    if body.is_empty() || body.len() > LEGACY_QUERY_MAX_BYTES {
+        return Err(invalid());
+    }
+    let text = std::str::from_utf8(body).map_err(|_| invalid())?;
+    let query: LegacyQuery = serde_json::from_str(text).map_err(|_| invalid())?;
+    if !legacy_query_valid(&query.entity, &query.after, &query.limit, &query.record_id) {
+        return Err(invalid());
+    }
+    Ok(query)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_query_validates_bounds_and_utf8() {
+        let parse = |raw: &[u8]| super::parse_legacy_query(raw).is_ok();
+        assert!(parse(
+            br#"{"entity":"sms","after":null,"limit":1,"record_id":null}"#
+        ));
+        assert!(!parse(&[]));
+        assert!(!parse(&[b' '; super::LEGACY_QUERY_MAX_BYTES + 1]));
+        assert!(!parse(&[0xff]));
+        assert!(!parse(
+            br#"{"entity":"sms","after":null,"limit":0,"record_id":null}"#
+        ));
+        assert!(!parse(
+            br#"{"entity":"sms_detail","after":null,"limit":1,"record_id":null}"#
+        ));
+    }
     #[test]
     fn authenticated_request_ids_are_bounded_printable_and_nonblank() {
         let parse = |id: &str| {

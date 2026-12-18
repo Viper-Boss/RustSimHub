@@ -13,7 +13,8 @@ use hyper_util::{
     service::TowerToHyperService,
 };
 use rustsimhub_wire::{
-    check_len, parse_auth_request, AuthCommand, Response as CoreResponse, AUTH_PROTOCOL, MAX_FRAME,
+    check_len, parse_auth_request, parse_legacy_query, AuthCommand, Response as CoreResponse,
+    AUTH_PROTOCOL, MAX_FRAME,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -563,16 +564,6 @@ fn hex64(value: &str) -> bool {
             .bytes()
             .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
-// These read-only queries contain only a cursor, an entity and an optional record ID.
-const LEGACY_QUERY_MAX_BYTES: usize = 4096;
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LegacyQuery {
-    entity: rustsimhub_wire::NasEntity,
-    after: Option<rustsimhub_wire::InboxCursor>,
-    limit: usize,
-    record_id: Option<String>,
-}
 async fn legacy_read(
     State(app): State<App>,
     headers: axum::http::HeaderMap,
@@ -588,10 +579,7 @@ async fn legacy_read(
         Some(s) if s.len() == 64 => s.to_owned(),
         _ => return legacy_error(StatusCode::UNAUTHORIZED, "permission_denied"),
     };
-    if body.is_empty() || body.len() > LEGACY_QUERY_MAX_BYTES {
-        return legacy_error(StatusCode::BAD_REQUEST, "invalid_request");
-    }
-    let query: LegacyQuery = match serde_json::from_slice(&body) {
+    let query = match parse_legacy_query(&body) {
         Ok(v) => v,
         Err(_) => return legacy_error(StatusCode::BAD_REQUEST, "invalid_request"),
     };

@@ -619,3 +619,27 @@ fn candidate_filter_never_resolves_dns_or_accepts_other_destinations() {
     }
     assert!(offer_for_peer(&(offer() + &"a=long\r\n".repeat(161)), peer).is_err());
 }
+
+#[tokio::test]
+async fn media_api_rejects_non_local_peer_before_json_parse_and_rejects_malformed_payloads() {
+    let f = Fixture::new().await;
+    let mut non_local = request(command("poll"), 'a');
+    non_local.extensions_mut().insert(Connection {
+        peer: "8.8.8.8".parse().unwrap(),
+        local: "127.0.0.2".parse().unwrap(),
+    });
+    *non_local.body_mut() = Body::from(vec![0xff, 0xfe]);
+    assert_eq!(f.send(non_local).await.status(), StatusCode::FORBIDDEN);
+
+    for bad in [
+        Vec::new(),
+        vec![0xff, 0xfe],
+        br#"{"protocol":1,"id":"req","token":"a","command":{"op":"poll","session":"s"},"extra":1}"#
+            .to_vec(),
+    ] {
+        let mut req = request(command("poll"), 'a');
+        *req.body_mut() = Body::from(bad);
+        assert_eq!(f.send(req).await.status(), StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(f.worker_requests.load(Ordering::Relaxed), 0);
+}

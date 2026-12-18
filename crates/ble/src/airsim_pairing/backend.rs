@@ -107,10 +107,10 @@ pub(super) async fn enroll(code: &str) -> Result<Secret, DynError> {
     let server_public: [u8; 32] = server_public.try_into().map_err(|_| invalid())?;
     let mut private_bytes = Zeroizing::new([0; 32]);
     let mut secret = Zeroizing::new([0; 32]);
-    let mut nonce = [0; 12];
+    let mut nonce = Zeroizing::new([0; 12]);
     fill(&mut *private_bytes)?;
     fill(&mut *secret)?;
-    fill(&mut nonce)?;
+    fill(&mut *nonce)?;
     let private = StaticSecret::from(*private_bytes);
     if !private
         .diffie_hellman(&PublicKey::from(server_public))
@@ -128,7 +128,7 @@ pub(super) async fn enroll(code: &str) -> Result<Secret, DynError> {
         &registration,
         session,
         code,
-        nonce,
+        *nonce,
     )?;
     let claim = serde_json::to_vec(&json!({
         "version":1, "session_id":session, "client_public_key":client_public, "sealed_registration":base64url(&sealed),
@@ -199,7 +199,7 @@ fn fill(dst: &mut [u8]) -> io::Result<()> {
 }
 
 fn random_nonce() -> io::Result<String> {
-    let mut bytes = [0; 16];
-    fill(&mut bytes)?;
-    Ok(base64url(&bytes))
+    let mut bytes = Zeroizing::new([0; 16]);
+    fill(&mut *bytes)?;
+    Ok(base64url(&bytes[..]))
 }
