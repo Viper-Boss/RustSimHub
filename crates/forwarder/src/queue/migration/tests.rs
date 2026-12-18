@@ -294,3 +294,19 @@ fn prepared_legacy_history_expires_but_terminal_receipts_keep_original_ids() {
         assert_eq!(plan["prepared_unix_seconds"], 0);
     }
 }
+#[test]
+fn opensource_notice_job_migrates_from_format3_to_format4() {
+    let (d, mut conn, b) = fixture();
+    let notice_id = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request,purpose)
+         SELECT ?,'opensource-notice:v1:seq-1',target_id,?,generation,line,'queued',request,'sms'
+         FROM jobs WHERE state='queued' LIMIT 1",
+        params![notice_id, NOTICE_RULE],
+    )
+    .unwrap();
+    convert(&mut conn, || Ok(())).unwrap();
+    drop(conn);
+    let q = Queue::open(d.path(), b).unwrap();
+    assert_eq!(q.status().unwrap().queued, 3);
+}
