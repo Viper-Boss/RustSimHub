@@ -68,7 +68,11 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             crate::status_led::read(&record_id, entity == "sms")?;
             json!({"ok":true})
         }
-        SimPinStatus { .. }
+        SetOwnNumber { .. }
+        | ChangeSimPin { .. }
+        | UnblockSimPin { .. }
+        | SetSimPinProtection { .. }
+        | SimPinStatus { .. }
         | UnlockSimPin { .. }
         | SetSimPinAuto { .. }
         | PrepaidStatus { .. }
@@ -361,6 +365,7 @@ pub(crate) struct Providers {
     pub nas_bluetooth: Option<crate::airsim::Controller>,
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
     pub sim_pin: bool,
+    pub number_file: Option<std::path::PathBuf>,
 }
 fn line_status_response(
     line: &rustsimhub_storage::LineView,
@@ -428,6 +433,7 @@ pub(crate) async fn handle(
         nas_bluetooth,
         update_upload,
         sim_pin,
+        number_file,
     } = providers;
     let body = zeroize::Zeroizing::new(timeout(Duration::from_secs(5), read_frame(stream)).await??);
     let mut request = parse_auth_request(&body)?;
@@ -561,6 +567,9 @@ pub(crate) async fn handle(
     let result = if matches!(
         &request.command,
         AuthCommand::SimPinStatus { .. }
+            | AuthCommand::ChangeSimPin { .. }
+            | AuthCommand::UnblockSimPin { .. }
+            | AuthCommand::SetSimPinProtection { .. }
             | AuthCommand::UnlockSimPin { .. }
             | AuthCommand::SetSimPinAuto { .. }
     ) {
@@ -570,13 +579,44 @@ pub(crate) async fn handle(
         } else {
             Err(rustsimhub_auth::Error::Forbidden)
         }
+    } else if let AuthCommand::SetOwnNumber {
+        token,
+        line,
+        number,
+    } = request.command
+    {
+        tokio::task::spawn_blocking(move || {
+            let mut auth = auth.try_lock().map_err(|_| rustsimhub_auth::Error::Busy)?;
+            auth.owner_session(&token)?;
+            let path = number_file.ok_or(rustsimhub_auth::Error::Forbidden)?;
+            let id =
+                crate::own_number::card(&auth, line).ok_or(rustsimhub_auth::Error::InvalidInput)?;
+            crate::own_number::set(&path, id, number)?;
+            Ok(json!({"ok":true}))
+        })
+        .await?
     } else if let AuthCommand::LineStatus { token } = request.command {
         let metrics = metrics.clone();
         tokio::task::spawn_blocking(move || {
             let mut auth = auth.try_lock().map_err(|_| rustsimhub_auth::Error::Busy)?;
             let line = auth.line_status(&token)?;
             let owner = auth.owner_session(&token).is_ok();
-            line_status_response(&line, owner, metrics.as_ref())
+            let mut value = line_status_response(&line, owner, metrics.as_ref())?;
+            if owner
+                && line.status == rustsimhub_storage::LineStatus::Ready
+                && value.get("own_number").is_none()
+            {
+                if let Some(path) = number_file {
+                    if let Some(card) = crate::own_number::card(&auth, line.line.0) {
+                        value["own_number_editable"] = true.into();
+                        if let Ok(Some(number)) = crate::own_number::get(&path, &card) {
+                            value["own_number"] = number.into();
+                            value["own_number_manual"] = true.into();
+                        }
+                    }
+                }
+            }
+            Ok(value)
         })
         .await?
     } else if let AuthCommand::GnssStatus { token } = request.command {
@@ -1446,6 +1486,7 @@ async fn serve_inner_media(
         nas_bluetooth: None,
         update_upload: None,
         sim_pin: false,
+        number_file: None,
     };
     let mut nkn_worker = Box::pin(crate::nkn_product::run(
         nkn.clone(),
@@ -1563,6 +1604,7 @@ async fn serve_inner_media(
             nas_bluetooth: nas_bluetooth.clone(),
             update_upload: update_upload.clone(),
             sim_pin: observing,
+            number_file: observing.then(|| forwarding_state.join("display-numbers.json")),
         };
         tasks.spawn(async move {
             if route == crate::forwarding::ipc::Route::Browser {

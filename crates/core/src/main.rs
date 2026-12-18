@@ -62,6 +62,7 @@ mod observer;
 #[cfg(target_os = "linux")]
 mod opensource_notice;
 #[cfg(target_os = "linux")]
+mod own_number;
 mod prepaid;
 #[cfg(target_os = "linux")]
 mod recovery_authorization;

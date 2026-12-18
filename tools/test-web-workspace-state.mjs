@@ -98,6 +98,44 @@ function fixture(hold, Clock=Date, globals={}) {
 }
 
 {
+  const {ui,get}=fixture(null,Date,{window:{confirm:()=>true}});
+  for (const id of ['sim-pin-input','sim-pin-new','sim-pin-repeat','sim-number','sim-pin-submit']) {
+    get(id).parentElement={};get(id).focus=()=>{};
+  }
+  ui.refreshStatus=()=>{};
+  const writes=[];
+  let status={state:'unlocked',protection:false,retries:3,ticket:'mock',auto:'off'};
+  ui.api.auth=async cmd=>{if(cmd.op==='sim_pin_status')return status;writes.push(cmd);return {ok:true};};
+  ui.line={line:1,status:'ready',own_number_editable:true};
+  await ui.readSimPin();
+  assert.equal(get('sim-pin-auto-toggle').disabled,true);
+  ui.openSimAction('number');
+  get('sim-number').value='+1 202 555 0101';
+  await ui.submitSimPin();
+  assert.equal(writes[0].number,'+12025550101');
+  assert.equal(writes[0].line,1);
+  ui.openSimAction('on');
+  get('sim-pin-input').value='0123';
+  await ui.submitSimPin();
+  assert.equal(writes[1].op,'set_sim_pin_protection');
+  assert.equal(writes[1].enabled,true);
+  status={...status,state:'puk',puk_retries:9};
+  await ui.readSimPin();
+  get('sim-pin-input').value='00000001';
+  get('sim-pin-new').value='1234';
+  get('sim-pin-repeat').value='5555';
+  await ui.submitSimPin();
+  assert.equal(writes.length,2);
+  get('sim-pin-repeat').value='1234';
+  await Promise.all([ui.submitSimPin(),ui.submitSimPin()]);
+  assert.equal(writes.length,3);
+  assert.equal(writes[2].op,'unblock_sim_pin');
+  assert.equal(get('sim-pin-input').value,'');
+  ui.clearSimPin();
+  assert.equal(get('sim-pin-form').hidden,true);
+}
+
+{
   const records=new Map(), commands=[];
   const sessionStorage={getItem:key=>records.get(key)??null,setItem:(key,value)=>records.set(key,value),removeItem:key=>records.delete(key)};
   const {ui,get}=fixture(null,Date,{sessionStorage,crypto:globalThis.crypto,TextEncoder});
@@ -105,6 +143,7 @@ function fixture(hold, Clock=Date, globals={}) {
   let health={saved_wifi_trial_api:true,wifi_provisioning_api:false};
   ui.api.auth=async command=>{
     commands.push(command.op);
+    if(command.op==='forwarding_status')return {available:false};
     if(command.op==='health')return health;
     if(command.op==='prepaid_status')return {sim_ready:true,sim_tag:'11223344',enabled:false,status:'disabled',targets:[]};
     if(command.op==='wifi_begin')throw Object.assign(Error('denied'),{coreCode:'denied'});
@@ -155,7 +194,7 @@ function fixture(hold, Clock=Date, globals={}) {
   await ui.wifiAction('wifi_status');
   assert.equal(records.size,0);
   assert.equal(get('wifiBegin').disabled,true);
-  assert.deepEqual(commands.filter(op=>op!=='health'&&op!=='prepaid_status'),['wifi_begin','wifi_connect_status']);
+  assert.deepEqual(commands.filter(op=>op!=='health'&&op!=='prepaid_status'),['wifi_begin','forwarding_status','wifi_connect_status']);
 }
 console.log('PASS Wi-Fi trial capability, stale health, independent saved-network API and outstanding receipt recovery');
 
@@ -432,6 +471,8 @@ console.log('PASS slow refresh cannot override phone state or discard a forwardi
   assert.doesNotMatch(detail(),/送达/);
   assert.equal(get('healthForwarding').textContent,state());
   assert.equal(timers.size,1);
+  await ui.readForwardingHealth(true);
+  assert.equal(reads,1,'background reads are throttled');
   const expiry=[...timers.values()][0];
   assert.ok(expiry.ms<=30000);
   expiry.cb();
@@ -467,6 +508,10 @@ console.log('PASS slow refresh cannot override phone state or discard a forwardi
   await delayed;
   assert.equal(state(),'读取失败');
   assert.equal(healthy(),false);
+  response=good;
+  ui.fwNextRead=0;
+  await ui.readForwardingHealth(true);
+  assert.equal(state(),'运行中');
   const previous=reads;
   ui.phone.managing=true;
   await ui.readForwardingHealth();

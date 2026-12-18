@@ -1527,3 +1527,29 @@ a.performance-tile:hover { border-color:var(--tone) }
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* SIM security shares the same spacing and theme as the radio cards. */
+.sim-security { padding:clamp(16px,2vw,26px); margin-bottom:18px }
+.sim-sec-head,.sim-sec-grid>div,.sim-sec-actions { display:flex; align-items:center; gap:12px }
+.sim-sec-head { flex-wrap:wrap; padding-bottom:16px; border-bottom:1px solid var(--border) }
+.sim-sec-head h3,.sim-security h4 { margin:0; font-size:1rem }
+.sim-sec-head button { margin-left:auto }
+.sim-sec-icon { display:grid; place-items:center; width:36px; height:36px; border-radius:12px; color:var(--lime); background:color-mix(in srgb,var(--lime) 11%,transparent) }
+.sim-sec-grid,.sim-sec-fields { display:grid; gap:18px; grid-template-columns:repeat(auto-fit,minmax(min(100%,270px),1fr)); margin-top:18px }
+.sim-sec-grid>div { flex-wrap:wrap; justify-content:space-between; gap:8px }
+.sim-sec-grid>div>div { margin-right:auto }
+.sim-sec-grid small { display:block; margin-top:4px; font-size:.85rem; color:var(--text-2); font-variant-numeric:tabular-nums }
+.sim-link { padding:8px 6px; font-weight:600; color:var(--lime); font-size:.87rem }
+.sim-security .switch { flex-shrink:0 }
+.sim-security .switch:disabled { opacity:.45; cursor:not-allowed }
+.sim-security form { margin-top:18px; border-radius:14px; padding:18px; background:var(--surface-2); border:1px solid var(--border) }
+.sim-security form p,#sim-pin-feedback:not(:empty) { margin:8px 0 0; font-size:.88rem; line-height:1.6; color:var(--text-2) }
+.sim-sec-fields label { min-width:0; max-width:26rem }
+.sim-sec-fields input { width:100%; font-variant-numeric:tabular-nums; background:var(--surface); font-size:1rem }
+.sim-sec-actions { flex-wrap:wrap; margin-top:16px }
+.sim-security [hidden],#sim-pin-feedback:empty { display:none!important }
+@media(max-width:700px) {
+  .sim-sec-grid { grid-template-columns:1fr; gap:12px }
+  .sim-sec-grid>div+div { border-top:1px solid var(--border); padding-top:12px }
+  .sim-security form { padding:12px }
+}
