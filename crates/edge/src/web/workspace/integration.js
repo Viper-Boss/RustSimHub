@@ -101,6 +101,20 @@ function validSignalPercent(value) {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null;
 }
 
+// A serving cell is queried on every network-agent poll, independently
+// of the modem's generic SignalQuality cache. Use one display scale across
+// line and network polls: -140 dBm = 0%, -80 dBm or stronger = 100%.
+function servingLtePercent(sample) {
+  const monitor = sample?.cellular, cell = monitor?.serving_cell;
+  if (sample?.available !== true || !sample.boot_id || !Number.isSafeInteger(sample.sample_unix_seconds) ||
+      !Number.isSafeInteger(sample.sample_age_seconds) || sample.sample_age_seconds < 0 ||
+      monitor?.available !== true || !isRegistered(monitor.registration) ||
+      cell?.available !== true || cell.technology !== 'lte' ||
+      !/^[0-9]{5,6}$/.test(monitor.operator_code) || cell.operator_code !== monitor.operator_code ||
+      !Number.isFinite(cell.rsrp) || cell.rsrp < -140 || cell.rsrp > -44) return null;
+  return Math.min(100, Math.round((cell.rsrp + 140) * 100 / 60));
+}
+
 function currentRadio(line,sample,cachedSignal=null) {
   if (line?.status !== 'ready') return {};
   const passive = line.radio;
@@ -2879,7 +2893,7 @@ export class DeviceIntegration {
     return last.percent;
   }
 
-  renderRadioIndicators(radio) {
+  renderRadioIndicators(radio, observedAt = Date.now()) {
     const lineKey = this.currentLineCacheKey();
     if (!lineKey || (this.lastSignalCache && this.lastSignalCache.lineKey !== lineKey)) {
       this.lastSignalCache = null;
@@ -2893,7 +2907,7 @@ export class DeviceIntegration {
     }
     const {registration: state, operator_code: operator} = radio;
     if (lineKey && operator && isRegistered(state) && signal !== null && !stale) {
-      this.lastSignalCache = { lineKey, operator, registration: state, percent: signal, at: Date.now() };
+      this.lastSignalCache = { lineKey, operator, registration: state, percent: signal, at: observedAt };
     }
     $('simReg').textContent = registrationLabels.get(radio.registration) || text(radio.registration);
     $('simPercent').textContent = signal === null ? (stale ? '待更新' : '—') :
@@ -2913,22 +2927,38 @@ export class DeviceIntegration {
       Number.isSafeInteger(sample.sample_unix_seconds);
     const cached = this.cachedSignal(radio || monitor);
     const age = Date.now() - this.lastRadioAt;
-    const previousOnly = monitor && monitor.signal_recent !== true &&
+    const sameNetwork = registered && radio.operator_code && monitor?.operator_code === radio.operator_code &&
+      radio.registration === monitor.registration;
+    const sameStamp = !!this.lastRadioSample && this.lastRadioSample.boot === (sample?.boot_id ?? '') &&
+      this.lastRadioSample.time === sample?.sample_unix_seconds;
+    const recent = age >= 0 && age <= 15_000;
+    const live = sameStamp && recent &&
+      (!reused || (cached !== null && (fallback || sameNetwork)));
+    const lte = (!radio || sameNetwork) ? servingLtePercent(sample) : null;
+    const previousOnly = monitor && lte === null && monitor.signal_recent !== true &&
       validSignalPercent(monitor.signal_percent) !== null && age >= 0 && age <= 60_000 &&
       monitor.operator_code && isRegistered(monitor.registration);
+    const keepLive = live && monitor?.signal_recent === true && cached === monitor.signal_percent;
     if (radio?.registration && !registered) sample = null;
-    else if (reused && previousOnly && (fallback || registered && radio.operator_code === monitor.operator_code)) {
-      // Keep a previous reading across the line poll, without ever refreshing its timestamp.
+    else if (!reused && sameStamp && !recent && monitor?.signal_recent === true) {
       sample = {...sample,cellular:{...monitor,signal_recent:false}};
-    } else if (fallback && cached !== null) {
+    } else if (reused && previousOnly && (fallback || sameNetwork)) {
+      sample = {...sample,cellular:{...monitor,signal_recent:false}};
+    } else if (fallback && cached !== null && !keepLive) {
       sample = {...sample,cellular:{...monitor,signal_percent:cached,signal_recent:false}};
-    } else if (reused && monitor) {
-      const sameNetwork = registered && radio.operator_code && monitor.operator_code === radio.operator_code;
+    } else if (reused && monitor && !keepLive) {
       sample = sameNetwork ? {...sample,cellular:{...monitor,signal_percent:null,signal_recent:null}} : null;
     }
     const c = currentRadio(this.line,sample,cached);
+    const useCell = live && lte !== null && (!reused || cached === lte);
+    if (useCell) {
+      c.signal_percent = lte;
+      c.signal_recent = true;
+    }
+    const fromMonitor = useCell || (validSignalPercent(radio?.signal_percent) === null && c.signal_recent === true);
+    const observedAt = fromMonitor && sameStamp ? this.lastRadioAt : Date.now();
     const tech = networkTechnology(c);
-    const { signal, stale } = this.renderRadioIndicators(c);
+    const { signal, stale } = this.renderRadioIndicators(c, observedAt);
     this.renderRegistration(c);
     $('topbarOperator').textContent = c.operator || '未知';
     this.renderOverviewCell(state,c,tech,signal,stale);
@@ -2949,10 +2979,15 @@ export class DeviceIntegration {
     const prior = this.lastRadioSample;
     const stamped = sample?.available === true && Number.isSafeInteger(time);
     const reused = stamped && prior?.boot === boot && prior.time === time;
-    if (stamped && (!prior || prior.boot !== boot || time > prior.time)) {
+    const age = sample?.sample_age_seconds;
+    const observedAt = Date.now() - (Number.isSafeInteger(age) && age >= 0 ? age * 1000 : 0);
+    if (reused) {
+      // An older device-reported age can only shorten the local window.
+      this.lastRadioAt = Math.min(this.lastRadioAt, observedAt);
+    } else if (stamped && (!prior || prior.boot !== boot || time > prior.time)) {
       if (prior && prior.boot !== boot) this.lastSignalCache = null;
       this.lastRadioSample = {boot,time};
-      this.lastRadioAt = Date.now();
+      this.lastRadioAt = observedAt;
     }
     const c = this.renderRadioSummary(sample,state,reused);
     const cell = c.serving_cell?.available === false ? {} : c.serving_cell || {};

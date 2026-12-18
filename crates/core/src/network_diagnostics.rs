@@ -42,20 +42,23 @@ fn read_status(path: &Path, uid: u32, mode: u32) -> Result<Value> {
     serde_json::from_slice(&b).map_err(|_| Error::InvalidInput)
 }
 pub(crate) fn snapshot() -> Result<Value> {
-    let v = read_status(Path::new(STATUS), 0, 0o640)?;
+    let mut v = read_status(Path::new(STATUS), 0, 0o640)?;
     let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|_| Error::Io)?;
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|_| Error::Io)?
         .as_secs();
+    let sampled = v["sample_unix_seconds"].as_u64().ok_or(Error::Io)?;
     if v["schema"] != 1
         || v["boot_id"].as_str() != Some(boot.trim())
-        || !v["sample_unix_seconds"]
-            .as_u64()
-            .is_some_and(|t| t <= now + 2 && now.saturating_sub(t) <= 30)
+        || sampled > now + 2
+        || now.saturating_sub(sampled) > 30
     {
         return Err(Error::Io);
     }
+    // The browser clock may differ from the modem host. Report age using
+    // the same clock and boot check that admitted this snapshot.
+    v["sample_age_seconds"] = now.saturating_sub(sampled).into();
     Ok(v)
 }
 
