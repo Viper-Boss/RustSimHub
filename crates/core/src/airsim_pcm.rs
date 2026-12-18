@@ -38,10 +38,12 @@ fn context<'a>(
     runtime: &'a tokio::runtime::Handle,
 ) -> Core<'a> {
     Core {
+        expected_line: None,
+        nas_scope: false,
         auth,
         seed: inner.seed.as_ref(),
         session: &mut inner.session,
-        baselines: &inner.baselines,
+        baselines: &mut inner.baselines,
         sender: None,
         calls: controller.calls.as_deref(),
         book: &mut inner.call_book,

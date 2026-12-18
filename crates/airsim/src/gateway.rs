@@ -97,6 +97,10 @@ pub struct Line {
     pub searching: bool,
     pub network_mode: String,
     pub band: String,
+    /// Opaque Core epoch, changes on SIM replacement.
+    pub line_epoch: u64,
+    pub sms_supported: bool,
+    pub calls_supported: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -203,6 +207,16 @@ pub trait Backend {
         since_ms: i64,
         limit: usize,
     ) -> Result<Vec<Message>, BackendError>;
+    fn acknowledge(&mut self, _pairing_id: &str, _ids: &[String]) -> Result<(), BackendError> {
+        Ok(())
+    }
+    fn require_line(&mut self, pairing_id: &str, epoch: u64) -> Result<(), BackendError> {
+        if self.line(pairing_id)?.line_epoch == epoch {
+            Ok(())
+        } else {
+            Err(BackendError::Forbidden)
+        }
+    }
     fn send_message(
         &mut self,
         pairing_id: &str,
@@ -838,6 +852,12 @@ impl Gateway {
             }
         };
         let text = |name: &str| body[name].as_str().unwrap_or("").trim().to_owned();
+        if let Some(expected) = body.get("expected_line_epoch") {
+            let Some(epoch) = expected.as_u64().filter(|epoch| *epoch > 0) else {
+                return done(fail(400, "invalid_line_epoch"));
+            };
+            backend!(backend.require_line(&id, epoch));
+        }
         match path.as_str() {
             "/v1/health" => {
                 let line = backend!(backend.line(&id));
@@ -876,6 +896,9 @@ impl Gateway {
                     "sim_inserted": !line.iccid.is_empty() || !line.imsi.is_empty(),
                     "network_mode": line.network_mode, "radio_band": line.band,
                     "cellular_state": cellular_state(&line),
+                    "line_epoch": line.line_epoch,
+                    "sms_supported": line.sms_supported,
+                    "calls_supported": line.calls_supported,
                 });
                 if let Some(dbm) = line.signal_dbm {
                     status["signal_dbm"] = dbm.into();
@@ -1052,6 +1075,7 @@ impl Gateway {
                             .collect()
                     })
                     .unwrap_or_default();
+                backend!(backend.acknowledge(&id, &ids));
                 let acked = &mut self.state.pairings[index].acked;
                 for value in &ids {
                     if !acked.contains(value) {
@@ -1073,11 +1097,27 @@ impl Gateway {
                 {
                     return done(fail(400, "invalid_message"));
                 }
+                let operation = text("operation_id");
+                if !operation.is_empty()
+                    && (operation.len() > 64
+                        || !operation
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)))
+                {
+                    return done(fail(400, "invalid_operation_id"));
+                }
+                // NAS clients supply their durable operation ID. The pairing
+                // ID separates entries from different authorized clients.
+                let operation = if operation.is_empty() {
+                    String::new()
+                } else {
+                    hex(&Sha256::digest(format!("{id}:{operation}").as_bytes()))
+                };
                 backend!(backend.send_message(
                     &id,
                     &phone,
                     message,
-                    &request_id("airsim-sms-", "")
+                    &request_id("airsim-sms-", &operation)
                 ));
                 done(reply(
                     200,

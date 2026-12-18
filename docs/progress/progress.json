@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-16T16:21:23.633232+00:00",
+  "updated_at": "2026-12-18T17:00:18.272026+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -1790,7 +1790,7 @@
           "dependencies": [
             "NAS-01"
           ],
-          "status": "todo",
+          "status": "needs_user",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -1812,7 +1812,7 @@
           "dependencies": [
             "NAS-03"
           ],
-          "status": "todo",
+          "status": "needs_user",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -6331,6 +6331,30 @@
       ],
       "evidence": [
         "docs/VALIDATION-SMS-SYNC.md"
+      ]
+    },
+    {
+      "at": "2026-12-18T17:00:17.753836+00:00",
+      "type": "state",
+      "title": "NAS-03 · 状态更新：NAS电话控制适配",
+      "detail": "NAS 网关已接入 USB/Wi-Fi/蓝牙共用的 Core 唯一控制、短信操作ID和 SIM 代际保护，合成拨号、接听、挂断与异常回归通过；待升级两端并实机验收。",
+      "task_ids": [
+        "NAS-03"
+      ],
+      "evidence": [
+        "docs/NAS-MULTITRANSPORT.md"
+      ]
+    },
+    {
+      "at": "2026-12-18T17:00:18.272026+00:00",
+      "type": "state",
+      "title": "NAS-04 · 状态更新：NAS PCM/声音适配",
+      "detail": "已提供 TLS PCM 中继及 NAS WebRTC 入口，合成双向音频和路由切换通过；实际双向音质、断线释放及三种链路热切换时延待实机确认。",
+      "task_ids": [
+        "NAS-04"
+      ],
+      "evidence": [
+        "docs/NAS-MULTITRANSPORT.md"
       ]
     }
   ],
