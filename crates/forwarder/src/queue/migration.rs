@@ -139,9 +139,22 @@ impl LegacyPreview {
         }
     }
 }
-// Format 3 kept prepaid dedup keys in jobs.message_id. Only the
-// device-produced formats are exceptions to canonical SMS UUIDs.
+// Format 3 kept device notice dedup keys (prepaid and opensource-notice) in
+// jobs.message_id. Only these device-produced formats are exceptions to canonical SMS UUIDs.
+fn opensource_notice_key(key: &str) -> bool {
+    key.strip_prefix("opensource-notice:v1:seq-")
+        .is_some_and(|seq| {
+            !seq.is_empty()
+                && !seq.starts_with('0')
+                && seq.bytes().all(|b| b.is_ascii_digit())
+                && seq.parse::<u32>().is_ok_and(|n| n >= 1)
+        })
+}
+
 fn prepaid_notice_key(key: &str) -> bool {
+    if opensource_notice_key(key) {
+        return true;
+    }
     let Some((kind, rest)) = key.split_once(':') else {
         return false;
     };
@@ -479,6 +492,9 @@ fn only_device_prepaid_notice_keys_can_replace_a_message_uuid() {
     assert!(prepaid_notice_key(
         "prepaid-daily:1234567890abcdef:2028-02-29"
     ));
+    for valid in ["opensource-notice:v1:seq-1", "opensource-notice:v1:seq-42"] {
+        assert!(prepaid_notice_key(valid));
+    }
     for invalid in [
         "other:1234567890abcdef:2028-02-29",
         "prepaid-daily:1234567890abcdeg:2028-02-29",
@@ -486,6 +502,11 @@ fn only_device_prepaid_notice_keys_can_replace_a_message_uuid() {
         "prepaid-daily:1234567890abcdef:2028-02-29:extra",
         "prepaid-reset:1234567890abcdef:manual:invalid",
         "prepaid-reset:1234567890abcdef:other:00000000-0000-4000-8000-000000000001",
+        "opensource-notice:v1:seq-0",
+        "opensource-notice:v1:seq-01",
+        "opensource-notice:v1:seq-abc",
+        "opensource-notice:v2:seq-1",
+        "opensource-notice:v1:seq-1:extra",
     ] {
         assert!(!prepaid_notice_key(invalid));
     }
