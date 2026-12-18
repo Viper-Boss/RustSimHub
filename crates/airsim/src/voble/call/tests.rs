@@ -205,7 +205,7 @@ fn downlink_sequence_advances_monotonically_and_fails_closed_at_u32_max() {
 }
 
 #[test]
-fn uplink_rejects_replay_wrong_direction_and_wraps_after_u32_max() {
+fn uplink_rejects_replay_wrong_direction_and_wrap_after_u32_max() {
     let mut channel = channel();
     let command = channel.request(&decode_hex(IPHONE_CONTROL), NOW).unwrap();
     let mut media = channel.media(&command.target).unwrap();
@@ -242,6 +242,12 @@ fn uplink_rejects_replay_wrong_direction_and_wraps_after_u32_max() {
 
 #[test]
 fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys() {
+    fn control_nonce() -> [u8; 12] {
+        let mut nonce = [0; 12];
+        getrandom::fill(&mut nonce).unwrap();
+        nonce
+    }
+
     let root: Key = Zeroizing::new(std::array::from_fn(|i| i as u8));
     let session_a = [0x11u8; 16];
     let session_b = [0x22u8; 16];
@@ -260,7 +266,7 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         &target,
         serde_json::json!({"timestamp_ms": NOW}),
         NOW,
-        &[1; 12],
+        &control_nonce(),
     )
     .unwrap();
     let env_b = encode(
@@ -270,7 +276,7 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         &target,
         serde_json::json!({"timestamp_ms": NOW}),
         NOW,
-        &[2; 12],
+        &control_nonce(),
     )
     .unwrap();
     let env_a2 = encode(
@@ -280,7 +286,7 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         &target,
         serde_json::json!({"timestamp_ms": NOW}),
         NOW,
-        &[3; 12],
+        &control_nonce(),
     )
     .unwrap();
 
@@ -307,7 +313,7 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         &target,
         serde_json::json!({"timestamp_ms": NOW}),
         NOW,
-        &[4; 12],
+        &control_nonce(),
     )
     .unwrap();
     chan_other_root.request(&env_other_root, NOW).unwrap();
@@ -325,6 +331,16 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         count: 1,
     };
 
+    let decrypt = |media: &Media| {
+        media.cipher.decrypt(
+            Nonce::from_slice(&packet.nonce(2)),
+            Payload {
+                msg: &frame[AUDIO_HEADER..],
+                aad: &packet.aad(2),
+            },
+        )
+    };
+    assert_eq!(decrypt(&base_media).unwrap().len(), SAMPLES);
     let others = [
         chan_a
             .media(&Target {
@@ -342,15 +358,6 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
         chan_other_root.media(&target).unwrap(),
     ];
     for other in &others {
-        assert!(other
-            .cipher
-            .decrypt(
-                Nonce::from_slice(&packet.nonce(2)),
-                Payload {
-                    msg: &frame[AUDIO_HEADER..],
-                    aad: &packet.aad(2),
-                },
-            )
-            .is_err());
+        assert!(decrypt(other).is_err());
     }
 }
