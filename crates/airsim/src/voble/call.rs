@@ -203,9 +203,13 @@ impl Packet {
     fn nonce(self, direction: u8) -> [u8; 12] {
         // VoBLE v1 reserves octets 2 and 3. The sequence must never wrap
         // under the same media key, even when the sample clock wraps.
-        let [t0, t1, t2, t3] = self.stamp.to_be_bytes();
-        let [s0, s1, s2, s3] = self.seq.to_be_bytes();
-        [direction, self.stream, 0, 0, t0, t1, t2, t3, s0, s1, s2, s3]
+        let header = (u32::from(direction) << 24) | (u32::from(self.stream) << 16);
+        let words = [
+            header.to_be_bytes(),
+            self.stamp.to_be_bytes(),
+            self.seq.to_be_bytes(),
+        ];
+        std::array::from_fn(|i| words[i / 4][i % 4])
     }
 
     fn aad(self, direction: u8) -> [u8; 11] {
