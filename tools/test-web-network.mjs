@@ -358,15 +358,21 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  ui.lastSignalCache.at-=61000;
  missing();
  assert.equal(get('simPercent').textContent,'—');
- // A delayed diagnostics response must not lend its previous signal to the next line read.
+ // Line refreshes between diagnostics polls must not blank a still-current reading.
  const monitor={...reading,sample_unix_seconds:45,cellular:{...reading.cellular,
    registration:'roaming',signal_recent:true,signal_percent:82}};
  render(monitor);
  assert.equal(get('simPercent').textContent,'82%');
- ui.lastSignalCache.at-=5000;
+ ui.lastRadioAt-=5000;
+ ui.lastSignalCache.at=ui.lastRadioAt;
  const observed=ui.lastSignalCache.at;
  ui.renderLine(gap);
- assert.match(get('overviewCellDetail').textContent,/4G FDD-LTE.*上次信号 82%/);
+ assert.match(get('overviewCellDetail').textContent,/4G FDD-LTE.*信号 82%/);
+ assert.equal(get('simPercent').textContent,'82%');
+ render({...monitor});
+ assert.equal(ui.lastSignalCache.at,observed);
+ ui.lastRadioAt-=11000;
+ ui.renderLine(gap);
  assert.equal(get('simPercent').textContent,'上次读数 82%');
  render({...monitor});
  assert.equal(ui.lastSignalCache.at,observed);
@@ -383,7 +389,11 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  const repeat=()=>render({...monitor,sample_unix_seconds:50});
  const firstSample=ui.lastSignalCache.at;
  ui.renderLine(noRadio);
- assert.equal(get('simPercent').textContent,'上次读数 82%');
+ assert.equal(get('simPercent').textContent,'82%');
+ repeat();
+ assert.equal(get('.signal-card .gauge-value').style.strokeDasharray,'82 100');
+ assert.equal(ui.lastSignalCache.at,firstSample);
+ ui.lastRadioAt-=16000;
  repeat();
  assert.equal(get('simPercent').textContent,'上次读数 82%');
  assert.equal(get('simOperator').textContent,'中国联通');
@@ -412,7 +422,7 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
    render(next);
    assert.equal(get('simPercent').textContent,'82%');
    ui.renderLine(noRadio);
-   assert.equal(get('simPercent').textContent,'上次读数 82%');
+   assert.equal(get('simPercent').textContent,'82%');
    check('off','未连接');
    render({...next,cellular:{...next.cellular,...change}});
    assert.equal(get('simPercent').textContent,'—');
@@ -560,6 +570,49 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  assert.equal(get('.metric-bottom strong').textContent,'—');
  assert.equal(get('simBand').textContent,'—');
  assert.equal(get('simPercent').textContent,'—');
+
+ // Older monitors omit signal_recent. The per-poll serving LTE measurement
+ // is independent of the modem's expiring generic SignalQuality property.
+ let tick=200;
+ for(const registration of ['home','roaming']){
+   const line={status:'ready',line:++tick,radio:{registration,operator_code:'46001',signal_percent:84}};
+   const silent={...line,radio:{...line.radio,signal_percent:null}};
+   const cell={available:true,operator_code:'46001',technology:'lte',rsrp:-95};
+   const sample=(serving_cell,age=2)=>({...reading,boot_id:'boot-c',sample_unix_seconds:++tick,
+     sample_age_seconds:age,cellular:{...reading.cellular,registration,serving_cell,signal_recent:undefined}});
+   ui.renderLine(line);
+   const frame=sample(cell);
+   render(frame);
+   const anchor=ui.lastSignalCache.at;
+   for(const polled of [silent,{status:'ready',line:line.line},line,silent]){
+     ui.renderLine(polled);
+     render({...frame});
+     assert.equal(get('overviewQuality').textContent,'优秀');
+     assert.equal(get('simPercent').textContent,'75%');
+     assert.equal(get('.signal-card .gauge-value').style.strokeDasharray,'75 100');
+     assert.equal(ui.lastSignalCache.at,anchor);
+   }
+   render({...frame,sample_age_seconds:19});
+   assert.equal(get('simPercent').textContent,'上次读数 75%');
+   render(frame);
+   ui.renderLine(silent);
+   assert.equal(get('simPercent').textContent,'上次读数 75%');
+   render({...frame,sample_age_seconds:20});
+   assert.equal(get('simPercent').textContent,'上次读数 75%');
+   render(sample(cell,25));
+   assert.equal(get('simPercent').textContent,'上次读数 81%');
+   for(const invalid of [{operator_code:'46000'},{available:false},{technology:'umts'},
+     {rsrp:null},{rsrp:0},{rsrp:-999},{rsrp:'-95'},{rsrp:NaN}]){
+     render(sample({...cell,...invalid}));
+     assert.equal(get('simPercent').textContent,'上次读数 81%');
+   }
+   const updated=sample({...cell,rsrp:-92});
+   updated.cellular.signal_recent=false;
+   render(updated);
+   assert.equal(get('simPercent').textContent,'80%');
+   ui.renderLine({...silent,radio:{...silent.radio,registration:'denied'}});
+   assert.equal(get('simPercent').textContent,'—');
+ }
 
 }
 console.log('PASS: workspace ordinary data excludes IMS, stale radio values and SIM transitions clear across panels');
