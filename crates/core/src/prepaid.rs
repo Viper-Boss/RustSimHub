@@ -828,6 +828,22 @@ fn daily_prefix(sim_id: &str) -> String {
     format!("prepaid-daily:{}:", &sim_id[..16.min(sim_id.len())])
 }
 
+fn reset_prefix(sim_id: &str) -> String {
+    format!("prepaid-reset:{}:", &sim_id[..16.min(sim_id.len())])
+}
+
+pub(crate) fn configure_notice_cancellation(
+    previous: Option<&SimConfig>,
+    next: &SimConfig,
+    now: i64,
+) -> (bool, bool, bool) {
+    let clear_state =
+        !next.enabled || previous.is_some_and(|prev| prev.target_id != next.target_id);
+    let cancel_daily = clear_state || compute(next, now).status != "warning";
+    let cancel_reset = clear_state;
+    (clear_state, cancel_daily, cancel_reset)
+}
+
 pub fn record_outbound_sms(fingerprint: [u8; 32], line: LineEpoch, op_id: &str) {
     record_outbound(fingerprint, line, &format!("sms:{op_id}"), "outbound_sms");
 }
@@ -931,7 +947,7 @@ fn status_json(
     use rustsimhub_forwarder::State;
     let prefix = sim_id.and_then(|id| match cfg.last_notice.as_ref()?.kind.as_str() {
         "prepaid_activation_daily_reminder" => Some(daily_prefix(id)),
-        "prepaid_activation_reset" => Some(format!("prepaid-reset:{}:", &id[..16.min(id.len())])),
+        "prepaid_activation_reset" => Some(reset_prefix(id)),
         _ => None,
     });
     let lookup = cfg
@@ -1188,12 +1204,10 @@ pub fn api_configure(
         }
         next_cfg.action_hint = trimmed.to_owned();
     }
-    let cancel_daily = !next_cfg.enabled
-        || store
-            .sims
-            .get(&sim_id)
-            .is_some_and(|previous| previous.target_id != next_cfg.target_id);
-    if cancel_daily {
+    let now = now_unix();
+    let (clear_state, cancel_daily, cancel_reset) =
+        configure_notice_cancellation(store.sims.get(&sim_id), &next_cfg, now);
+    if clear_state {
         next_cfg.last_notice = None;
         next_cfg.pending_notices.clear();
         next_cfg.dropped_pending_notices = 0;
@@ -1203,18 +1217,24 @@ pub fn api_configure(
     if !active_card(auth, line, fp) {
         return Err(Error::Forbidden);
     }
-    rt.commit(staged)?;
-    drop(rt);
+    // Keep the old target until cancellation succeeds. Otherwise a retry
+    // after a busy queue would no longer detect the target change.
     if cancel_daily {
         if let Some(f) = forwarding {
-            f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
+            f.cancel_prepaid_config_notices(
+                auth,
+                &daily_prefix(&sim_id),
+                cancel_reset.then(|| reset_prefix(&sim_id)).as_deref(),
+            )?;
         }
     }
+    rt.commit(staged)?;
+    drop(rt);
     Ok(status_json(
         Some(&sim_id),
         &line_status,
         &next_cfg,
-        now_unix(),
+        now,
         auth,
         forwarding,
     ))
@@ -1884,5 +1904,31 @@ mod tests {
             assert!(after.sims[&id].pending_notices.is_empty());
             assert_eq!(after.sims[&id].last_reason.as_deref(), Some(reason));
         }
+    }
+
+    #[test]
+    fn configure_cancellation_covers_disable_target_switch_and_extended_deadline() {
+        let now = ts(2026, 6, 20, 12);
+        let prev = enabled_sim(180, "2026-01-01", 0);
+
+        let mut alias_only = prev.clone();
+        alias_only.alias = "更新别名".into();
+        let got = configure_notice_cancellation(Some(&prev), &alias_only, now);
+        assert_eq!(got, (false, false, false));
+
+        let mut extended = prev.clone();
+        extended.last_activity_date = Some("2026-06-20".into());
+        let got = configure_notice_cancellation(Some(&prev), &extended, now);
+        assert_eq!(got, (false, true, false));
+
+        let mut switched = prev.clone();
+        switched.target_id = Some("22222222-2222-4222-8222-222222222222".into());
+        let got = configure_notice_cancellation(Some(&prev), &switched, now);
+        assert_eq!(got, (true, true, true));
+
+        let mut disabled = prev.clone();
+        disabled.enabled = false;
+        let got = configure_notice_cancellation(Some(&prev), &disabled, now);
+        assert_eq!(got, (true, true, true));
     }
 }
