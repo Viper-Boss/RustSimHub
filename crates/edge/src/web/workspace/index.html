@@ -819,17 +819,26 @@
     <!-- SIM -->
     <section class="page" id="page-sim">
       <div class="page-heading"><div><div class="eyebrow">无线连接</div><h1>SIM 与调制解调器</h1><p>注册、信号与当前小区，一屏核对。</p></div><span class="pill success large-pill" id="simLineState">未读取</span></div>
-      <article class="card" id="sim-pin-card" hidden>
-        <div class="card-head"><h3>SIM PIN</h3><button class="button secondary" id="sim-pin-refresh" type="button">刷新状态</button></div>
-        <p class="muted" id="sim-pin-state" role="status"></p>
-        <p class="muted" id="sim-pin-auto"></p>
-        <form id="sim-pin-form" autocomplete="off">
-          <label class="field-label" id="sim-pin-label">SIM PIN<input id="sim-pin-input" type="password" inputmode="numeric" minlength="4" maxlength="8" pattern="[0-9]{4,8}" autocomplete="off" required></label>
-          <div class="inline-actions">
-            <button class="button primary" id="sim-pin-unlock" type="submit" hidden>解锁 SIM</button>
-            <button class="button secondary" id="sim-pin-save" type="submit" hidden>开启自动解锁</button>
-            <button class="button secondary" id="sim-pin-disable" type="button" hidden>关闭自动解锁</button>
+      <article class="card sim-security" id="sim-pin-card" hidden>
+        <div class="sim-sec-head">
+          <span class="sim-sec-icon"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></span>
+          <h3>SIM 安全</h3><span class="pill neutral" id="sim-pin-state" role="status"></span>
+          <button class="icon-button" id="sim-pin-refresh" type="button" aria-label="刷新 SIM 状态" title="刷新状态"><svg class="i"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div class="sim-sec-grid">
+          <div><div><strong>本机号码</strong><small id="sim-number-text"></small></div><button type="button" class="sim-link" id="sim-number-edit">填写</button></div>
+          <div><div><strong>PIN 保护</strong><small id="sim-pin-lock"></small></div><button type="button" class="sim-link" id="sim-pin-change">修改 PIN</button><button id="sim-pin-protect" class="switch" role="switch" type="button" aria-label="PIN 保护" aria-checked="false"></button></div>
+          <div><div><strong>自动解锁</strong><small id="sim-pin-auto"></small></div><button id="sim-pin-auto-toggle" class="switch" role="switch" type="button" aria-label="自动解锁" aria-checked="false"></button><button id="sim-pin-forget" class="sim-link" type="button" hidden>清除记录</button></div>
+        </div>
+        <form id="sim-pin-form" hidden autocomplete="off">
+          <h4 id="sim-action-title"></h4><p id="sim-action-hint"></p>
+          <div class="sim-sec-fields">
+            <label class="field-label" hidden>本机号码<input id="sim-number" type="tel" maxlength="24" placeholder="含国家或地区代码" autocomplete="off"></label>
+            <label class="field-label" hidden><span id="sim-code-label">当前 PIN</span><input id="sim-pin-input" type="password" inputmode="numeric" maxlength="8" autocomplete="off"></label>
+            <label class="field-label" hidden>新 PIN<input id="sim-pin-new" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
+            <label class="field-label" hidden><span id="sim-confirm-label">再次输入新 PIN</span><input id="sim-pin-repeat" type="password" inputmode="numeric" maxlength="8" autocomplete="new-password"></label>
           </div>
+          <div class="sim-sec-actions"><button class="button primary" type="submit" id="sim-pin-submit"></button><button class="button secondary" type="button" id="sim-pin-cancel">取消</button></div>
         </form>
         <p class="muted" id="sim-pin-feedback" role="status"></p>
       </article>

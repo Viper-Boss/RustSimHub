@@ -465,11 +465,36 @@ pub enum AuthCommand {
     },
     UnlockSimPin {
         token: String,
+        ticket: String,
         pin: String,
     },
     SetSimPinAuto {
         token: String,
+        ticket: String,
         pin: Option<String>,
+    },
+    UnblockSimPin {
+        token: String,
+        ticket: String,
+        puk: String,
+        new_pin: String,
+    },
+    ChangeSimPin {
+        token: String,
+        ticket: String,
+        pin: String,
+        new_pin: String,
+    },
+    SetSimPinProtection {
+        token: String,
+        ticket: String,
+        pin: String,
+        enabled: bool,
+    },
+    SetOwnNumber {
+        token: String,
+        line: u64,
+        number: Option<String>,
     },
     LineStatus {
         token: String,
@@ -1855,6 +1880,10 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::Capabilities { token }
         | AuthCommand::LineStatus { token }
         | AuthCommand::SimPinStatus { token }
+        | AuthCommand::SetOwnNumber { token, .. }
+        | AuthCommand::ChangeSimPin { token, .. }
+        | AuthCommand::UnblockSimPin { token, .. }
+        | AuthCommand::SetSimPinProtection { token, .. }
         | AuthCommand::UnlockSimPin { token, .. }
         | AuthCommand::SetSimPinAuto { token, .. }
         | AuthCommand::SystemStatus { token }

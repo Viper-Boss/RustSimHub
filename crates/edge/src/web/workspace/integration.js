@@ -628,6 +628,7 @@ export class DeviceIntegration {
       }
       else {
         if (this.real && !this.statusPending) void this.refreshStatus();
+        if (this.activePage === 'overview') void this.readForwardingHealth(true);
         if (this.real && this.activePage === 'phone') void this.phone.refresh();
       }
     });
@@ -1721,6 +1722,7 @@ export class DeviceIntegration {
         if (!defer() && !this.statusPending) {
           try { await this.refreshStatus(); } catch {}
         }
+        if (active() && !defer() && this.activePage === 'overview') void this.readForwardingHealth(true);
         if (active()) scheduleStatus();
       }, this.statusBackoffMs);
     };
@@ -1795,6 +1797,7 @@ export class DeviceIntegration {
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
+    if (page === 'overview') void this.readForwardingHealth(true);
     if (page === 'phone') this.hydrateCallNumbers();
     if (page === 'messages') void this.readSmsOtp();
     if (page === 'gnss') void this.readGnss();
@@ -1830,7 +1833,7 @@ export class DeviceIntegration {
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
     if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid());
-    if (this.activePage === 'overview') reads.push(this.readPrepaid());
+    if (this.activePage === 'overview') reads.push(this.readPrepaid(), this.readForwardingHealth(true));
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
     if (this.activePage === 'sim') {
       reads.push(this.readSimPin());
@@ -1983,28 +1986,35 @@ export class DeviceIntegration {
   }
   resetForwardingHealth() {
     this.fwHealthGen = (this.fwHealthGen || 0) + 1;
+    this.fwNextRead = 0;
+    this.fwReading = false;
     clearTimeout(this.fwExpiry);
     this.paintForwardingHealth('待刷新','查看投递队列与服务状态');
   }
-  async readForwardingHealth() {
-    if (!this.real || document.hidden) return;
+  async readForwardingHealth(background = false) {
+    if (!this.real || document.hidden || this.fwReading) return;
+    if (background && (this.activePage !== 'overview' || Date.now() < this.fwNextRead || this.phoneBusy() || this.callTest?.running)) return;
     if (this.phoneBusy() || this.callTest?.running) {
       this.toast?.('正在处理通话，请结束后再刷新转发状态','info');
       return;
     }
-    this.resetForwardingHealth();
-    const epoch = this.viewEpoch, gen = this.fwHealthGen, token = this.api.token;
-    this.paintForwardingHealth('读取中','正在核对投递服务','loading');
+    const first = !this.fwNextRead;
+    this.fwReading = true;
+    this.fwNextRead = Date.now() + 15000;
+    const epoch = this.viewEpoch, gen = this.fwHealthGen = (this.fwHealthGen || 0) + 1, token = this.api.token;
+    clearTimeout(this.fwExpiry);
+    if (!background || first) this.paintForwardingHealth('读取中','正在核对投递服务','loading');
     let status;
     try { status = await this.api.auth({op:'forwarding_status'},4000); } catch {}
     if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+    this.fwReading = false;
     if (token !== this.api.token || document.hidden) return this.resetForwardingHealth();
     if (status?.available !== true || status.configuration_api !== true ||
         !Number.isSafeInteger(status.generation) || status.generation < 0 || typeof status.enabled !== 'boolean') {
       this.paintForwardingHealth('读取失败','请核对登录权限或稍后重试','attention');
       return;
     }
-    // No background request or retry. Retire the displayed evidence when it ages out.
+    // Expire stale evidence even when a call suspends background reads.
     this.fwExpiry = setTimeout(() => {
       if (this.current(epoch) && gen === this.fwHealthGen) this.resetForwardingHealth();
     },30000);
@@ -2500,6 +2510,12 @@ export class DeviceIntegration {
     const previous=this.communicationHold(), oldLine=this.line;
     this.line = line;
     this.renderDeviceLine(line);
+    if (this.activePage === 'sim') {
+      if (oldLine && (line.status !== oldLine.status || line.line !== oldLine.line || this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine))) {
+        this.clearSimPin();
+        void this.readSimPin();
+      } else if (this.simPinStatus) this.paintSimPin();
+    }
     if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
         this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
       this.idleCallBadge = null;
@@ -2790,88 +2806,170 @@ export class DeviceIntegration {
   }
 
   bindSimPin() {
-    $('sim-pin-refresh').addEventListener('click', () => void this.readSimPin());
-    $('sim-pin-disable').addEventListener('click', () => void this.submitSimPin('disable'));
+    const on = (id, fn) => $(id).addEventListener('click', fn);
+    on('sim-pin-refresh', () => void this.readSimPin());
+    on('sim-number-edit', () => this.openSimAction('number'));
+    on('sim-pin-change', () => this.openSimAction('change'));
+    on('sim-pin-protect', () => this.openSimAction(this.simPinStatus?.protection ? 'off' : 'on'));
+    on('sim-pin-auto-toggle', () => this.openSimAction(this.simPinStatus?.auto === 'on' ? 'forget' : 'save'));
+    on('sim-pin-forget', () => this.openSimAction('forget'));
+    on('sim-pin-cancel', () => this.closeSimAction());
     $('sim-pin-form').addEventListener('submit', event => {
       event.preventDefault();
-      if (event.submitter?.id === 'sim-pin-unlock') void this.submitSimPin('unlock');
-      if (event.submitter?.id === 'sim-pin-save') void this.submitSimPin('save');
+      void this.submitSimPin();
     });
+  }
+
+  closeSimAction() {
+    this.simAction = null;
+    $('sim-pin-form').hidden = true;
+    for (const id of ['sim-number','sim-pin-input','sim-pin-new','sim-pin-repeat']) $(id).value = '';
   }
 
   clearSimPin() {
     this.simPinRead = (this.simPinRead || 0) + 1;
     this.simPinStatus = null;
-    $('sim-pin-input').value = '';
+    this.closeSimAction();
+    $('sim-number-text').textContent = '';
     $('sim-pin-feedback').textContent = '';
     $('sim-pin-card').hidden = true;
   }
 
   paintSimPin() {
-    const data = this.simPinStatus;
-    const pinned = data?.state === 'pin' && Number.isInteger(data.retries) && data.retries > 0;
-    const save = data?.can_save === true && data?.auto !== 'on';
-    $('sim-pin-card').hidden = false;
-    $('sim-pin-state').textContent = ({
-      pin: 'SIM 已锁定' + (Number.isInteger(data?.retries) ? ' · 还可尝试 ' + data.retries + ' 次' : ' · 剩余次数待确认'),
-      puk: 'SIM 需要 PUK，请在手机上解锁',
-      unlocked: 'SIM 已解锁',
-      absent: '未检测到 SIM',
-      unavailable: 'SIM 状态待确认'
-    })[data?.state] || '当前设备无法读取 PIN 状态';
-    $('sim-pin-auto').textContent = ({
-      on: '自动解锁已开启，仅用于当前 SIM',
-      paused: '上一次自动解锁未确认，已暂停',
-      other_sim: '保存的 PIN 属于另一张 SIM，或当前无法核对卡片身份',
-      off: '自动解锁已关闭'
-    })[data?.auto] || '';
-    $('sim-pin-unlock').hidden = !pinned;
-    $('sim-pin-save').hidden = !save;
-    $('sim-pin-disable').hidden = !data || !['on','paused','other_sim'].includes(data.auto);
-    $('sim-pin-label').hidden = !pinned && !save;
+    const data = this.simPinStatus || {};
+    const ready = data.state === 'unlocked';
     const busy = Boolean(this.simPinBusy);
-    for (const id of ['sim-pin-refresh','sim-pin-unlock','sim-pin-save','sim-pin-disable','sim-pin-input']) {
-      $(id).disabled = busy || (id === 'sim-pin-input' && !pinned && !save);
-    }
+    const pin = data.state === 'pin', puk = data.state === 'puk';
+    const tries = puk ? data.puk_retries : data.retries;
+    const attempts = Number.isInteger(tries) ? '剩余 ' + tries + ' 次' : '次数未知';
+    const canTry = Number.isInteger(tries) && tries > 0 && !!data.ticket;
+    const lock = data.protection;
+    $('sim-pin-card').hidden = false;
+    $('sim-pin-refresh').disabled = busy;
+    $('sim-pin-state').textContent = ({unlocked:'已解锁',pin:'需要 PIN',puk:'需要 PUK',absent:'未插卡'})[data.state] || '状态待确认';
+    $('sim-number-text').textContent = (displayOwnNumber(this.line) || '未提供') + (this.line?.own_number_manual ? ' · 手动' : '');
+    $('sim-number-edit').hidden = !this.line?.own_number_editable;
+    $('sim-number-edit').textContent = this.line?.own_number_manual ? '编辑' : '填写';
+    $('sim-number-edit').disabled = busy;
+    $('sim-pin-lock').textContent = pin || puk ? attempts : lock === true ? '已开启 · ' + attempts : lock === false ? '已关闭' : '暂不可用';
+    $('sim-pin-auto').textContent = ({paused:'已暂停，请清除旧记录',other_sim:'已为其他卡保存',on:'已开启 · 每次开机最多一次',
+      off:data.can_save ? '已关闭' : '需开启 PIN 保护并识别卡片'})[data.auto] || '暂不可用';
+    $('sim-pin-change').hidden = !ready || lock !== true;
+    $('sim-pin-change').disabled = busy || !canTry;
+    const toggle = (id, on, available) => {
+      const el = $(id);
+      el.classList.toggle('on',on);
+      el.setAttribute('aria-checked',String(on));
+      el.disabled = busy || !available;
+    };
+    toggle('sim-pin-protect', lock === true || pin || puk, ready && canTry && typeof lock === 'boolean');
+    toggle('sim-pin-auto-toggle',data.auto === 'on',data.ticket && (data.auto === 'on' || (data.auto === 'off' && data.can_save)));
+    $('sim-pin-forget').hidden = !['paused','other_sim'].includes(data.auto);
+    $('sim-pin-auto-toggle').hidden = !$('sim-pin-forget').hidden;
+    $('sim-pin-forget').disabled = busy || !data.ticket;
+    $('sim-pin-submit').disabled = busy;
+    if ((pin || puk) && !canTry) $('sim-pin-feedback').textContent = tries === 0 ? '可用次数已耗尽，请联系运营商。' : '无法确认剩余次数，请刷新状态后再试。';
   }
 
-  async readSimPin() {
-    if (!this.real) return;
+  openSimAction(action) {
+    if (this.simPinBusy || !this.real) return;
+    this.closeSimAction();
+    const data = this.simPinStatus || {};
+    const warn = '输入错误会扣减次数。更改保护或密码前会先清除本卡的自动解锁记录。';
+    const [title, hint, fields] = {
+      number:['保存号码','仅作本机显示，换卡后不会沿用。留空保存可清除。',['sim-number']],
+      unlock:['解锁 SIM','输入 4–8 位 PIN，输入错误会扣减次数。',['sim-pin-input']],
+      puk:['用 PUK 解锁','输入运营商提供的 8 位 PUK，设置 4–8 位新 PIN。次数耗尽将永久锁卡。旧自动解锁记录将清除。',['sim-pin-input','sim-pin-new','sim-pin-repeat']],
+      change:['修改 PIN','新 PIN 需为 4–8 位数字。'+warn,['sim-pin-input','sim-pin-new','sim-pin-repeat']],
+      on:['开启 PIN 保护', '以后每次开机都需要 PIN。'+warn,['sim-pin-input']],
+      off:['关闭 PIN 保护', '关闭后，换到其他设备也不需要 PIN。'+warn,['sim-pin-input']],
+      save:['开启自动解锁','仅保存在这台设备，保存时不验证 PIN。开机时只对匹配的卡尝试一次，错误会扣减次数。',['sim-pin-input','sim-pin-repeat']],
+      forget:['清除自动解锁记录','清除本机保存的 PIN，SIM 卡的 PIN 保护不变。',[]]
+    }[action];
+    this.simAction = {action, line:this.line?.line, ticket:data.ticket, title};
+    $('sim-pin-feedback').textContent = '';
+    $('sim-code-label').textContent = action === 'puk' ? 'PUK' : '当前 PIN';
+    $('sim-confirm-label').textContent = action === 'save' ? '再次输入 PIN' : '再次输入新 PIN';
+    $('sim-action-title').textContent = title;
+    $('sim-action-hint').textContent = hint;
+    $('sim-pin-submit').textContent = title;
+    for (const id of ['sim-number','sim-pin-input','sim-pin-new','sim-pin-repeat']) {
+      const input = $(id);
+      input.disabled = !fields.includes(id);
+      input.parentElement.hidden = input.disabled;
+    }
+    if (action === 'number') $('sim-number').value = this.line?.own_number_manual ? this.line.own_number : '';
+    $('sim-pin-form').hidden = false;
+    $('sim-pin-cancel').hidden = ['unlock','puk'].includes(action);
+    $(fields[0] || 'sim-pin-submit').focus();
+  }
+
+  async readSimPin(keepFeedback = false) {
+    if (!this.real || this.simPinBusy) return;
+    this.closeSimAction();
+    if (!keepFeedback) $('sim-pin-feedback').textContent = '';
     const epoch = this.viewEpoch;
     const read = this.simPinRead = (this.simPinRead || 0) + 1;
+    this.simPinStatus = null;
+    this.paintSimPin();
     let result;
-    try { result = await this.api.auth({op:'sim_pin_status'}); } catch {}
+    try { result = await this.api.auth({op:'sim_pin_status'},14000); } catch {}
     if (!this.current(epoch) || read !== this.simPinRead) return;
     this.simPinStatus = result?.state ? result : null;
     this.paintSimPin();
+    const action = result?.state === 'pin' ? 'unlock' : result?.state === 'puk' ? 'puk' : null;
+    if (action && result.ticket && (action === 'puk' ? result.puk_retries : result.retries) > 0) {
+      const previous = $('sim-pin-feedback').textContent;
+      this.openSimAction(action);
+      $('sim-pin-feedback').textContent = previous;
+    }
   }
 
-  async submitSimPin(action) {
-    if (this.simPinBusy || !this.real || !this.simPinStatus) return;
+  async submitSimPin() {
+    if (!this.real || this.simPinBusy || !this.simAction) return;
+    const {action,line,ticket,title} = this.simAction;
+    const data = this.simPinStatus || {};
+    const feedback = text => { $('sim-pin-feedback').textContent = text; };
+    const pin = $('sim-pin-input').value, next = $('sim-pin-new').value;
+    const valid = s => /^[0-9]{4,8}$/.test(s);
+    let request;
+    if (action === 'number') {
+      const number = $('sim-number').value.replace(/\s/g,'');
+      if (!this.line?.own_number_editable || line !== this.line.line) return feedback('请刷新后再填写');
+      if (number && !/^\+?[0-9]{3,15}$/.test(number)) return feedback('请输入 3–15 位数字，可带国际区号和空格');
+      request = {op:'set_own_number',line,number:number || null};
+    } else {
+      if (!ticket || ticket !== data.ticket) return feedback('请先刷新 SIM 状态');
+      if (action === 'puk' && !/^[0-9]{8}$/.test(pin)) return feedback('请输入 8 位数字 PUK');
+      if (!['forget','puk'].includes(action) && !valid(pin)) return feedback('请输入 4–8 位数字 PIN');
+      if (['puk','change'].includes(action) && !valid(next)) return feedback('新 PIN 应为 4–8 位数字');
+      if (action === 'change' && next === pin) return feedback('新旧 PIN 不能相同');
+      if (['puk','change','save'].includes(action) && $('sim-pin-repeat').value !== (action === 'save' ? pin : next)) return feedback('两次 PIN 输入不一致');
+      const tries = action === 'puk' ? data.puk_retries : data.retries;
+      if (!['save','forget'].includes(action) && !(Number.isInteger(tries) && tries > 0)) return feedback('请先核对剩余次数');
+      if (!['save','forget'].includes(action) && !window.confirm(title+'？剩余 '+tries+' 次机会。'+(action==='puk'?'PUK 耗尽会永久锁卡。':'输入错误将扣减次数。'))) return;
+      if (action === 'puk') request = {op:'unblock_sim_pin',ticket,puk:pin,new_pin:next};
+      else if (action === 'change') request = {op:'change_sim_pin',ticket,pin,new_pin:next};
+      else if (action === 'unlock') request = {op:'unlock_sim_pin',ticket,pin};
+      else if (['off','on'].includes(action)) request = {op:'set_sim_pin_protection',ticket,pin,enabled:action==='on'};
+      else request = {op:'set_sim_pin_auto',ticket,pin:action==='save'?pin:null};
+    }
     const epoch = this.viewEpoch, read = this.simPinRead;
-    const data = this.simPinStatus;
-    const pin = $('sim-pin-input').value;
-    if (action !== 'disable' && !/^[0-9]{4,8}$/.test(pin)) return;
-    if (action === 'unlock' && (data.state !== 'pin' || !Number.isInteger(data.retries) || data.retries <= 0)) return;
-    if (action === 'save' && (!data.can_save || !window.confirm('仅为当前 SIM 保存 PIN。每次开机最多自动尝试一次。是否开启？'))) return;
-    if (action === 'unlock' && data.retries === 1 && !window.confirm('SIM 只剩 1 次 PIN 机会。确认提交？')) return;
-    $('sim-pin-input').value = '';
-    $('sim-pin-feedback').textContent = '正在提交…';
+    this.closeSimAction();
+    feedback('正在提交…');
     this.simPinBusy = true;
     this.paintSimPin();
     let result;
-    try {
-      const request = action === 'unlock' ? {op:'unlock_sim_pin',pin} :
-        {op:'set_sim_pin_auto',pin:action === 'save' ? pin : null};
-      result = await this.api.auth(request);
-    } catch {}
+    try { result = await this.api.auth(request,14000); } catch {}
     this.simPinBusy = false;
-    if (!this.current(epoch) || read !== this.simPinRead) return;
-    $('sim-pin-feedback').textContent = result?.ok ?
-      ({unlock:'PIN 已接受，正在刷新 SIM 状态',save:'自动解锁已开启',disable:'自动解锁已关闭'})[action] :
-      (action === 'unlock' ? '解锁未确认，请先查看剩余次数' : '设置未确认，请刷新核对');
-    await this.readSimPin();
-    if (action === 'unlock' && result?.ok) void this.refreshStatus();
+    if (!this.current(epoch)) return;
+    if (read !== this.simPinRead) {
+      if (this.activePage === 'sim') void this.readSimPin();
+      return;
+    }
+    feedback(result?.ok ? '已完成 · '+title : '未确认成功，请核对状态和剩余次数，不会自动重试。');
+    await this.readSimPin(true);
+    if (result?.ok) void this.refreshStatus(true);
   }
 
   currentLineCacheKey(line = this.line) {

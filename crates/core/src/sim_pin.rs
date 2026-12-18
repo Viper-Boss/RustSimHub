@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The root broker grants only the fixed SIM SendPin operation to the Core UID.
+//! The root broker grants only fixed PIN1 operations to the Core UID.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -50,6 +50,8 @@ struct Target {
     lock: u32,
     state: i32,
     retries: Option<u32>,
+    puk_retries: Option<u32>,
+    protection: Option<bool>,
 }
 
 impl Target {
@@ -72,13 +74,19 @@ async fn target(conn: &zbus::Connection) -> Result<Option<Target>> {
     if objects.len() > 4224 {
         return Err("object limit".into());
     }
-    let mut modems = objects.values().filter_map(|v| v.get(MODEM));
-    let Some(p) = modems.next() else {
+    let mut modems = objects.values().filter(|v| v.contains_key(MODEM));
+    let Some(interfaces) = modems.next() else {
         return Ok(None);
     };
     if modems.next().is_some() {
         return Err("ambiguous modem".into());
     }
+    let p = interfaces.get(MODEM).ok_or("missing modem")?;
+    let protection = interfaces
+        .get("org.freedesktop.ModemManager1.Modem.Modem3gpp")
+        .and_then(|v| v.get("EnabledFacilityLocks"))
+        .and_then(|v| u32::try_from(v).ok())
+        .map(|n| n & 1 != 0);
     let property = |name| p.get(name).ok_or("missing modem property");
     let sim = OwnedObjectPath::try_from(property("Sim")?.try_clone()?)?;
     if sim.as_str() == "/" {
@@ -86,10 +94,15 @@ async fn target(conn: &zbus::Connection) -> Result<Option<Target>> {
     }
     let lock = u32::try_from(property("UnlockRequired")?)?;
     let state = i32::try_from(property("State")?)?;
-    let retries = p
+    let counts = p
         .get("UnlockRetries")
         .and_then(|v| v.try_clone().ok())
-        .and_then(|v: OwnedValue| HashMap::<u32, u32>::try_from(v).ok())
+        .and_then(|v: OwnedValue| HashMap::<u32, u32>::try_from(v).ok());
+    let puk_retries = counts
+        .as_ref()
+        .and_then(|v| v.get(&PUK).copied())
+        .filter(|v| *v <= 10);
+    let retries = counts
         .and_then(|v| v.get(&PIN).copied())
         .filter(|v| *v <= 10);
     let object = zbus::Proxy::new(conn, owner.as_str(), sim.as_str(), SIM).await?;
@@ -109,6 +122,8 @@ async fn target(conn: &zbus::Connection) -> Result<Option<Target>> {
         lock,
         state,
         retries,
+        puk_retries,
+        protection,
     }))
 }
 
@@ -198,16 +213,72 @@ async fn auto_unlock(profile: &Path, boot: &str) -> Result<()> {
     Ok(())
 }
 
-async fn command(line: &str, profile: &Path) -> Result<Value> {
-    if line == "D" {
-        match std::fs::remove_file(profile) {
-            Ok(()) => std::fs::File::open(profile.parent().ok_or("invalid SIM PIN directory")?)?
-                .sync_all()?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
+// The broker serializes requests. A write consumes all outstanding views, including
+// those from other tabs, before any hardware operation (even if it times out).
+#[derive(Default)]
+struct Tickets(std::collections::VecDeque<(String, Option<Target>, std::time::Instant)>);
+impl Tickets {
+    fn issue(&mut self, t: &Option<Target>) -> Result<String> {
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|_| "ticket unavailable")?;
+        let id = format!("{:032x}", u128::from_le_bytes(bytes));
+        if self.0.len() >= 16 {
+            self.0.pop_front();
         }
-        return Ok(json!({"ok":true}));
+        self.0
+            .push_back((id.clone(), t.clone(), std::time::Instant::now()));
+        Ok(id)
     }
+    fn consume(&mut self, id: &str, t: &Option<Target>) -> bool {
+        let valid = self.0.iter().any(|(key, expected, at)| {
+            key == id && t == expected && at.elapsed() < Duration::from_secs(300)
+        });
+        if valid {
+            self.0.clear();
+        }
+        valid
+    }
+}
+
+fn allowed(t: &Target, action: &str, code: &str, new_pin: &str) -> bool {
+    if !valid_pin(code) {
+        return false;
+    }
+    if action == "P" {
+        return code.len() == 8
+            && valid_pin(new_pin)
+            && t.lock == PUK
+            && t.state == LOCKED
+            && t.puk_retries.is_some_and(|r| r > 0);
+    }
+    if action == "A" {
+        return new_pin.is_empty()
+            && t.unlocked()
+            && t.protection == Some(true)
+            && t.iccid.is_some();
+    }
+    if !t.retries.is_some_and(|r| r > 0) {
+        return false;
+    }
+    match action {
+        "U" => t.pin_required() && new_pin.is_empty(),
+        "E" | "F" => t.unlocked() && t.protection == Some(action == "F") && new_pin.is_empty(),
+        "C" => t.unlocked() && t.protection == Some(true) && valid_pin(new_pin) && new_pin != code,
+        _ => false,
+    }
+}
+fn forget(profile: &Path) -> Result<()> {
+    match std::fs::remove_file(profile) {
+        Ok(()) => {
+            std::fs::File::open(profile.parent().ok_or("invalid SIM PIN directory")?)?.sync_all()?
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    Ok(())
+}
+
+async fn command(line: &str, profile: &Path, tickets: &mut Tickets) -> Result<Value> {
     let conn = zbus::Connection::system().await?;
     let t = target(&conn).await?;
     if line == "S" {
@@ -224,58 +295,92 @@ async fn command(line: &str, profile: &Path) -> Result<Value> {
         };
         let state = match &t {
             Some(t) if t.pin_required() => "pin",
-            Some(t) if t.lock == PUK => "puk",
+            Some(t) if t.lock == PUK && t.state == LOCKED => "puk",
             Some(t) if t.unlocked() => "unlocked",
             Some(_) => "unavailable",
             None => "absent",
         };
+        let ticket = tickets.issue(&t)?;
         return Ok(
-            json!({"state":state,"retries":t.as_ref().filter(|t| t.pin_required()).and_then(|t|t.retries),
-            "can_save":t.as_ref().is_some_and(|t|t.unlocked()&&t.iccid.is_some()), "auto":auto}),
+            json!({"state":state,"ticket":ticket,"retries":t.as_ref().and_then(|t|t.retries),
+            "puk_retries":t.as_ref().and_then(|t|t.puk_retries),
+            "protection":t.as_ref().filter(|t|t.unlocked()).and_then(|t|t.protection),
+            "can_save":t.as_ref().is_some_and(|t|t.unlocked()&&t.iccid.is_some()&&t.protection==Some(true)), "auto":auto}),
         );
     }
-    let (action, pin) = line.split_once(' ').ok_or("invalid SIM PIN request")?;
-    if !valid_pin(pin) {
-        return Ok(json!({"error":"invalid_pin"}));
+    let mut fields = line.split(' ');
+    let action = fields.next().unwrap_or_default();
+    let ticket = fields.next().unwrap_or_default();
+    if !tickets.consume(ticket, &t) {
+        return Ok(json!({"error":"sim_state_changed"}));
+    }
+    if action == "D" && fields.next().is_none() {
+        forget(profile)?;
+        return Ok(json!({"ok":true}));
     }
     let Some(t) = t else {
         return Ok(json!({"error":"sim_unavailable"}));
     };
-    match action {
-        "U" if t.pin_required() && t.retries.is_some_and(|r| r != 0) => {
-            if send_pin(&conn, &t, pin).await.is_ok() {
-                Ok(json!({"ok":true}))
-            } else {
-                Ok(json!({"error":"unlock_unconfirmed"}))
+    let code = fields.next().unwrap_or_default();
+    let new_pin = fields.next().unwrap_or_default();
+    if fields.next().is_some() || !allowed(&t, action, code, new_pin) {
+        return Ok(json!({"error":"sim_state_changed"}));
+    }
+    if action == "A" {
+        save(
+            profile,
+            &Saved {
+                card: t.iccid.ok_or("missing card")?,
+                pin: code,
+                pending: false,
+                boot: "",
+            },
+        )?;
+        return Ok(json!({"ok":true}));
+    }
+    // A lost reply cannot leave the old saved PIN armed after a credential change.
+    if matches!(action, "C" | "P" | "F" | "E") {
+        if let Some(raw) = read_saved(profile)? {
+            let saved: Saved<'_> = serde_json::from_slice(&raw)?;
+            if t.iccid.is_none() || t.iccid == Some(saved.card) {
+                forget(profile)?;
             }
         }
-        "A" if t.unlocked() => {
-            let Some(card) = t.iccid else {
-                return Ok(json!({"error":"sim_identity_unavailable"}));
-            };
-            save(
-                profile,
-                &Saved {
-                    card,
-                    pin,
-                    pending: false,
-                    boot: "",
-                },
-            )?;
-            Ok(json!({"ok":true}))
-        }
-        "U" | "A" => Ok(json!({"error":"sim_state_changed"})),
-        _ => Err("invalid SIM PIN command".into()),
     }
+    if target(&conn).await?.as_ref() != Some(&t) {
+        return Ok(json!({"error":"sim_state_changed"}));
+    }
+    let object = zbus::Proxy::new(&conn, t.owner.as_str(), t.sim.as_str(), SIM).await?;
+    let result = match action {
+        "U" => object.call::<_, _, ()>("SendPin", &(code,)).await,
+        "P" => object.call::<_, _, ()>("SendPuk", &(code, new_pin)).await,
+        "C" => object.call::<_, _, ()>("ChangePin", &(code, new_pin)).await,
+        "E" | "F" => {
+            object
+                .call::<_, _, ()>("EnablePin", &(code, action == "E"))
+                .await
+        }
+        _ => return Err("invalid operation".into()),
+    };
+    Ok(if result.is_ok() {
+        json!({"ok":true})
+    } else {
+        json!({"error":"unlock_unconfirmed"})
+    })
 }
 
-async fn connection(stream: tokio::net::UnixStream, profile: &Path, uid: u32) -> Result<()> {
+async fn connection(
+    stream: tokio::net::UnixStream,
+    profile: &Path,
+    uid: u32,
+    tickets: &mut Tickets,
+) -> Result<()> {
     if stream.peer_cred()?.uid() != uid {
         return Err("unauthorized peer".into());
     }
     let (input, mut output) = stream.into_split();
-    let mut line = Zeroizing::new(Vec::with_capacity(24));
-    let mut input = input.take(24);
+    let mut line = Zeroizing::new(Vec::with_capacity(64));
+    let mut input = input.take(64);
     while let Ok(byte) = input.read_u8().await {
         line.push(byte);
         if byte == b'\n' {
@@ -285,7 +390,7 @@ async fn connection(stream: tokio::net::UnixStream, profile: &Path, uid: u32) ->
     let text = std::str::from_utf8(&line)?
         .strip_suffix('\n')
         .ok_or("incomplete SIM PIN request")?;
-    let response = command(text, profile)
+    let response = command(text, profile, tickets)
         .await
         .unwrap_or_else(|_| json!({"error":"sim_pin_unavailable"}));
     output.write_all(&serde_json::to_vec(&response)?).await?;
@@ -320,13 +425,14 @@ pub(crate) fn root() -> Result<()> {
         let listener = std::os::unix::net::UnixListener::bind_addr(&addr)?;
         listener.set_nonblocking(true)?;
         let listener = tokio::net::UnixListener::from_std(listener)?;
+        let mut tickets=Tickets::default();
         let mut tick = tokio::time::interval(Duration::from_secs(12));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
                 accepted = listener.accept() => {
                     let (stream, _) = accepted?;
-                    let _ = tokio::time::timeout(Duration::from_secs(11), connection(stream, &profile, uid)).await;
+                    let _ = tokio::time::timeout(Duration::from_secs(11), connection(stream,&profile,uid,&mut tickets)).await;
                 }
                 _ = tick.tick() => {
                     let _ = tokio::time::timeout(Duration::from_secs(8), auto_unlock(&profile, boot)).await;
@@ -342,22 +448,57 @@ pub(crate) fn dispatch(
 ) -> rustsimhub_auth::Result<Value> {
     use rustsimhub_auth::Error;
     use rustsimhub_wire::AuthCommand::*;
-    let (token, command, pin) = match cmd {
-        SimPinStatus { token } => (token, 'S', None),
-        UnlockSimPin { token, pin } => (token, 'U', Some(Zeroizing::new(pin))),
-        SetSimPinAuto { token, pin } => {
-            let command = if pin.is_some() { 'A' } else { 'D' };
-            (token, command, pin.map(Zeroizing::new))
-        }
+    let (token, command, ticket, first, second) = match cmd {
+        SimPinStatus { token } => (token, 'S', None, None, None),
+        UnlockSimPin { token, ticket, pin } => (token, 'U', Some(ticket), Some(pin), None),
+        SetSimPinAuto { token, ticket, pin } => (
+            token,
+            if pin.is_some() { 'A' } else { 'D' },
+            Some(ticket),
+            pin,
+            None,
+        ),
+        UnblockSimPin {
+            token,
+            ticket,
+            puk,
+            new_pin,
+        } => (token, 'P', Some(ticket), Some(puk), Some(new_pin)),
+        ChangeSimPin {
+            token,
+            ticket,
+            pin,
+            new_pin,
+        } => (token, 'C', Some(ticket), Some(pin), Some(new_pin)),
+        SetSimPinProtection {
+            token,
+            ticket,
+            pin,
+            enabled,
+        } => (
+            token,
+            if enabled { 'E' } else { 'F' },
+            Some(ticket),
+            Some(pin),
+            None,
+        ),
         _ => return Err(Error::InvalidInput),
     };
+    let codes = [first.map(Zeroizing::new), second.map(Zeroizing::new)];
     auth.try_lock()
         .map_err(|_| Error::Busy)?
         .owner_session(&token)?;
-    let mut request = Zeroizing::new(Vec::with_capacity(16));
+    let mut request = Zeroizing::new(Vec::with_capacity(64));
     request.push(command as u8);
-    if let Some(pin) = pin {
-        if !valid_pin(&pin) {
+    if let Some(ticket) = ticket {
+        if ticket.len() != 32 || !ticket.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(Error::InvalidInput);
+        }
+        request.push(b' ');
+        request.extend_from_slice(ticket.as_bytes());
+    }
+    for pin in codes.iter().flatten() {
+        if !valid_pin(pin) {
             return Err(Error::InvalidInput);
         }
         request.push(b' ');
@@ -380,6 +521,8 @@ mod tests {
             lock: PIN,
             state: LOCKED,
             retries: Some(3),
+            puk_retries: Some(10),
+            protection: Some(true),
         };
         let mut saved = Saved {
             card: [5; 32],
@@ -406,6 +549,40 @@ mod tests {
         assert!(!auto_ready(&target, &saved, "current"));
     }
 
+    #[test]
+    fn manual_actions_require_fresh_card_state_and_correct_code_shape() {
+        let mut t = Target {
+            owner: ":1.42".into(),
+            sim: "/SIM/0".try_into().unwrap(),
+            iccid: Some([1; 32]),
+            lock: 3,
+            state: 8,
+            retries: Some(3),
+            puk_retries: Some(10),
+            protection: Some(false),
+        };
+        let mut tickets = Tickets::default();
+        let ticket = tickets.issue(&Some(t.clone())).unwrap();
+        t.iccid = Some([2; 32]);
+        assert!(!tickets.consume(&ticket, &Some(t.clone())));
+        let ticket = tickets.issue(&Some(t.clone())).unwrap();
+        assert!(tickets.consume(&ticket, &Some(t.clone())));
+        assert!(!tickets.consume(&ticket, &Some(t.clone())));
+        assert!(allowed(&t, "E", "0123", ""));
+        assert!(!allowed(&t, "A", "0123", ""));
+        t.protection = Some(true);
+        assert!(allowed(&t, "F", "0123", ""));
+        assert!(allowed(&t, "C", "0123", "1234"));
+        assert!(!allowed(&t, "C", "0123", "0123"));
+        assert!(!allowed(&t, "U", "0123", ""));
+        t.state = LOCKED;
+        t.lock = PUK;
+        assert!(allowed(&t, "P", "00123456", "1234"));
+        assert!(!allowed(&t, "P", "1234", "1234"));
+        assert!(!allowed(&t, "P", "12345678", "123x"));
+        t.puk_retries = Some(0);
+        assert!(!allowed(&t, "P", "12345678", "1234"));
+    }
     #[test]
     fn pending_attempt_survives_reopening_and_profile_is_private() {
         use std::os::unix::fs::PermissionsExt;

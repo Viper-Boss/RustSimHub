@@ -246,7 +246,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {events,cursor:{db_epoch:fwId(1),seq:events.at(-1)?.seq??seq}};
  }
  case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'a'.repeat(64),last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
- case 'sim_pin_status':return {state:'ready',auto:'off',can_save:false};
+ case 'sim_pin_status':return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
  case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'a'.repeat(64),confirmation:'a'.repeat(32)};
  case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
  case 'bluetooth_mode_status':{
