@@ -221,7 +221,10 @@ fn uplink_rejects_replay_wrong_direction_and_wraps_after_u32_max() {
 
     let mut downlink = media.downlink(&[0x11u8; PCM_BYTES], 300).unwrap();
     assert_eq!(downlink.len(), 1);
-    assert!(matches!(media.uplink(&downlink[0], now), Err(Error::Invalid)));
+    assert!(matches!(
+        media.uplink(&downlink[0], now),
+        Err(Error::Invalid)
+    ));
     downlink[0][6] = 1;
     assert!(matches!(
         media.uplink(&downlink[0], now),
@@ -283,7 +286,10 @@ fn channel_requires_establishment_pins_session_and_derives_distinct_media_keys()
 
     assert_eq!(chan_a.request(&env_a1, NOW).unwrap().name, "start_media");
     assert!(chan_a.established());
-    assert!(matches!(chan_a.request(&env_b, NOW), Err(Error::Confirmation)));
+    assert!(matches!(
+        chan_a.request(&env_b, NOW),
+        Err(Error::Confirmation)
+    ));
     assert!(matches!(
         chan_a.request(&env_a1, NOW),
         Err(Error::Confirmation)

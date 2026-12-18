@@ -244,7 +244,10 @@ fn reconnect_rotates_fresh_key_each_session_and_rejects_second_ready_on_same_pai
 
         let (next_key, prev_key) = store.credential().unwrap().keys();
         assert_eq!(prev_key, Some(&current_key));
-        assert!(!observed_keys.contains(next_key), "step {step} reused a key");
+        assert!(
+            !observed_keys.contains(next_key),
+            "step {step} reused a key"
+        );
         observed_keys.push(*next_key);
 
         assert_eq!(
