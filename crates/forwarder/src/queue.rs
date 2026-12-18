@@ -1263,18 +1263,26 @@ impl Queue {
             .next()
             .ok_or(Error::Storage)
     }
-    /// Cancel still-queued notice jobs matching a dedup prefix (e.g. stale
-    /// prepaid-daily reminders after a reset or disable), leaving ordinary
-    /// SMS/call jobs and reset notices untouched.
+    /// Only queued notice jobs are eligible; never recall an in-flight delivery.
     pub fn cancel_queued_notices(&mut self, binding: &Binding, prefix: &str) -> Result<usize> {
+        self.cancel_notice_prefixes(binding, prefix, None)
+    }
+    pub(crate) fn cancel_notice_prefixes(
+        &mut self,
+        binding: &Binding,
+        prefix: &str,
+        other: Option<&str>,
+    ) -> Result<usize> {
         self.require_binding(binding)?;
-        if prefix.is_empty() || prefix.len() > 96 || prefix.contains('%') || prefix.contains('_') {
-            return Err(Error::Invalid);
+        for p in [Some(prefix), other].into_iter().flatten() {
+            if p.is_empty() || p.len() > 96 || p.contains(['%', '_']) {
+                return Err(Error::Invalid);
+            }
         }
-        let pattern = format!("{prefix}%");
+        // One statement so a failed reset cancellation also rolls back daily cancellation.
         let changed = self.conn.execute(
-            &format!("UPDATE jobs AS j SET state='cancelled',request=NULL WHERE state='queued' AND {IS_NOTICE} AND message_id LIKE ?"),
-            [pattern],
+            &format!("UPDATE jobs AS j SET state='cancelled',request=NULL WHERE state='queued' AND {IS_NOTICE} AND (instr(j.message_id,?1)=1 OR instr(j.message_id,?2)=1)"),
+            [Some(prefix), other],
         )?;
         Ok(changed)
     }

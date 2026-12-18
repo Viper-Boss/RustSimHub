@@ -1217,16 +1217,19 @@ pub fn api_configure(
     if !active_card(auth, line, fp) {
         return Err(Error::Forbidden);
     }
-    rt.commit(staged)?;
-    drop(rt);
-    if let Some(f) = forwarding {
-        if cancel_daily {
-            f.cancel_prepaid_notices(auth, &daily_prefix(&sim_id));
-        }
-        if cancel_reset {
-            f.cancel_prepaid_notices(auth, &reset_prefix(&sim_id));
+    // Keep the old target until cancellation succeeds. Otherwise a retry
+    // after a busy queue would no longer detect the target change.
+    if cancel_daily {
+        if let Some(f) = forwarding {
+            f.cancel_prepaid_config_notices(
+                auth,
+                &daily_prefix(&sim_id),
+                cancel_reset.then(|| reset_prefix(&sim_id)).as_deref(),
+            )?;
         }
     }
+    rt.commit(staged)?;
+    drop(rt);
     Ok(status_json(
         Some(&sim_id),
         &line_status,

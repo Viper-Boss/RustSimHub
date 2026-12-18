@@ -1325,6 +1325,33 @@ async fn prepaid_configure_cancellation_clears_reset_and_daily_without_affecting
     let daily_a_id = send(&daily_a, "prepaid_activation_daily_reminder");
     let reset_a_id = send(&reset_a, "prepaid_activation_reset");
     let daily_b_id = send(&daily_b, "prepaid_activation_daily_reminder");
+    let daily_a_key = format!("prepaid-daily:{sim_a}:");
+    let reset_a_key = format!("prepaid-reset:{sim_a}:");
+    let daily_b_key = format!("prepaid-daily:{sim_b}:");
+    let cancel_both = || {
+        f.control
+            .cancel_prepaid_config_notices(&auth, &daily_a_key, Some(&reset_a_key))
+    };
+    let snap = |id: &str, prefix: &str| {
+        f.control
+            .notice_snapshot(&auth, Some((id, TARGET, prefix)))
+            .state
+    };
+    {
+        let _busy = f.control.0.lock().unwrap();
+        assert!(matches!(cancel_both(), Err(Error::Busy)));
+    }
+    let db = rusqlite::Connection::open(f.state.path().join("forwarding/outbox.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_reset BEFORE UPDATE ON jobs
+         WHEN OLD.message_id LIKE 'prepaid-reset:%'
+         BEGIN SELECT RAISE(ABORT,'synthetic failure'); END;",
+    )
+    .unwrap();
+    assert!(matches!(cancel_both(), Err(Error::Storage)));
+    assert_eq!(snap(&daily_a_id, &daily_a_key), Some(State::Queued));
+    assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Queued));
+    db.execute_batch("DROP TRIGGER reject_reset;").unwrap();
 
     let now = 1_781_913_600; // 2026-06-20 00:00:00 UTC
     let prev = SimConfig {
@@ -1341,19 +1368,9 @@ async fn prepaid_configure_cancellation_clears_reset_and_daily_without_affecting
     assert!(!clear_state);
     assert!(cancel_daily);
     assert!(!cancel_reset);
-    if cancel_daily {
-        f.control
-            .cancel_prepaid_notices(&auth, &format!("prepaid-daily:{sim_a}:"));
-    }
-
-    let snap = |id: &str, prefix: &str| {
-        f.control
-            .notice_snapshot(&auth, Some((id, TARGET, prefix)))
-            .state
-    };
-    let daily_a_key = format!("prepaid-daily:{sim_a}:");
-    let reset_a_key = format!("prepaid-reset:{sim_a}:");
-    let daily_b_key = format!("prepaid-daily:{sim_b}:");
+    f.control
+        .cancel_prepaid_config_notices(&auth, &daily_a_key, None)
+        .unwrap();
     assert_eq!(snap(&daily_a_id, &daily_a_key), Some(State::Cancelled));
     assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Queued));
     assert_eq!(snap(&daily_b_id, &daily_b_key), Some(State::Queued));
@@ -1365,12 +1382,8 @@ async fn prepaid_configure_cancellation_clears_reset_and_daily_without_affecting
     assert!(clear_state);
     assert!(cancel_daily);
     assert!(cancel_reset);
-    if cancel_daily {
-        f.control.cancel_prepaid_notices(&auth, &daily_a_key);
-    }
-    if cancel_reset {
-        f.control.cancel_prepaid_notices(&auth, &reset_a_key);
-    }
+    cancel_both().unwrap();
+    cancel_both().unwrap();
     assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Cancelled));
     assert_eq!(snap(&daily_b_id, &daily_b_key), Some(State::Queued));
 }

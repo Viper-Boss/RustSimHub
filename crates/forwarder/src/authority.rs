@@ -209,9 +209,16 @@ impl Queue {
         )
     }
     pub fn cancel_queued_notices_current(&mut self, auth: &Auth, prefix: &str) -> Result<usize> {
-        let binding = self.binding().clone();
-        binding.check_current(auth)?;
-        self.cancel_queued_notices(&binding, prefix)
+        self.cancel_notice_prefixes_current(auth, prefix, None)
+    }
+    pub fn cancel_notice_prefixes_current(
+        &mut self,
+        auth: &Auth,
+        prefix: &str,
+        other: Option<&str>,
+    ) -> Result<usize> {
+        let binding = self.current_binding(auth)?;
+        self.cancel_notice_prefixes(&binding, prefix, other)
     }
     pub fn check_current_claim(&self, auth: &Auth, reader: &Handle, claim: &Claim) -> Result<()> {
         self.binding().check_current(auth)?;

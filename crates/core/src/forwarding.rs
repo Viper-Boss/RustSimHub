@@ -160,21 +160,27 @@ impl Controller {
         }
     }
     pub(crate) fn cancel_prepaid_notices(&self, auth: &Auth, prefix: &str) {
-        let Ok(mut state) = self.0.try_lock() else {
-            return;
-        };
+        let _ = self.cancel_prepaid_config_notices(auth, prefix, None);
+    }
+    pub(crate) fn cancel_prepaid_config_notices(
+        &self,
+        auth: &Auth,
+        daily: &str,
+        reset: Option<&str>,
+    ) -> Result<()> {
+        let mut state = self.0.try_lock().map_err(|_| Error::Busy)?;
         if state.queue.is_none() {
-            if fs::symlink_metadata(&state.directory).is_err() {
-                return;
-            }
-            match Queue::open_current(&state.directory, auth) {
-                Ok(queue) => state.queue = Some(queue),
-                Err(_) => return,
+            match fs::symlink_metadata(&state.directory) {
+                Ok(_) => state.queue = Some(denied(Queue::open_current(&state.directory, auth))?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+                Err(_) => return Err(Error::Storage),
             }
         }
-        if let Some(queue) = state.queue.as_mut() {
-            let _ = queue.cancel_queued_notices_current(auth, prefix);
-        }
+        let queue = state.queue.as_mut().ok_or(Error::Storage)?;
+        queue
+            .cancel_notice_prefixes_current(auth, daily, reset)
+            .map_err(|_| Error::Storage)?;
+        Ok(())
     }
     pub async fn run_recovery(&self, auth: Arc<Mutex<Auth>>) {
         if let Some(coordinator) = self.1.as_ref() {
