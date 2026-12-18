@@ -1299,3 +1299,78 @@ async fn prepaid_receipt_is_scoped_to_the_notice_card_and_channel() {
         4
     );
 }
+
+#[tokio::test]
+async fn prepaid_configure_cancellation_clears_reset_and_daily_without_affecting_other_jobs() {
+    use crate::prepaid::{configure_notice_cancellation, Mode, SimConfig};
+    use rustsimhub_forwarder::State;
+
+    let f = Fixture::new();
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    let auth = f.auth.lock().unwrap();
+    let sim_a = "1122334455667788";
+    let sim_b = "99aabbccddeeff00";
+    let daily_a = format!("prepaid-daily:{sim_a}:2026-06-20");
+    let reset_a = format!("prepaid-reset:{sim_a}:manual:{CHANGE}");
+    let daily_b = format!("prepaid-daily:{sim_b}:2026-06-20");
+
+    let send = |key: &str, kind: &str| {
+        f.control
+            .enqueue_prepaid_notice(&auth, TARGET, key, f.line, "提醒", "预付费提醒", kind)
+            .unwrap()
+    };
+    let daily_a_id = send(&daily_a, "prepaid_activation_daily_reminder");
+    let reset_a_id = send(&reset_a, "prepaid_activation_reset");
+    let daily_b_id = send(&daily_b, "prepaid_activation_daily_reminder");
+
+    let now = 1_781_913_600; // 2026-06-20 00:00:00 UTC
+    let prev = SimConfig {
+        enabled: true,
+        mode: Mode::Days { days: 180 },
+        last_activity_date: Some("2026-01-01".into()),
+        target_id: Some(TARGET.into()),
+        ..SimConfig::default()
+    };
+    let mut extended = prev.clone();
+    extended.last_activity_date = Some("2026-06-20".into());
+    let (clear_state, cancel_daily, cancel_reset) =
+        configure_notice_cancellation(Some(&prev), &extended, now);
+    assert!(!clear_state);
+    assert!(cancel_daily);
+    assert!(!cancel_reset);
+    if cancel_daily {
+        f.control
+            .cancel_prepaid_notices(&auth, &format!("prepaid-daily:{sim_a}:"));
+    }
+
+    let snap = |id: &str, prefix: &str| {
+        f.control
+            .notice_snapshot(&auth, Some((id, TARGET, prefix)))
+            .state
+    };
+    let daily_a_key = format!("prepaid-daily:{sim_a}:");
+    let reset_a_key = format!("prepaid-reset:{sim_a}:");
+    let daily_b_key = format!("prepaid-daily:{sim_b}:");
+    assert_eq!(snap(&daily_a_id, &daily_a_key), Some(State::Cancelled));
+    assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Queued));
+    assert_eq!(snap(&daily_b_id, &daily_b_key), Some(State::Queued));
+
+    let mut disabled = prev;
+    disabled.enabled = false;
+    let (clear_state, cancel_daily, cancel_reset) =
+        configure_notice_cancellation(Some(&extended), &disabled, now);
+    assert!(clear_state);
+    assert!(cancel_daily);
+    assert!(cancel_reset);
+    if cancel_daily {
+        f.control.cancel_prepaid_notices(&auth, &daily_a_key);
+    }
+    if cancel_reset {
+        f.control.cancel_prepaid_notices(&auth, &reset_a_key);
+    }
+    assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Cancelled));
+    assert_eq!(snap(&daily_b_id, &daily_b_key), Some(State::Queued));
+}
