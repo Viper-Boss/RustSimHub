@@ -760,6 +760,45 @@ mod tests {
     }
 
     #[test]
+    fn rejected_candidate_is_pruned_even_without_retained_backups() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap();
+        store.select_runtime(&runtime, &versions).unwrap();
+        let baseline = store.confirmed_hash().unwrap().to_owned();
+        assert!(store.retained_applications().is_empty());
+
+        let (manifest, signature, payloads) = package(2);
+        let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+        let candidate_dir = versions.join(&candidate);
+        assert!(candidate_dir.is_dir());
+        assert!(store
+            .reject_web_trial(&candidate, &baseline, 2, || Ok(()))
+            .unwrap());
+
+        let mut freed = false;
+        assert_eq!(
+            store
+                .prune_applications_until(&runtime, &versions, || {
+                    let done = freed;
+                    freed = !candidate_dir.exists();
+                    Ok(done)
+                })
+                .unwrap(),
+            1
+        );
+        assert!(!candidate_dir.exists());
+        assert!(versions.join(&baseline).is_dir());
+        assert_eq!(store.floor(), 2);
+    }
+
+    #[test]
     fn retained_history_skips_a_bad_newer_backup_and_never_lowers_the_floor() {
         let root = directory();
         let runtime = root.path().join("runtime");

@@ -163,7 +163,7 @@ impl Store {
             return Ok(0);
         }
         self.prune_applications_until(runtime, payload_root, || {
-            fs2::available_space(&self.root)
+            fs2::available_space(payload_root)
                 .map(|available| available >= REQUIRED)
                 .map_err(|_| Error::Io)
         })

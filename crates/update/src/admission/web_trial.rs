@@ -453,7 +453,7 @@ fn publish_journal(path: &Path, uid: u32, name: &str, bytes: &[u8]) -> Result<()
     denied_io(File::open(path).and_then(|dir| dir.sync_all()))
 }
 
-fn maintain_backups(journal: &Path, confirmed_update: bool) -> Result<()> {
+fn maintain_backups(journal: &Path, prune_unreferenced: bool) -> Result<()> {
     use crate::store::{read_root_release_key, Store};
     use rustsimhub_wire::{UpdateBackupDeletion, UPDATE_DELETE_BACKUP};
     web_upload::checked_spool()?;
@@ -492,7 +492,7 @@ fn maintain_backups(journal: &Path, confirmed_update: bool) -> Result<()> {
             )?;
         }
     }
-    if confirmed_update || !sampled.backups.is_empty() {
+    if prune_unreferenced || !sampled.backups.is_empty() {
         store.prune_unreferenced_applications(runtime, versions)?;
     }
     let current = store.retention_status(runtime, versions)?;
@@ -548,10 +548,13 @@ fn write_completed_run(
     run: &UpdateRunRecord,
     refresh_retention: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    if run.phase == UpdateRunPhase::Confirmed {
+    if matches!(
+        run.phase,
+        UpdateRunPhase::Confirmed | UpdateRunPhase::Restored
+    ) {
         // Status polling ends on a terminal receipt. Publish the current
-        // version first so that response cannot pair success with the old slot.
-        // A failed refresh leaves the Running journal for ledger reconciliation.
+        // version and prune rejected/unreferenced slots before writing the
+        // terminal receipt so retry uploads see freed space right away.
         refresh_retention()?;
     }
     write_run(journal, uid, run)
@@ -580,7 +583,13 @@ pub fn process_web_upload() -> Result<()> {
     if let Some(run) = previous {
         if run.request_id == upload.request_id {
             return if run.matches(&upload) {
-                maintain_backups(journal, run.phase == UpdateRunPhase::Confirmed)
+                maintain_backups(
+                    journal,
+                    matches!(
+                        run.phase,
+                        UpdateRunPhase::Confirmed | UpdateRunPhase::Restored
+                    ),
+                )
             } else {
                 Err(Error::Denied)
             };
@@ -791,6 +800,45 @@ mod tests {
             fs::read(journal.join("backups.json")).unwrap(),
             b"new current version"
         );
+        assert_eq!(read_run(journal, uid).unwrap(), Some(run));
+    }
+
+    #[test]
+    fn restored_receipt_prunes_and_refreshes_before_terminal_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let journal = directory.path();
+        fs::set_permissions(journal, fs::Permissions::from_mode(0o755)).unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        let mut run = UpdateRunRecord {
+            format: 1,
+            request_id: "12345678-1234-4234-8234-123456789abc".into(),
+            manifest_sha256: "a".repeat(64),
+            epoch: 128,
+            baseline_sha256: "b".repeat(64),
+            active_timers: [true, false],
+            phase: UpdateRunPhase::Running,
+        };
+        write_run(journal, uid, &run).unwrap();
+        run.phase = UpdateRunPhase::Restored;
+        assert_eq!(
+            write_completed_run(journal, uid, &run, || Err(Error::Io)),
+            Err(Error::Io)
+        );
+        assert_eq!(
+            read_run(journal, uid).unwrap().unwrap().phase,
+            UpdateRunPhase::Running
+        );
+        let mut refreshed = false;
+        write_completed_run(journal, uid, &run, || {
+            refreshed = true;
+            assert_eq!(
+                read_run(journal, uid)?.unwrap().phase,
+                UpdateRunPhase::Running
+            );
+            Ok(())
+        })
+        .unwrap();
+        assert!(refreshed);
         assert_eq!(read_run(journal, uid).unwrap(), Some(run));
     }
 
