@@ -211,14 +211,6 @@ fn uplink_rejects_replay_wrong_direction_and_wraps_after_u32_max() {
     let mut media = channel.media(&command.target).unwrap();
     let now = Instant::now();
 
-    let pkt10 = single_frame_uplink(&media, 10, 1600, 0x55);
-    assert!(media.uplink(&pkt10, now).unwrap().is_some());
-    assert_eq!(media.rx, Some(10));
-    assert!(matches!(media.uplink(&pkt10, now), Err(Error::Invalid)));
-
-    let pkt9 = single_frame_uplink(&media, 9, 1440, 0x55);
-    assert!(matches!(media.uplink(&pkt9, now), Err(Error::Invalid)));
-
     let mut downlink = media.downlink(&[0x11u8; PCM_BYTES], 300).unwrap();
     assert_eq!(downlink.len(), 1);
     assert!(matches!(
@@ -230,6 +222,14 @@ fn uplink_rejects_replay_wrong_direction_and_wraps_after_u32_max() {
         media.uplink(&downlink[0], now),
         Err(Error::Confirmation)
     ));
+
+    let pkt10 = single_frame_uplink(&media, 10, 1600, 0x55);
+    assert!(media.uplink(&pkt10, now).unwrap().is_some());
+    assert_eq!(media.rx, Some(10));
+    assert!(matches!(media.uplink(&pkt10, now), Err(Error::Invalid)));
+
+    let pkt9 = single_frame_uplink(&media, 9, 1440, 0x55);
+    assert!(matches!(media.uplink(&pkt9, now), Err(Error::Invalid)));
 
     let pkt_max = single_frame_uplink(&media, u32::MAX, 0, 0x7f);
     assert!(media.uplink(&pkt_max, now).unwrap().is_some());
