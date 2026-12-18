@@ -43,6 +43,10 @@ struct Call {
 }
 
 impl Call {
+    fn can_start_media(&self) -> bool {
+        self.owned && self.state == "active" && !self.media_used
+    }
+
     fn matches_command(&self, command: &Command) -> bool {
         self.target == command.target
             || (self.owned
@@ -229,7 +233,7 @@ impl Controller {
             "reject" if call.state == "incoming" && !call.owned => "reject",
             "end" | "hangup" if call.owned => "hangup",
             "dtmf" if call.owned => "dtmf",
-            "start_media" if call.owned && call.state == "active" && !call.media_used => {
+            "start_media" if call.can_start_media() => {
                 return self.start_media(&command.target).await;
             }
             "stop_media" if call.owned => {
@@ -643,5 +647,76 @@ mod tests {
         })
         .await
         .unwrap();
+    }
+
+    #[tokio::test]
+    async fn media_restart_is_rejected_after_media_used_and_stop_media() {
+        let (local, _) = Socket::pair(Domain::UNIX, Type::SEQPACKET, None).unwrap();
+        local.set_nonblocking(true).unwrap();
+        let target = Target {
+            call: "active-call".into(),
+            generation: 9,
+        };
+        let mut controller = Controller {
+            service: Weak::new(),
+            pairing: Link {
+                packet: 180,
+                stream: Arc::new(AsyncFd::new(local).unwrap()),
+            },
+            backend: Backend(Zeroizing::new([0; 32])),
+            auth: call::Channel::new(&[0; 32]),
+            identity: "rustsimhub-test".into(),
+            active: Some(Call {
+                target: target.clone(),
+                provisional_id: Some("attempt-9".into()),
+                direction: "outgoing".into(),
+                state: "active".into(),
+                number: "10010".into(),
+                owned: true,
+                media_used: false,
+            }),
+            latest_generation: target.generation,
+            media: None,
+            reply_id: 0,
+            commands: VecDeque::new(),
+        };
+
+        assert!(controller.active.as_ref().unwrap().can_start_media());
+        controller.active.as_mut().unwrap().media_used = true;
+        assert!(!controller.active.as_ref().unwrap().can_start_media());
+
+        let stop = Command {
+            name: "stop_media".into(),
+            target: target.clone(),
+            body: Value::Null,
+        };
+        assert_eq!(
+            controller.execute(&stop, "req-stop-1").await.unwrap(),
+            "stopped"
+        );
+
+        let restart = Command {
+            name: "start_media".into(),
+            target: target.clone(),
+            body: Value::Null,
+        };
+        assert_eq!(
+            controller.execute(&restart, "req-start-2").await,
+            Err("call_mismatch")
+        );
+
+        controller.active = None;
+        let stale_dial = Command {
+            name: "dial".into(),
+            target: Target {
+                call: "attempt-9b".into(),
+                generation: target.generation,
+            },
+            body: json!({"number": "10010"}),
+        };
+        assert_eq!(
+            controller.execute(&stale_dial, "req-dial-stale").await,
+            Err("call_busy")
+        );
     }
 }

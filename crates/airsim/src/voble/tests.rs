@@ -210,3 +210,61 @@ fn small_mtu_fragment_round_trip_and_stale_frame_rejection() {
         Ok(Some(data))
     );
 }
+
+#[test]
+fn reconnect_rotates_fresh_key_each_session_and_rejects_second_ready_on_same_pairing() {
+    let mut now = Instant::now();
+    let initial = [9u8; 32];
+    let mut store = Memory(Some(Credential::from_bytes(initial, None)));
+    let identity = "rustsimhub-vector";
+    let phone = phone();
+    let mut observed_keys = vec![initial];
+
+    for step in 0..2 {
+        now += Duration::from_secs(1);
+        let mut pairing = Pairing::new(identity.into(), None);
+        let begin = request(
+            &mut pairing,
+            &mut store,
+            now,
+            json!({"op": "begin", "reconnect": true}),
+        )
+        .unwrap();
+        let id = begin["challenge_id"].as_str().unwrap().to_owned();
+        let transcript = transcript(identity, pairing.challenge.as_ref().unwrap(), &phone).unwrap();
+        let current_key = *store.credential().unwrap().keys().0;
+        let tag = mac(&current_key, b"AirSIM/VoBLE/v1/reconnect", &transcript)
+            .finalize()
+            .into_bytes();
+        let mut confirm = fields("confirm", &id, &phone);
+        confirm["reconnect_tag"] = json!(base64url(&tag[..16]));
+
+        let ready = request(&mut pairing, &mut store, now, confirm.clone()).unwrap();
+        assert_eq!(ready["ready"], true);
+
+        let (next_key, prev_key) = store.credential().unwrap().keys();
+        assert_eq!(prev_key, Some(&current_key));
+        assert!(!observed_keys.contains(next_key), "step {step} reused a key");
+        observed_keys.push(*next_key);
+
+        assert_eq!(
+            request(
+                &mut pairing,
+                &mut store,
+                now,
+                json!({"op": "begin", "reconnect": true})
+            ),
+            Err(Error::Busy)
+        );
+        assert_eq!(
+            request(&mut pairing, &mut store, now, confirm),
+            Err(Error::Busy)
+        );
+    }
+
+    assert_eq!(observed_keys.len(), 3);
+    assert_eq!(
+        store.credential().unwrap().keys(),
+        (&observed_keys[2], Some(&observed_keys[1]))
+    );
+}
