@@ -432,7 +432,14 @@ fn run() -> Result<(), rustsimhub_update::Error> {
                     let payloads = load_payloads(directory, &m)?;
                     store.install_factory(&manifest, &signature, &payloads)?;
                 }
-                let selected = store.select_runtime(Path::new(&args[4]), Path::new(&args[5]))?;
+                let runtime = Path::new(&args[4]);
+                let versions = Path::new(&args[5]);
+                let selected = store.select_runtime(runtime, versions)?;
+                match store.reclaim_application_space(runtime, versions) {
+                    Ok(n) if n > 0 => eprintln!("reclaimed {} obsolete application slots", n),
+                    Ok(_) => {}
+                    Err(error) => eprintln!("application space reclamation deferred: {error:?}"),
+                }
                 println!("{}", selected.display());
                 return Ok(());
             }

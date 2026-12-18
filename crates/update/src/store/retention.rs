@@ -146,13 +146,46 @@ impl Store {
         runtime: &Path,
         payload_root: &Path,
     ) -> Result<usize, Error> {
+        self.prune_applications_until(runtime, payload_root, || Ok(false))
+    }
+
+    /// Keep enough ordinary free space to upload and stage a maximum-size
+    /// application on the shared filesystem, leaving the upload reserve.
+    /// Boot callers use this after selecting a known-good application.
+    pub fn reclaim_application_space(
+        &self,
+        runtime: &Path,
+        payload_root: &Path,
+    ) -> Result<usize, Error> {
+        const RESERVE: u64 = 16 * 1024 * 1024;
+        const REQUIRED: u64 = (rustsimhub_wire::UPDATE_BUNDLE_LIMIT as u64) * 2 + RESERVE;
+        if self.state.candidate.is_some() || self.state.attempted {
+            return Ok(0);
+        }
+        self.prune_applications_until(runtime, payload_root, || {
+            fs2::available_space(&self.root)
+                .map(|available| available >= REQUIRED)
+                .map_err(|_| Error::Io)
+        })
+    }
+
+    pub(super) fn prune_applications_until(
+        &self,
+        runtime: &Path,
+        payload_root: &Path,
+        mut has_space: impl FnMut() -> Result<bool, Error>,
+    ) -> Result<usize, Error> {
         self.check_maintenance_selection(runtime, payload_root)?;
+        if has_space()? {
+            return Ok(0);
+        }
         let confirmed = self.confirmed_hash()?;
         let versions = self.root.join("versions");
         let mut removed = 0;
         let entries = fs::read_dir(versions)
             .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
             .map_err(|_| Error::Io)?;
+        let mut outdated = Vec::new();
         for entry in entries {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
@@ -172,10 +205,9 @@ impl Store {
             }
             if retired.is_some() {
                 let path = entry.path();
-                self.check_retired_slot(&path)?;
-                fs::remove_dir_all(path).map_err(|_| Error::Io)?;
-                sync_dir(&self.root.join("versions"))?;
-                removed += 1;
+                if self.check_retired_slot(&path).is_ok() {
+                    outdated.push((0, path, true));
+                }
             } else {
                 let Ok((path, epoch)) = self.managed_slot(hash) else {
                     continue;
@@ -183,8 +215,20 @@ impl Store {
                 if epoch > self.state.floor {
                     continue;
                 }
+                outdated.push((epoch, path, false));
+            }
+        }
+        outdated.sort_unstable();
+        for (_, path, retired) in outdated {
+            if retired {
+                fs::remove_dir_all(path).map_err(|_| Error::Io)?;
+                sync_dir(&self.root.join("versions"))?;
+            } else {
                 self.remove_slot(&path)?;
-                removed += 1;
+            }
+            removed += 1;
+            if has_space()? {
+                break;
             }
         }
         Ok(removed)
