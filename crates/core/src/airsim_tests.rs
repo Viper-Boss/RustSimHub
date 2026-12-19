@@ -1351,3 +1351,20 @@ async fn voble_idle_observation_does_not_renew_the_previous_connection_call() {
     assert_eq!(owned["status"], 200);
     assert_eq!(f.calls.with(|m| m.renewals), before + 1);
 }
+
+#[test]
+fn nas_signal_requires_a_fresh_sample_for_the_registered_sim() {
+    let (stats, guard) = crate::observer::test_radio_stats(rustsimhub_domain::LineEpoch(7));
+    let metrics = Arc::new(Mutex::new(stats));
+    let mut body = json!({"cellular_state": "registered", "line_epoch": 7});
+    assert_eq!(nas_signal(&body, None), None);
+    assert_eq!(nas_signal(&body, Some(&metrics)), Some(81));
+    body["line_epoch"] = json!(8);
+    assert_eq!(nas_signal(&body, Some(&metrics)), None);
+    body["line_epoch"] = json!(7);
+    body["cellular_state"] = json!("searching");
+    assert_eq!(nas_signal(&body, Some(&metrics)), None);
+    body["cellular_state"] = json!("registered");
+    drop(guard);
+    assert_eq!(nas_signal(&body, Some(&metrics)), None);
+}

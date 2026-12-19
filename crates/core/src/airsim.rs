@@ -130,6 +130,16 @@ pub(crate) struct Controller {
     sender: Option<crate::sender::Controller>,
     calls: Option<Arc<dyn CallPort>>,
     single_peer: bool,
+    nas_metrics: Option<crate::observer::Metrics>,
+}
+
+fn nas_signal(body: &Value, metrics: Option<&crate::observer::Metrics>) -> Option<u32> {
+    if body.get("cellular_state")?.as_str()? != "registered" {
+        return None;
+    }
+    let line = rustsimhub_domain::LineEpoch(body.get("line_epoch")?.as_u64()?);
+    // The observer rejects stale samples, a changed SIM and invalidated bindings.
+    metrics?.lock().ok()?.radio(line)?.signal_percent()
 }
 
 fn now_ms() -> i64 {
@@ -787,6 +797,11 @@ impl Controller {
         Self::open_gateway(state.join(FILE), sender, calls, false)
     }
 
+    pub(crate) fn with_nas_metrics(mut self, metrics: crate::observer::Metrics) -> Self {
+        self.nas_metrics = Some(metrics);
+        self
+    }
+
     pub(crate) fn open_nas(
         state: &Path,
         sender: Option<crate::sender::Controller>,
@@ -859,6 +874,7 @@ impl Controller {
             sender,
             calls,
             single_peer,
+            nas_metrics: None,
         })
     }
 
@@ -1187,6 +1203,11 @@ impl Controller {
                     Outcome::Done(mut response) => {
                         if self.single_peer && target == "/api/status" && response.status == 200 {
                             response.body["pcm_rate"] = json!(pcm_rate);
+                            if let Some(percent) =
+                                nas_signal(&response.body, self.nas_metrics.as_ref())
+                            {
+                                response.body["signal_percent"] = json!(percent);
+                            }
                             let sample = crate::system_status::snapshot();
                             for key in [
                                 "firmware_epoch",
