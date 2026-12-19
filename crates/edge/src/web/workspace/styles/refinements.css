@@ -1515,7 +1515,17 @@ a.performance-tile:hover { border-color:var(--tone) }
   border-radius: 12px;
   background: var(--surface-2);
 }
-.prepaid-receipt > div { display: grid; gap: 3px; }
+.prepaid-receipt[data-tone="success"] { --receipt-color: var(--teal); }
+.prepaid-receipt[data-tone="warning"] { --receipt-color: var(--orange); }
+.prepaid-receipt[data-tone="danger"] { --receipt-color: var(--red); }
+.prepaid-receipt:not([hidden]) {
+  border-inline-start: 3px solid var(--receipt-color, var(--border-soft));
+  background: color-mix(in srgb, var(--receipt-color, var(--text-2)) 5%, var(--surface));
+}
+.prepaid-receipt > div { flex: 1 1 13rem; min-width: 0; display: grid; gap: 4px; overflow-wrap: anywhere; }
+.prepaid-receipt span { font-variant-numeric: tabular-nums; }
+.prepaid-head h3 { min-width: 0; overflow-wrap: anywhere; }
+.prepaid-metric { padding: .65rem .85rem; border-radius: .8rem; background: color-mix(in srgb, var(--timer-color, var(--lime)) 8%, var(--surface)); }
 .prepaid-receipt span { color: var(--text-2); font-size: .82rem; }
 .prepaid-receipt strong { color: var(--text); font-size: .94rem; }
 .prepaid-receipt[data-tone="success"] strong { color: var(--teal); }
