@@ -29,7 +29,9 @@ fn nas_enrollment_is_owner_only_single_use_and_bound_to_one_tls_channel() {
     let sig = key.sign(&c.transcript).to_bytes();
     a.nas_enroll(&c.id, &sig, channel, &seed, scopes).unwrap();
     assert!(a.nas_enroll(&c.id, &sig, channel, &seed, scopes).is_err());
-    assert!(a.nas_challenge(Auth::gateway_public_key(&seed), channel).is_err());
+    assert!(a
+        .nas_challenge(Auth::gateway_public_key(&seed), channel)
+        .is_err());
     let gateway = a.gateway_session(&seed).unwrap();
     assert!(a.owner_session(gateway.expose()).is_err());
 }
