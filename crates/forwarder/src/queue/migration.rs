@@ -227,6 +227,12 @@ fn convert(conn: &mut Connection, before_commit: impl FnOnce() -> Result<()>) ->
                     return Err(Error::Forbidden);
                 }
             }
+            ("table", "receipt_timing") => {
+                let sql: String = row.get(2)?;
+                if sql.strip_prefix("CREATE TABLE ") != Some(super::log::TIMING_TABLE) {
+                    return Err(Error::Forbidden);
+                }
+            }
             ("table", "receipt_failure") => {
                 let sql: String = row.get(2)?;
                 if sql.strip_prefix("CREATE TABLE ") != Some(super::log::FAILURE_TABLE) {

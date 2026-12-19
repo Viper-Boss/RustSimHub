@@ -51,6 +51,9 @@ function safeSnapshot(sample) {
   const advice = [];
   if (app === '—') advice.push('未获取应用分区容量，请刷新后再检查。');
   else if (s.app_storage_free_bytes <= 32 * 1048576) advice.push('应用空间已到预留线。升级前请检查维护页，保留当前和回退版本。');
+  const low = (total,free) => capacity(total,free) !== '—' && free <= total / 10;
+  if (low(s.data_storage_total_bytes,s.data_storage_free_bytes)) advice.push('数据分区剩余不超过 10%，请检查存储。');
+  if (low(s.memory_total_bytes,s.memory_available_bytes)) advice.push('可用内存不超过 10%，请检查进程。');
   if (rows[2][1] !== '—' && s.temperature_c >= 75) advice.push('温度偏高，请检查散热。');
   return {rows, advice};
 }
@@ -913,6 +916,7 @@ export class DeviceIntegration {
       this.idleCallBadge = null;
       this.lastSignalCache = null;
       this.lastRadioSample = null;
+      this.renderVoiceStatus(null);
       this.lastRadioAt = null;
       this.network = null;
       this.priorLineSample = null;
@@ -1058,6 +1062,7 @@ export class DeviceIntegration {
   }
   syncPrepaidModeFields() {
     const mode = $('prepaidMode')?.value || 'days';
+    $('prepaidBillingRow').hidden = mode === 'plan_expiry';
     if ($('prepaidDaysRow')) $('prepaidDaysRow').hidden = mode !== 'days';
     if ($('prepaidMonthsRow')) $('prepaidMonthsRow').hidden = mode !== 'months';
     if ($('prepaidLastDateRow')) $('prepaidLastDateRow').hidden = mode === 'plan_expiry';
@@ -1207,10 +1212,23 @@ export class DeviceIntegration {
     const changed = this.prepaidDraftTag && !keepDraft;
     if (!keepDraft) this.prepaidDraftTag = null;
     if (data.sim_ready) {
-      if (this.prepaidTag !== data.sim_tag) this.pendingPrepaidResetId = null;
+      // A lost reply can be followed by a different activity on the same SIM.
+      // Retry only the same confirmation with the previous request ID.
+      if (this.prepaidTag !== data.sim_tag ||
+          (data.pending_activity?.reference && this.pendingPrepaidReference !== data.pending_activity.reference)) {
+        this.pendingPrepaidResetId = null;
+      }
       this.prepaidTag = data.sim_tag;
     }
     this.prepaidData = data;
+    const strict = data.enabled && data.sim_ready && data.confirm_billing === true && data.mode !== 'plan_expiry';
+    const pending = strict && data.pending_activity;
+    for (const id of ['prepaidBillingOverview','prepaidBillingPending']) {
+      $(id).hidden = !pending;
+      $(id).textContent = pending ? pending.when+' · '+pending.label+'。请核对是否计费，确认前截止日不变。' : '';
+    }
+    $('prepaidQuickReset').textContent = $('prepaidSettingsReset').textContent =
+      pending ? '核对计费并重计' : strict ? '确认今日有效通信' : '重新计时';
     this.renderPrepaidReceipt(data);
     this.prepaidReadError = false;
     const card = $('prepaidCountdownCard');
@@ -1231,6 +1249,9 @@ export class DeviceIntegration {
         : Number.isInteger(data.remaining_days) ? data.remaining_days+' 天' : '待设置';
       $('prepaidStripDeadline').textContent = data.effective_deadline || '待设置';
       $('prepaidStripReminder').textContent = data.next_reminder_date || '—';
+      if (data.pending_activity && data.confirm_billing && data.mode !== 'plan_expiry') {
+        $('prepaidStripAlias').textContent += ' · 待核对计费';
+      }
       strip.title = [$('prepaidStripAlias').textContent,'预计到期 '+$('prepaidStripDeadline').textContent,
         '下次提醒 '+$('prepaidStripReminder').textContent].join(' · ');
     }
@@ -1280,6 +1301,7 @@ export class DeviceIntegration {
       return;
     }
     if (!data.sim_ready) $('prepaidSettingsPill').textContent = '等待 SIM 卡';
+    $('prepaidBilling').checked = data.confirm_billing === true;
     if ($('prepaidEnabled')) $('prepaidEnabled').checked = Boolean(data.enabled);
     if ($('prepaidAlias')) $('prepaidAlias').value = data.alias || '';
     if ($('prepaidPreset')) $('prepaidPreset').value = data.preset || '180d';
@@ -1366,6 +1388,7 @@ export class DeviceIntegration {
       const config = {
         expected_sim_tag: this.prepaidData?.sim_tag || null,
         enabled: $('prepaidEnabled').checked,
+        confirm_billing: mode !== 'plan_expiry' && $('prepaidBilling').checked === true,
         alias: $('prepaidAlias').value.trim(),
         preset: $('prepaidPreset').value,
         mode,
@@ -1379,7 +1402,8 @@ export class DeviceIntegration {
       };
       const data = await this.api.auth({ op: 'prepaid_configure', config });
       if (!this.current(epoch) || gen !== this.prepaidGeneration) return;
-      if (!data?.sim_ready || data.sim_tag !== config.expected_sim_tag || data.enabled !== config.enabled)
+      if (!data?.sim_ready || data.sim_tag !== config.expected_sim_tag || data.enabled !== config.enabled ||
+          Boolean(data.confirm_billing) !== config.confirm_billing)
         throw Error('未确认当前 SIM 卡的保存结果，请重新读取。');
       this.prepaidDraftTag = this.pendingPrepaidResetId = null;
       this.renderPrepaid(data);
@@ -1402,15 +1426,22 @@ export class DeviceIntegration {
     this.requireLogin();
     if (this.prepaidResetting || this.prepaidReading || this.prepaidSaving || this.prepaidDraftTag ||
         !this.prepaidData?.enabled || !this.prepaidData.sim_ready || !this.prepaidData.sim_tag) return;
+    const {confirm_billing, mode, pending_activity: pending} = this.prepaidData;
+    const strict = confirm_billing === true && mode !== 'plan_expiry';
+    if (strict && !window.confirm(pending
+        ? pending.when+' · '+pending.label+'。确认已计费并从这次通信当天重新计时？'
+        : '确认今天已完成符合套餐条件的通信或充值，并从今天重新计时？')) return;
     this.prepaidResetting = true;
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
     this.pendingPrepaidResetId = requestId;
+    this.pendingPrepaidReference = pending?.reference;
     this.syncPrepaidButtons();
     try {
       const planExpiry = $('prepaidMode')?.value === 'plan_expiry' ? ($('prepaidPlanExpiry')?.value || null) : null;
       const data = await this.api.auth({
         op: 'prepaid_reset',
+        ...(strict ? {confirmation: pending?.reference || 'manual'} : {}),
         request_id: requestId,
         plan_expiry_date: planExpiry,
         expected_sim_tag: this.prepaidData.sim_tag,
@@ -2027,6 +2058,8 @@ export class DeviceIntegration {
     $('overviewForward').dataset.state = state;
     $('overviewForwardState').textContent = label;
     $('overviewForwardDetail').textContent = detail;
+    $('overviewForwardReceipt').textContent = '';
+    $('overviewForwardReceipt').hidden = true;
     $('overviewForwardCheck').disabled = state === 'loading';
   }
   resetForwardingHealth() {
@@ -2070,14 +2103,30 @@ export class DeviceIntegration {
     const {failed,unknown,queued,in_flight} = status;
     const issues = [count(failed) && failed && '失败 '+failed, count(unknown) && unknown && '结果不明 '+unknown].filter(Boolean);
     const tasks = [count(queued) && queued && '待发 '+queued, count(in_flight) && in_flight && '递送中 '+in_flight].filter(Boolean);
+    const age = status.oldest_pending_seconds;
+    const stalled = count(age) && age >= 300 && tasks.length > 0;
+    if (stalled) issues.push('最久等待 '+Math.floor(age/60)+' 分钟');
     if (status.quick_test_active === true) this.paintForwardingHealth('测试中','临时测试不代表已开启转发');
     else if (!status.enabled) {
       const stopped = verified && status.state === 'disabled';
       this.paintForwardingHealth(stopped?'已关闭':'策略关闭',stopped?'转发服务已停止':'进程状态待确认');
     } else if (!running) this.paintForwardingHealth('待确认','策略已开启 · 服务未核实','attention');
-    else if (issues.length) this.paintForwardingHealth('待核对',issues.join(' · '),'attention');
+    else if (issues.length) this.paintForwardingHealth(stalled?'转发积压':'待核对',issues.join(' · '),'attention');
     else if (![failed,unknown,queued,in_flight].every(count)) this.paintForwardingHealth('服务运行中','队列信息不完整');
     else this.paintForwardingHealth('运行中',tasks.join(' · ') || '队列为空 · 查看转发记录','online');
+    const confirmed = status.last_confirmed_at;
+    if (count(confirmed) && confirmed > 0 && confirmed < 8640000000000) {
+      const stamp = new Date(confirmed*1000).toLocaleString('zh-CN',{hour12:false});
+      const el = $('overviewForwardReceipt');
+      el.textContent = '最近通道确认 '+stamp;
+      el.hidden = false;
+    }
+    if (running && !status.quick_test_active && [failed,unknown,queued,in_flight].every(count)) {
+      const incident = stalled ? '转发积压' : issues.length ? '转发有异常' : '';
+      const key = incident ? [epoch,status.generation,incident].join('/') : '';
+      if (key && key !== this.fwIncident) this.toast?.(incident+'，请查看转发记录','info');
+      this.fwIncident = key;
+    }
   }
   renderServiceHealth(probe = {}) {
     const paint = (id, label, ok) => {
@@ -2303,6 +2352,12 @@ export class DeviceIntegration {
     if (uptimeValid) this.trendUptime = s.uptime_seconds;
     const previous = this.systemPrev;
     this.systemPrev = sample;
+    const warnings = sample ? safeSnapshot(sample).advice.filter(message=>!message.startsWith('未获取')) : [];
+    const banner = $('resourceWarnings');
+    if (banner) {
+      banner.hidden = !warnings.length;
+      banner.textContent = warnings.join(' ');
+    }
     const cpu = cpuPercent(previous,s);
     const cores = Number.isSafeInteger(s.cpu_cores) && s.cpu_cores > 0 ? s.cpu_cores+' 核' : '—';
     const load = finite(s.load_1m) !== null && s.load_1m >= 0 ? s.load_1m.toFixed(2) : '—';
@@ -2575,6 +2630,10 @@ export class DeviceIntegration {
         this.closePrepaidStrip();
         $('prepaidReadWarning').hidden = true;
         this.renderPrepaidReceipt(null);
+        for (const id of ['prepaidBillingOverview','prepaidBillingPending']) {
+          $(id).hidden = true;
+          $(id).textContent = '';
+        }
         this.syncPrepaidButtons();
         if (line.status === 'ready' && ['overview','settings'].includes(this.activePage)) void this.readPrepaid();
       }
@@ -2645,6 +2704,43 @@ export class DeviceIntegration {
     $('topbarAddress').title = address === host ? host : `${address} · 通过 ${host} 访问`;
   }
 
+  renderVoiceStatus(sample) {
+    const node = $('voiceReadiness');
+    if (!node) return;
+    clearTimeout(this.imsExpiry);
+    const status = this.line?.status;
+    const reg = this.registration;
+    const cell = sample?.cellular;
+    const ims = cell?.ims;
+    const paint = (message, tone = 'neutral') => {
+      node.hidden = !message;
+      node.textContent = message;
+      node.dataset.tone = tone;
+    };
+    if (!this.real || status !== 'ready') return paint('');
+    if (['home-sms-only','roaming-sms-only'].includes(reg)) return paint('当前仅支持短信，普通语音呼叫不可用。','limited');
+    if (!isRegistered(reg)) return paint((registrationLabels.get(reg) || '驻网待确认')+' · 暂时无法核实语音服务');
+    const unknown = () => paint('IMS 未确认 · 尚无有效的语音服务读数');
+    if (sample?.available !== true || cell?.available !== true || !sample.boot_id ||
+        cell.registration !== reg || !Number.isSafeInteger(ims?.sampled_at) || ims.sampled_at <= 0 ||
+        !Number.isSafeInteger(sample.sample_unix_seconds) || sample.sample_unix_seconds < ims.sampled_at ||
+        !Number.isSafeInteger(sample.sample_age_seconds) || sample.sample_age_seconds < 0) return unknown();
+    // A new network envelope may still contain the previous SIM's IMS reading.
+    const prior = this.priorLineSample;
+    if (prior?.boot === sample.boot_id && ims.sampled_at <= prior.time) return unknown();
+    const age = sample.sample_unix_seconds - ims.sampled_at + sample.sample_age_seconds;
+    if (age >= 25) return unknown();
+    const labels = new Map([['unregistered','IMS 未注册'],['registering','IMS 注册中'],['limited','IMS 注册受限'],['registered','IMS 已注册']]);
+    const label = labels.get(ims.registration);
+    if (!label) return unknown();
+    const ready = ims.registration === 'registered' && ims.voice === 'available';
+    const lte = ims.bearer === 'wwan' && radioGeneration(cell.access_technologies) === '4G';
+    const voice = ready ? (lte ? 'VoLTE 可用' : 'IMS 语音可用') : ims.voice === 'limited'
+      ? 'IMS 语音受限' : ims.voice === 'unavailable' ? 'IMS 语音不可用' : 'IMS 语音待确认';
+    paint(label+' · '+voice,ready?'ready':'limited');
+    this.imsExpiry = setTimeout(unknown,(25-age)*1000);
+  }
+
   renderRegistration(radio) {
     const roaming = roamingStates.has(radio.registration);
     $('topbarOperatorLabel').textContent = roaming ? '漫游网络' : '运营商';
@@ -2698,6 +2794,7 @@ export class DeviceIntegration {
     const radio = currentRadio(this.line,sample);
     $('topbarOperator').textContent = radio.operator || '未知';
     this.renderRegistration(radio);
+    this.renderVoiceStatus(sample);
     const data = this.line?.status === 'ready' && sample?.available === true ? sample.mobile_data : null;
     const state = ordinaryDataStatus(this.line,sample,basic);
     this.updateMobileData?.(data,state,radio.registration);
@@ -3103,6 +3200,7 @@ export class DeviceIntegration {
     const tech = networkTechnology(c);
     const { signal, stale } = this.renderRadioIndicators(c, observedAt);
     this.renderRegistration(c);
+    if (!sample?.cellular?.ims || !isRegistered(c.registration)) this.renderVoiceStatus(null);
     $('topbarOperator').textContent = c.operator || '未知';
     this.renderOverviewCell(state,c,tech,signal,stale);
     $('flowRadio').textContent = tech.split(' / ')[0] || '—';

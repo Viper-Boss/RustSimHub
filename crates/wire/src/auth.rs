@@ -373,6 +373,8 @@ pub enum AuthCommand {
         plan_expiry_date: Option<String>,
         #[serde(default)]
         expected_sim_tag: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        confirmation: Option<String>,
     },
     BindLegacy {
         token: String,
@@ -1339,6 +1341,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
             request_id,
             plan_expiry_date,
             expected_sim_tag,
+            confirmation,
         } => {
             if token.len() != 64
                 || request_id.len() != 36
@@ -1348,6 +1351,9 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 || plan_expiry_date.as_ref().is_some_and(|d| {
                     d.len() != 10 || !d.bytes().all(|b| b.is_ascii_digit() || b == b'-')
                 })
+                || confirmation
+                    .as_ref()
+                    .is_some_and(|s| s.is_empty() || s.len() > 64)
                 || expected_sim_tag
                     .as_ref()
                     .is_some_and(|t| t.len() != 8 || !t.bytes().all(|b| b.is_ascii_hexdigit()))

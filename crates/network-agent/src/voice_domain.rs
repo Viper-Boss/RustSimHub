@@ -164,6 +164,11 @@ pub(crate) fn run(operation: &str) -> Result<()> {
         "--voice-domain-cs-preferred" => Some(2),
         _ => return Err("unsupported voice operation".into()),
     };
+    require_board()?;
+    run_domain(desired)
+}
+
+fn require_board() -> Result<()> {
     if rustix::process::geteuid().as_raw() != 0
         || std::env::consts::ARCH != "aarch64"
         || !std::fs::read("/proc/device-tree/compatible")?
@@ -172,6 +177,71 @@ pub(crate) fn run(operation: &str) -> Result<()> {
     {
         return Err("verified Root UFI00x required".into());
     }
+    Ok(())
+}
+
+// libqmi data/qmi-service-imsa.json, Get IMS Registration/Services Status.
+// Query only. No registration, voice-domain or APN writes in this path.
+fn decode_ims(reg: &Fields, services: &Fields) -> Option<serde_json::Value> {
+    let field = |fields: &Fields, tag| -> Option<u32> {
+        Some(u32::from_le_bytes(
+            fields.get(&tag)?.as_slice().try_into().ok()?,
+        ))
+    };
+    let registration = match field(reg, 0x12)? {
+        0 => "unregistered",
+        1 => "registering",
+        2 => "registered",
+        3 => "limited",
+        _ => return None,
+    };
+    let voice = match field(services, 0x11) {
+        Some(0) => "unavailable",
+        Some(1) => "limited",
+        Some(2) if registration == "registered" => "available",
+        _ => "unknown",
+    };
+    let bearer = match field(services, 0x14) {
+        Some(1) => "wwan",
+        Some(0 | 2) => "wlan",
+        _ => "unknown",
+    };
+    Some(serde_json::json!({"registration": registration, "voice": voice, "bearer": bearer}))
+}
+
+pub(crate) fn read_ims() -> Result<serde_json::Value> {
+    const IMSA: u8 = 0x21;
+    require_board()?;
+    let address = SocketAddr::from_abstract_name(b"qmi-proxy")?;
+    let socket = UnixStream::connect_addr(&address)?;
+    if rustix::net::sockopt::socket_peercred(&socket)?.uid.as_raw() != 0 {
+        return Err("untrusted QMI proxy peer".into());
+    }
+    let mut proxy = Transport {
+        socket,
+        transaction: 0,
+        budget: Duration::from_millis(800),
+    };
+    let mut open = vec![1, PORT.len() as u8, 0];
+    open.extend_from_slice(PORT);
+    proxy.request(0, 0, 0xff00, &open)?;
+    let allocated = proxy.request(0, 0, 0x22, &[1, 1, 0, IMSA])?;
+    let Some([IMSA, client]) = allocated.get(&1).map(Vec::as_slice) else {
+        return Err("invalid IMSA allocation".into());
+    };
+    let client = *client;
+    if client == 0 || client == 255 {
+        return Err("invalid IMSA client".into());
+    }
+    let result = proxy.request(IMSA, client, 0x20, &[]).map(|reg| {
+        let services = proxy.request(IMSA, client, 0x21, &[]).unwrap_or_default();
+        decode_ims(&reg, &services)
+    });
+    proxy.request(0, 0, 0x23, &[1, 2, 0, IMSA, client])?;
+    result?.ok_or_else(|| "no IMS registration status".into())
+}
+
+fn run_domain(desired: Option<u32>) -> Result<()> {
     let address = SocketAddr::from_abstract_name(b"qmi-proxy")?;
     // This mode is a one-shot utility. A timed-out connect returns to main,
     // which exits the utility process; no blocked connector survives there.
@@ -232,6 +302,24 @@ pub(crate) fn run(operation: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn ims_requires_explicit_registration_and_separate_voice_evidence() {
+        let mut reg = Fields::new();
+        let mut svc = Fields::new();
+        assert!(decode_ims(&reg, &svc).is_none());
+        reg.insert(0x12, 2u32.to_le_bytes().to_vec());
+        assert_eq!(decode_ims(&reg, &svc).unwrap()["voice"], "unknown");
+        svc.insert(0x11, 2u32.to_le_bytes().to_vec());
+        svc.insert(0x14, 1u32.to_le_bytes().to_vec());
+        let ready = decode_ims(&reg, &svc).unwrap();
+        assert_eq!(ready["voice"], "available");
+        assert_eq!(ready["bearer"], "wwan");
+        reg.insert(0x12, 1u32.to_le_bytes().to_vec());
+        assert_eq!(decode_ims(&reg, &svc).unwrap()["voice"], "unknown");
+        reg.insert(0x12, vec![2]);
+        assert!(decode_ims(&reg, &svc).is_none());
+    }
+
     const OK: &[u8] = &[2, 4, 0, 0, 0, 0, 0];
     #[test]
     fn malformed_duplicate_and_failed_results_are_denied() {

@@ -1,6 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 #[test]
+fn ims_samples_expire_and_never_cross_registration_or_sim_boundaries() {
+    let mut monitor = ImsMonitor {
+        started: Some(Instant::now()),
+        line: Some(("sim-a".into(), "00101".into(), "home".into())),
+        sample: Some(json!({"registration":"registered"})),
+        reading_at: 100,
+        ..Default::default()
+    };
+    let mut radio = json!({"registration":"home","operator_code":"00101"});
+    monitor.update(&mut radio, "sim-a", 120);
+    assert_eq!(radio["ims"]["sampled_at"], 100);
+    monitor.update(&mut radio, "sim-a", 125);
+    assert!(radio.get("ims").is_none());
+    radio["registration"] = "searching".into();
+    monitor.update(&mut radio, "sim-b", 126);
+    assert!(monitor.line.is_none() && monitor.sample.is_none());
+}
+
+#[test]
 fn zero_is_a_real_counter_baseline_and_idle_speed_is_known_zero() {
     assert_eq!(
         counter_rates(None, (0, 0), Duration::from_secs(2)),

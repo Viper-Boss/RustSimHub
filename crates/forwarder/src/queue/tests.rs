@@ -131,6 +131,35 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
 }
 
 #[test]
+fn delivery_timing_survives_restart_and_ignores_missing_or_future_clocks() {
+    let (d, mut q) = enabled();
+    q.ingest(&binding(), 1, head(6), Some(&message())).unwrap();
+    q.conn
+        .execute_batch("DROP TABLE receipt_timing; UPDATE receipt_display SET recorded_at=NULL")
+        .unwrap();
+    drop(q);
+    let mut q = Queue::open(d.path(), binding()).unwrap();
+    assert_eq!(q.status().unwrap().oldest_pending_seconds, None);
+    q.conn
+        .execute_batch("UPDATE receipt_display SET recorded_at=unixepoch()+3600")
+        .unwrap();
+    assert_eq!(q.status().unwrap().oldest_pending_seconds, None);
+    q.conn
+        .execute_batch("UPDATE receipt_display SET recorded_at=unixepoch()-600")
+        .unwrap();
+    let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+    assert!(q.status().unwrap().oldest_pending_seconds.unwrap() >= 600);
+    assert_eq!(q.status().unwrap().last_confirmed_at, None);
+    q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    let status = q.status().unwrap();
+    assert_eq!(status.oldest_pending_seconds, None);
+    let at = status.last_confirmed_at.unwrap();
+    drop(q);
+    let q = Queue::open(d.path(), binding()).unwrap();
+    assert_eq!(q.status().unwrap().last_confirmed_at, Some(at));
+}
+
+#[test]
 fn receipt_failure_is_atomic_optional_and_follows_retention() {
     let (d, q) = enabled();
     // An older schema has no diagnostic table. The first open must preserve its state.
@@ -1203,8 +1232,10 @@ fn synthetic_test_is_single_target_idempotent_and_survives_pruning_and_restart()
     assert_eq!(body["event"], "forwarding_test");
     assert_eq!(body["text"], SYNTHETIC_NOTICE);
     assert_eq!(body["test"], true);
+    assert_eq!(q.status().unwrap().oldest_pending_seconds, None);
     assert!(body.get("line").is_none() && body.get("sender").is_none());
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    assert_eq!(q.status().unwrap().last_confirmed_at, None);
     assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 0);
     drop(q);
     let mut q = Queue::open(d.path(), binding()).unwrap();
