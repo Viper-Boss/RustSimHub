@@ -1212,7 +1212,12 @@ export class DeviceIntegration {
     const changed = this.prepaidDraftTag && !keepDraft;
     if (!keepDraft) this.prepaidDraftTag = null;
     if (data.sim_ready) {
-      if (this.prepaidTag !== data.sim_tag) this.pendingPrepaidResetId = null;
+      // A lost reply can be followed by a different activity on the same SIM.
+      // Retry only the same confirmation with the previous request ID.
+      if (this.prepaidTag !== data.sim_tag ||
+          (data.pending_activity?.reference && this.pendingPrepaidReference !== data.pending_activity.reference)) {
+        this.pendingPrepaidResetId = null;
+      }
       this.prepaidTag = data.sim_tag;
     }
     this.prepaidData = data;
@@ -1430,6 +1435,7 @@ export class DeviceIntegration {
     const epoch = this.viewEpoch, gen = (this.prepaidGeneration = (this.prepaidGeneration || 0) + 1);
     const requestId = this.pendingPrepaidResetId || crypto.randomUUID();
     this.pendingPrepaidResetId = requestId;
+    this.pendingPrepaidReference = pending?.reference;
     this.syncPrepaidButtons();
     try {
       const planExpiry = $('prepaidMode')?.value === 'plan_expiry' ? ($('prepaidPlanExpiry')?.value || null) : null;
@@ -2719,6 +2725,9 @@ export class DeviceIntegration {
         cell.registration !== reg || !Number.isSafeInteger(ims?.sampled_at) || ims.sampled_at <= 0 ||
         !Number.isSafeInteger(sample.sample_unix_seconds) || sample.sample_unix_seconds < ims.sampled_at ||
         !Number.isSafeInteger(sample.sample_age_seconds) || sample.sample_age_seconds < 0) return unknown();
+    // A new network envelope may still contain the previous SIM's IMS reading.
+    const prior = this.priorLineSample;
+    if (prior?.boot === sample.boot_id && ims.sampled_at <= prior.time) return unknown();
     const age = sample.sample_unix_seconds - ims.sampled_at + sample.sample_age_seconds;
     if (age >= 25) return unknown();
     const labels = new Map([['unregistered','IMS 未注册'],['registering','IMS 注册中'],['limited','IMS 注册受限'],['registered','IMS 已注册']]);

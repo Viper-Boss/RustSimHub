@@ -1259,6 +1259,14 @@ console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM r
   await ui.resetPrepaid();
   assert.equal(writes[0].confirmation,sim.pending_activity.reference);
   assert.equal(get('prepaidBillingPending').hidden,true);
+  ui.renderPrepaid(sim);
+  ui.api.auth=async cmd=>{writes.push(cmd);throw Error('lost reply');};
+  await ui.resetPrepaid();
+  await ui.resetPrepaid();
+  assert.equal(writes[1].request_id,writes[2].request_id);
+  ui.renderPrepaid({...sim,pending_activity:{...sim.pending_activity,reference:'124:outbound_sms'}});
+  await ui.resetPrepaid();
+  assert.notEqual(writes[2].request_id,writes[3].request_id);
   ui.renderPrepaid({...sim,sim_tag:'55667788',confirm_billing:false,pending_activity:null});
   assert.equal(get('prepaidBilling').checked,false);
   assert.equal(get('prepaidBillingOverview').textContent,'');
@@ -1280,6 +1288,12 @@ console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM r
   assert.match(label(),/未确认/);
   ui.renderVoiceStatus({...sample,sample_age_seconds:15});
   assert.doesNotMatch(label(),/VoLTE 可用/);
+  ui.priorLineSample={boot:'a',time:100};
+  ui.renderVoiceStatus({...sample,sample_unix_seconds:111});
+  assert.match(label(),/未确认/);
+  ims.sampled_at=101;
+  ui.renderVoiceStatus(sample);
+  assert.match(label(),/VoLTE 可用/);
   ims.bearer='wlan';
   ui.renderVoiceStatus(sample);
   assert.doesNotMatch(label(),/VoLTE/);
