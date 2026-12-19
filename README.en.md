@@ -4,7 +4,7 @@
 
 **Leave the SIM in a 4G USB stick. Read texts and take calls in your browser.**
 
-[简体中文](README.md) · [Setup](#connect-a-device) · [Field tests](#field-tests) · [Code](#development)
+[简体中文](README.md) · [Setup](#connect-a-device) · [Pair a NAS](#pair-with-nassimhub) · [Field tests](#field-tests) · [Code](#development)
 
 [![Rust CI](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/AGPL--3.0--only-006b62.svg)](LICENSE)
@@ -14,7 +14,7 @@
   <img src="docs/assets/screenshots/overview-porcelain.png" alt="RustSimHub dashboard showing a prepaid SIM countdown, cellular signal, Wi-Fi, forwarding status and temperature" width="100%">
 </picture>
 
-<sub>Console screenshots with sample data · <a href="docs/assets/screenshots/overview-porcelain.png">Light</a> / <a href="docs/assets/screenshots/overview-arctic.png">Dark</a> / <a href="docs/assets/screenshots/mobile-overview.png">Mobile</a></sub>
+<sub>Application 198 · Chinese UI · Synthetic data and masked numbers · <a href="docs/assets/screenshots/overview-porcelain.png">Light</a> / <a href="docs/assets/screenshots/overview-arctic.png">Dark</a> / <a href="docs/assets/screenshots/mobile-overview.png">Mobile</a></sub>
 
 </div>
 
@@ -23,6 +23,8 @@ RustSimHub is open-source firmware for Qualcomm MSM8916 devices. Insert a SIM, p
 > **Developer preview** · Testing focuses on UFI003_MB_V02 and UFI001C boards. This repository contains source and build tools. A general-purpose firmware image is still under evaluation. RustSimHub is free and the project sells no activation keys. [Official repository](https://github.com/Viper-Boss/RustSimHub)
 
 ## Three ways to use a spare SIM
+
+The dashboard and hardware views show application 198. The SMS, call and forwarding examples use an earlier demo build. Layouts may vary.
 
 ### Receive texts while roaming and forward them over Wi-Fi
 
@@ -77,7 +79,7 @@ In activity mode, a confirmed outgoing text, a connected outgoing call or a manu
 <summary><strong>More screenshots of the mobile console, call controls, forwarding and networking</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mobile-overview.png" alt="Mobile dashboard in dark mode" width="36%">
+  <img src="docs/assets/screenshots/mobile-overview.png" alt="Mobile dashboard in the Porcelain theme" width="36%">
   <img src="docs/assets/screenshots/mobile-messages.png" alt="Mobile inbox in light mode" width="36%">
 </p>
 
@@ -101,10 +103,30 @@ Use **Network** to set a monthly data allowance and reset day. On the dashboard,
 
 If the stick **still runs factory firmware**, identify the board, verify a full backup and confirm the recovery procedure first. Boards with the same chipset can have different partition layouts and voice profiles. Use files that match your board. [Hardware baseline](docs/HARDWARE-BASELINE.md) · [Installation package](docs/generic-flash-pack.md) · [Setup and maintenance](docs/release/web5-local-operations.md)
 
+## Pair with NasSimHub
+
+One stick can run on its own. For several SIMs, [NasSimHub](https://github.com/Viper-Boss/NasSimHub/blob/main/README.en.md) gives you a single inbox and a line selector for calls. Each stick keeps its own forwarding rules.
+
+1. Check **Overview** (总览) on the stick. Confirm both cellular registration and Wi-Fi connectivity. Check **Hardware** (硬件状态) for the application version and available space.
+2. On a trusted LAN, open **Devices → SIM node pairing** on the NAS. Select the verified device or enter its LAN address. A compatible, unbound stick can pair with the stick administrator’s credentials. A stick can authorize only one NAS at a time.
+3. To read messages on the NAS while the stick forwards them, keep **Sync messages** on and **Also forward from NAS** off. Control outbound SMS and calls separately for each SIM.
+
+The NAS needs a fresh signal reading for the registered SIM. After swapping cards, check the line and number before sending anything. Keep the management interface and port 7602 on the private network.
+
+<details>
+<summary><strong>Inspect hardware before a signed update</strong></summary>
+
+[![Hardware view with CPU, RAM, storage, temperature and free application space](docs/assets/screenshots/hardware-198.png)](docs/assets/screenshots/hardware-198.png)
+
+Check free space under **应用分区** (application partition). A signed application package must match the board. Wait for the new version to be confirmed before moving to the next device. [Upgrade check](docs/VALIDATION-APPLICATION-198.md#english)
+
+</details>
+
 ## Field tests
 
 | Question | What we observed |
 | --- | --- |
+| Did all four sticks reconnect? | **4 of 4** registered after the upgrade. The NAS received a signal reading and number for each line. We checked 43 console assets per stick and retained versions 197 and 196. Live calls and SMS were outside this check. [Application 198](docs/VALIDATION-APPLICATION-198.md#english) |
 | Did a real text reach a chat? | A UFI001C forwarded an incoming carrier reply. The device recorded a delivery receipt and the recipient confirmed it in the group chat. [Firmware 181](docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md) |
 | Could the caller hear the opening words? | On one outgoing browser call, audio activated about **0.58 seconds** after connection. The caller heard the entire greeting. Longer calls and more carriers still need testing. [Call notes](docs/VALIDATION-APPLICATION-190.md) |
 | What survived an upgrade? | Three devices across two board types completed a signed update. We verified 43 web assets per device, retained three prior versions and confirmed the forwarding service was running on all three. [Firmware 191](docs/VALIDATION-APPLICATION-191.md) |
