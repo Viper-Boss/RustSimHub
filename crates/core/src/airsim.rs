@@ -133,13 +133,27 @@ pub(crate) struct Controller {
     nas_metrics: Option<crate::observer::Metrics>,
 }
 
-fn nas_signal(body: &Value, metrics: Option<&crate::observer::Metrics>) -> Option<u32> {
-    if body.get("cellular_state")?.as_str()? != "registered" {
-        return None;
+// Export only live, line-bound radio facts. An LTE radio is not evidence
+// of IMS registration or a particular voice bearer.
+fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
+    if body["cellular_state"] != "registered" {
+        return;
     }
-    let line = rustsimhub_domain::LineEpoch(body.get("line_epoch")?.as_u64()?);
-    // The observer rejects stale samples, a changed SIM and invalidated bindings.
-    metrics?.lock().ok()?.radio(line)?.signal_percent()
+    let Some(epoch) = body["line_epoch"].as_u64().filter(|n| *n > 0) else {
+        return;
+    };
+    let Some(stats) = metrics.and_then(|m| m.lock().ok()) else {
+        return;
+    };
+    let Some(radio) = stats.radio(rustsimhub_domain::LineEpoch(epoch)) else {
+        return;
+    };
+    if let Some(percent) = radio.signal_percent() {
+        body["signal_percent"] = json!(percent);
+    }
+    body["access_technologies"] = json!(radio.technologies());
+    body["observer_reconnects"] = json!(stats.reconnects);
+    body["observer_storage_errors"] = json!(stats.storage_errors);
 }
 
 fn now_ms() -> i64 {
@@ -1203,11 +1217,7 @@ impl Controller {
                     Outcome::Done(mut response) => {
                         if self.single_peer && target == "/api/status" && response.status == 200 {
                             response.body["pcm_rate"] = json!(pcm_rate);
-                            if let Some(percent) =
-                                nas_signal(&response.body, self.nas_metrics.as_ref())
-                            {
-                                response.body["signal_percent"] = json!(percent);
-                            }
+                            nas_radio(&mut response.body, self.nas_metrics.as_ref());
                             let sample = crate::system_status::snapshot();
                             for key in [
                                 "firmware_epoch",
@@ -1220,6 +1230,10 @@ impl Controller {
                                 "uptime_seconds",
                                 "storage_total_bytes",
                                 "storage_free_bytes",
+                                "data_storage_total_bytes",
+                                "data_storage_free_bytes",
+                                "app_storage_total_bytes",
+                                "app_storage_free_bytes",
                             ] {
                                 response.body[key] = sample[key].clone();
                             }

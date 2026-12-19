@@ -66,6 +66,10 @@ pub(crate) struct Radio {
 }
 
 impl Radio {
+    pub(crate) fn technologies(&self) -> &[&'static str] {
+        &self.access_technologies
+    }
+
     pub(crate) fn signal_percent(&self) -> Option<u32> {
         self.signal_percent
     }
