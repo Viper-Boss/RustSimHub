@@ -194,19 +194,65 @@ fn alive_wrong_uid_hash_caps_duplicate_pid_or_role_rejected() {
         ));
     }
 }
+// A parallel fork can briefly inherit a writer to the fresh fixture
+// before exec closes it. Only retry this pre-start error in the test
+// harness. Never retry a started process or a failed health observation.
+#[cfg(target_os = "linux")]
+fn spawn_probe<T>(mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    use std::io::ErrorKind::ExecutableFileBusy;
+
+    for delay in [1, 2, 4, 8, 16, 32, 64, 128] {
+        match spawn() {
+            Err(e) if e.kind() == ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(delay));
+            }
+            result => return result,
+        }
+    }
+    spawn()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn fixture_retries_only_a_busy_executable_before_spawn() {
+    use std::io::ErrorKind::{ExecutableFileBusy, PermissionDenied};
+
+    let mut attempts = 0;
+    let pid = spawn_probe(|| {
+        attempts += 1;
+        if attempts == 1 {
+            return Err(ExecutableFileBusy.into());
+        }
+        Ok(42)
+    })
+    .unwrap();
+    assert_eq!((pid, attempts), (42, 2));
+
+    let mut failures = 0;
+    let err = spawn_probe::<()>(|| {
+        failures += 1;
+        Err(PermissionDenied.into())
+    })
+    .unwrap_err();
+    assert_eq!(err.kind(), PermissionDenied);
+    assert_eq!(failures, 1);
+}
+
 #[cfg(target_os = "linux")]
 struct ProbeChild(std::process::Child);
 #[cfg(target_os = "linux")]
 impl ProbeChild {
     fn start(executable: &std::path::Path) -> Self {
         let mut child = Self(
-            std::process::Command::new(executable)
-                .arg("30")
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .unwrap(),
+            spawn_probe(|| {
+                std::process::Command::new(executable)
+                    .arg("30")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+            })
+            .unwrap(),
         );
         child.wait_for_executable(executable, || {});
         child
