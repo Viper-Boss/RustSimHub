@@ -6,6 +6,37 @@ use std::{fs, path::Path};
 use tempfile::TempDir;
 
 #[test]
+fn nas_enrollment_is_owner_only_single_use_and_bound_to_one_tls_channel() {
+    let d = directory();
+    let s = Store::open(d.path()).unwrap();
+    let i = directory();
+    let mut a = start(i.path(), &s);
+    let key = SigningKey::from_bytes(&[101; 32]);
+    let _token = owner(&mut a, &key);
+    let pk = key.verifying_key().to_bytes();
+    let channel = [42; 32];
+    let seed = [71; 32];
+    let scopes = &[Scope::CallsControl];
+    let c = a.nas_challenge(pk, channel).unwrap();
+    let sig = key.sign(&c.transcript).to_bytes();
+    assert!(a.nas_enroll(&c.id, &sig, [43; 32], &seed, scopes).is_err());
+    assert!(a.nas_enroll(&c.id, &sig, channel, &seed, scopes).is_err());
+    assert!(a.gateway_session(&seed).is_err());
+    let c = a.nas_challenge(pk, channel).unwrap();
+    let sig = key.sign(&c.transcript).to_bytes();
+    assert!(a.login_finish(&c.id, &sig).is_err());
+    let c = a.nas_challenge(pk, channel).unwrap();
+    let sig = key.sign(&c.transcript).to_bytes();
+    a.nas_enroll(&c.id, &sig, channel, &seed, scopes).unwrap();
+    assert!(a.nas_enroll(&c.id, &sig, channel, &seed, scopes).is_err());
+    assert!(a
+        .nas_challenge(Auth::gateway_public_key(&seed), channel)
+        .is_err());
+    let gateway = a.gateway_session(&seed).unwrap();
+    assert!(a.owner_session(gateway.expose()).is_err());
+}
+
+#[test]
 fn session_continuation_requires_exact_live_bearer_key_and_preserves_owner_freshness() {
     let d = directory();
     let s = Store::open(d.path()).unwrap();

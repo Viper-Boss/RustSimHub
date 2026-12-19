@@ -158,7 +158,7 @@ async fn read_request(stream: &mut (impl AsyncRead + Unpin)) -> Option<(Parsed, 
     Some((parsed, body))
 }
 
-async fn ask(app: &App, command: AuthCommand) -> Option<Value> {
+pub(super) async fn ask(app: &App, command: AuthCommand) -> Option<Value> {
     let mut raw = [0u8; 12];
     getrandom::fill(&mut raw).ok()?;
     let id: String = raw.iter().map(|b| format!("{b:02x}")).collect();

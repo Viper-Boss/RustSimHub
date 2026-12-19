@@ -66,6 +66,10 @@ pub(crate) struct Radio {
 }
 
 impl Radio {
+    pub(crate) fn signal_percent(&self) -> Option<u32> {
+        self.signal_percent
+    }
+
     fn from_modem(properties: &HashMap<String, OwnedValue>) -> Self {
         // MMModemAccessTechnology assigns bits in this order; ANY is a mask,
         // never a report that the modem is using every technology.
