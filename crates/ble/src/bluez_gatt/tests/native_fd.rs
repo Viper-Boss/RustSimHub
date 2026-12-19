@@ -370,8 +370,19 @@ async fn receiver_hup_is_visible_without_any_new_frame_and_cannot_reacquire() {
     .await
     .unwrap();
     drop(socket);
+    // The private D-Bus transport may still be releasing its transferred FD.
+    // Require idle HUP detection within the existing test deadline without
+    // sending any new frame or assuming synchronous descriptor destruction.
     assert_eq!(
-        bounded(export.check_peer_current()).await,
+        bounded(async {
+            loop {
+                match export.check_peer_current().await {
+                    Ok(()) => tokio::time::sleep(Duration::from_millis(10)).await,
+                    error => break error,
+                }
+            }
+        })
+        .await,
         Err(Error::Unavailable)
     );
     assert!(bounded(acquire(

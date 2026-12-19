@@ -15,7 +15,9 @@ const delayDefault = ms => new Promise(resolve => setTimeout(resolve,ms));
 export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confirm:approve=confirm,delay=delayDefault,clock=Date.now,timers=globalThis}) {
   let mode=null,target=null,binding=null,job=null,needsLogin=false,verified=false,message='',bindingMessage='',codeTimer=null;
   const canSwitch = () => signedIn() && verified && !job && !needsLogin && !mode?.pending && mode?.can_switch === true;
-  const nasReady = () => signedIn() && verified && !needsLogin && mode?.effective === 'nassimhub' && !mode.pending;
+  // The NAS controller now also serves USB Ethernet and Wi-Fi. Bluetooth
+  // mode readiness controls only the RFCOMM sidecar, never LAN authorization.
+  const nasReady = () => signedIn() && !needsLogin && !mode?.pending;
   const canChoose = name => canSwitch() && Object.hasOwn(modes,name) && (name !== 'nassimhub' || mode.nas_configured);
   function clearCode() {
     timers.clearTimeout(codeTimer);
@@ -58,7 +60,7 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
     const revoke=$('bt-nas-binding-revoke');
     revoke.disabled=!ready || !!job || binding?.pairings.length!==1;
     if (legacyBinding) revoke.hidden=binding?.pairings.length!==1;
-    $('bt-nas-binding-status').textContent=bindingMessage || (!ready?'启用 NasSimHub 蓝牙后可管理绑定。':
+    $('bt-nas-binding-status').textContent=bindingMessage || (!ready?'请先验证所有者身份。':
       binding?.pairings.length?'已绑定一台 NasSimHub。':binding?'尚未绑定。':'请读取绑定状态。');
   }
   function reset() {

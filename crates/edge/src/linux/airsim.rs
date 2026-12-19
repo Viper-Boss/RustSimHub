@@ -187,7 +187,7 @@ async fn ask(app: &App, command: AuthCommand) -> Option<Value> {
 }
 
 /// One connection: one request, one response, then close.
-async fn handle(
+pub(super) async fn handle(
     app: &App,
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     peer: IpAddr,
@@ -374,6 +374,10 @@ pub(super) async fn serve(app: App, local: impl Fn() -> Vec<IpAddr> + Send + 'st
 
 // Linux-local endpoint for the optional Bluetooth sidecar. Abstract sockets
 // stay available with Wi-Fi down; the accepted UID is verified before any RPC.
+pub(super) async fn handle_nas_pcm(app: &App, stream: tokio::net::UnixStream, peer: IpAddr) {
+    pcm::handle_local(app, stream, peer).await;
+}
+
 pub(super) fn serve_voble(app: &App) -> Result<(), &'static str> {
     use rustsimhub_airsim::voble::{
         LOCAL_CONTROL, LOCAL_PAIRING, LOCAL_PCM, NAS_CONTROL, NAS_PAIRING, NAS_PCM,

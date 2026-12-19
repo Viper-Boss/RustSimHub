@@ -45,6 +45,7 @@ mod airsim;
 mod captive;
 mod installation;
 mod media;
+mod nas_transport;
 mod network_test;
 mod update_preview;
 mod usage_count;
@@ -1198,6 +1199,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         // itself follows (configured, wlan0, usb0): never the wildcard, so never cellular.
         {let configured=configured_addresses.clone();
          tokio::spawn(airsim::serve(app.clone(),move || wanted(&configured).iter().map(|a|a.ip()).collect()));}
+        if app.media.is_some() && captive_listen.is_none() {
+            let configured = configured_addresses.clone();
+            tokio::spawn(nas_transport::serve(app.clone(), acceptor.clone(), move || wanted(&configured).iter().map(|a|a.ip()).collect()));
+        }
         let mut retry_bind=tokio::time::interval(Duration::from_secs(5));retry_bind.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let slots=Arc::new(Semaphore::new(24)); let mut tasks=JoinSet::new();
         let mut term=tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()).map_err(|_|"signal unavailable")?;

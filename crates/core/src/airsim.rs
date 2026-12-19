@@ -226,10 +226,12 @@ fn lock_auth(auth: &Arc<Mutex<Auth>>) -> Result<std::sync::MutexGuard<'_, Auth>,
 }
 
 struct Core<'a> {
+    expected_line: Option<u64>,
+    nas_scope: bool,
     auth: &'a Arc<Mutex<Auth>>,
     seed: Option<&'a Zeroizing<[u8; 32]>>,
     session: &'a mut Option<Zeroizing<String>>,
-    baselines: &'a HashMap<String, InboxCursor>,
+    baselines: &'a mut HashMap<String, InboxCursor>,
     sender: Option<&'a crate::sender::Controller>,
     calls: Option<&'a dyn CallPort>,
     book: &'a mut CallBook,
@@ -276,6 +278,9 @@ impl Core<'_> {
     ) -> Result<(String, Option<CallLease>), BackendError> {
         let token = self.token()?;
         let line = lock_auth(self.auth)?.line_status(&token).map_err(storage)?;
+        if self.expected_line.is_some_and(|epoch| epoch != line.line.0) {
+            return Err(BackendError::Forbidden);
+        }
         let urgent = action == rustsimhub_domain::CallAction::Hangup;
         let prepared = self.call(AuthCommand::PrepareCall {
             token: token.to_string(),
@@ -501,6 +506,15 @@ impl rustsimhub_airsim::Backend for Core<'_> {
     fn authorize(&mut self, _: &str) -> Result<(), BackendError> {
         self.token().map(|_| ())
     }
+    fn require_line(&mut self, _: &str, epoch: u64) -> Result<(), BackendError> {
+        let token = self.token()?;
+        let current = lock_auth(self.auth)?.line_status(&token).map_err(storage)?;
+        if current.line.0 != epoch {
+            return Err(BackendError::Forbidden);
+        }
+        self.expected_line = Some(epoch);
+        Ok(())
+    }
     fn line(&mut self, _: &str) -> Result<Line, BackendError> {
         let token = self.token()?;
         let view = lock_auth(self.auth)?.line_status(&token).map_err(storage)?;
@@ -513,6 +527,9 @@ impl rustsimhub_airsim::Backend for Core<'_> {
             firmware: text("firmware_version"),
             registered: view.status == LineStatus::Ready,
             searching: view.status == LineStatus::Observing,
+            line_epoch: view.line.0,
+            sms_supported: self.sender.is_some(),
+            calls_supported: self.calls.is_some(),
             ..Line::default()
         })
     }
@@ -641,18 +658,26 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         _: i64,
         limit: usize,
     ) -> Result<Vec<Message>, BackendError> {
+        if self.nas_scope {
+            self.acknowledge(pairing_id, &[])?;
+        }
         // Without a recorded starting point nothing older is ever exposed.
         let Some(cursor) = self.baselines.get(pairing_id).cloned() else {
             return Ok(Vec::new());
         };
         let token = self.token()?;
         let mut auth = lock_auth(self.auth)?;
+        let current = if self.nas_scope {
+            Some(auth.line_status(&token).map_err(storage)?.line)
+        } else {
+            None
+        };
         let page = auth
             .inbox(&token, Some(cursor), limit.clamp(1, 32))
             .map_err(storage)?;
         let mut messages = Vec::new();
         for summary in page.messages {
-            if summary.binary {
+            if summary.binary || current.is_some_and(|line| summary.line != line) {
                 continue;
             }
             let detail = auth.sms_detail(&token, summary.id).map_err(storage)?;
@@ -667,6 +692,40 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         messages.reverse();
         Ok(messages)
     }
+    fn acknowledge(&mut self, pairing_id: &str, ids: &[String]) -> Result<(), BackendError> {
+        let Some(mut cursor) = self.baselines.get(pairing_id).cloned() else {
+            return Ok(());
+        };
+        let token = self.token()?;
+        let mut auth = lock_auth(self.auth)?;
+        let current = if self.nas_scope {
+            Some(auth.line_status(&token).map_err(storage)?.line)
+        } else {
+            None
+        };
+        // Advance only over a contiguous acknowledged prefix. A later ACK
+        // must never skip an earlier message that the NAS has not saved.
+        for _ in 0..64 {
+            let page = auth
+                .inbox(&token, Some(cursor.clone()), 1)
+                .map_err(storage)?;
+            let Some(summary) = page.messages.first() else {
+                break;
+            };
+            if !summary.binary
+                && !current.is_some_and(|line| summary.line != line)
+                && !ids.contains(&summary.id)
+            {
+                break;
+            }
+            if page.cursor.seq == cursor.seq {
+                break;
+            }
+            cursor = page.cursor;
+        }
+        self.baselines.insert(pairing_id.to_owned(), cursor);
+        Ok(())
+    }
     fn send_message(
         &mut self,
         _: &str,
@@ -680,6 +739,9 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         }
         let token = self.token()?;
         let line = lock_auth(self.auth)?.line_status(&token).map_err(storage)?;
+        if self.expected_line.is_some_and(|epoch| epoch != line.line.0) {
+            return Err(BackendError::Forbidden);
+        }
         let failed = |reason: &'static str| BackendError::Message(502, reason.into());
         let prepared = self
             .runtime
@@ -999,10 +1061,12 @@ impl Controller {
                     // Messages that arrived before pairing are never shown to the phone.
                     // Without a starting point the pairing shows none at all.
                     let mut core = Core {
+                        expected_line: None,
+                        nas_scope: self.single_peer,
                         auth,
                         seed: inner.seed.as_ref(),
                         session: &mut inner.session,
-                        baselines: &inner.baselines,
+                        baselines: &mut inner.baselines,
                         sender: None,
                         calls: None,
                         book: &mut inner.call_book,
@@ -1041,6 +1105,7 @@ impl Controller {
             } => {
                 let peer: IpAddr = peer.parse().map_err(|_| Error::InvalidInput)?;
                 let now = now_ms();
+                let pcm_rate = inner.pcm_rate;
                 let Inner {
                     gateway,
                     seed,
@@ -1051,6 +1116,8 @@ impl Controller {
                     ..
                 } = inner;
                 let mut core = Core {
+                    expected_line: None,
+                    nas_scope: self.single_peer,
                     auth,
                     seed: seed.as_ref(),
                     session,
@@ -1075,7 +1142,10 @@ impl Controller {
                     &mut core,
                 );
                 let reply = match outcome {
-                    Outcome::Done(response) => {
+                    Outcome::Done(mut response) => {
+                        if self.single_peer && target == "/api/status" && response.status == 200 {
+                            response.body["pcm_rate"] = json!(pcm_rate);
+                        }
                         json!({"status": response.status, "body": response.body})
                     }
                     Outcome::Wait(poll) => {
@@ -1108,6 +1178,8 @@ impl Controller {
                     return Ok(json!({"status": 410, "body": {"error": "poll_expired"}}));
                 };
                 let mut core = Core {
+                    expected_line: None,
+                    nas_scope: self.single_peer,
                     auth,
                     seed: seed.as_ref(),
                     session,

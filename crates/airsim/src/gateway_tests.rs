@@ -18,6 +18,7 @@ struct Fake {
     history: Vec<Call>,
     messages: Vec<Message>,
     log: Vec<String>,
+    sms_keys: Vec<String>,
     fail: Option<BackendError>,
 }
 impl Fake {
@@ -53,6 +54,7 @@ impl Backend for Fake {
             registered: true,
             signal_dbm: Some(-90),
             iccid: "synthetic-iccid".into(),
+            line_epoch: 3,
             ..Line::default()
         })
     }
@@ -102,12 +104,37 @@ impl Backend for Fake {
         _: &str,
         phone: &str,
         text: &str,
-        _: &str,
+        request_id: &str,
     ) -> Result<(), BackendError> {
         self.check()?;
         self.log.push(format!("sms {phone} {text}"));
+        self.sms_keys.push(request_id.into());
         Ok(())
     }
+}
+
+#[test]
+fn nas_sms_operation_id_is_stable_and_old_sim_is_rejected() {
+    let (mut gateway, mut app) = paired();
+    let mut backend = Fake::default();
+    let stale = r#"{"phone":"10010","message":"fixture","expected_line_epoch":2,"operation_id":"request-1"}"#;
+    assert_eq!(
+        app.status(&mut gateway, &mut backend, "POST", "/api/sms/send", stale)
+            .0,
+        403
+    );
+    assert!(backend.sms_keys.is_empty());
+    let current = r#"{"phone":"10010","message":"fixture","expected_line_epoch":3,"operation_id":"request-1"}"#;
+    for _ in 0..2 {
+        assert_eq!(
+            app.ok(&mut gateway, &mut backend, "POST", "/api/sms/send", current)["sent"],
+            true
+        );
+    }
+    let next = current.replace("request-1", "request-2");
+    app.ok(&mut gateway, &mut backend, "POST", "/api/sms/send", &next);
+    assert_eq!(backend.sms_keys[0], backend.sms_keys[1]);
+    assert_ne!(backend.sms_keys[0], backend.sms_keys[2]);
 }
 
 /// The app's half: holds the VoWLAN secret and signs like VoWLANAuth.swift.
