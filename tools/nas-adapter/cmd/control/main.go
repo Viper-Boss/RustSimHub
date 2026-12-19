@@ -2,13 +2,14 @@
 package main
 
 import (
-	control "../../control"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"time"
+
+	"github.com/Viper-Boss/RustSimHub/tools/nas-adapter/control"
 )
 
 func run() error {

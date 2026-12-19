@@ -96,18 +96,18 @@ NAS 接收方如要把结果保存到自己的数据库，应以 `(db_epoch, ent
 
 TLS 保留配置 CA/主机名校验、最低 TLS 1.3、固定设备公钥/绑定 epoch 的会话证明；
 不使用代理、Cookie jar、重定向或自动请求重试。不改变 NAS principal/scope/期限，
-不拿只读 token 请求 v2 或 Owner 接口。新模块只用 Go 标准库，无新增 Go module 或 Cargo 依赖。
+不拿只读 token 请求 v2 或 Owner 接口。新模块只用 Go 标准库，使用独立模块，无第三方 Go 或 Cargo 依赖。
 
 ## 验证与交付
 
 从仓库根目录执行（Go 模块模式关闭是因为原桥本就没有 go.mod）：
 
 ```sh
-export GO111MODULE=off
+export GO111MODULE=on GOWORK=off GOPROXY=off
 export RSH_GOLDEN_FILE="$PWD/crates/compat/src/legacy-golden.json"
-go test -count=1 -v ./tools/nas-adapter
-go vet ./tools/nas-adapter
-CGO_ENABLED=0 go build -o /tmp/rustsimhub-nas-adapter ./tools/nas-adapter
+go -C tools/nas-adapter test -count=1 -v .
+go -C tools/nas-adapter vet .
+CGO_ENABLED=0 go -C tools/nas-adapter build -o /tmp/rustsimhub-nas-adapter .
 cargo test -p rustsimhub-compat --locked
 cargo clippy -p rustsimhub-compat --all-targets --locked -- -D warnings
 cargo fmt --all -- --check

@@ -9,7 +9,7 @@ Mutation传输失败/取消/非法回执/泛化Core错误保留`Failure.Unknown=
 Linux CLI默认不连网，只输出计划。显式`--run`后才加载私有配置/输入并发出一次请求，供负责人将来集成：
 
 ```sh
-GO111MODULE=off CGO_ENABLED=0 go build -o /tmp/nas-control ./tools/nas-adapter/cmd/control
+GOWORK=off GOPROXY=off CGO_ENABLED=0 go -C tools/nas-adapter build -o /tmp/nas-control ./cmd/control
 /tmp/nas-control
 # 以后在已批准环境：/tmp/nas-control --run /private/control.json < /private/command.json
 ```
@@ -20,4 +20,4 @@ GO111MODULE=off CGO_ENABLED=0 go build -o /tmp/nas-control ./tools/nas-adapter/c
 
 旧只读桥`legacy-golden.json`已固定来源`ea019485e5d890a96acae357c52b94c746de837f`及原许可；本次保持其签名/只读语义。未取得可审核的固定旧UI及旧PCM协议，所以不宣称整套旧页面/旧音频已兼容，亦不把原Go服务冒充Rust。
 
-验证：`GO111MODULE=off go test -count=1 -v ./tools/nas-adapter/control ./tools/nas-adapter/cmd/control`、`go vet`；Go实际发出的五个命令逐字段匹配[合成向量](request-vectors.json)，Rust候选测试将同一向量交给真实`rustsimhub_wire::parse_auth_request`。本机TLS服务模拟外部Core回执/断线/拒绝，不冒充已运行真实Core授权或设备通话；原Core真实鉴权/租约回归由全仓测试保留。音频测试用真实Authority消费Ticket取得Permit和真实Pump，仅Pcm为外部合成设备，涵盖LE转换、溢出/丢帧、错误格式/帧、撤销、I/O期间过期/回退、关闭。AGPL-3.0-only，新代码由Codex辅助编写，复用仓库现有协议/媒体模块，无新增第三方Go依赖。
+验证：`GOWORK=off GOPROXY=off go -C tools/nas-adapter test -count=1 -v ./control ./cmd/control`、`go -C tools/nas-adapter vet ./control ./cmd/control`；Go实际发出的五个命令逐字段匹配[合成向量](request-vectors.json)，Rust候选测试将同一向量交给真实`rustsimhub_wire::parse_auth_request`。本机TLS服务模拟外部Core回执/断线/拒绝，不冒充已运行真实Core授权或设备通话；原Core真实鉴权/租约回归由全仓测试保留。音频测试用真实Authority消费Ticket取得Permit和真实Pump，仅Pcm为外部合成设备，涵盖LE转换、溢出/丢帧、错误格式/帧、撤销、I/O期间过期/回退、关闭。AGPL-3.0-only，新代码由Codex辅助编写，复用仓库现有协议/媒体模块，无新增第三方Go依赖。

@@ -13,15 +13,15 @@ The seed is the separately approved NAS key, 32 raw bytes; never the device or o
 Build with CGO_ENABLED=0. For tests, set RSH_GOLDEN_FILE to the committed compat legacy-golden.json; these vectors came from the original Go proto implementation and use synthetic keys/data only.
 
 The bridge now has multiple Go source files; build the directory rather than
-passing only `main.go`. No Go module or third-party Go dependency is added.
+passing only `main.go`. The adapter has a standalone standard-library-only Go module.
 From the repository root on Linux:
 
 ```sh
-export GO111MODULE=off
+export GO111MODULE=on GOWORK=off GOPROXY=off
 export RSH_GOLDEN_FILE="$PWD/crates/compat/src/legacy-golden.json"
-go test -count=1 -v ./tools/nas-adapter
-go vet ./tools/nas-adapter
-CGO_ENABLED=0 go build -o /tmp/rustsimhub-nas-adapter ./tools/nas-adapter
+go -C tools/nas-adapter test -count=1 -v .
+go -C tools/nas-adapter vet .
+CGO_ENABLED=0 go -C tools/nas-adapter build -o /tmp/rustsimhub-nas-adapter .
 ```
 
 Pure-model, signing-vector and loopback TLS tests also run on other platforms;
