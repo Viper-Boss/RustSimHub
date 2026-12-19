@@ -1023,7 +1023,9 @@ def verify_network_policy(page):
     assert page.locator('#policySave').is_disabled()
     fixture('network-applied')
     page.locator('#policyQuery').click()
-    page.wait_for_function("() => document.querySelector('#policyStatus').textContent.includes('已应用')")
+    # The pending copy also contains 已应用. Wait for the final receipt and
+    # the cleared journal before replacing the device sample or reloading.
+    page.wait_for_function("() => document.querySelector('#policyStatus').textContent === '设备已应用流量限额。' && document.querySelector('#policyQuery').hidden")
     assert sum(c['op']=='set_network_policy' for c in fixture()['calls'])==3
     page.keyboard.press('Escape')
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
