@@ -638,6 +638,76 @@ fn input(state: &mut State, boot: &str) -> Result<()> {
     state.last_request = r.request_id;
     Ok(())
 }
+// A single optional reader must never block the data guard, even if the
+// proxy does not accept connections. Discard late results across SIM changes.
+#[derive(Default)]
+struct ImsMonitor {
+    reader: Option<thread::JoinHandle<Option<Value>>>,
+    started: Option<Instant>,
+    sample: Option<Value>,
+    line: Option<(String, String, String)>,
+    observed: i64,
+    reading_at: i64,
+}
+
+impl ImsMonitor {
+    fn update(&mut self, radio: &mut Value, sim: &str, now: i64) {
+        let reg = radio["registration"].as_str().unwrap_or_default();
+        let operator = radio["operator_code"].as_str().unwrap_or_default();
+        let current = (!sim.is_empty()
+            && !operator.is_empty()
+            && matches!(
+                reg,
+                "home" | "roaming" | "home-csfb-not-preferred" | "roaming-csfb-not-preferred"
+            ))
+        .then(|| (sim.to_owned(), operator.to_owned(), reg.to_owned()));
+        if current != self.line {
+            self.line = current;
+            self.sample = None;
+            self.started = None;
+        }
+        if self
+            .reader
+            .as_ref()
+            .is_some_and(thread::JoinHandle::is_finished)
+        {
+            let value = self.reader.take().and_then(|h| h.join().ok()).flatten();
+            if self
+                .started
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(5))
+            {
+                self.sample = value;
+                self.reading_at = self.observed;
+            }
+        }
+        if self.line.is_some()
+            && self.reader.is_none()
+            && self
+                .started
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(20))
+        {
+            self.started = Some(Instant::now());
+            self.observed = now;
+            self.reader = thread::Builder::new()
+                .name("ims-status".into())
+                .spawn(|| crate::voice_domain::read_ims().ok())
+                .ok();
+        }
+        if let Some(value) = self
+            .sample
+            .as_ref()
+            .filter(|_| (0..25).contains(&now.saturating_sub(self.reading_at)))
+        {
+            radio["ims"] = value.clone();
+            radio["ims"]["sampled_at"] = self.reading_at.into();
+            return;
+        }
+        if let Some(obj) = radio.as_object_mut() {
+            obj.remove("ims");
+        }
+    }
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--build-info"] {
@@ -720,6 +790,7 @@ pub fn run() -> Result<()> {
     let mut last_counter = None;
     let mut last_radio = Instant::now() - Duration::from_secs(30);
     let mut radio = json!({"available":false});
+    let mut ims = ImsMonitor::default();
     let mut sim = String::new();
     let mut applied: Option<(Vec<String>, Option<u64>, String)> = None;
     let mut last_save = Instant::now();
@@ -824,6 +895,7 @@ pub fn run() -> Result<()> {
             },
             || mobile_data_radio(&state.salt),
         );
+        ims.update(&mut radio, &sim, timestamp);
         let sms_storage = sms_storage::current(&boot, &sim);
         let status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
         publish(OUTPUT, "status.json", &status, 0o640)?;

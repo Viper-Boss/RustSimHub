@@ -70,6 +70,10 @@ impl State {
 pub struct Status {
     pub enabled: bool,
     pub generation: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oldest_pending_seconds: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_confirmed_at: Option<i64>,
     pub queued: usize,
     pub in_flight: usize,
     pub unknown: usize,
@@ -460,7 +464,27 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                 |r| r.get(0),
             )
             .optional()?;
+        // Only report known times from this policy generation. A test probe
+        // cannot establish real delivery. Compare queue age on the device.
+        let oldest_pending_seconds = self.conn.query_row(
+            "SELECT unixepoch()-min(coalesce(t.requeued_at,d.recorded_at))
+             FROM jobs j LEFT JOIN receipt_display d ON d.seq=j.seq
+             LEFT JOIN receipt_timing t ON t.seq=j.seq
+             WHERE j.generation=? AND j.state IN ('queued','in_flight') AND j.purpose!='test'
+             AND coalesce(t.requeued_at,d.recorded_at) BETWEEN 1 AND unixepoch()",
+            [m.generation],
+            |r| r.get(0),
+        )?;
+        let last_confirmed_at = self.conn.query_row(
+            "SELECT max(t.confirmed_at) FROM receipt_timing t JOIN jobs j ON j.seq=t.seq
+             WHERE j.generation=? AND j.state='confirmed' AND j.purpose!='test'
+             AND t.confirmed_at BETWEEN 1 AND unixepoch()",
+            [m.generation],
+            |r| r.get(0),
+        )?;
         Ok(Status {
+            oldest_pending_seconds,
+            last_confirmed_at,
             enabled: m.enabled,
             generation: m.generation as u64,
             queued: count("queued")?,
@@ -982,6 +1006,13 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             )
             .optional()?
             .ok_or(Error::Stale)?;
+        if state == State::Confirmed {
+            tx.execute(
+                "INSERT OR REPLACE INTO receipt_timing(seq,confirmed_at)
+                 SELECT seq,unixepoch() FROM jobs WHERE seq=? AND purpose!='test'",
+                [seq],
+            )?;
+        }
         if let Some(reason) = failure_reason {
             log::record_failure(&tx, seq, reason)?;
         }

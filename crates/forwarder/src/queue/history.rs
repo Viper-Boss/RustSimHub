@@ -628,6 +628,10 @@ impl Queue {
                     return Err(Error::Conflict);
                 }
                 tx.execute("DELETE FROM receipt_failure WHERE seq=?", [seq])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO receipt_timing(seq,requeued_at) VALUES(?,unixepoch())",
+                    [seq],
+                )?;
             } else {
                 tx.execute("INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,request) VALUES(?,?,?,?,?,?,'queued',?)", params![delivery.id,delivery.message_id,delivery.target_id,delivery.rule_id,generation as i64,line.0 as i64,request.as_str()])?;
             }

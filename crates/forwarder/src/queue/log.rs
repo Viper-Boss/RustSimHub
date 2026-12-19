@@ -12,6 +12,13 @@ pub(super) const DISPLAY_TRIGGER: &str = "record_display_time AFTER INSERT ON jo
  INSERT INTO receipt_display(seq,recorded_at) VALUES(NEW.seq,unixepoch());
 END";
 
+// Keep the original receipt timestamp intact across manual retries.
+pub(super) const TIMING_TABLE: &str = "receipt_timing (
+ seq INTEGER PRIMARY KEY REFERENCES jobs(seq) ON DELETE CASCADE,
+ requeued_at INTEGER,
+ confirmed_at INTEGER
+) STRICT";
+
 pub(super) const FAILURE_TABLE: &str = "receipt_failure (
  seq INTEGER PRIMARY KEY REFERENCES jobs(seq) ON DELETE CASCADE,
  reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 48)
@@ -21,7 +28,8 @@ pub(super) fn ensure(connection: &Connection) -> Result<()> {
     connection.execute_batch(&format!(
         "CREATE TABLE IF NOT EXISTS {DISPLAY_TABLE};
          CREATE TRIGGER IF NOT EXISTS {DISPLAY_TRIGGER};
-         CREATE TABLE IF NOT EXISTS {FAILURE_TABLE};"
+         CREATE TABLE IF NOT EXISTS {FAILURE_TABLE};
+         CREATE TABLE IF NOT EXISTS {TIMING_TABLE};"
     ))?;
     Ok(())
 }

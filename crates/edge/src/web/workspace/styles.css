@@ -1734,6 +1734,12 @@ svg {
 #safeSnapshot::backdrop { background:#090c0d }
 #safeSnapshot[open] { display:grid; place-items:center; overflow:auto }
 #safeSnapshot section { width:min(92vw,480px); padding:clamp(18px,5vw,36px); border:1px solid var(--border); border-radius:24px; background:var(--surface); }
+#resourceWarnings:not([hidden]) { display:block; margin-bottom:16px; padding:14px 18px; color:var(--text); border-inline-start:4px solid var(--orange); line-height:1.6 }
+#overviewForwardReceipt:not([hidden]) { display:block; font-variant-numeric:tabular-nums; white-space:normal; overflow-wrap:anywhere }
+#voiceReadiness:not([hidden]) { margin-block:12px; line-height:1.6; font-size:14px; color:var(--text-2); overflow-wrap:anywhere }
+#voiceReadiness[data-tone="ready"] { color:var(--teal) }
+#voiceReadiness[data-tone="limited"], #prepaidBillingPending, #prepaidBillingOverview { color:var(--orange) }
+#prepaidBillingRow small { line-height:1.6; display:block; margin-top:4px }
 #safeSnapshot h2 { margin:12px 0 }
 #safeSnapshot p { color:var(--text-2); line-height:1.7; font-size:14px }
 #safeSnapshot dl { display:grid; grid-template-columns:1fr auto; gap:16px; margin:24px 0 }

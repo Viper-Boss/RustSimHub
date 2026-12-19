@@ -493,6 +493,21 @@ console.log('PASS slow refresh cannot override phone state or discard a forwardi
   response={...good,queued:2,in_flight:1};
   await ui.readForwardingHealth();
   assert.match(detail(),/待发 2.*递送中 1/);
+  const alerts=[];
+  ui.toast=msg=>alerts.push(msg);
+  response={...good,queued:1,oldest_pending_seconds:299};
+  await ui.readForwardingHealth();
+  assert.equal(healthy(),true);
+  response={...response,oldest_pending_seconds:300,last_confirmed_at:1781481600};
+  await ui.readForwardingHealth();
+  await ui.readForwardingHealth();
+  assert.equal(state(),'转发积压');
+  assert.match(detail(),/5 分钟/);
+  assert.match(get('overviewForwardReceipt').textContent,/通道确认/);
+  assert.equal(alerts.length,1);
+  response=good;
+  await ui.readForwardingHealth();
+  assert.equal(get('overviewForwardReceipt').hidden,true);
   response={...good,queued:null};
   await ui.readForwardingHealth();
   assert.doesNotMatch(detail(),/队列为空/);
@@ -1229,6 +1244,55 @@ console.log('PASS resource chart metric toggles, cursor retention, dynamic tempe
 console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM replacement and logout');
 
 {
+  let accept=false;
+  const {ui,get}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto,window:{confirm:()=>accept}});
+  const sim={sim_ready:true,sim_tag:'11223344',enabled:true,status:'ok',targets:[],mode:'days',confirm_billing:true,
+    pending_activity:{when:'2026-06-21',label:'主动短信发送成功',reference:'123:outbound_sms'}};
+  ui.renderPrepaid(sim);
+  const writes=[];
+  ui.api.auth=async cmd=>{writes.push(cmd);return {...sim,pending_activity:null};};
+  assert.equal(get('prepaidBilling').checked,true);
+  assert.match(get('prepaidBillingOverview').textContent,/核对/);
+  await ui.resetPrepaid();
+  assert.equal(writes.length,0);
+  accept=true;
+  await ui.resetPrepaid();
+  assert.equal(writes[0].confirmation,sim.pending_activity.reference);
+  assert.equal(get('prepaidBillingPending').hidden,true);
+  ui.renderPrepaid({...sim,sim_tag:'55667788',confirm_billing:false,pending_activity:null});
+  assert.equal(get('prepaidBilling').checked,false);
+  assert.equal(get('prepaidBillingOverview').textContent,'');
+  console.log('PASS billing confirmation requires user action and clears across SIMs');
+}
+
+{
+  let expire;
+  const {ui,get}=fixture(null,Date,{setTimeout:f=>{expire=f;return 1;},clearTimeout(){}});
+  const ims={sampled_at:100,registration:'registered',voice:'available',bearer:'wwan'};
+  const sample={available:true,boot_id:'a',sample_age_seconds:2,sample_unix_seconds:110,
+    cellular:{available:true,registration:'home',access_technologies:['lte'],ims}};
+  const label=()=>get('voiceReadiness').textContent;
+  ui.line={status:'ready'};
+  ui.registration='home';
+  ui.renderVoiceStatus(sample);
+  assert.match(label(),/VoLTE 可用/);
+  expire();
+  assert.match(label(),/未确认/);
+  ui.renderVoiceStatus({...sample,sample_age_seconds:15});
+  assert.doesNotMatch(label(),/VoLTE 可用/);
+  ims.bearer='wlan';
+  ui.renderVoiceStatus(sample);
+  assert.doesNotMatch(label(),/VoLTE/);
+  ui.registration='home-sms-only';
+  ui.renderVoiceStatus(sample);
+  assert.match(label(),/仅支持短信/);
+  ui.line.status='absent';
+  ui.renderVoiceStatus(sample);
+  assert.equal(label(),'');
+  console.log('PASS voice registration is separate from LTE, cellular voice and call control');
+}
+
+{
   const {ui,get}=fixture(null,Date,{TextEncoder,crypto:globalThis.crypto});
   const sim={sim_ready:true,sim_tag:'11223344',enabled:true,status:'ok',targets:[]};
   ui.renderPrepaid(sim);
@@ -1899,6 +1963,9 @@ console.log('PASS Issue #310 (2): call number hydration isolated across SIM swap
     app_storage_total_bytes:67108864, app_storage_free_bytes:33554432, memory_available_bytes:fake});
   assert.equal(JSON.stringify(result).includes(fake), false);
   assert.equal(result.advice.length, 2);
+  const low=snapshot({memory_total_bytes:100,memory_available_bytes:10,data_storage_total_bytes:100,data_storage_free_bytes:9});
+  assert.match(low.advice.join(' '),/内存/);
+  assert.match(low.advice.join(' '),/数据分区/);
   assert.equal(snapshot(null).rows.every(([,value]) => value === '—'), true);
   assert.equal(snapshot({app_storage_total_bytes:1,app_storage_free_bytes:2}).rows[4][1], '—');
 }

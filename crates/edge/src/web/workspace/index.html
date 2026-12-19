@@ -194,6 +194,7 @@
         <div class="heading-actions"><span class="sync-time"><svg class="i"><use href="#i-clock"/></svg><time id="syncTime">等待登录</time></span><button class="button primary" id="quickSmsButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div>
       </div>
 
+      <a id="resourceWarnings" class="card resource-warning" href="#hardware" hidden></a>
       <article class="card prepaid-card" id="prepaidCountdownCard" hidden aria-labelledby="prepaidOverviewTitle">
         <div class="prepaid-head">
           <div>
@@ -214,6 +215,7 @@
             <div><span>下次提醒日</span><strong id="prepaidNextReminderValue">—</strong></div>
           </div>
         </div>
+        <p class="muted-copy prepaid-note" id="prepaidBillingOverview" role="status" hidden></p>
         <p class="muted-copy prepaid-note" id="prepaidOverviewNote" role="status"></p>
         <div class="prepaid-receipt" id="prepaidOverviewReceipt" hidden>
           <div role="status"><span id="prepaidOverviewEvent"></span><strong id="prepaidOverviewResult"></strong></div>
@@ -283,7 +285,7 @@
           <span class="metric-icon lime"><svg class="i" aria-hidden="true"><use href="#i-forward"/></svg></span>
           <a href="#forwarding" aria-label="查看转发记录与设置">
             <h3>转发服务</h3>
-            <span role="status"><strong id="overviewForwardState">待刷新</strong><small id="overviewForwardDetail">查看投递队列与服务状态</small></span>
+            <span role="status"><strong id="overviewForwardState">待刷新</strong><small id="overviewForwardDetail">查看投递队列与服务状态</small><small id="overviewForwardReceipt" hidden></small></span>
           </a>
           <button type="button" class="icon-button" id="overviewForwardCheck" aria-label="刷新转发状态" title="刷新转发状态">
             <svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>
@@ -495,6 +497,7 @@
         <div class="phone-side">
           <article class="card live-phone-card" tabindex="-1" aria-label="通话控制">
             <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
+            <div class="voice-readiness" id="voiceReadiness" role="status" hidden></div>
             <div class="phone-call-meta" id="phoneCallMeta" hidden>
               <div class="phone-session">
                 <span class="phone-session-icon" aria-hidden="true"><svg class="i"><use href="#i-phone"/></svg></span>
@@ -1164,6 +1167,11 @@
               <label class="field-label">提醒推送渠道（复用已有转发目标）<select id="prepaidTargetId"><option value="">未选择推送渠道</option></select></label>
             </div>
             <label class="field-label">到期前提醒所需操作说明<input id="prepaidActionHint" maxlength="160" autocomplete="off" placeholder="例如：发送一条计费短信或拨打并接通一通非免费电话"></label>
+            <label class="switch-row" id="prepaidBillingRow">
+              <span><strong>严格保号模式</strong><small>发送短信或接通外呼后，核对计费再按通信日重计。未确认前仍按原日期提醒。</small></span>
+              <input type="checkbox" id="prepaidBilling">
+            </label>
+            <p class="muted-copy" id="prepaidBillingPending" role="status" hidden></p>
             <p class="muted-copy" id="prepaidPresetNote"></p>
             <p class="muted-copy" id="prepaidTargetWarning" hidden></p>
             <div class="prepaid-receipt" id="prepaidSettingsReceipt" hidden>

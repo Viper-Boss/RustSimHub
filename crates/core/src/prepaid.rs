@@ -63,6 +63,10 @@ pub struct SimConfig {
     #[serde(default)]
     pub alias: String,
     #[serde(default)]
+    pub confirm_billing: bool,
+    #[serde(default)]
+    pub pending_activity: Option<(i64, String)>,
+    #[serde(default)]
     pub mode: Mode,
     #[serde(default = "default_preset")]
     pub preset: String,
@@ -109,6 +113,8 @@ impl Default for SimConfig {
         Self {
             enabled: false,
             alias: String::new(),
+            confirm_billing: false,
+            pending_activity: None,
             mode: Mode::default(),
             preset: default_preset(),
             last_activity_at: None,
@@ -276,6 +282,8 @@ fn reason_label(reason: &str) -> &'static str {
     match reason {
         "outbound_sms" => "主动短信发送成功",
         "outbound_call" => "主动外呼已接通",
+        "confirmed_sms" => "已核对短信计费",
+        "confirmed_call" => "已核对通话计费",
         "manual_reset" => "手动重新计时",
         "manual_date" => "手动录入有效日期",
         "plan_confirmed" => "手动确认新套餐截止日",
@@ -476,6 +484,16 @@ pub fn apply_communication_event(
     if !push_seen(cfg, event_id) {
         return None;
     }
+    if cfg.confirm_billing {
+        if cfg
+            .pending_activity
+            .as_ref()
+            .is_none_or(|(at, _)| now_unix >= *at)
+        {
+            cfg.pending_activity = Some((now_unix, reason.to_owned()));
+        }
+        return None;
+    }
     let today = local_date(now_unix, cfg.timezone_offset_minutes);
     cfg.last_activity_at = Some(now_unix);
     cfg.last_activity_date = Some(today.format());
@@ -485,18 +503,66 @@ pub fn apply_communication_event(
     build_reset_notice(sim_id, cfg, reason, event_id, now_unix)
 }
 
+// Confirm only the displayed activity. A later confirmation must not add
+// extra days, or silently confirm a newer event seen in another tab.
+fn confirm_activity(
+    cfg: &mut SimConfig,
+    expected: Option<&str>,
+    now: i64,
+) -> std::result::Result<(i64, &'static str), &'static str> {
+    if !cfg.confirm_billing || matches!(cfg.mode, Mode::PlanExpiry) {
+        return if expected.is_none() {
+            Ok((now, "manual_reset"))
+        } else {
+            Err("mode_changed")
+        };
+    }
+    match cfg.pending_activity.as_ref() {
+        Some((at, kind)) if *at <= now && expected == Some(format!("{at}:{kind}").as_str()) => {
+            let reason = match kind.as_str() {
+                "outbound_sms" => "confirmed_sms",
+                "outbound_call" => "confirmed_call",
+                _ => return Err("activity_changed"),
+            };
+            let when = *at;
+            cfg.pending_activity = None;
+            Ok((when, reason))
+        }
+        None if expected == Some("manual") => Ok((now, "manual_reset")),
+        _ => Err("activity_changed"),
+    }
+}
+
 /// Apply a manual reset (or plan expiry confirmation) deduplicated by request_id.
-pub fn apply_manual_reset(
+#[cfg(test)]
+fn apply_manual_reset(
     store: &mut StoreFile,
     sim_id: &str,
     request_id: &str,
     plan_expiry_date: Option<String>,
     now_unix: i64,
 ) -> std::result::Result<Option<OutboundNotice>, &'static str> {
+    reset_checked(store, sim_id, request_id, plan_expiry_date, now_unix, None)
+}
+
+fn reset_checked(
+    store: &mut StoreFile,
+    sim_id: &str,
+    request_id: &str,
+    plan_expiry_date: Option<String>,
+    now_unix: i64,
+    confirmation: Option<&str>,
+) -> std::result::Result<Option<OutboundNotice>, &'static str> {
     let cfg = store.sims.entry(sim_id.to_owned()).or_default();
     if !cfg.enabled {
         return Err("prepaid_disabled");
     }
+    let event_id = format!("manual:{request_id}");
+    if cfg.seen_events.contains(&event_id) {
+        return Ok(None);
+    }
+    let confirmed_at = now_unix;
+    let (now_unix, manual_reason) = confirm_activity(cfg, confirmation, now_unix)?;
     let reason = if matches!(cfg.mode, Mode::PlanExpiry) {
         let Some(ref exp) = plan_expiry_date else {
             return Err("plan_expiry_required");
@@ -511,9 +577,8 @@ pub fn apply_manual_reset(
                 return Err("invalid_date");
             }
         }
-        "manual_reset"
+        manual_reason
     };
-    let event_id = format!("manual:{request_id}");
     if !push_seen(cfg, &event_id) {
         return Ok(None);
     }
@@ -524,7 +589,13 @@ pub fn apply_manual_reset(
     cfg.last_activity_at = Some(now_unix);
     cfg.last_activity_date = Some(today.format());
     cfg.last_reason = Some(reason.to_owned());
-    Ok(build_reset_notice(sim_id, cfg, reason, &event_id, now_unix))
+    Ok(build_reset_notice(
+        sim_id,
+        cfg,
+        reason,
+        &event_id,
+        confirmed_at,
+    ))
 }
 
 /// Evaluate whether the active SIM needs a daily reminder right now (15..=1 days left).
@@ -1032,6 +1103,11 @@ fn status_json(
         "sim_tag": short_sim,
         "enabled": cfg.enabled,
         "alias": cfg.alias,
+        "confirm_billing": cfg.confirm_billing,
+        "pending_activity": cfg.pending_activity.as_ref().map(|(at, kind)| json!({
+            "reference":format!("{at}:{kind}"), "when":format_local_datetime(*at, cfg.timezone_offset_minutes),
+            "label":reason_label(kind)
+        })),
         "mode": mode_str,
         "days": days,
         "months": months,
@@ -1111,6 +1187,9 @@ pub fn api_configure(
         return Err(Error::Busy);
     }
     let mut next_cfg = store.sims.get(&sim_id).cloned().unwrap_or_default();
+    if let Some(strict) = obj.get("confirm_billing") {
+        next_cfg.confirm_billing = strict.as_bool().ok_or(Error::InvalidInput)?;
+    }
     if let Some(enabled) = obj.get("enabled") {
         next_cfg.enabled = enabled.as_bool().ok_or(Error::InvalidInput)?;
     }
@@ -1225,6 +1304,16 @@ pub fn api_configure(
         }
         next_cfg.action_hint = trimmed.to_owned();
     }
+    if !next_cfg.enabled
+        || !next_cfg.confirm_billing
+        || matches!(next_cfg.mode, Mode::PlanExpiry)
+        || store
+            .sims
+            .get(&sim_id)
+            .is_some_and(|old| old.last_activity_date != next_cfg.last_activity_date)
+    {
+        next_cfg.pending_activity = None;
+    }
     let now = now_unix();
     let (clear_state, cancel_daily, cancel_reset) =
         configure_notice_cancellation(store.sims.get(&sim_id), &next_cfg, now);
@@ -1268,6 +1357,7 @@ pub fn api_reset(
     request_id: String,
     plan_expiry_date: Option<String>,
     expected_sim_tag: Option<String>,
+    confirmation: Option<String>,
 ) -> Result<Value> {
     auth.authorize(token, Scope::NetworkManage)?;
     let (line, line_status, fp) = auth.current_sim_fingerprint()?;
@@ -1287,8 +1377,15 @@ pub fn api_reset(
         let mut rt = runtime().lock().map_err(|_| Error::Busy)?;
         let original = rt.store()?;
         let mut staged = original.clone();
-        let notice = apply_manual_reset(&mut staged, &sim_id, &request_id, plan_expiry_date, now)
-            .map_err(|_| Error::InvalidInput)?;
+        let notice = reset_checked(
+            &mut staged,
+            &sim_id,
+            &request_id,
+            plan_expiry_date,
+            now,
+            confirmation.as_deref(),
+        )
+        .map_err(|_| Error::InvalidInput)?;
         let changed = staged.sims.get(&sim_id) != original.sims.get(&sim_id);
         if changed {
             if !active_card(auth, line, fp) {
@@ -1411,6 +1508,47 @@ mod tests {
             target_id: Some("11111111-1111-4111-8111-111111111111".into()),
             ..SimConfig::default()
         }
+    }
+
+    #[test]
+    fn billing_confirmation_preserves_deadline_until_verified_and_uses_event_date() {
+        let mut store = StoreFile::default();
+        let legacy: SimConfig = serde_json::from_str("{}").unwrap();
+        assert!(!legacy.confirm_billing);
+        let mut cfg = enabled_sim(180, "2026-01-01", 480);
+        cfg.confirm_billing = true;
+        let before = cfg.last_activity_date.clone();
+        store.sims.insert("a".into(), cfg);
+        let at = ts(2026, 6, 20, 23);
+        assert!(apply_communication_event(&mut store, "a", "sms:x", "outbound_sms", at).is_none());
+        let mut store: StoreFile =
+            serde_json::from_slice(&serde_json::to_vec(&store).unwrap()).unwrap();
+        assert_eq!(store.sims["a"].last_activity_date, before);
+        assert!(due_daily_reminder(&store, "a", at).is_some());
+        assert!(reset_checked(&mut store, "a", "x", None, at, None).is_err());
+        let next = at + 10;
+        apply_communication_event(&mut store, "a", "call:y", "outbound_call", next);
+        let stale = format!("{at}:outbound_sms");
+        assert!(reset_checked(&mut store, "a", "x", None, next, Some(&stale)).is_err());
+        let proof = format!("{next}:outbound_call");
+        let notice = reset_checked(&mut store, "a", "x", None, next + 86400, Some(&proof))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            store.sims["a"].last_activity_date.as_deref(),
+            Some("2026-06-21")
+        );
+        assert!(notice.text.contains("已核对通话计费"));
+        assert!(store.sims["a"].pending_activity.is_none());
+        assert!(
+            reset_checked(&mut store, "a", "x", None, next + 86400, Some(&proof))
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            apply_communication_event(&mut store, "a", "call:y", "outbound_call", next).is_none()
+        );
+        assert!(store.sims["a"].pending_activity.is_none());
     }
 
     #[test]
