@@ -1384,3 +1384,23 @@ fn nas_signal_requires_a_fresh_sample_for_the_registered_sim() {
     drop(guard);
     assert_eq!(nas_signal(&body, Some(&metrics)), None);
 }
+
+#[test]
+fn nas_sim_uses_observed_state_instead_of_redacted_identifiers() {
+    for (state, name, inserted) in [
+        (LineStatus::Ready, "ready", json!(true)),
+        (LineStatus::Observing, "observing", json!(true)),
+        (LineStatus::Locked, "locked", json!(true)),
+        (LineStatus::Absent, "absent", json!(false)),
+        (LineStatus::Unavailable, "unavailable", Value::Null),
+    ] {
+        let mut body = json!({"line_epoch":7,"iccid":"","imsi":"","sim_inserted":false});
+        nas_sim(&mut body, Some((6, state)));
+        assert!(body.get("sim_state").is_none());
+        nas_sim(&mut body, Some((7, state)));
+        assert_eq!(body["sim_state"], name);
+        assert_eq!(body["sim_inserted"], inserted);
+        assert_eq!(body["iccid"], "");
+        assert_eq!(body["imsi"], "");
+    }
+}
