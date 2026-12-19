@@ -156,6 +156,22 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
     body["observer_storage_errors"] = json!(stats.storage_errors);
 }
 
+// The NAS view omits SIM identifiers. Do not infer removal from their absence.
+// Only use the observation that generated this exact line response.
+fn nas_sim(body: &mut Value, observed: Option<(u64, LineStatus)>) {
+    let Some((_, state)) =
+        observed.filter(|(epoch, _)| body["line_epoch"].as_u64() == Some(*epoch))
+    else {
+        return;
+    };
+    body["sim_state"] = json!(state);
+    body["sim_inserted"] = match state {
+        LineStatus::Ready | LineStatus::Locked | LineStatus::Observing => json!(true),
+        LineStatus::Absent => json!(false),
+        LineStatus::Unavailable => Value::Null,
+    };
+}
+
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -251,6 +267,7 @@ fn lock_auth(auth: &Arc<Mutex<Auth>>) -> Result<std::sync::MutexGuard<'_, Auth>,
 
 struct Core<'a> {
     expected_line: Option<u64>,
+    observed_sim: Option<(u64, LineStatus)>,
     nas_scope: bool,
     auth: &'a Arc<Mutex<Auth>>,
     seed: Option<&'a Zeroizing<[u8; 32]>>,
@@ -544,6 +561,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         let view = lock_auth(self.auth)?.line_status(&token).map_err(storage)?;
         let system = crate::system_status::snapshot();
         let text = |name: &str| system[name].as_str().unwrap_or("").to_owned();
+        self.observed_sim = Some((view.line.0, view.status));
         Ok(Line {
             device_name: "RustSimHub".into(),
             manufacturer: "RustSimHub".into(),
@@ -1134,6 +1152,7 @@ impl Controller {
                     // Without a starting point the pairing shows none at all.
                     let mut core = Core {
                         expected_line: None,
+                        observed_sim: None,
                         nas_scope: self.single_peer,
                         auth,
                         seed: inner.seed.as_ref(),
@@ -1189,6 +1208,7 @@ impl Controller {
                 } = inner;
                 let mut core = Core {
                     expected_line: None,
+                    observed_sim: None,
                     nas_scope: self.single_peer,
                     auth,
                     seed: seed.as_ref(),
@@ -1217,6 +1237,7 @@ impl Controller {
                     Outcome::Done(mut response) => {
                         if self.single_peer && target == "/api/status" && response.status == 200 {
                             response.body["pcm_rate"] = json!(pcm_rate);
+                            nas_sim(&mut response.body, core.observed_sim);
                             nas_radio(&mut response.body, self.nas_metrics.as_ref());
                             let sample = crate::system_status::snapshot();
                             for key in [
@@ -1271,6 +1292,7 @@ impl Controller {
                 };
                 let mut core = Core {
                     expected_line: None,
+                    observed_sim: None,
                     nas_scope: self.single_peer,
                     auth,
                     seed: seed.as_ref(),

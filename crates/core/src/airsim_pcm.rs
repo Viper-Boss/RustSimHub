@@ -39,6 +39,7 @@ fn context<'a>(
 ) -> Core<'a> {
     Core {
         expected_line: None,
+        observed_sim: None,
         nas_scope: false,
         auth,
         seed: inner.seed.as_ref(),

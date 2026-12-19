@@ -535,7 +535,7 @@ fn confirm_activity(
 
 /// Apply a manual reset (or plan expiry confirmation) deduplicated by request_id.
 #[cfg(test)]
-fn apply_manual_reset(
+pub(crate) fn apply_manual_reset(
     store: &mut StoreFile,
     sim_id: &str,
     request_id: &str,
