@@ -1891,3 +1891,14 @@ console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, igno
   }
 }
 console.log('PASS Issue #310 (2): call number hydration isolated across SIM swaps, historical rows, session renewal, same-SIM recovery, 403 & backoff');
+
+{
+  const snapshot = new vm.Script(source.slice(source.indexOf('const applicationVersion ='), source.indexOf('function renderAppSpace(')) + '\nsafeSnapshot;').runInNewContext();
+  const fake = 'example-private-value';
+  const result = snapshot({firmware_epoch:fake, phone:fake, ip:fake, temperature_c:78,
+    app_storage_total_bytes:67108864, app_storage_free_bytes:33554432, memory_available_bytes:fake});
+  assert.equal(JSON.stringify(result).includes(fake), false);
+  assert.equal(result.advice.length, 2);
+  assert.equal(snapshot(null).rows.every(([,value]) => value === '—'), true);
+  assert.equal(snapshot({app_storage_total_bytes:1,app_storage_free_bytes:2}).rows[4][1], '—');
+}

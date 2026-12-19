@@ -31,6 +31,30 @@ const applicationVersion = sample => Number.isSafeInteger(sample?.firmware_epoch
   ? '固件 '+sample.firmware_epoch
   : Number.isSafeInteger(sample?.build_epoch) && sample.build_epoch > 0 ? '固件 '+sample.build_epoch : null;
 
+// Only typed numeric readings enter the shareable view. No screen capture,
+// DOM cloning or free-form diagnostic strings from devices.
+function safeSnapshot(sample) {
+  const s = sample || {};
+  const number = (v, unit, divisor = 1, max = Number.MAX_SAFE_INTEGER) =>
+    Number.isFinite(v) && v >= 0 && v <= max ? Math.floor(v / divisor) + unit : '—';
+  const capacity = (total, free) => Number.isSafeInteger(total) && total > 0 &&
+    Number.isSafeInteger(free) ? number(free, ' MiB', 1048576, total) : '—';
+  const app = capacity(s.app_storage_total_bytes, s.app_storage_free_bytes);
+  const rows = [
+    ['应用版本', applicationVersion(s) || '—'],
+    ['运行时间', number(s.uptime_seconds, ' 分钟', 60)],
+    ['温度', number(s.temperature_c, ' °C', 1, 150)],
+    ['可用内存', capacity(s.memory_total_bytes, s.memory_available_bytes)],
+    ['应用分区可用', app],
+    ['数据分区可用', capacity(s.data_storage_total_bytes, s.data_storage_free_bytes)]
+  ];
+  const advice = [];
+  if (app === '—') advice.push('未获取应用分区容量，请刷新后再检查。');
+  else if (s.app_storage_free_bytes <= 32 * 1048576) advice.push('应用空间已到预留线。升级前请检查维护页，保留当前和回退版本。');
+  if (rows[2][1] !== '—' && s.temperature_c >= 75) advice.push('温度偏高，请检查散热。');
+  return {rows, advice};
+}
+
 function renderAppSpace(sample) {
   const {app_storage_total_bytes:total, app_storage_free_bytes:free,
     app_storage_used_bytes:used, app_storage_reserved_bytes:reserved} = sample;
@@ -657,6 +681,17 @@ export class DeviceIntegration {
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
+    click('safeButton', () => {
+      const {rows, advice} = safeSnapshot(this.real ? this.systemPrev : null);
+      $('safeMetrics').replaceChildren(...rows.flatMap(([label, value]) => {
+        const term = document.createElement('dt'), data = document.createElement('dd');
+        term.textContent = label;
+        data.textContent = value;
+        return [term, data];
+      }));
+      $('safeAdvice').textContent = advice.join(' ');
+      $('safeSnapshot').showModal();
+    });
     this.updateMobileData = bindMobileData(this);
     click('overviewForwardCheck', () => this.readForwardingHealth());
     click('endSession', () => this.signOut());

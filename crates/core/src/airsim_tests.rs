@@ -1357,8 +1357,24 @@ fn nas_signal_requires_a_fresh_sample_for_the_registered_sim() {
     let (stats, guard) = crate::observer::test_radio_stats(rustsimhub_domain::LineEpoch(7));
     let metrics = Arc::new(Mutex::new(stats));
     let mut body = json!({"cellular_state": "registered", "line_epoch": 7});
+    let nas_signal = |input: &Value, source: Option<&crate::observer::Metrics>| {
+        let mut result = input.clone();
+        nas_radio(&mut result, source);
+        if result.get("signal_percent").is_some() {
+            assert_eq!(result["access_technologies"], json!(["lte"]));
+            assert_eq!(result["observer_storage_errors"], 0);
+        } else {
+            assert!(result.get("access_technologies").is_none());
+        }
+        for name in ["operator_code", "operator", "ims", "volte", "vowifi"] {
+            assert!(result.get(name).is_none());
+        }
+        result["signal_percent"].as_u64()
+    };
     assert_eq!(nas_signal(&body, None), None);
     assert_eq!(nas_signal(&body, Some(&metrics)), Some(81));
+    body["line_epoch"] = json!(0);
+    assert_eq!(nas_signal(&body, Some(&metrics)), None);
     body["line_epoch"] = json!(8);
     assert_eq!(nas_signal(&body, Some(&metrics)), None);
     body["line_epoch"] = json!(7);
