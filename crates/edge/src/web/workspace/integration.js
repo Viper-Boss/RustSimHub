@@ -1144,14 +1144,24 @@ export class DeviceIntegration {
     const [result, tone] = Object.hasOwn(labels, state) ? labels[state] : labels.unavailable;
     const event = notice?.kind === 'prepaid_activation_reset' ? '重新计时通知'
       : notice?.kind === 'prepaid_activation_daily_reminder' ? '到期提醒' : '提醒通知';
-    const when = Number.isSafeInteger(notice?.at) && notice.at > 0 && notice.at < 8640000000000
-      ? new Date(notice.at * 1000).toLocaleString('zh-CN', {month:'numeric', day:'numeric', hour:'2-digit', minute:'2-digit', hour12:false}) : '';
+    // Use the SIM reminder clock even if the browser is in another country.
+    const offset = data?.timezone_offset_minutes;
+    const validOffset = Number.isInteger(offset) && offset >= -720 && offset <= 840;
+    let when = '';
+    if (Number.isSafeInteger(notice?.at) && notice.at > 0 && notice.at < 8640000000000) {
+      const instant = new Date((notice.at + (validOffset ? offset * 60 : 0)) * 1000);
+      if (Number.isFinite(instant.getTime())) {
+        const pad = n => String(n).padStart(2,'0');
+        const zone = validOffset ? 'UTC'+(offset < 0 ? '-' : '+')+pad(Math.floor(Math.abs(offset)/60))+':'+pad(Math.abs(offset)%60) : 'UTC';
+        when = pad(instant.getUTCMonth()+1)+'/'+pad(instant.getUTCDate())+' '+pad(instant.getUTCHours())+':'+pad(instant.getUTCMinutes())+' '+zone;
+      }
+    }
     for (const place of ['Overview', 'Settings']) {
       const prefix = 'prepaid'+place;
       const row = $(prefix+'Receipt');
       row.hidden = !notice;
       row.dataset.tone = tone;
-      $(prefix+'Event').textContent = notice ? '最近'+event+(when ? ' · '+when : '') : '';
+      $(prefix+'Event').textContent = notice ? '最近'+event+(when ? (state === 'not_queued' ? ' · 失败记录 ' : ' · ')+when : '') : '';
       $(prefix+'Result').textContent = notice ? result : '';
     }
   }
@@ -1193,7 +1203,7 @@ export class DeviceIntegration {
     if ($('prepaidAliasLabel')) $('prepaidAliasLabel').textContent = data.alias || (data.sim_tag ? `SIM-${data.sim_tag.slice(0, 6)}` : '当前 SIM 卡');
     const pillMap = {
       ok: ['正常', 'success'],
-      warning: ['15 天内临期提醒', 'warning'],
+      warning: [data.remaining_days === 1 ? '明天到期' : '临近到期', 'warning'],
       expired: ['已到期 · 需核实', 'danger'],
       needs_setup: ['请设置起点日期', 'neutral'],
       disabled: ['已关闭', 'neutral'],

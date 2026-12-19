@@ -692,6 +692,27 @@ impl Runtime {
             }
             current.last_notice = Some(status);
         }
+        // An unavailable channel can fail every minute. Keep retrying, but
+        // persist a repeated failure only once per local day. Only reuse the
+        // timestamp if all other fields (including pending work) match.
+        if let (Some(before), Some(after)) = (&cfg.last_notice, &mut current.last_notice) {
+            let tz = cfg.timezone_offset_minutes;
+            if !after.queued
+                && !after.delivered
+                && after.error.is_some()
+                && after.at >= before.at
+                && local_date(after.at, tz) == local_date(before.at, tz)
+            {
+                let attempted = after.at;
+                after.at = before.at;
+                if current == cfg {
+                    return Ok(());
+                }
+                if let Some(status) = &mut current.last_notice {
+                    status.at = attempted;
+                }
+            }
+        }
         if current != cfg {
             self.commit(next)?;
         }
@@ -1857,6 +1878,55 @@ mod tests {
         assert_eq!(attempts.len(), 3);
         assert_eq!(attempts[0], attempts[1]);
         assert!(attempts[2].ends_with("2026-06-19"));
+    }
+
+    #[test]
+    fn repeated_failure_retries_without_rewriting_until_change_or_local_midnight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = isolated(&path);
+        let id = "e".repeat(64);
+        let mut store = StoreFile::default();
+        store
+            .sims
+            .insert(id.clone(), enabled_sim(180, "2026-01-01", 480));
+        rt.commit(store).unwrap();
+        let start = ts(2026, 6, 15, 15);
+        let mut attempts = 0;
+        let mut run = |rt: &mut Runtime, now, error: Option<&str>| {
+            rt.process_due(&id, now, |notice| {
+                attempts += 1;
+                NoticeStatus {
+                    kind: notice.event.clone(),
+                    at: now,
+                    queued: error.is_none(),
+                    delivered: false,
+                    receipt_id: None,
+                    error: error.map(String::from),
+                }
+            })
+            .unwrap();
+        };
+        run(&mut rt, start, Some("offline"));
+        let mut rt = isolated(&path);
+        rt.store().unwrap();
+        // The same failure must succeed even with an unwritable destination.
+        rt.path = dir.path().to_owned();
+        run(&mut rt, start + 60, Some("offline"));
+        rt.path = path.clone();
+        run(&mut rt, start + 120, Some("unavailable"));
+        let saved = load_file(&path).unwrap();
+        let notice = saved.sims[&id].last_notice.as_ref().unwrap();
+        assert_eq!(notice.at, start + 120);
+        assert_eq!(notice.error.as_deref(), Some("unavailable"));
+        run(&mut rt, start + 3600, Some("unavailable"));
+        let saved = load_file(&path).unwrap();
+        let notice = saved.sims[&id].last_notice.as_ref().unwrap();
+        assert_eq!(notice.at, start + 3600);
+        run(&mut rt, start + 3660, None);
+        assert_eq!(attempts, 5);
+        let saved = load_file(&path).unwrap();
+        assert!(saved.sims[&id].last_notice.as_ref().unwrap().queued);
     }
 
     #[test]

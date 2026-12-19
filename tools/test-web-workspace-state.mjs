@@ -1272,6 +1272,15 @@ console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM r
   }
   ui.renderPrepaid({...sim,status:'expired',last_notice:{...notice,kind:'prepaid_activation_daily_reminder',delivered:true}});
   assert.match(get('prepaidOverviewNote').textContent,/截止日/);
+  for (const [offset, stamp] of [[480,'06/15 08:00 UTC+08:00'],[-210,'06/14 20:30 UTC-03:30'],
+    [0,'06/15 00:00 UTC+00:00'],[999,'06/15 00:00 UTC'],[undefined,'06/15 00:00 UTC']]) {
+    ui.renderPrepaid({...sim,remaining_days:1,timezone_offset_minutes:offset,last_notice:notice});
+    assert.equal(get('prepaidStatusPill').textContent,'明天到期');
+    for (const place of ['Overview','Settings']) {
+      assert.ok(get('prepaid'+place+'Event').textContent.endsWith(stamp));
+    }
+  }
+  ui.renderPrepaid({...sim,status:'expired',last_notice:{...notice,kind:'prepaid_activation_daily_reminder',delivered:true}});
   assert.match(get('prepaidOverviewEvent').textContent,/到期提醒/);
   assert.match(get('prepaidOverviewResult').textContent,/已确认/);
   ui.renderPrepaid({...sim,sim_tag:'11223344',forwarding_available:false});
