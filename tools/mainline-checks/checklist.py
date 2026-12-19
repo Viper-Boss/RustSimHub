@@ -48,12 +48,12 @@ add('source-privacy-audit', 'ordinary', ['python3', 'tools/audit-source.py', '--
 
 # Only these two reviewed stages receive fixed environment overrides. This is
 # not a generic environment field, CLI assignment, or external command manifest.
-NAS_PACKAGES = ('./tools/nas-adapter/control', './tools/nas-adapter/cmd/control')
+NAS_PACKAGES = ('./control', './cmd/control')
 NAS_COMMANDS = {
-    'nas-control-test': ('go', 'test', '-race', '-count=1', '-timeout=60s', '-json', *NAS_PACKAGES),
-    'nas-control-vet': ('go', 'vet', *NAS_PACKAGES),
+    'nas-control-test': ('go', '-C', 'tools/nas-adapter', 'test', '-race', '-count=1', '-timeout=60s', '-json', *NAS_PACKAGES),
+    'nas-control-vet': ('go', '-C', 'tools/nas-adapter', 'vet', *NAS_PACKAGES),
 }
-NAS_ENV = (('GO111MODULE', 'off'), ('GOTOOLCHAIN', 'local'), ('GOPROXY', 'off'), ('GOSUMDB', 'off'))
+NAS_ENV = (('GO111MODULE', 'on'), ('GOWORK', 'off'), ('GOTOOLCHAIN', 'local'), ('GOPROXY', 'off'), ('GOSUMDB', 'off'))
 
 
 def fixed_environment(check):
@@ -80,7 +80,7 @@ for name, script, kind in [
 add('arm-manifest-optimized', 'ordinary', ['python3', '-O', 'tools/test-arm-build-manifest.py'], files=('tools/test-arm-build-manifest.py',), kind='unittest')
 # 27 explicit synthetic Node scripts; browser-only recovery interop is deferred below.
 WEB = (
-    'ap-wifi', 'call-test', 'clients', 'configuration-state', 'daily-phone',
+    'ap-wifi', 'call-test', 'clients', 'configuration-state', 'daily-phone', 'phone-regressions-292',
     'daily-sms', 'deadlines', 'diagnostics', 'event-sync', 'forwarding-history',
     'forwarding', 'incoming-call-test', 'indicator', 'media', 'nas-bridge',
     'network', 'nkn-status', 'operation-receipt', 'password', 'proof',

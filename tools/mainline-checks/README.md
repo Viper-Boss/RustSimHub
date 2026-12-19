@@ -51,7 +51,7 @@ Go 要实际出现测试通过记录；`tools/test-web-recovery-session.mjs` 是
 
 实际展开从原86项变为92项：加入离线发行材料、既有内核检查器、正常NAS Go race及vet四项；另把普通原生turn-relay测试/Clippy显式列入native-audio，供当前组合验证。阶段数来自CHECKS实际展开，不给全局169动作增加分母。`--check`只选择已提交的固定ID，必须属于所选组；省略依赖会保留not_run，不能传任意argv、外部清单或环境赋值，也不能把子集称全仓通过。
 
-仅`nas-control-test`和`nas-control-vet`使用固定白名单GO111MODULE=off、GOTOOLCHAIN=local、GOPROXY=off、GOSUMDB=off；只复制到各自子进程，父环境和后续NKN模块阶段不变。名称必须匹配审过的精确argv/cwd；没有通用environment字段或CLI覆盖。race另查真实CGO/CC和本运行器已支持的Linux amd64/arm64，未知/缺能力保留not_run，vet独立执行。该保守能力表不是Go全部平台支持声明。
+仅`nas-control-test`和`nas-control-vet`使用固定白名单GO111MODULE=on、GOWORK=off、GOTOOLCHAIN=local、GOPROXY=off、GOSUMDB=off；只复制到各自子进程，父环境和后续NKN模块阶段不变。名称必须匹配审过的精确argv/cwd；没有通用environment字段或CLI覆盖。race另查真实CGO/CC和本运行器已支持的Linux amd64/arm64，未知/缺能力保留not_run，vet独立执行。该保守能力表不是Go全部平台支持声明。
 
 新Go test对workflow参数只增加`-json`用于真实测试计数：顶层通过、子测试通过、跳过和失败分别解析；0项、坏/未知JSON或重复结果失败，有测试被跳过为not_run。CLI包没有测试文件会明确记录，不冒充测试；vet仅按真实退出码报告，不生成测试通过数。旧NKN `-v`计数及模块命令保持。
 

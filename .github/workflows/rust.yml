@@ -39,13 +39,14 @@ jobs:
           python3 -m unittest discover -s tools/kernel-artifact-audit -p 'test*.py'
       - name: Separate normal NAS control candidate
         env:
-          GO111MODULE: 'off'
+          GO111MODULE: 'on'
+          GOWORK: 'off'
           GOTOOLCHAIN: local
           GOPROXY: 'off'
           GOSUMDB: 'off'
         run: |
-          go test -race -count=1 -timeout=60s ./tools/nas-adapter/control ./tools/nas-adapter/cmd/control
-          go vet ./tools/nas-adapter/control ./tools/nas-adapter/cmd/control
+          go -C tools/nas-adapter test -race -count=1 -timeout=60s ./control ./cmd/control
+          go -C tools/nas-adapter vet ./control ./cmd/control
       - name: Committed ARM source and build manifest fixtures
         run: |
           sh -n tools/wsl-build-committed.sh
