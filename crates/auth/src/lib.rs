@@ -84,6 +84,7 @@ const REAUTH_TTL: Duration = Duration::from_secs(300);
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Purpose {
+    NasEnroll,
     Bootstrap,
     Pair,
     Login,
@@ -647,6 +648,47 @@ impl Auth {
         self.window = None;
         Ok(recovered)
     }
+    /// A one-use approval for this TLS channel only. This never issues an owner session.
+    pub fn nas_challenge(&mut self, key: [u8; 32], channel: [u8; 32]) -> Result<Challenge> {
+        let p = self.current_principal(key)?;
+        if p.kind != Kind::Owner || !p.active {
+            return Err(Error::Forbidden);
+        }
+        self.challenge_bound(
+            key,
+            p.kind,
+            p.scopes,
+            p.generation,
+            Purpose::NasEnroll,
+            Some(channel),
+        )
+    }
+    pub fn nas_enroll(
+        &mut self,
+        id: &str,
+        sig: &[u8],
+        channel: [u8; 32],
+        seed: &[u8; 32],
+        scopes: &[Scope],
+    ) -> Result<()> {
+        let p = self.consume(id, sig, Purpose::NasEnroll)?;
+        let owner = self.current_principal(p.key)?;
+        if p.session_digest != Some(channel)
+            || !owner.active
+            || owner.kind != Kind::Owner
+            || owner.generation != p.generation
+            || owner.scopes != p.scopes
+        {
+            return Err(Error::Forbidden);
+        }
+        if self
+            .current_principal(Self::gateway_public_key(seed))
+            .is_err()
+        {
+            self.grant_gateway(owner, seed, scopes)?;
+        }
+        Ok(())
+    }
     pub fn login_challenge(&mut self, key: [u8; 32]) -> Result<Challenge> {
         let p = self
             .store
@@ -871,6 +913,14 @@ impl Auth {
         scopes: &[Scope],
     ) -> Result<Principal> {
         let owner = self.owner(owner_token)?;
+        self.grant_gateway(owner, seed, scopes)
+    }
+    fn grant_gateway(
+        &mut self,
+        owner: Principal,
+        seed: &[u8; 32],
+        scopes: &[Scope],
+    ) -> Result<Principal> {
         let key = Self::gateway_public_key(seed);
         let prior = self.store.principal(key)?;
         if prior

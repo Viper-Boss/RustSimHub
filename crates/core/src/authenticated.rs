@@ -111,6 +111,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | AirsimStatus { .. }
         | AirsimConfigure { .. }
         | AirsimOpenPairing { .. }
+        | NasOwnerChallenge { .. }
+        | NasOwnerFinish { .. }
         | AirsimClosePairing { .. }
         | AirsimRevoke { .. }
         | AirsimPairing { .. }
@@ -687,6 +689,8 @@ pub(crate) async fn handle(
         AuthCommand::AirsimStatus { .. }
             | AuthCommand::AirsimConfigure { .. }
             | AuthCommand::AirsimOpenPairing { .. }
+            | AuthCommand::NasOwnerChallenge { .. }
+            | AuthCommand::NasOwnerFinish { .. }
             | AuthCommand::AirsimClosePairing { .. }
             | AuthCommand::AirsimRevoke { .. }
             | AuthCommand::AirsimPairing { .. }

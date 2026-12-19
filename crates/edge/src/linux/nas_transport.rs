@@ -65,8 +65,67 @@ async fn connection(app: App, acceptor: TlsAcceptor, stream: tokio::net::TcpStre
             let _ = timeout(Duration::from_secs(1), stream.write_all(DISCOVERY)).await;
             let _ = timeout(Duration::from_secs(1), stream.shutdown()).await;
         }
+        5 => {
+            let _ = timeout(Duration::from_secs(8), owner_pair(&app, &mut stream)).await;
+        }
         _ => {}
     }
+}
+
+// Both parties independently derive the binding. A forwarded signature
+// cannot open a window on another TLS connection, or authenticate to the UI.
+async fn owner_pair(
+    app: &App,
+    stream: &mut tokio_rustls::server::TlsStream<tokio::net::TcpStream>,
+) -> Option<()> {
+    use super::airsim::ask;
+    use rustsimhub_wire::AuthCommand;
+    let channel = stream
+        .get_ref()
+        .1
+        .export_keying_material([0u8; 32], b"EXPORTER-RustSimHub-NAS-v1", None)
+        .ok()?;
+    let public = App {
+        nas_bluetooth: false,
+        ..app.clone()
+    };
+    let identity = ask(&public, AuthCommand::Identity {}).await?;
+    let device: [u8; 32] = serde_json::from_value(identity["public_key"].clone()).ok()?;
+    stream.write_all(&device).await.ok()?;
+    let mut public_key = [0u8; 32];
+    stream.read_exact(&mut public_key).await.ok()?;
+    let challenge = ask(
+        app,
+        AuthCommand::NasOwnerChallenge {
+            public_key,
+            channel,
+        },
+    )
+    .await?;
+    let challenge_id = challenge["id"].as_str()?.to_owned();
+    let encoded = serde_json::to_vec(&challenge).ok()?;
+    stream
+        .write_u16(u16::try_from(encoded.len()).ok()?)
+        .await
+        .ok()?;
+    stream.write_all(&encoded).await.ok()?;
+    let mut signature = vec![0; 64];
+    stream.read_exact(&mut signature).await.ok()?;
+    let approved = ask(
+        app,
+        AuthCommand::NasOwnerFinish {
+            challenge_id,
+            signature,
+            channel,
+        },
+    )
+    .await?;
+    let code = approved["code"].as_str()?;
+    if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    stream.write_all(code.as_bytes()).await.ok()?;
+    stream.shutdown().await.ok()
 }
 
 async fn listener(app: App, acceptor: TlsAcceptor, listener: TcpListener) {

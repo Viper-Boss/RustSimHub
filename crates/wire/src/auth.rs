@@ -863,6 +863,15 @@ pub enum AuthCommand {
     AirsimOpenPairing {
         token: String,
     },
+    NasOwnerChallenge {
+        public_key: [u8; 32],
+        channel: [u8; 32],
+    },
+    NasOwnerFinish {
+        challenge_id: String,
+        signature: Vec<u8>,
+        channel: [u8; 32],
+    },
     AirsimClosePairing {
         token: String,
     },
@@ -967,6 +976,8 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 AuthCommand::AirsimStatus { .. }
                     | AuthCommand::AirsimConfigure { .. }
                     | AuthCommand::AirsimOpenPairing { .. }
+                    | AuthCommand::NasOwnerChallenge { .. }
+                    | AuthCommand::NasOwnerFinish { .. }
                     | AuthCommand::AirsimClosePairing { .. }
                     | AuthCommand::AirsimRevoke { .. }
                     | AuthCommand::AirsimPairing { .. }
@@ -1864,7 +1875,12 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
-        AuthCommand::Authenticate {
+        AuthCommand::NasOwnerFinish {
+            challenge_id,
+            signature,
+            ..
+        }
+        | AuthCommand::Authenticate {
             challenge_id,
             signature,
         }

@@ -345,6 +345,8 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
             // A page could name any address, so they never come from the browser API.
             | AuthCommand::AirsimPairing { .. }
             | AuthCommand::AirsimControl { .. }
+            | AuthCommand::NasOwnerChallenge { .. }
+            | AuthCommand::NasOwnerFinish { .. }
             | AuthCommand::AirsimPoll { .. }
             | AuthCommand::AirsimPcmOpen { .. }
             | AuthCommand::AirsimPcmPulse { .. }

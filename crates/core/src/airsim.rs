@@ -998,6 +998,48 @@ impl Controller {
                 self.save(inner, true)?;
                 Ok(Self::view(inner, self.calls.is_some()))
             }
+            AuthCommand::NasOwnerChallenge {
+                public_key,
+                channel,
+            } if self.single_peer => {
+                if !inner.gateway.pairings().is_empty() {
+                    return Err(Error::Busy);
+                }
+                let challenge = auth
+                    .try_lock()
+                    .map_err(|_| Error::Busy)?
+                    .nas_challenge(public_key, channel)?;
+                serde_json::to_value(challenge).map_err(|_| Error::InvalidInput)
+            }
+            AuthCommand::NasOwnerFinish {
+                challenge_id,
+                signature,
+                channel,
+            } if self.single_peer => {
+                if !inner.gateway.pairings().is_empty() {
+                    return Err(Error::Busy);
+                }
+                let seed = match &inner.seed {
+                    Some(seed) => seed.clone(),
+                    None => Zeroizing::new(random::<32>()?),
+                };
+                auth.try_lock().map_err(|_| Error::Busy)?.nas_enroll(
+                    &challenge_id,
+                    &signature,
+                    channel,
+                    &seed,
+                    &SCOPES,
+                )?;
+                inner.seed = Some(seed);
+                inner.enabled = true;
+                inner.gateway.set_enabled(true);
+                self.save(inner, true)?;
+                let (code, _) = inner
+                    .gateway
+                    .open_window(now_ms().div_euclid(1000))
+                    .map_err(|_| Error::Forbidden)?;
+                Ok(json!({"code":code}))
+            }
             AuthCommand::AirsimOpenPairing { token } => {
                 owner(&token, true)?;
                 let now = now_ms().div_euclid(1000);
@@ -1145,6 +1187,21 @@ impl Controller {
                     Outcome::Done(mut response) => {
                         if self.single_peer && target == "/api/status" && response.status == 200 {
                             response.body["pcm_rate"] = json!(pcm_rate);
+                            let sample = crate::system_status::snapshot();
+                            for key in [
+                                "firmware_epoch",
+                                "build_epoch",
+                                "cpu_busy_ticks",
+                                "cpu_total_ticks",
+                                "temperature_c",
+                                "memory_total_bytes",
+                                "memory_available_bytes",
+                                "uptime_seconds",
+                                "storage_total_bytes",
+                                "storage_free_bytes",
+                            ] {
+                                response.body[key] = sample[key].clone();
+                            }
                         }
                         json!({"status": response.status, "body": response.body})
                     }
