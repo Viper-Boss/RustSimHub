@@ -4,7 +4,7 @@
 
 **把 SIM 卡留在 4G 棒子里，在浏览器里收短信、接电话。**
 
-[English](README.en.md)　·　[连接设备](#连接设备)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
+[English](README.en.md)　·　[连接设备](#连接设备)　·　[配对 NAS](#接入-nassimhub)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
 
 [![Rust CI](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/AGPL--3.0--only-006b62.svg)](LICENSE)
@@ -14,7 +14,7 @@
   <img src="docs/assets/screenshots/overview-porcelain.png" alt="RustSimHub 总览。顶部是预付费卡倒计时，下方显示蜂窝信号、Wi-Fi、转发服务和设备温度" width="100%">
 </picture>
 
-<sub>工作台截图 · 演示数据 · <a href="docs/assets/screenshots/overview-porcelain.png">浅色</a> / <a href="docs/assets/screenshots/overview-arctic.png">深色</a> / <a href="docs/assets/screenshots/mobile-overview.png">手机</a></sub>
+<sub>应用 198 · 合成数据与遮罩号码 · <a href="docs/assets/screenshots/overview-porcelain.png">浅色</a> / <a href="docs/assets/screenshots/overview-arctic.png">深色</a> / <a href="docs/assets/screenshots/mobile-overview.png">手机</a></sub>
 
 </div>
 
@@ -23,6 +23,8 @@ RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。把
 > **开发预览**　目前在 UFI003_MB_V02 和 UFI001C 上验证。仓库提供源码和构建工具，通用刷机镜像仍在验收。项目免费开源，官方不售卖激活码。请认准 [Viper-Boss/RustSimHub](https://github.com/Viper-Boss/RustSimHub)。
 
 ## 一张备用卡，三种日常用法
+
+总览和硬件状态截图来自应用 198。下方短信、通话和转发示例沿用早期版本的演示数据，具体布局以设备为准。
 
 ### 漫游卡收短信，通知走 Wi-Fi
 
@@ -77,7 +79,7 @@ RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。把
 <summary><strong>展开手机界面、通话控制、转发规则与网络管理截图</strong></summary>
 
 <p align="center">
-  <img src="docs/assets/screenshots/mobile-overview.png" alt="手机总览，深色主题" width="36%">
+  <img src="docs/assets/screenshots/mobile-overview.png" alt="手机总览，白瓷青绿主题" width="36%">
   <img src="docs/assets/screenshots/mobile-messages.png" alt="手机短信列表，浅色主题" width="36%">
 </p>
 
@@ -101,10 +103,30 @@ RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。把
 
 **还在用原厂系统** 的设备，请先核对板号、整机备份和恢复入口。同一芯片的不同板型可能使用不同分区和语音配置。请使用与本机匹配的材料。[硬件基线](docs/HARDWARE-BASELINE.md) · [安装包说明](docs/generic-flash-pack.md) · [初装与维护](docs/release/web5-local-operations.md)
 
+## 接入 NasSimHub
+
+一根棒子可以独立运行。想在同一个收件箱里查看多张卡的短信，或在拨号前选择线路，可以把它们接入 [NasSimHub](https://github.com/Viper-Boss/NasSimHub)。每根棒子原有的转发规则仍然保留。
+
+1. 在棒子 **总览** 确认蜂窝已注册、Wi-Fi 已连接。在 **硬件状态** 查看当前版本和应用分区剩余空间。
+2. 在可信局域网里打开 NAS 的 **设备 → SIM 节点配对**。核对发现的设备或手动填入地址。支持新版配对且未绑定的棒子可用棒子管理员账号验证。一根棒子同时只授权一台 NAS。
+3. 如果只想在 NAS 上看短信，继续由棒子推送，保持 **汇总短信** 开启、**NAS 额外转发** 关闭。发短信和接管电话还可以逐卡选择。
+
+NAS 信号格需要当前已注册 SIM 的有效采样。换卡后先核对线路和号码，再收发消息。请勿向公网开放管理页和 7602 端口。
+
+<details>
+<summary><strong>升级前，怎样检查应用分区的可用空间？</strong></summary>
+
+[![硬件状态中的 CPU、内存、温度、分区容量及使用趋势](docs/assets/screenshots/hardware-198.png)](docs/assets/screenshots/hardware-198.png)
+
+检查 **应用分区** 的可用空间。签名应用包必须匹配板型，每台都要等到版本确认后再处理下一台。[查看升级核验](docs/VALIDATION-APPLICATION-198.md)
+
+</details>
+
 ## 实机记录
 
 | 想确认什么 | 实测结果 |
 | --- | --- |
+| 四台升级后都连回 NAS 了吗？ | **4 台全部重新注册**，每条线路均返回号码和信号。逐台核对 43 份网页资源，保留 197 和 196。此次未实拨或发送短信。[应用 198](docs/VALIDATION-APPLICATION-198.md) |
 | 真实短信到群里了吗？ | 一台 UFI001C 收到运营商回复后自动转发。设备回执和群聊收件均已核对。[固件 181](docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md) |
 | 电话接通时会漏掉开头吗？ | 一次网页外拨从接通到音频激活约 **0.58 秒**，使用者听全了第一句。长通话和不同运营商仍需复测。[通话记录](docs/VALIDATION-APPLICATION-190.md) |
 | 升级后核对了什么？ | 两种板型、三台设备完成签名升级，逐台核对 43 份网页资源并保留三个旧版本。三台转发服务均在运行。[固件 191](docs/VALIDATION-APPLICATION-191.md) |
