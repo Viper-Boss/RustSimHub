@@ -122,13 +122,19 @@ fn atomic(path: &Path, bytes: &[u8], persistent: bool) -> Result<()> {
         .mode(mode)
         .open(&temp)
         .map_err(|_| Error::Io)?;
-    f.set_permissions(fs::Permissions::from_mode(mode))
-        .map_err(|_| Error::Io)?;
-    f.write_all(bytes).map_err(|_| Error::Io)?;
-    if persistent {
-        f.sync_all().map_err(|_| Error::Io)?;
+    let written = (|| {
+        f.set_permissions(fs::Permissions::from_mode(mode))
+            .map_err(|_| Error::Io)?;
+        f.write_all(bytes).map_err(|_| Error::Io)?;
+        if persistent {
+            f.sync_all().map_err(|_| Error::Io)?;
+        }
+        fs::rename(&temp, path).map_err(|_| Error::Io)
+    })();
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
     }
-    fs::rename(&temp, path).map_err(|_| Error::Io)?;
+    written?;
     if persistent {
         fs::File::open(parent)
             .and_then(|f| f.sync_all())
@@ -434,6 +440,20 @@ pub(crate) fn sync_read(
     let result = read_batch(&mut s, agent, epoch, body)?;
     flush(&mut s)?;
     Ok(result)
+}
+
+/// Return positive read receipts for missed calls on this page. Older clients
+/// can ignore the additional field and continue querying explicit IDs.
+pub(crate) fn missed_read_flags<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let Ok(s) = state().lock() else {
+        return Vec::new();
+    };
+    let Some(ledger) = s.ledger.as_ref() else {
+        return Vec::new();
+    };
+    ids.filter(|id| ledger.calls.contains(*id))
+        .map(str::to_owned)
+        .collect()
 }
 
 pub(crate) fn annotate_missed(page: &mut serde_json::Value) {

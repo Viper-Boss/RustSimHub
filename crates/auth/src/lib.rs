@@ -206,9 +206,10 @@ impl Auth {
         token: &str,
         line: u64,
         since_ms: i64,
-    ) -> Result<Vec<(String, String, String)>> {
+        before: i64,
+    ) -> Result<(Vec<(String, String, String)>, i64)> {
         self.authorize(token, Scope::CallsRead)?;
-        Ok(self.store.nas_missed(line, since_ms)?)
+        Ok(self.store.nas_missed(line, since_ms, before)?)
     }
     pub fn calls_recent(
         &mut self,

@@ -674,3 +674,46 @@ fn call_notification_event_rolls_back_with_failed_observation() {
     h.observe_call(b, incoming("busy", 7), || true).unwrap();
     assert_eq!(h.call_notification_head().unwrap().seq, "1");
 }
+
+#[test]
+fn nas_missed_pages_survive_new_arrivals_and_exclude_hidden_calls() {
+    let (_dir, store, _principal, binding) = fixture();
+    let h = store.handle();
+    let mut expected = Vec::new();
+    for i in 0..30 {
+        let source = format!("page-{i}");
+        h.observe_call(binding.clone(), incoming(&source, 3), || true)
+            .unwrap();
+        let ended = h
+            .observe_call(binding.clone(), incoming(&source, 7), || true)
+            .unwrap();
+        expected.push(ended.id);
+    }
+    let head = h
+        .call_notifications_after(h.call_notification_head().unwrap(), 10)
+        .unwrap();
+    assert!(head.is_empty());
+    let line = h.call_detail(expected[0].clone()).unwrap().line.0;
+    let (first, before) = h.nas_missed(line, 0, 0).unwrap();
+    assert_eq!(first.len(), 24);
+    assert!(before > 0);
+    h.observe_call(binding.clone(), incoming("new-arrival", 3), || true)
+        .unwrap();
+    h.observe_call(binding.clone(), incoming("new-arrival", 7), || true)
+        .unwrap();
+    let hidden = expected[0].clone();
+    h.call(move |db| {
+        db.connection
+            .execute("INSERT INTO call_history_hidden(id) VALUES(?)", [&hidden])?;
+        Ok(())
+    })
+    .unwrap();
+    let (rest, next) = h.nas_missed(line, 0, before).unwrap();
+    assert_eq!(rest.len(), 5);
+    assert_eq!(next, 0);
+    expected.reverse();
+    let records: Vec<_> = first.into_iter().chain(rest).map(|row| row.0).collect();
+    assert_eq!(records, expected[..29]);
+    assert!(h.nas_missed(line + 1, 0, 0).unwrap().0.is_empty());
+    assert!(h.nas_missed(line, 0, -1).is_err());
+}

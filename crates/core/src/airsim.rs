@@ -567,9 +567,23 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         if view.line.0 != epoch || view.status != LineStatus::Ready {
             return Err(BackendError::Conflict);
         }
+        let before = match body.get("missed_before") {
+            None => 0,
+            Some(cursor) => cursor
+                .as_i64()
+                .filter(|v| *v >= 0)
+                .ok_or_else(|| BackendError::Message(400, "invalid missed cursor".into()))?,
+        };
         let mut value = crate::status_led::sync_read(agent, epoch, body).map_err(storage)?;
         if body["include_missed"] == true {
-            value["missed"] = json!(a.nas_missed(&token, epoch, since).map_err(storage)?);
+            let (missed, next) = a
+                .nas_missed(&token, epoch, since, before)
+                .map_err(storage)?;
+            let reads =
+                crate::status_led::missed_read_flags(missed.iter().map(|row| row.0.as_str()));
+            value["missed"] = json!(missed);
+            value["missed_before"] = json!(next);
+            value["missed_reads"] = json!(reads);
         }
         Ok(value)
     }
