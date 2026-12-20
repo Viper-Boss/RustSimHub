@@ -168,9 +168,11 @@ impl Handle {
    let id=if let Some((id,number,direction,state,reason,availability,line,fingerprint))=old {
     // A reused path is not authority to rewrite another SIM's historical row.
     if line!=checked_line(b.line)?||fingerprint.as_slice()!=b.fingerprint.as_slice(){return Err(Error::StaleLine);}
-    if number!=o.number||direction!=o.direction {return Err(Error::Conflict);}
-    if state!=o.state||reason!=o.reason||availability!="observed"{
-     tx.execute("UPDATE calls SET state=?,reason=?,availability='observed' WHERE id=?",params![o.state,o.reason,id])?;
+    let fill_number = direction == 1 && state != 7 && availability == "observed"
+        && number.is_empty() && !o.number.is_empty();
+    if (number!=o.number && !fill_number)||direction!=o.direction {return Err(Error::Conflict);}
+    if state!=o.state||reason!=o.reason||availability!="observed"||fill_number{
+     tx.execute("UPDATE calls SET state=?,reason=?,availability='observed',number=? WHERE id=?",params![o.state,o.reason,o.number,id])?;
      tx.execute("INSERT INTO call_events(call_id,line_epoch,kind) VALUES(?,?,'changed')",params![id,checked_line(b.line)?])?;
     }id
    }else{

@@ -466,6 +466,17 @@ impl Core<'_> {
             }
             match self.book.seen.iter_mut().find(|c| c.id == id) {
                 Some(seen) => {
+                    if seen.incoming && seen.number.is_empty() {
+                        if let Some(number) = lock_auth(self.auth)?
+                            .call_detail(&token, id.to_owned())
+                            .ok()
+                            .and_then(|detail| detail.number)
+                            .filter(|number| !number.is_empty())
+                        {
+                            seen.number = number;
+                            seen.updated_ms = now;
+                        }
+                    }
                     if seen.phase != phase {
                         seen.phase = phase;
                         seen.updated_ms = now;

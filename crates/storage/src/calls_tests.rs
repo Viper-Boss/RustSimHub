@@ -717,3 +717,40 @@ fn nas_missed_pages_survive_new_arrivals_and_exclude_hidden_calls() {
     assert!(h.nas_missed(line + 1, 0, 0).unwrap().0.is_empty());
     assert!(h.nas_missed(line, 0, -1).is_err());
 }
+
+#[test]
+fn incoming_number_arriving_late_keeps_the_original_call() {
+    let (_d, store, _principal, binding) = fixture();
+    let h = store.handle();
+    let first = CallObservation {
+        number: String::new(),
+        ..incoming("late-number", 3)
+    };
+    let ringing = h.observe_call(binding.clone(), first, || true).unwrap();
+    let resolved = h
+        .observe_call(binding.clone(), incoming("late-number", 3), || true)
+        .unwrap();
+    let ended = h
+        .observe_call(binding.clone(), incoming("late-number", 7), || true)
+        .unwrap();
+    assert_eq!(ringing.id, resolved.id);
+    assert_eq!(ringing.id, ended.id);
+    assert!(!h
+        .call_detail(ringing.id)
+        .unwrap()
+        .number
+        .unwrap()
+        .is_empty());
+    assert_eq!(
+        h.observe_call(
+            binding,
+            CallObservation {
+                number: "+12025550124".into(),
+                ..incoming("late-number", 7)
+            },
+            || true
+        )
+        .err(),
+        Some(Error::Conflict)
+    );
+}
