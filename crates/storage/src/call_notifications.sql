@@ -7,6 +7,60 @@ CREATE TABLE IF NOT EXISTS call_notifications (
  ended_at TEXT NOT NULL
 ) STRICT;
 
+-- Call times are observations, never reconstructed from history or from a
+-- later process. A missing watch means that observation was interrupted.
+CREATE TABLE IF NOT EXISTS call_clock (
+ call_id TEXT PRIMARY KEY REFERENCES calls(id) ON DELETE CASCADE,
+ started INTEGER NOT NULL,
+ connected INTEGER,
+ ended INTEGER,
+ continuous INTEGER NOT NULL DEFAULT 1
+) STRICT;
+CREATE INDEX IF NOT EXISTS clock_day ON call_clock(started);
+CREATE TEMP TRIGGER clock_begin AFTER INSERT ON main.calls
+WHEN NEW.state!=7 AND NEW.availability='observed'
+BEGIN
+ INSERT INTO call_clock(call_id,started,connected,continuous)
+ VALUES(NEW.id,unixepoch(),NULL,NEW.state IN (0,1,2,3));
+END;
+CREATE TEMP TRIGGER clock_update AFTER UPDATE OF state,availability ON main.calls
+WHEN OLD.state!=7
+BEGIN
+ UPDATE call_clock SET continuous=0 WHERE call_id=NEW.id AND
+ (NEW.availability!='observed' OR OLD.availability!='observed' OR
+  unixepoch()<COALESCE(connected,started) OR
+  NOT EXISTS(SELECT 1 FROM clock_live WHERE id=NEW.id));
+ UPDATE call_clock SET connected=unixepoch() WHERE call_id=NEW.id AND connected IS NULL
+ AND NEW.state=4 AND continuous AND OLD.state IN (0,1,2,3);
+ UPDATE call_clock SET ended=unixepoch() WHERE call_id=NEW.id AND NEW.state=7
+ AND NEW.availability='observed' AND continuous;
+ DELETE FROM clock_live WHERE id=NEW.id AND (NEW.state=7 OR NEW.availability!='observed');
+END;
+CREATE TEMP TABLE clock_live(id TEXT PRIMARY KEY) STRICT;
+CREATE TEMP TRIGGER clock_live_begin AFTER INSERT ON main.calls
+WHEN NEW.state IN (0,1,2,3) AND NEW.availability='observed'
+BEGIN
+ INSERT INTO clock_live VALUES(NEW.id);
+END;
+
+-- Keep only daily counts, never the sender, recipients or message body.
+CREATE TABLE IF NOT EXISTS sms_day (
+ day INTEGER PRIMARY KEY, received INTEGER NOT NULL, submitted INTEGER NOT NULL
+) STRICT;
+CREATE TEMP TRIGGER sms_count_received AFTER INSERT ON main.inbox
+BEGIN
+ INSERT INTO sms_day VALUES((unixepoch()+28800)/86400,1,0)
+ ON CONFLICT(day) DO UPDATE SET received=received+1;
+ DELETE FROM sms_day WHERE day < (unixepoch()+28800)/86400-7;
+END;
+CREATE TEMP TRIGGER sms_count_sent AFTER UPDATE OF state ON main.sms_operations
+WHEN OLD.state!='submitted' AND NEW.state='submitted'
+BEGIN
+ INSERT INTO sms_day VALUES((unixepoch()+28800)/86400,0,1)
+ ON CONFLICT(day) DO UPDATE SET submitted=submitted+1;
+ DELETE FROM sms_day WHERE day < (unixepoch()+28800)/86400-7;
+END;
+
 -- Watch only new objects on this connection. A restart or a gap in
 -- observation disqualifies a live call. Old app slots do not run these triggers.
 CREATE TEMP TABLE call_watch (

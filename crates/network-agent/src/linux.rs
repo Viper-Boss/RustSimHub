@@ -708,6 +708,70 @@ impl ImsMonitor {
     }
 }
 
+// An optional bounded journal independent of the data guard. A missing sample
+// is a gap. Persist at most once per five-minute slot, never a device number.
+#[derive(Default, Deserialize, serde::Serialize)]
+struct RadioHistory {
+    boot: String,
+    boots: u64,
+    sim: String,
+    points: Vec<(i64, u8)>,
+}
+impl RadioHistory {
+    fn start(&mut self, boot: &str) -> bool {
+        if self.boot == boot {
+            return false;
+        }
+        self.boot = boot.into();
+        self.boots = self.boots.saturating_add(1);
+        true
+    }
+    fn observe(&mut self, sim: &str, radio: &Value, now: i64) -> bool {
+        if sim.is_empty() {
+            return false;
+        }
+        let changed = self.sim != sim;
+        if changed {
+            self.points.clear();
+            self.sim = sim.into();
+        }
+        if now < 1_600_000_000 {
+            return changed;
+        }
+        let slot = now / 300;
+        self.points
+            .retain(|&(t, p)| t > slot - 288 && t <= slot && p <= 100);
+        if self.points.last().is_some_and(|p| p.0 == slot) || radio["signal_recent"] != true {
+            return changed;
+        }
+        if let Some(v) = radio["signal_percent"]
+            .as_f64()
+            .filter(|v| (0.0..=100.0).contains(v))
+        {
+            self.points.push((slot, v.round() as u8));
+            if self.points.len() > 288 {
+                self.points.remove(0);
+            }
+            return true;
+        }
+        changed
+    }
+}
+fn boot_reason(cmdline: &str) -> &'static str {
+    for arg in cmdline.split_ascii_whitespace() {
+        if let Some(reason) = arg.strip_prefix("androidboot.bootreason=") {
+            return match reason {
+                "reboot" | "restart" => "reboot",
+                "watchdog" | "wdog" => "watchdog",
+                "kernel_panic" | "panic" => "panic",
+                "powerkey" | "power_on" => "power",
+                _ => "unknown",
+            };
+        }
+    }
+    "unknown"
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--build-info"] {
@@ -791,6 +855,17 @@ pub fn run() -> Result<()> {
     let mut last_radio = Instant::now() - Duration::from_secs(30);
     let mut radio = json!({"available":false});
     let mut ims = ImsMonitor::default();
+    let history_path = Path::new(BASE).join("observations.json");
+    let mut history = if history_path.try_exists().ok() == Some(false) {
+        Some(RadioHistory::default())
+    } else {
+        checked(&history_path, 0, 0o600)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<RadioHistory>(&bytes).ok())
+            .filter(|h| h.points.len() <= 288 && h.points.windows(2).all(|p| p[0].0 < p[1].0))
+    };
+    let mut dirty = history.as_mut().is_some_and(|h| h.start(&boot));
+    let reason = boot_reason(&fs::read_to_string("/proc/cmdline").unwrap_or_default());
     let mut sim = String::new();
     let mut applied: Option<(Vec<String>, Option<u64>, String)> = None;
     let mut last_save = Instant::now();
@@ -897,7 +972,23 @@ pub fn run() -> Result<()> {
         );
         ims.update(&mut radio, &sim, timestamp);
         let sms_storage = sms_storage::current(&boot, &sim);
-        let status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        let mut status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        if let Some(h) = history.as_mut() {
+            dirty |= h.observe(&sim, &radio, timestamp);
+            if dirty {
+                if publish(BASE, "observations.json", h, 0o600).is_err() {
+                    history = None;
+                }
+                dirty = false;
+            }
+        }
+        if let Some(h) = &history {
+            status["observed_boots"] = h.boots.into();
+            status["boot_reason"] = reason.into();
+            if !sim.is_empty() && sim == h.sim {
+                status["cellular"]["signal_history"] = json!(&h.points);
+            }
+        }
         publish(OUTPUT, "status.json", &status, 0o640)?;
         if last_save.elapsed() >= Duration::from_secs(5) {
             publish(BASE, "meter.json", &state, 0o600)?;

@@ -603,6 +603,13 @@ export class DeviceIntegration {
       document, audio:this.audio, audioReady:() => this.mediaAvailable,
       keypadInputId:'phone-number', pollWhen:() => (this.activePage === 'phone' && !document.hidden) || this.phone.managing,
       canDial:() => !this.communicationHold(),
+      answerContext:id=>this.real&&!document.hidden&&this.activePage!=='phone'&&this.ringing?.id===id&&
+        this.ringing.line===this.line?.line ? [this.viewEpoch,this.activePage,this.line.line,id].join('/') : null,
+      confirmDestination:(number,line)=>{
+        if(line!==this.line?.line)return false;
+        if(!/^(\+|00)/.test(number)&&!roamingStates.has(this.registration))return true;
+        return window.confirm(number+' · '+this.dialRegion(number)+'。确认拨出？');
+      },
       onCallStatus:status => this.renderCallStatus(status),
       onRender:() => {
         this.renderCallMeta();
@@ -696,6 +703,9 @@ export class DeviceIntegration {
       $('safeSnapshot').showModal();
     });
     this.updateMobileData = bindMobileData(this);
+    this.setupOverview();
+    this.setupContacts();
+    document.addEventListener('visibilitychange',()=>this.showRinging(null));
     click('overviewForwardCheck', () => this.readForwardingHealth());
     click('endSession', () => this.signOut());
     click('accountLogout', () => this.signOut());
@@ -902,6 +912,16 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.showRinging(null);
+      $('contactName').value=$('contactTel').value='';
+      $('contactEditor').hidden=true;
+      $('editContact').setAttribute('aria-expanded','false');
+      $('favoriteContacts').replaceChildren();
+      $('contactRows').replaceChildren();
+      $('dialRegion').hidden=true;
+      $('phone-number').value='';
+      this.lastCallMetaArgs=null;
+      this.renderCallMeta([],null);
       this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
       this.resetForwardingHealth();
@@ -1711,6 +1731,7 @@ export class DeviceIntegration {
     }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
+    void this.contacts();
 
     this.systemPrev = this.trendSelection = this.trendUptime = null;
     this.resources = [];
@@ -1746,6 +1767,218 @@ export class DeviceIntegration {
 
   }
 
+  setupOverview() {
+    const groups = [
+      ['.hero-grid','设备与信号'],['.overview-links','连接与转发'],['#homePulse','今日通信与趋势'],
+      ['.metrics-grid','通信与温度'],['.dashboard-lower','性能与摘要'],['.dashboard-bottom','连接路径与快捷操作']
+    ];
+    const root = $('page-overview'), footer=root.querySelector('.page-footer');
+    const blocks=groups.map(([selector])=>root.querySelector(selector));
+    const key='rsh:home:v1';
+    const defaults=()=>groups.map((_,id)=>({id,show:true}));
+    let entries=defaults();
+    try {
+      const saved=JSON.parse(localStorage.getItem(key));
+      if (Array.isArray(saved) && saved.length===groups.length &&
+          saved.every(row=>Number.isInteger(row?.id)&&groups[row.id]&&typeof row.show==='boolean') &&
+          new Set(saved.map(row=>row.id)).size===groups.length) entries=saved;
+    } catch {}
+    const draw=(save,focus)=>{
+      const choices=$('homeChoices');
+      choices.replaceChildren();
+      for (const [index,item] of entries.entries()) {
+        const block=blocks[item.id];
+        root.insertBefore(block,footer);
+        block.hidden=!item.show;
+        const row=document.createElement('div'),label=document.createElement('label');
+        const input=document.createElement('input');
+        input.type='checkbox';input.checked=item.show;
+        input.onchange=()=>{item.show=input.checked;block.hidden=!input.checked;persist();};
+        label.append(input,groups[item.id][1]);row.append(label);
+        for(const [delta,caption] of [[-1,'上移'],[1,'下移']]){
+          const other=index+delta,button=document.createElement('button');
+          button.type='button';button.className='button secondary';button.textContent=caption;
+          button.setAttribute('aria-label',caption+groups[item.id][1]);
+          button.disabled=!entries[other];
+          button.onclick=()=>{
+            [entries[index],entries[other]]=[entries[other],item];
+            draw(true,item.id);
+          };
+          row.append(button);
+        }
+        choices.append(row);
+        if(focus===item.id)input.focus();
+      }
+      if(save)persist();
+    };
+    const persist=()=>{try{localStorage.setItem(key,JSON.stringify(entries));}catch{this.toast('浏览器未保存布局，本页仍可使用','info');}};
+    $('organizeHome').onclick=()=>{
+      const panel=$('homeLayout');
+      panel.hidden=!panel.hidden;
+      $('organizeHome').setAttribute('aria-expanded',String(!panel.hidden));
+    };
+    $('homeDefault').onclick=()=>{entries=defaults();draw(true);};
+    draw(false);
+  }
+  showActivity(data) {
+    const day=Number.isSafeInteger(data?.day)&&data.day>0&&data.day<1000000?data.day:null;
+    $('dayZone').textContent=day?new Date(day*86400000).toISOString().slice(5,10)+' · UTC+8':'UTC+8';
+    for(const [name,key] of [['Received','received'],['Submitted','submitted'],['Incoming','incoming'],['Missed','missed']]){
+      const n=data?.[key];
+      $('today'+name).textContent=day&&Number.isSafeInteger(n)&&n>=0?String(n):'—';
+    }
+    if(this.activityDay!==day) $('todayRate').textContent='等待读取';
+    this.activityDay=day;
+  }
+  showDelivery(data) {
+    const {confirmed,failed,unknown,day}=data||{};
+    const ok=[confirmed,failed,unknown].every(v=>Number.isSafeInteger(v)&&v>=0);
+    const sum=confirmed+failed;
+    $('todayRate').textContent=!ok||!this.activityDay||day!==this.activityDay?'—':
+      (sum?Math.round(100*confirmed/sum)+'% · 成功 '+confirmed+' / 失败 '+failed:'暂无已确认结果')+
+      (unknown?' · 结果不明 '+unknown:'');
+  }
+  showSignalHistory(sample) {
+    const count=sample?.observed_boots;
+    const boot=$('bootSummary');
+    const valid=sample?.available===true && Number.isSafeInteger(count) && count>0;
+    boot.hidden=!valid;
+    const reason=new Map([['panic','内核异常'],['watchdog','看门狗'],['reboot','系统重启'],['power','电源启动']]);
+    boot.textContent=valid?'已记录 '+count+' 次启动 · 本次原因 '+(reason.get(sample.boot_reason)||'引导未提供'):'';
+    const points=sample?.cellular?.signal_history;
+    const t=sample?.sample_unix_seconds;
+    const slot=Math.floor(t/300);
+    const path=[],values=[];
+    if(this.line?.status==='ready' && sample?.available===true && Number.isSafeInteger(t) &&
+        Array.isArray(points) && points.length<=288){
+      let last=slot-288;
+      for(const pair of points){
+        if(!Array.isArray(pair))continue;
+        const [time,pct]=pair;
+        if(!Number.isSafeInteger(time)||time<=last||time>slot||!Number.isInteger(pct)||pct<0||pct>100) continue;
+        last=time;
+        path.push('M'+(575-2*(slot-time))+' 100V'+(99-pct*.98));
+        values.push(pct);
+      }
+    }
+    $('dayBars').setAttribute('d',path.join(' '));
+    $('dayRange').textContent=values.length?Math.min(...values)+'–'+Math.max(...values)+'% · '+values.length+' 个读数':'暂无有效读数';
+  }
+  voiceDetails(reply) {
+    const result=[];
+    const valid=v=>Number.isSafeInteger(v)&&v>0&&v<8640000000000;
+    const time=at=>new Date(at*1000).toLocaleString('zh-CN',{hour12:false});
+    const {connected_at:start,ended_at:end}=reply;
+    if(valid(start))result.push('接通 '+time(start));
+    if(valid(end))result.push('结束 '+time(end));
+    if(valid(start)&&valid(end)&&end>=start){
+      const seconds=end-start;
+      result.push('通话时长 '+Math.floor(seconds/60)+' 分 '+seconds%60+' 秒');
+    } else if(reply.modem_state===7)result.push('无完整接通时长记录');
+    if(reply.modem_state===7) result.push('结束原因 '+(new Map([[4,'正常结束'],[5,'对方忙或拒接'],[6,'号码或网络错误'],[7,'通话音频建立失败'],[8,'已转接'],[9,'已改接']]).get(reply.reason)||'设备未提供'));
+    return result;
+  }
+  showRinging(call) {
+    const popup=$('callFloat');
+    this.ringing=call;
+    popup.hidden=!call||!this.real||this.activePage==='phone'||document.hidden;
+    $('floatCaller').textContent=popup.hidden?'':this.phone?.number?.id===call.id&&this.phone.number.line===call.line?this.phone.number.value:'打开电话查看';
+    for(const [id,action] of [['floatAnswer','accept'],['floatDecline','reject']]){
+      const button=$(id);
+      button.disabled=popup.hidden||!!(this.phone?.working||this.phone?.managing||this.phone?.lease||this.phone?.controlHold);
+      button.onclick=()=>{
+        if(button.disabled||!call||call.id!==this.ringing?.id||call.line!==this.line?.line||document.hidden)return;
+        void this.phone.run(()=>this.phone.begin(action,call.id))?.finally?.(()=>this.showRinging(this.ringing));
+      };
+    }
+  }
+  async measureAudio() {
+    const pc=this.audio?.pc, node=$('audioQuality');
+    if(!pc?.getStats||this.audio?.state!=='active'||!this.callConnectedId){
+      node.hidden=true;node.textContent='';this.qualityRead=null;return;
+    }
+    if(this.qualityRead===pc)return;
+    this.qualityRead=pc;
+    const generation=this.audio.generation, id=this.callConnectedId;
+    try {
+      const stats=await pc.getStats();
+      if(pc!==this.audio.pc||generation!==this.audio.generation||this.callConnectedId!==id||!this.real)return;
+      let rtt,lost,received;
+      stats.forEach(r=>{
+        if(r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated)rtt=r.currentRoundTripTime;
+        if(r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'){lost=r.packetsLost;received=r.packetsReceived;}
+      });
+      const ms=Number.isFinite(rtt)&&rtt>=0?Math.round(rtt*1000)+' ms':'—';
+      const loss=[received,lost].every(n=>Number.isSafeInteger(n)&&n>=0)&&received+lost? (lost*100/(lost+received)).toFixed(1)+'%':'—';
+      node.textContent='浏览器 ↔ 设备 · 往返 '+ms+' · 累计下行丢包 '+loss;node.hidden=false;
+    } catch { if(pc===this.audio.pc)node.hidden=true; }
+    finally {if(this.qualityRead===pc)this.qualityRead=null;}
+  }
+  dialRegion(number) {
+    const dest=number.replace(/^00/,'+');
+    const regions=[['+852','中国香港'],['+351','葡萄牙'],['+86','中国内地']];
+    const code=value=>regions.find(([prefix])=>value.startsWith(prefix))?.join(' ')||'';
+    const own=displayOwnNumber(this.line||{})||'';
+    const source=code(own);
+    if(!number)return '';
+    if(dest.startsWith('+'))return '目的地 '+(code(dest)||'请核对国际区号')+' · 请核对资费';
+    return (source?'本卡 '+source+' · ':'')+(roamingStates.has(this.registration)?'漫游中，建议使用 +国家或地区区号':'跨境拨号请带 + 和区号');
+  }
+  setupContacts() {
+    $('editContact').onclick=()=>{
+      const editor=$('contactEditor'); editor.hidden=!editor.hidden;
+      $('editContact').setAttribute('aria-expanded',String(!editor.hidden));
+    };
+    $('saveFavorite').onclick=()=>{
+      const name=$('contactName').value.trim(),tel=$('contactTel').value.replace(/[\s()-]/g,'');
+      if(!name||name.length>24||!/^\+?[0-9]{3,31}$/.test(tel))return this.toast('请填写姓名和有效号码','info');
+      void this.contacts(rows=>[{name,tel,star:true},...rows.filter(r=>r.tel!==tel)]);
+    };
+    const update=()=>{
+      const hint=$('dialRegion');
+      hint.textContent=this.dialRegion($('phone-number').value);
+      hint.hidden=!hint.textContent||$('phone-number').readOnly;
+    };
+    $('phone-number').addEventListener('input',update);
+    for(const id of ['c-ph-keys','c-ph-back','dialClear'])$(id).addEventListener('click',()=>queueMicrotask(update));
+  }
+  async contacts(change) {
+    if(!this.real||!this.api.db||!this.api.pin)return;
+    const key='contacts-v1:'+this.api.pin+':'+this.browserKey(),epoch=this.viewEpoch;
+    const clean=arr=>Array.isArray(arr)?arr.filter(r=>typeof r?.name==='string'&&r.name.length<=24&&typeof r.tel==='string'&&/^\+?[0-9]{3,31}$/.test(r.tel)).slice(0,100):[];
+    const gen=this.contactsGen=(this.contactsGen||0)+1;
+    try {
+      if(change)await this.api.atomicStored(key,stored=>{
+        if(!this.current(epoch))throw Error();
+        const rows=change(clean(stored));
+        if(rows.length>100)throw Error();
+        return rows;
+      });
+      const rows=clean(await this.api.stored(key));
+      if(!this.current(epoch)||gen!==this.contactsGen)return;
+      if(change)$('contactName').value=$('contactTel').value='';
+      const favorites=$('favoriteContacts'),list=$('contactRows');
+      favorites.replaceChildren();list.replaceChildren();
+      const button=(label,action)=>{
+        const el=document.createElement('button');el.type='button';el.className='button secondary';
+        el.textContent=label;el.onclick=action;return el;
+      };
+      for(const {name,tel,star} of rows){
+        const select=()=>{
+          const input=$('phone-number');
+          if(!this.current(epoch)||input.readOnly||this.activePage!=='phone')return;
+          input.value=tel;input.dispatchEvent(new Event('input'));input.focus();
+        };
+        if(star)favorites.append(button(name,select));
+        const row=document.createElement('div'),label=document.createElement('span');
+        label.textContent=name+' · '+tel;row.append(label,button('填入',select),
+          button(star?'取消收藏':'收藏',()=>this.contacts(all=>all.map(r=>r.tel===tel?{...r,star:!r.star}:r))),
+          button('移除',()=>this.contacts(all=>all.filter(r=>r.tel!==tel))));
+        list.append(row);
+      }
+      if(!favorites.children.length)favorites.textContent='收藏后可快速填入号码';
+    } catch {if(this.current(epoch))this.toast('浏览器联系人不可用或已达 100 条上限','info');}
+  }
   clearSystemReadings() {
     // The shell survives logout. Drop the previous session's samples before
     // rendering placeholders, without adding a fake sample to the next graph.
@@ -1873,6 +2106,7 @@ export class DeviceIntegration {
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
     if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
+    this.showRinging(this.ringing);
     if (page === 'overview') void this.readForwardingHealth(true);
     if (page === 'phone') this.hydrateCallNumbers();
     if (page === 'messages') void this.readSmsOtp();
@@ -2058,6 +2292,7 @@ export class DeviceIntegration {
     $('overviewForward').dataset.state = state;
     $('overviewForwardState').textContent = label;
     $('overviewForwardDetail').textContent = detail;
+    this.showDelivery(null);
     $('overviewForwardReceipt').textContent = '';
     $('overviewForwardReceipt').hidden = true;
     $('overviewForwardCheck').disabled = state === 'loading';
@@ -2114,6 +2349,7 @@ export class DeviceIntegration {
     else if (issues.length) this.paintForwardingHealth(stalled?'转发积压':'待核对',issues.join(' · '),'attention');
     else if (![failed,unknown,queued,in_flight].every(count)) this.paintForwardingHealth('服务运行中','队列信息不完整');
     else this.paintForwardingHealth('运行中',tasks.join(' · ') || '队列为空 · 查看转发记录','online');
+    this.showDelivery(status.sms_today);
     const confirmed = status.last_confirmed_at;
     if (count(confirmed) && confirmed > 0 && confirmed < 8640000000000) {
       const stamp = new Date(confirmed*1000).toLocaleString('zh-CN',{hour12:false});
@@ -2352,6 +2588,7 @@ export class DeviceIntegration {
     if (uptimeValid) this.trendUptime = s.uptime_seconds;
     const previous = this.systemPrev;
     this.systemPrev = sample;
+    this.showActivity(sample?.daily_activity);
     const warnings = sample ? safeSnapshot(sample).advice.filter(message=>!message.startsWith('未获取')) : [];
     const banner = $('resourceWarnings');
     if (banner) {
@@ -2619,6 +2856,7 @@ export class DeviceIntegration {
     if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
         this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
       this.idleCallBadge = null;
+      this.showRinging(null);
       this.lastCallHealth = null;
       this.roaming?.syncLine?.();
       if (oldLine && this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
@@ -2716,6 +2954,8 @@ export class DeviceIntegration {
       node.hidden = !message;
       node.textContent = message;
       node.dataset.tone = tone;
+      $('dayVoice').textContent=message||'语音待确认';
+      $('dayVoice').dataset.tone=tone;
     };
     if (!this.real || status !== 'ready') return paint('');
     if (['home-sms-only','roaming-sms-only'].includes(reg)) return paint('当前仅支持短信，普通语音呼叫不可用。','limited');
@@ -2795,6 +3035,7 @@ export class DeviceIntegration {
     $('topbarOperator').textContent = radio.operator || '未知';
     this.renderRegistration(radio);
     this.renderVoiceStatus(sample);
+    this.showSignalHistory(sample);
     const data = this.line?.status === 'ready' && sample?.available === true ? sample.mobile_data : null;
     const state = ordinaryDataStatus(this.line,sample,basic);
     this.updateMobileData?.(data,state,radio.registration);
@@ -3830,7 +4071,7 @@ export class DeviceIntegration {
         this.callNumberDeniedScope=null;
         this.hydrateCallNumbers();
       }
-      $('callDetailOutput').textContent=[num || '号码未知',view.label].join('\n');
+      $('callDetailOutput').textContent=[num || '号码未知',view.label,...this.voiceDetails(reply)].join('\n');
       if (!current()) return;
       try { await this.api.auth({op:'notification_read',entity:'calls',record_id:id}); }
       catch (error) { if (current()) this.toast('通话提示未能标为已读：'+error.message,'info'); }
@@ -4053,6 +4294,7 @@ export class DeviceIntegration {
     const phase = consistent && phases.find(([code,state,,direction]) => calls.some(call =>
       call?.availability === 'observed' && call.modem_state === code && call.state === state &&
       (!direction || call.direction === direction) && call.line === this.line?.line));
+    this.showRinging(phase?.[0]===3 && calls.length===1 && !readOnly && !this.callTest.running ? calls[0] : null);
     const idle = consistent && calls.length === 0 && this.line?.status === 'ready';
     const label = phase ? phase[2] : idle ? (readOnly ? '电话只读' : '当前空闲') :
       this.line?.status !== 'ready' ? LINE[this.line?.status] || '状态未知' : '状态未知';
@@ -4111,6 +4353,10 @@ export class DeviceIntegration {
     if (calls === undefined && this.lastCallMetaArgs) [calls, phase] = this.lastCallMetaArgs;
     const active = phase && Array.isArray(calls) ? calls.find(c => c?.availability === 'observed' && c.modem_state === phase[0] && c.line === this.line?.line) : null;
     meta.hidden = !active;
+    if(!active||active.modem_state!==4||this.audio?.state!=='active') {
+      $('audioQuality').hidden=true;
+      $('audioQuality').textContent='';
+    }
     if (!active) {
       $('phoneMetaNumber').textContent = '';
       if (this.callDurationTimer && typeof window !== 'undefined' && typeof window.clearInterval === 'function') { window.clearInterval(this.callDurationTimer); this.callDurationTimer = null; }
@@ -4169,6 +4415,7 @@ export class DeviceIntegration {
       }
       const updateDuration = () => {
         const secs = Math.max(0, Math.floor((Date.now() - (this.callConnectedSince || Date.now())) / 1000));
+        if(secs%3===0)void this.measureAudio();
         const el = $('phoneMetaDuration');
         const fmt = `${String(Math.floor(secs / 60)).padStart(2, '0')}:${String(secs % 60).padStart(2, '0')}`;
         if (el) el.textContent = fmt;

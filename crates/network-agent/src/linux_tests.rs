@@ -1,5 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+
+#[test]
+fn history_never_fills_gaps_or_reuses_another_sim() {
+    let mut history = RadioHistory::default();
+    assert!(history.start("one"));
+    assert!(!history.start("one"));
+    assert!(history.start("two"));
+    assert_eq!(history.boots, 2);
+    let now = 1_800_000_000;
+    let valid = json!({"signal_percent":0,"signal_recent":true});
+    for i in 0..400 {
+        assert!(history.observe("a", &valid, now + i * 300));
+        assert!(!history.observe("a", &valid, now + i * 300 + 1));
+    }
+    assert_eq!(history.points.len(), 288);
+    assert!(history.observe(
+        "b",
+        &json!({"signal_percent":91,"signal_recent":false}),
+        now + 405 * 300
+    ));
+    assert!(history.points.is_empty());
+    assert_eq!(
+        boot_reason("console=x androidboot.bootreason=watchdog secret=hidden"),
+        "watchdog"
+    );
+    assert_eq!(boot_reason("androidboot.bootreason=private"), "unknown");
+}
 #[test]
 fn ims_samples_expire_and_never_cross_registration_or_sim_boundaries() {
     let mut monitor = ImsMonitor {

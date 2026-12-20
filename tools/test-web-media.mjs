@@ -125,7 +125,26 @@ function setup(options={}){
  const f=setup();f.env.isSecureContext=false;await assert.rejects(f.link.start(context),/HTTPS/);assert.equal(f.getMedia(),0);assert.equal(f.calls.length,0);
 }
 {
- const f=setup();await f.link.start(context);f.peers[0].connectionState='disconnected';f.peers[0].onconnectionstatechange();await turn();assert(f.input.stopped);assert.equal(f.link.state,'closed');assert.equal(f.calls.filter(c=>c==='activate').length,1);
+ const f=setup();await f.link.start(context);const pc=f.peers[0];
+ pc.connectionState='disconnected';pc.onconnectionstatechange();await turn();
+ assert.equal(f.input.enabled,false);assert.equal(f.link.state,'active');
+ f.link.mute(false);assert.equal(f.input.enabled,false);
+ pc.connectionState='connected';pc.onconnectionstatechange();assert.equal(f.input.enabled,true);
+ f.link.mute(true);pc.connectionState='disconnected';pc.onconnectionstatechange();
+ pc.connectionState='connected';pc.onconnectionstatechange();assert.equal(f.input.enabled,false);
+ assert.equal(f.calls.filter(c=>c==='activate').length,1);
+ pc.connectionState='failed';pc.onconnectionstatechange();await turn();
+ assert(f.input.stopped);assert.equal(f.link.state,'closed');
+}
+{
+ const f=setup();await f.link.start(context);
+ let expire;
+ const schedule=f.link.env.setTimeout;
+ f.link.env.setTimeout=(fn,ms)=>ms===3000?(expire=fn,123):schedule(fn,ms);
+ f.peers[0].connectionState='disconnected';f.peers[0].onconnectionstatechange();
+ expire();await turn();
+ assert(f.input.stopped);assert.equal(f.link.state,'closed');
+ assert.equal(f.calls.filter(c=>c==='activate').length,1);
 }
 {
  const f=setup();await f.link.start(context);const pc=f.link.pc,session=f.link.session,g=f.link.generation,stream=f.link.stream;

@@ -237,7 +237,11 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         }
         SystemStatus { token } => {
             auth.authorize(&token, Scope::StatusRead)?;
-            crate::system_status::snapshot()
+            let mut snapshot = crate::system_status::snapshot();
+            if let Ok(activity) = auth.daily_activity(&token) {
+                snapshot["daily_activity"] = activity;
+            }
+            snapshot
         }
         Inbox {
             token,

@@ -1746,3 +1746,38 @@ svg {
 #safeSnapshot dd { font-weight:650; font-variant-numeric:tabular-nums; text-align:right }
 #safeSnapshot button { background:var(--text); color:var(--bg); padding:12px 18px; margin-top:16px; border-radius:14px }
 @media(max-width:560px){.topbar-right:has(#safeButton){gap:3px} #safeButton{width:32px}}
+
+
+.home-pulse { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:18px; margin-bottom:18px }
+.day-report, .home-layout, #quickContacts { padding:clamp(15px,1.5vw,24px); min-width:0 }
+.home-layout, #quickContacts { margin-bottom:18px }
+.day-report .card-head, #quickContacts .card-head { margin-bottom:12px; flex-wrap:wrap; gap:8px }
+.day-values { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin:18px 0 }
+.day-values a, .day-range, .day-report small, .day-rate { color:var(--text-2); font-size:.8125rem }
+.day-values a { display:grid; gap:6px }
+.day-values strong { color:var(--text); font:600 clamp(1.2rem,1.7vw,1.75rem)/1.2 var(--mono); overflow-wrap:anywhere }
+.day-rate, .day-range, #homeChoices>div, #contactRows>div { display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap }
+.day-rate, #dayVoice { padding:10px 0 6px; border-top:1px solid var(--border-soft) }
+.day-rate strong, #dayVoice { color:var(--teal); font-size:.875rem; font-weight:600; overflow-wrap:anywhere }
+#dayVoice { display:block; margin-top:10px }
+#dayVoice[data-tone="limited"] { color:var(--orange) }
+#dayVoice[data-tone="neutral"] { color:var(--text-2) }
+.day-signal { display:block; height:76px; width:100%; fill:none; stroke:var(--teal); stroke-width:1.6; background:repeating-linear-gradient(to bottom,var(--border-soft) 0 1px,transparent 1px 25%); margin-bottom:6px }
+#homeChoices>div, #contactRows>div { border-top:1px solid var(--border-soft); padding-block:7px }
+#homeChoices label, #contactRows>div span { flex:1; min-width:6rem; overflow-wrap:anywhere }
+#homeChoices label { display:flex; align-items:center; gap:10px }
+#homeChoices input { width:18px; height:18px; accent-color:var(--teal) }
+#homeChoices button, #quickContacts button { min-height:40px; padding:6px 12px }
+#page-overview [hidden], #callFloat[hidden] { display:none !important }
+#page-overview .dashboard-bottom { margin-bottom:18px }
+#favoriteContacts, .contact-editor { display:flex; flex-wrap:wrap; gap:8px }
+#favoriteContacts button { max-width:100%; overflow-wrap:anywhere; white-space:normal }
+.contact-editor { margin-block:12px }
+.contact-editor input { flex:1 1 12rem; min-width:0 }
+#callFloat { position:fixed; z-index:70; inset-inline-end:18px; bottom:calc(18px + env(safe-area-inset-bottom)); padding:14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; width:min(420px,calc(100% - 36px)); border:1px solid var(--teal); box-shadow:var(--shadow) }
+#callFloat a { display:grid; gap:4px; min-width:0; flex:1 1 130px; overflow-wrap:anywhere }
+#callFloat span { font-variant-numeric:tabular-nums; font-size:.875rem; color:var(--text-2) }
+#dialRegion, #audioQuality { padding-block:8px; font-variant-numeric:tabular-nums; overflow-wrap:anywhere }
+@media(max-width:1050px){ .home-pulse{grid-template-columns:1fr;gap:12px} #callFloat{bottom:calc(82px + env(safe-area-inset-bottom))} }
+@media(max-width:540px){ .day-values{grid-template-columns:repeat(2,minmax(0,1fr)); row-gap:14px} #page-overview .heading-actions{flex-wrap:wrap} #callFloat a{flex-basis:100%} #callFloat button{flex:1} }
+

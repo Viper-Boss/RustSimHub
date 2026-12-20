@@ -72,6 +72,7 @@ pub struct Status {
     pub generation: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oldest_pending_seconds: Option<i64>,
+    pub sms_today: serde_json::Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_confirmed_at: Option<i64>,
     pub queued: usize,
@@ -482,7 +483,17 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             [m.generation],
             |r| r.get(0),
         )?;
+        let sms_today = self.conn.query_row(&format!(
+            "SELECT (unixepoch()+28800)/86400, count(*) FILTER(WHERE j.state='confirmed'),
+             count(*) FILTER(WHERE j.state='failed'),count(*) FILTER(WHERE j.state='unknown')
+             FROM jobs j JOIN receipt_display d ON d.seq=j.seq
+             WHERE j.purpose='sms' AND NOT ({IS_NOTICE}) AND j.generation=?
+             AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)
+             AND d.recorded_at BETWEEN (unixepoch()+28800)/86400*86400-28800 AND unixepoch()"),
+            [m.generation],|r|Ok(serde_json::json!({"day":r.get::<_,i64>(0)?,
+                "confirmed":r.get::<_,i64>(1)?,"failed":r.get::<_,i64>(2)?,"unknown":r.get::<_,i64>(3)?})))?;
         Ok(Status {
+            sms_today,
             oldest_pending_seconds,
             last_confirmed_at,
             enabled: m.enabled,

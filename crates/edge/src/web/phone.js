@@ -356,7 +356,8 @@ export class DailyPhone {
   // Fence one-click starts until dispatch. A submitted call must still receive
   // its lease and keep working in the background, including emergency hangup.
   const starting=manual===null&&(action==='dial'||action==='accept');
-  const view=starting?this.reviewContext?.():null;
+  const popup=starting&&action==='accept'&&this.answerContext?.(target);
+  const view=starting?(popup||this.reviewContext?.()):null;
   let audioPrepared=false,expectedLine=null;
   const check=()=>{
    if(action==='dtmf'&&(!this.lease||!this.confirmedControl||!this.hasLiveLease())){
@@ -364,7 +365,9 @@ export class DailyPhone {
     throw Error('控制租约已到期；声音已关闭');
    }
    if(!starting)return;
-   if(this.reviewContext)this.reviewGuard(view);
+   if(popup){
+    if(this.answerContext(target)!==popup)throw Error('来电已变化，请重新确认');
+   }else if(this.reviewContext)this.reviewGuard(view);
    if(action==='dial'&&this.$('phone-number').value.trim()!==payload)throw Error('号码已变化，未拨号');
    if(action==='dial'&&this.preflightUntil!=null&&this.now()>=this.preflightUntil)throw Error('声音准备已到期，未拨号');
    if(audioPrepared){
@@ -387,6 +390,7 @@ export class DailyPhone {
   let snapshot=action==='dtmf'&&manual===null?{line:this.lease?.line,calls:this.calls}:await this.snapshotNow(g,a);
   this.checkCallTarget(action,target,snapshot);
   expectedLine=snapshot.line;
+  if(action==='dial'&&this.confirmDestination&&!this.confirmDestination(payload,expectedLine))throw Error('已取消拨号');
   if(starting){
    check();
    const stream=await this.input(g,a);check();

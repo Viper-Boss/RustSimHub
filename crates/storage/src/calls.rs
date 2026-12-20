@@ -14,6 +14,10 @@ pub struct CallSummary {
     pub media_state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub number: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connected_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
 }
 pub struct CallObservation {
     pub source: String,
@@ -108,6 +112,8 @@ fn read_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<CallSummary> {
         availability,
         media_state: "none",
         number: None,
+        connected_at: None,
+        ended_at: None,
     })
 }
 // The recent history projection preserves an actually recorded terminal state.
@@ -289,14 +295,38 @@ impl Handle {
         })
     }
 
+    pub fn daily_activity(&self) -> Result<serde_json::Value> {
+        self.call(|db| {
+            let tx = db.connection.transaction()?;
+            let day: i64 = tx.query_row("SELECT (unixepoch()+28800)/86400",[], |r| r.get(0))?;
+            let (received,submitted): (i64,i64) = tx.query_row(
+                "SELECT received,submitted FROM sms_day WHERE day=?", [day],
+                |r| Ok((r.get(0)?,r.get(1)?))).optional()?.unwrap_or_default();
+            let (incoming,missed): (i64,i64) = tx.query_row(
+                "SELECT count(*),count(n.call_id) FROM call_clock k
+                 JOIN calls c ON c.id=k.call_id
+                 LEFT JOIN call_notifications n ON n.call_id=c.id AND n.kind='missed'
+                 WHERE k.started BETWEEN ?1*86400-28800 AND unixepoch() AND c.direction=1
+                 AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id)",
+                [day], |r| Ok((r.get(0)?,r.get(1)?)))?;
+            Ok(serde_json::json!({"day":day,"received":received,"submitted":submitted,"incoming":incoming,"missed":missed}))
+        })
+    }
+
     pub fn call_detail(&self, id: String) -> Result<CallSummary> {
         self.call(move |db| {
             let mut detail = call_summary(&db.connection, &id)?;
             detail.number = Some(db.connection.query_row(
                 "SELECT number FROM calls WHERE id=? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id)",
-                [id],
+                [&id],
                 |row| row.get(0),
             )?);
+            if let Some((connected,ended)) = db.connection.query_row(
+                "SELECT connected,ended FROM call_clock WHERE call_id=? AND continuous=1",
+                [&id],|r| Ok((r.get(0)?,r.get(1)?))).optional()? {
+                detail.connected_at = connected;
+                detail.ended_at = ended;
+            }
             Ok(detail)
         })
     }

@@ -154,6 +154,10 @@ fn delivery_timing_survives_restart_and_ignores_missing_or_future_clocks() {
     let status = q.status().unwrap();
     assert_eq!(status.oldest_pending_seconds, None);
     let at = status.last_confirmed_at.unwrap();
+    q.conn
+        .execute_batch("UPDATE receipt_display SET recorded_at=unixepoch()")
+        .unwrap();
+    assert_eq!(q.status().unwrap().sms_today["confirmed"], 1);
     drop(q);
     let q = Queue::open(d.path(), binding()).unwrap();
     assert_eq!(q.status().unwrap().last_confirmed_at, Some(at));
@@ -1236,6 +1240,7 @@ fn synthetic_test_is_single_target_idempotent_and_survives_pruning_and_restart()
     assert!(body.get("line").is_none() && body.get("sender").is_none());
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
     assert_eq!(q.status().unwrap().last_confirmed_at, None);
+    assert_eq!(q.status().unwrap().sms_today["confirmed"], 0);
     assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 0);
     drop(q);
     let mut q = Queue::open(d.path(), binding()).unwrap();
