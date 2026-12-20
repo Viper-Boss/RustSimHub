@@ -700,8 +700,13 @@ impl Worker {
         let data = self.while_servicing_media(read_call(b, &path)).await?;
         let old = self.live.get(path.as_str());
         let reused = old.is_some_and(|l| {
+            let fill_number = l.summary.direction == 1
+                && l.summary.modem_state != 7
+                && l.summary.availability == "observed"
+                && l.number.is_empty()
+                && !data.number.is_empty();
             !b.call_valid(path.as_str(), l.revision)
-                || l.number != data.number
+                || (l.number != data.number && !fill_number)
                 || l.summary.direction != data.direction
         });
         let revision = if reused || old.is_none() {
