@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-19T17:44:39.808814+00:00",
+  "updated_at": "2026-12-20T02:57:52+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6427,6 +6427,18 @@
       ],
       "evidence": [
         "docs/CANDIDATE-199.md"
+      ]
+    },
+    {
+      "at": "2026-12-20T02:57:52+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "首页增加通信日统计、信号历史和布局管理。电话增加来电浮窗、联系人、计费提示、通话时长与音频质量。工作区和媒体隔离测试通过，待双板型与 NAS 验证。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/CANDIDATE-200.md"
       ]
     }
   ],

@@ -52,6 +52,37 @@ fn observation(source: &str, state: i32) -> CallObservation {
         reason: 0,
     }
 }
+#[test]
+fn observed_timestamps_require_continuous_calls_and_omit_partial_history() {
+    let (_d, s, _, b) = fixture();
+    let h = s.handle();
+    for state in [3, 4, 5, 4, 7] {
+        h.observe_call(b.clone(), incoming("answered-clock", state), || true)
+            .unwrap();
+    }
+    let id = h
+        .observe_call(b.clone(), incoming("answered-clock", 7), || true)
+        .unwrap()
+        .id;
+    let detail = h.call_detail(id).unwrap();
+    assert!(detail.connected_at.unwrap() <= detail.ended_at.unwrap());
+    let partial = h
+        .observe_call(b.clone(), incoming("partial-clock", 3), || true)
+        .unwrap();
+    h.calls_unavailable(vec![partial.id.clone()]).unwrap();
+    for state in [4, 7] {
+        h.observe_call(b.clone(), incoming("partial-clock", state), || true)
+            .unwrap();
+    }
+    assert!(h.call_detail(partial.id).unwrap().connected_at.is_none());
+    for state in [3, 7] {
+        h.observe_call(b.clone(), incoming("missed-clock", state), || true)
+            .unwrap();
+    }
+    let today = h.daily_activity().unwrap();
+    assert_eq!(today["incoming"], 3);
+    assert_eq!(today["missed"], 1);
+}
 fn request(b: &SendContext) -> CallRequest {
     CallRequest {
         idempotency_key: "dial-a".into(),

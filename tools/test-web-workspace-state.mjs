@@ -1983,3 +1983,42 @@ console.log('PASS Issue #310 (2): call number hydration isolated across SIM swap
   assert.equal(snapshot(null).rows.every(([,value]) => value === '—'), true);
   assert.equal(snapshot({app_storage_total_bytes:1,app_storage_free_bytes:2}).rows[4][1], '—');
 }
+
+{
+ const {ui,get}=fixture();
+ ui.showActivity({day:20000,received:0,submitted:9,incoming:3,missed:1});
+ assert.equal(get('todayReceived').textContent,'0');
+ ui.showDelivery({day:20000,confirmed:1,failed:3,unknown:5});
+ assert.match(get('todayRate').textContent,/25%.*结果不明 5/);
+ ui.showActivity(null);
+ assert.equal(get('todayReceived').textContent,'—');
+ assert.doesNotMatch(get('todayRate').textContent,/25%/);
+ ui.line={line:2,status:'ready'};
+ const radio={available:true,observed_boots:2,sample_unix_seconds:90000,cellular:{signal_history:[[12,80],[19,0],[299,61],[300,102],[301,90]]}};
+ ui.showSignalHistory(radio);
+ assert.match(get('dayRange').textContent,/0–61% · 2/);
+ ui.showSignalHistory(null);
+ assert.match(get('dayRange').textContent,/暂无/);
+ const call={modem_state:7,reason:5,connected_at:100,ended_at:190};
+ assert.match(ui.voiceDetails(call).join(' '),/1 分 30 秒.*拒接/);
+ assert.doesNotMatch(ui.voiceDetails({...call,connected_at:200}).join(' '),/分 .*秒/);
+ assert.match(ui.dialRegion('+351000000000'),/葡萄牙/);
+ assert.match(ui.dialRegion('0085200000000'),/香港/);
+ const operations=[];
+ ui.phone={run:f=>f(),begin:(...args)=>operations.push(args)};
+ ui.showRinging({id:'a',line:2});
+ const stale=get('floatAnswer').onclick;
+ ui.showRinging({id:'b',line:2});
+ stale();assert.equal(operations.length,0);
+ get('floatDecline').onclick();
+ assert.deepEqual(operations,[['reject','b']]);
+ const stats=deferred();
+ ui.audio={pc:{getStats:()=>stats.promise},generation:1,state:'active'};ui.callConnectedId='a';
+ const reading=ui.measureAudio();
+ ui.callConnectedId='b';stats.resolve([{type:'inbound-rtp',kind:'audio',packetsLost:1,packetsReceived:3}]);
+ await reading;
+ assert.equal(get('audioQuality').textContent,'');
+ await ui.measureAudio();
+ assert.match(get('audioQuality').textContent,/25.0%/);
+ console.log('PASS daily stats, radio gaps, call timing, incoming replacement and late RTP stats');
+}

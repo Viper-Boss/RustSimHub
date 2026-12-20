@@ -191,9 +191,13 @@
     <section class="page active" id="page-overview">
       <div class="page-heading">
         <div><div class="eyebrow"><span class="status-dot"></span><span id="healthLabel">等待登录</span></div><h1>你的通信中枢</h1><p>设备、短信与连接状态，尽在掌握。</p></div>
-        <div class="heading-actions"><span class="sync-time"><svg class="i"><use href="#i-clock"/></svg><time id="syncTime">等待登录</time></span><button class="button primary" id="quickSmsButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div>
+        <div class="heading-actions"><span class="sync-time"><svg class="i"><use href="#i-clock"/></svg><time id="syncTime">等待登录</time></span><button type="button" class="button secondary" id="organizeHome" aria-expanded="false" aria-controls="homeLayout">调整首页</button><button class="button primary" id="quickSmsButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div>
       </div>
 
+      <section class="card home-layout" id="homeLayout" hidden aria-label="首页布局">
+        <div class="card-head"><h3>首页布局</h3><button type="button" class="text-link" id="homeDefault">恢复默认</button></div>
+        <div id="homeChoices"></div>
+      </section>
       <a id="resourceWarnings" class="card resource-warning" href="#hardware" hidden></a>
       <article class="card prepaid-card" id="prepaidCountdownCard" hidden aria-labelledby="prepaidOverviewTitle">
         <div class="prepaid-head">
@@ -293,6 +297,25 @@
         </div>
       </section>
 
+      <div class="home-pulse" id="homePulse">
+        <article class="card day-report">
+          <div class="card-head"><h3>今日通信</h3><span class="muted-copy" id="dayZone">UTC+8</span></div>
+          <div class="day-values">
+            <a href="#messages">收到短信<strong id="todayReceived">—</strong></a>
+            <a href="#messages">提交发送<strong id="todaySubmitted">—</strong></a>
+            <a href="#phone">来电<strong id="todayIncoming">—</strong></a>
+            <a href="#phone">未接<strong id="todayMissed">—</strong></a>
+          </div>
+          <a href="#forwarding" class="day-rate"><span>短信转发</span><strong id="todayRate">等待读取</strong></a>
+          <small id="todayBasis">全设备 · 仅统计启用记录后的数据</small>
+        </article>
+        <article class="card day-report">
+          <div class="card-head"><h3>信号趋势</h3><span class="muted-copy">最近 24 小时</span></div>
+          <svg class="day-signal" role="img" aria-label="每五分钟记录一格信号强度" viewBox="0 0 576 100" preserveAspectRatio="none"><path id="dayBars"/></svg>
+          <div class="day-range"><span>24 小时前</span><strong id="dayRange">等待有效读数</strong><span>现在</span></div>
+          <a id="dayVoice" href="#phone">语音待确认</a>
+        </article>
+      </div>
       <div class="metrics-grid">
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon lime"><svg class="i"><use href="#i-message"/></svg></span><span class="metric-change">等待登录</span></div><div class="metric-value">收件箱短信</div><div class="metric-bottom"><strong>—</strong><span>条</span><a href="#messages" aria-label="查看短信"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
         <article class="metric-card card"><div class="metric-top"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><span class="pill neutral">等待登录</span></div><div class="metric-value">通话状态</div><div class="metric-bottom"><strong class="word-value">—</strong><a href="#phone" aria-label="打开电话"><svg class="i"><use href="#i-arrow"/></svg></a></div></article>
@@ -355,6 +378,7 @@
               <span id="perfAppBudget"></span>
               <svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg>
             </a>
+            <p id="bootSummary" class="muted-copy" hidden></p>
             <div class="telemetry-footer"><span id="perfTime">等待设备采样</span><a class="text-link" href="#processes">进程管理 <svg class="i"><use href="#i-arrow"/></svg></a></div>
           </div>
           <div id="trafficPanel" hidden>
@@ -467,12 +491,24 @@
     <!-- PHONE -->
     <section class="page" id="page-phone">
       <div class="page-heading"><div><h1>电话</h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" id="phone-refresh">刷新电话</button></div></div>
+      <aside id="quickContacts" class="card" aria-label="常用联系人">
+        <div class="card-head"><h3>常用联系人</h3><button type="button" id="editContact" class="text-link" aria-expanded="false">管理联系人</button></div>
+        <div id="favoriteContacts"></div>
+        <div id="contactEditor" hidden>
+          <p class="muted-copy">仅保存在此浏览器，按设备区分。共用电脑请谨慎保存。点击联系人只填入号码。</p>
+          <div class="contact-editor"><input id="contactName" maxlength="24" placeholder="联系人姓名" aria-label="联系人姓名" autocomplete="off">
+          <input id="contactTel" type="tel" maxlength="32" placeholder="电话号码（可带区号）" aria-label="联系人号码" autocomplete="off">
+          <button type="button" id="saveFavorite" class="button primary">保存并收藏</button></div>
+          <div id="contactRows"></div>
+        </div>
+      </aside>
       <div class="phone-layout">
         <article class="card dialer-card">
           <label class="dialer-display" for="phone-number">
             <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
             <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
           </label>
+          <p id="dialRegion" class="muted-copy" hidden></p>
           <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘" role="group">
             <div class="dialer-keys">
               <button type="button" data-key="1">1</button><button type="button" data-key="2">2<small aria-hidden="true">ABC</small></button><button type="button" data-key="3">3<small aria-hidden="true">DEF</small></button>
@@ -512,6 +548,7 @@
                 <span id="phoneMetaAudio"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg><span id="phoneAudioUp"></span><span id="phoneAudioDown"></span></span>
               </div>
             </div>
+            <p id="audioQuality" class="muted-copy" hidden></p>
             <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
             <div class="phone-audio-actions">
               <label class="phone-mute"><input type="checkbox" id="phone-muted" aria-label="麦克风静音"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg><span>静音</span></label>
@@ -1206,6 +1243,11 @@
 </main>
 </div>
 
+<aside id="callFloat" class="card" hidden aria-label="来电操作">
+  <a href="#phone"><strong>有来电</strong><span id="floatCaller"></span></a>
+  <button class="button secondary danger-text" id="floatDecline" type="button">拒接</button>
+  <button class="button primary" id="floatAnswer" type="button">接听</button>
+</aside>
 <nav hidden class="mobile-nav" aria-label="移动端导航"><a href="#overview" class="active" data-page="overview"><svg class="i"><use href="#i-grid"/></svg><span>总览</span></a><a href="#messages" data-page="messages"><svg class="i"><use href="#i-message"/></svg><span>短信</span></a><a href="#phone" data-page="phone"><svg class="i"><use href="#i-phone"/></svg><span>电话</span></a><a href="#network" data-page="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络</span></a><a href="#settings" data-page="settings"><svg class="i"><use href="#i-settings"/></svg><span>设置</span></a></nav>
 
 <!-- Device login -->

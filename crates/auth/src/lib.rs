@@ -210,6 +210,12 @@ impl Auth {
         self.authorize(token, Scope::CallsRead)?;
         Ok(self.store.calls_recent(before, limit)?)
     }
+    pub fn daily_activity(&mut self, token: &str) -> Result<serde_json::Value> {
+        self.owner_session(token)?;
+        self.authorize(token, Scope::SmsRead)?;
+        self.authorize(token, Scope::CallsRead)?;
+        Ok(self.store.daily_activity()?)
+    }
     pub fn call_history_status(
         &mut self,
         token: &str,

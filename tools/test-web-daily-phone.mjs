@@ -676,3 +676,18 @@ console.log('PASS short Core contention retries reads only, stop cancels pending
  assert.equal(f.$('phone-audio-state').textContent,'');
  assert.equal(f.audio.state,'closed');
 }
+
+{
+ const f=fixture();
+ f.phone.confirmDestination=()=>false;
+ await f.$('phone-dial').onclick();
+ assert(!f.audioSteps.includes('input'));
+ assert(!f.sent.some(c=>['prepare_call','submit_call'].includes(c.op)));
+}
+{
+ const f=fixture({incoming:true,reviewContext:()=>null});
+ f.phone.answerContext=()=> 'same-visible-page';
+ await Promise.all([f.phone.run(()=>f.phone.begin('accept',callId)),f.phone.run(()=>f.phone.begin('accept',callId))]);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);
+ f.phone.reset();
+}
