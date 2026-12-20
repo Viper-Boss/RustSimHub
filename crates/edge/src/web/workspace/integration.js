@@ -2960,7 +2960,7 @@ export class DeviceIntegration {
     if (!this.real || status !== 'ready') return paint('');
     if (['home-sms-only','roaming-sms-only'].includes(reg)) return paint('当前仅支持短信，普通语音呼叫不可用。','limited');
     if (!isRegistered(reg)) return paint((registrationLabels.get(reg) || '驻网待确认')+' · 暂时无法核实语音服务');
-    const unknown = () => paint('IMS 未确认 · 尚无有效的语音服务读数');
+    const unknown = () => paint('IMS 状态暂不可读');
     if (sample?.available !== true || cell?.available !== true || !sample.boot_id ||
         cell.registration !== reg || !Number.isSafeInteger(ims?.sampled_at) || ims.sampled_at <= 0 ||
         !Number.isSafeInteger(sample.sample_unix_seconds) || sample.sample_unix_seconds < ims.sampled_at ||

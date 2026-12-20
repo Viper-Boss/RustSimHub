@@ -158,6 +158,9 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
     if let Some(percent) = radio.signal_percent() {
         body["signal_percent"] = json!(percent);
     }
+    if let Some(rsrp) = radio.signal_rsrp() {
+        body["signal_rsrp"] = json!(rsrp);
+    }
     body["access_technologies"] = json!(radio.technologies());
     body["observer_reconnects"] = json!(stats.reconnects);
     body["observer_storage_errors"] = json!(stats.storage_errors);

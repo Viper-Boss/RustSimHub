@@ -50,6 +50,7 @@ fn metric(m: &Metrics, f: impl FnOnce(&mut Stats)) {
 const SERVICE: &str = "org.freedesktop.ModemManager1";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const MODEM_3GPP: &str = "org.freedesktop.ModemManager1.Modem.Modem3gpp";
+const MODEM_SIGNAL: &str = "org.freedesktop.ModemManager1.Modem.Signal";
 
 #[derive(Default, serde::Serialize, PartialEq, Eq)]
 pub(crate) struct Radio {
@@ -59,6 +60,8 @@ pub(crate) struct Radio {
     operator_code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     signal_percent: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signal_rsrp: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     registration: Option<&'static str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -72,6 +75,10 @@ impl Radio {
 
     pub(crate) fn signal_percent(&self) -> Option<u32> {
         self.signal_percent
+    }
+
+    pub(crate) fn signal_rsrp(&self) -> Option<i32> {
+        self.signal_rsrp
     }
 
     fn from_modem(properties: &HashMap<String, OwnedValue>) -> Self {
@@ -156,6 +163,28 @@ impl Radio {
             _ => None,
         };
     }
+
+    fn set_lte_signal(&mut self, properties: &HashMap<String, OwnedValue>) {
+        // While LTE is reported by the live modem, use the separately polled
+        // LTE measurement if the generic signal percentage has gone stale.
+        if self.signal_percent.is_some() || !self.access_technologies.contains(&"lte") {
+            return;
+        }
+        if !properties
+            .get("Rate")
+            .and_then(|value| u32::try_from(value).ok())
+            .is_some_and(|rate| (1..=30).contains(&rate))
+        {
+            return;
+        }
+        self.signal_rsrp = properties
+            .get("Lte")
+            .and_then(|value| value.try_clone().ok())
+            .and_then(|value| HashMap::<String, OwnedValue>::try_from(value).ok())
+            .and_then(|lte| lte.get("rsrp").and_then(|value| f64::try_from(value).ok()))
+            .filter(|rsrp| (-160.0..=-40.0).contains(rsrp))
+            .map(|rsrp| rsrp.round() as i32);
+    }
 }
 
 #[derive(Clone)]
@@ -167,17 +196,18 @@ struct RadioSample {
     value: Arc<Radio>,
 }
 
-async fn operator_properties(
+async fn radio_properties(
     connection: &zbus::Connection,
     owner: String,
     path: OwnedObjectPath,
-) -> Result<HashMap<String, OwnedValue>> {
+    interface: &str,
+) -> zbus::Result<HashMap<String, OwnedValue>> {
     let proxy = zbus::fdo::PropertiesProxy::builder(connection)
         .destination(owner)?
         .path(path)?
         .build()
         .await?;
-    Ok(proxy.get_all(MODEM_3GPP.try_into()?).await?)
+    Ok(proxy.get_all(interface.try_into()?).await?)
 }
 fn identity_readable(lock: u32, state: i32) -> bool {
     // MM treats PIN2/PUK2 as operational; never submit an unlock code for ordinary reads.
@@ -399,7 +429,7 @@ impl Stable {
         };
         match &self.candidate {
             Some((b, k, since)) if b == backend && k == &key => {
-                return now.duration_since(*since) >= Duration::from_secs(2)
+                return now.duration_since(*since) >= Duration::from_secs(2);
             }
             _ => {}
         }
@@ -603,13 +633,35 @@ async fn reconcile(
     let radio_connection = c.clone();
     let radio_metrics = metrics.clone();
     tokio::spawn(async move {
-        if let Ok(Ok(properties)) = tokio::time::timeout(
-            Duration::from_millis(150),
-            operator_properties(&radio_connection, radio_owner, radio_modem),
-        )
-        .await
-        {
+        let (operator, signal) = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_millis(150),
+                radio_properties(
+                    &radio_connection,
+                    radio_owner.clone(),
+                    radio_modem.clone(),
+                    MODEM_3GPP
+                ),
+            ),
+            async {
+                if radio.signal_percent.is_none() && radio.access_technologies.contains(&"lte") {
+                    tokio::time::timeout(
+                        Duration::from_millis(150),
+                        radio_properties(&radio_connection, radio_owner, radio_modem, MODEM_SIGNAL),
+                    )
+                    .await
+                    .ok()
+                    .and_then(std::result::Result::ok)
+                } else {
+                    None
+                }
+            }
+        );
+        if let Ok(Ok(properties)) = operator {
             radio.set_3gpp(&properties);
+        }
+        if let Some(properties) = signal {
+            radio.set_lte_signal(&properties);
         }
         metric(&radio_metrics, |stats| {
             if watch::valid(&radio_guard, fence)
@@ -831,6 +883,7 @@ pub(crate) fn test_radio_stats(line: LineEpoch) -> (Stats, impl Drop) {
                 operator: Some("Test LTE".into()),
                 operator_code: Some("46001".into()),
                 signal_percent: Some(81),
+                signal_rsrp: None,
                 registration: Some("roaming"),
                 access_technologies: vec!["lte"],
             }),
@@ -843,6 +896,31 @@ pub(crate) fn test_radio_stats(line: LineEpoch) -> (Stats, impl Drop) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lte_measurement_backfills_only_missing_percentage_on_a_polled_lte_radio() {
+        let mut radio = Radio {
+            access_technologies: vec!["lte"],
+            ..Radio::default()
+        };
+        let properties = |rate, rsrp: f64| {
+            let lte = HashMap::from([("rsrp".to_owned(), zbus::zvariant::Value::from(rsrp))]);
+            let lte = OwnedValue::try_from(zbus::zvariant::Value::from(lte)).unwrap();
+            HashMap::from([
+                ("Rate".to_owned(), OwnedValue::from(rate)),
+                ("Lte".to_owned(), lte),
+            ])
+        };
+        radio.set_lte_signal(&properties(0u32, -98.0));
+        assert_eq!(radio.signal_rsrp(), None);
+        radio.set_lte_signal(&properties(15u32, f64::INFINITY));
+        assert_eq!(radio.signal_rsrp(), None);
+        radio.set_lte_signal(&properties(15u32, -112.4));
+        assert_eq!(radio.signal_rsrp(), Some(-112));
+        radio.signal_percent = Some(0);
+        radio.set_lte_signal(&properties(15u32, -98.0));
+        assert_eq!(radio.signal_rsrp(), Some(-112));
+    }
 
     #[test]
     fn modem_radio_omits_stale_invalid_and_unrecognized_values() {

@@ -1285,12 +1285,12 @@ console.log('PASS prepaid busy read, same-SIM draft recovery, single save, SIM r
   ui.renderVoiceStatus(sample);
   assert.match(label(),/VoLTE 可用/);
   expire();
-  assert.match(label(),/未确认/);
+  assert.equal(label(),'IMS 状态暂不可读');
   ui.renderVoiceStatus({...sample,sample_age_seconds:15});
   assert.doesNotMatch(label(),/VoLTE 可用/);
   ui.priorLineSample={boot:'a',time:100};
   ui.renderVoiceStatus({...sample,sample_unix_seconds:111});
-  assert.match(label(),/未确认/);
+  assert.equal(label(),'IMS 状态暂不可读');
   ims.sampled_at=101;
   ui.renderVoiceStatus(sample);
   assert.match(label(),/VoLTE 可用/);
