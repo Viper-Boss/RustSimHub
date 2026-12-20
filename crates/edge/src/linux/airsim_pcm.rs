@@ -218,6 +218,7 @@ struct UplinkTrace {
     selected: u64,
     muted: u64,
     sent: u64,
+    worker_busy: u64,
     dropped: u64,
     partial_expired: u64,
     overflow: u64,
@@ -237,9 +238,9 @@ fn pcm_peak(bytes: &[u8]) -> u32 {
 impl Drop for UplinkTrace {
     fn drop(&mut self) {
         // Aggregate levels only; never samples, speech, peers or credentials.
-        eprintln!("airsim_pcm_uplink input_bytes={} selected={} muted={} sent={} input_peak={} output_peak={} input_reads={} max_batch_bytes={} dropped={} partial_expired={} overflow={} queued_expired={}",
+        eprintln!("airsim_pcm_uplink input_bytes={} selected={} muted={} sent={} input_peak={} output_peak={} input_reads={} max_batch_bytes={} dropped={} partial_expired={} overflow={} queued_expired={} worker_busy={}",
             self.input_bytes, self.selected, self.muted, self.sent, self.input_peak, self.output_peak,
-            self.input_reads, self.max_batch_bytes, self.dropped, self.partial_expired, self.overflow, self.queued_expired);
+            self.input_reads, self.max_batch_bytes, self.dropped, self.partial_expired, self.overflow, self.queued_expired, self.worker_busy);
     }
 }
 impl UplinkTrace {
@@ -362,11 +363,38 @@ async fn uplink<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
                 eprintln!("airsim_pcm_signal stage=selected {summary}");
             }
             pacer.sent(now);
-            timeout(IO_WAIT, media.write_all(&frame))
-                .await
-                .map_err(|_| std::io::ErrorKind::TimedOut)??;
-            trace.sent = trace.sent.saturating_add(1);
+            if write_pcm_frame(&mut media, &frame, IO_WAIT).await? {
+                trace.sent = trace.sent.saturating_add(1);
+            } else {
+                trace.worker_busy = trace.worker_busy.saturating_add(1);
+            }
         }
+    }
+}
+
+// Preserve the frame boundary on a busy worker. If the first byte could not
+// be sent, drop this frame without closing the independent downlink.
+async fn write_pcm_frame(
+    output: &mut (impl AsyncWrite + Unpin),
+    frame: &[u8],
+    wait: Duration,
+) -> std::io::Result<bool> {
+    let mut written = 0;
+    let result = timeout(wait, async {
+        while written < frame.len() {
+            let n = output.write(&frame[written..]).await?;
+            if n == 0 {
+                return Err(std::io::ErrorKind::WriteZero.into());
+            }
+            written += n;
+        }
+        Ok(true)
+    })
+    .await;
+    match result {
+        Ok(result) => result,
+        Err(_) if written == 0 => Ok(false),
+        Err(_) => Err(std::io::ErrorKind::TimedOut.into()),
     }
 }
 
@@ -562,26 +590,8 @@ async fn write_downlink<W: AsyncWrite + Unpin>(
             continue;
         };
         let output = convert(&frame.pcm, 16_000, rate).ok_or(std::io::ErrorKind::InvalidData)?;
-        let mut written = 0;
-        let result = timeout(IO_WAIT.min(remaining), async {
-            while written < output.len() {
-                let n = phone.write(&output[written..]).await?;
-                if n == 0 {
-                    return Err(std::io::ErrorKind::WriteZero.into());
-                }
-                written += n;
-            }
-            Ok::<_, std::io::Error>(())
-        })
-        .await;
-        match result {
-            Ok(result) => result?,
-            Err(_) if written == 0 => {
-                drops.no_progress.fetch_add(1, Ordering::Relaxed);
-            }
-            // A partially transmitted raw frame cannot be discarded without
-            // corrupting every following frame's sample boundary.
-            Err(_) => return Err(std::io::ErrorKind::TimedOut.into()),
+        if !write_pcm_frame(&mut phone, &output, IO_WAIT.min(remaining)).await? {
+            drops.no_progress.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -1139,6 +1149,33 @@ mod tests {
                 .unwrap();
         }
     }
+    #[tokio::test]
+    async fn unsent_uplink_does_not_disconnect_a_busy_worker() {
+        let (mut phone, read) = duplex(FRAME);
+        let (mut write, mut worker) = duplex(FRAME);
+        write.write_all(&[9; FRAME]).await.unwrap();
+        let task =
+            tokio::spawn(async move { uplink(read, write, 16_000, &AtomicBool::new(false)).await });
+        phone.write_all(&[1; FRAME]).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(170)).await;
+        assert!(!task.is_finished());
+        let mut received = [0; FRAME];
+        worker.read_exact(&mut received).await.unwrap();
+        assert_eq!(received, [9; FRAME]);
+        phone.write_all(&[2; FRAME]).await.unwrap();
+        timeout(Duration::from_secs(1), worker.read_exact(&mut received))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(received, [2; FRAME]);
+        drop(phone);
+        timeout(Duration::from_secs(1), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
     #[tokio::test]
     async fn partially_written_downlink_closes_instead_of_corrupting_the_next_frame() {
         let (mut source, reader) = duplex(1024);
