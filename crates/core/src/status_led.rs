@@ -30,6 +30,11 @@ struct Ledger {
 struct State {
     views: HashMap<(String, String), Instant>,
     ledger: Option<Ledger>,
+    waiting: HashMap<String, Instant>,
+    pending: BTreeSet<String>,
+    receipt_offset: usize,
+    sms_agent: String,
+    sms_index: HashMap<String, String>,
     dirty: bool,
     snapshot: Option<rustsimhub_storage::IndicatorSnapshot>,
     version: Option<(i64, i64, i64, i64)>,
@@ -354,19 +359,171 @@ fn ringing(snapshot: &rustsimhub_storage::IndicatorSnapshot) -> bool {
         .iter()
         .any(|(_, direction, phase)| *direction == 1 && *phase == 3)
 }
-fn publish(store: &rustsimhub_storage::Handle) -> Result<()> {
+fn endpoint(agent: &str, id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "rsh-message:{:x}",
+        Sha256::digest(format!("{agent}\0{id}").as_bytes())
+    )
+}
+fn read_batch(
+    s: &mut State,
+    agent: &str,
+    epoch: u64,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let parse = |field: &str| -> Result<std::collections::BTreeMap<String, bool>> {
+        let rows = body[field].as_object().ok_or(Error::InvalidInput)?;
+        if rows.len() > 32 {
+            return Err(Error::InvalidInput);
+        }
+        rows.iter()
+            .map(|(k, v)| Ok((k.clone(), v.as_bool().ok_or(Error::InvalidInput)?)))
+            .collect()
+    };
+    let sms = parse("sms")?;
+    let calls = parse("calls")?;
+    if epoch == 0 || s.version.map(|v| v.0 as u64) != Some(epoch) {
+        return Err(Error::Busy);
+    }
+    let snap = s.snapshot.as_ref().ok_or(Error::Busy)?;
+    if !sms.is_empty() && (s.sms_agent != agent || s.sms_index.len() != snap.sms.len()) {
+        s.sms_index = snap
+            .sms
+            .iter()
+            .map(|id| (endpoint(agent, id), id.clone()))
+            .collect();
+        s.sms_agent = agent.into();
+    }
+    let l = s.ledger.as_mut().ok_or(Error::Busy)?;
+    let mut out = serde_json::json!({"epoch":epoch,"sms":{},"calls":{}});
+    for (key, mark) in sms {
+        if let Some(id) = s.sms_index.get(&key).filter(|id| valid_id(id)) {
+            if mark && l.sms.len() < 32768 {
+                s.dirty |= l.sms.insert(id.clone());
+            }
+            if l.sms.contains(id) {
+                out["sms"][&key] = true.into();
+            }
+        }
+    }
+    for (id, mark) in calls {
+        if valid_id(&id)
+            && !l.connected.contains(&id)
+            && snap
+                .calls
+                .iter()
+                .any(|(k, d, p)| k == &id && *d == 1 && *p == 7)
+        {
+            if mark && l.calls.len() < 32768 {
+                s.dirty |= l.calls.insert(id.clone());
+            }
+            if l.calls.contains(&id) {
+                out["calls"][&id] = true.into();
+            }
+        }
+    }
+    Ok(out)
+}
+pub(crate) fn sync_read(
+    agent: &str,
+    epoch: u64,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value> {
+    let mut s = state().lock().map_err(|_| Error::Busy)?;
+    let result = read_batch(&mut s, agent, epoch, body)?;
+    flush(&mut s)?;
+    Ok(result)
+}
+
+pub(crate) fn annotate_missed(page: &mut serde_json::Value) {
+    let Ok(s) = state().lock() else { return };
+    let (Some(ledger), Some(snapshot), Some(rows)) =
+        (&s.ledger, &s.snapshot, page["calls"].as_array_mut())
+    else {
+        return;
+    };
+    for row in rows {
+        if let Some(id) = row["id"].as_str() {
+            if snapshot
+                .calls
+                .iter()
+                .any(|(key, direction, phase)| key == id && *direction == 1 && *phase == 7)
+                && !ledger.connected.contains(id)
+            {
+                let read = ledger.calls.contains(id);
+                row["missed"] = true.into();
+                row["read"] = read.into();
+            }
+        }
+    }
+}
+
+// Do not flash between ingestion and a normal delivery receipt. Never postpone
+// an older failure because a different message arrived or was delivered.
+fn reconcile_sms(
+    s: &mut State,
+    unread: &[String],
+    receipts: Vec<(String, bool, bool)>,
+    now: Instant,
+) -> Result<bool> {
+    let l = s.ledger.as_mut().ok_or(Error::Busy)?;
+    for (id, ok, queued) in receipts {
+        if ok && valid_id(&id) && l.sms.len() < 32768 {
+            s.dirty |= l.sms.insert(id.clone());
+        }
+        if queued && !ok {
+            s.pending.insert(id);
+        } else {
+            s.pending.remove(&id);
+        }
+    }
+    let mut next = HashMap::new();
+    let mut alert = false;
+    for id in unread.iter().filter(|id| !l.sms.contains(*id)) {
+        let since = s.waiting.get(id).copied().unwrap_or(now);
+        let grace = if s.pending.contains(id) { 90 } else { 15 };
+        alert |= now.saturating_duration_since(since) >= Duration::from_secs(grace);
+        next.insert(id.clone(), since);
+    }
+    s.pending.retain(|id| next.contains_key(id));
+    s.waiting = next;
+    Ok(alert)
+}
+fn publish(
+    store: &rustsimhub_storage::Handle,
+    forward: Option<&crate::forwarding::Controller>,
+) -> Result<()> {
     let version = store.indicator_version().map_err(|_| Error::Io)?;
     let mut s = state().lock().map_err(|_| Error::Busy)?;
     let snapshot = if s.version == Some(version) && s.snapshot.is_some() {
         s.snapshot.take().ok_or(Error::Io)?
     } else {
+        s.sms_index.clear();
         store.indicator_snapshot().map_err(|_| Error::Io)?
     };
     load(&mut s, &snapshot)?;
     let now = Instant::now();
     s.views.retain(|_, end| *end > now);
     let configuring = !s.views.is_empty();
-    let (sms, calls, changed) = indicators(s.ledger.as_mut().ok_or(Error::Io)?, &snapshot);
+    let ledger = s.ledger.as_ref().ok_or(Error::Io)?;
+    let unread: Vec<_> = snapshot
+        .sms
+        .iter()
+        .filter(|id| !ledger.sms.contains(*id))
+        .cloned()
+        .collect();
+    let from = s.receipt_offset.min(unread.len().saturating_sub(1));
+    let until = (from + 32).min(unread.len());
+    s.receipt_offset = if until == unread.len() { 0 } else { until };
+    // Never nest the indicator and forwarding locks. This publisher is single-writer.
+    drop(s);
+    let receipts = forward
+        .map(|f| f.sms_receipts(&unread[from..until]))
+        .unwrap_or_default();
+    let mut s = state().lock().map_err(|_| Error::Busy)?;
+    let sms = reconcile_sms(&mut s, &unread, receipts, now)?;
+    let (_, calls, changed) = indicators(s.ledger.as_mut().ok_or(Error::Io)?, &snapshot);
     let ringing = ringing(&snapshot);
     s.dirty |= changed;
     flush(&mut s)?;
@@ -378,7 +535,10 @@ fn publish(store: &rustsimhub_storage::Handle) -> Result<()> {
     .map_err(|_| Error::Io)?;
     atomic(&Path::new(INPUT).join("state.json"), &bytes, false)
 }
-pub async fn run(store: rustsimhub_storage::Handle) {
+pub async fn run(
+    store: rustsimhub_storage::Handle,
+    forward: Option<crate::forwarding::Controller>,
+) {
     if !enabled() {
         std::future::pending::<()>().await;
         return;
@@ -389,12 +549,16 @@ pub async fn run(store: rustsimhub_storage::Handle) {
         tick.tick().await;
         let h = store.clone();
         // Optional hints expire on failure; they cannot stop calls or messaging.
-        let _ = tokio::task::spawn_blocking(move || publish(&h)).await;
+        let _ = tokio::task::spawn_blocking({
+            let forward = forward.clone();
+            move || publish(&h, forward.as_ref())
+        })
+        .await;
     }
 }
 pub async fn initialize(store: rustsimhub_storage::Handle) {
     if enabled() {
-        let _ = tokio::task::spawn_blocking(move || publish(&store)).await;
+        let _ = tokio::task::spawn_blocking(move || publish(&store, None)).await;
     }
 }
 #[cfg(test)]
@@ -422,6 +586,59 @@ mod tests {
         s.calls[0].1 = 2;
         l.calls.clear();
         assert_eq!(indicators(&mut l, &s), (false, false, false));
+    }
+    #[test]
+    fn delivery_is_per_sms_and_never_reads_a_call() {
+        let now = Instant::now();
+        let mut s = State {
+            ledger: Some(Ledger::default()),
+            ..Default::default()
+        };
+        let ids = vec![SMS.to_string(), CALL.to_string()];
+        assert!(!reconcile_sms(&mut s, &ids, vec![], now).unwrap());
+        assert!(!reconcile_sms(
+            &mut s,
+            &ids,
+            vec![(SMS.into(), true, false), (CALL.into(), false, true)],
+            now + Duration::from_secs(16)
+        )
+        .unwrap());
+        assert!(reconcile_sms(
+            &mut s,
+            &ids,
+            vec![(CALL.into(), false, false)],
+            now + Duration::from_secs(17)
+        )
+        .unwrap());
+        let l = s.ledger.as_mut().unwrap();
+        assert!(l.sms.contains(SMS) && !l.sms.contains(CALL) && l.calls.is_empty());
+        l.sms.insert(CALL.into());
+        assert!(!reconcile_sms(&mut s, &ids, vec![], now + Duration::from_secs(91)).unwrap());
+    }
+    #[test]
+    fn read_batch_requires_matching_device_line_and_missed_record() {
+        let mut s = State {
+            ledger: Some(Ledger::default()),
+            snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
+                sms: vec![SMS.into()],
+                calls: vec![(CALL.into(), 1, 3)],
+            }),
+            version: Some((4, 1, 1, 0)),
+            ..Default::default()
+        };
+        let key = endpoint("a", SMS);
+        let mut q = serde_json::json!({"sms":{},"calls":{}});
+        q["sms"][&key] = true.into();
+        q["calls"][CALL] = true.into();
+        assert!(read_batch(&mut s, "a", 5, &q).is_err());
+        assert!(read_batch(&mut s, "b", 4, &q).unwrap()["sms"][&key].is_null());
+        let result = read_batch(&mut s, "a", 4, &q).unwrap();
+        assert_eq!(result["sms"][&key], true);
+        assert!(result["calls"][CALL].is_null());
+        s.snapshot.as_mut().unwrap().calls[0].2 = 7;
+        assert_eq!(read_batch(&mut s, "a", 4, &q).unwrap()["calls"][CALL], true);
+        q["calls"][CALL] = false.into();
+        assert_eq!(read_batch(&mut s, "a", 4, &q).unwrap()["calls"][CALL], true);
     }
     #[test]
     fn only_a_ringing_incoming_call_flashes() {

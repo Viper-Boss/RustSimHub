@@ -201,6 +201,15 @@ impl Auth {
         self.authorize(token, Scope::CallsRead)?;
         Ok(self.store.calls(after, limit)?)
     }
+    pub fn nas_missed(
+        &mut self,
+        token: &str,
+        line: u64,
+        since_ms: i64,
+    ) -> Result<Vec<(String, String, String)>> {
+        self.authorize(token, Scope::CallsRead)?;
+        Ok(self.store.nas_missed(line, since_ms)?)
+    }
     pub fn calls_recent(
         &mut self,
         token: &str,

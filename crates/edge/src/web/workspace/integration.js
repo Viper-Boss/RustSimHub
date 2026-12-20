@@ -3537,7 +3537,7 @@ export class DeviceIntegration {
     const view=callView(c);
     const line=Number.isSafeInteger(c?.line) ? c.line : null;
     const cached=view.number==='号码未知'?this.callNumbers?.get(this.callNumberKey(view.id, line)):null;
-    return {id:view.id,line,number:cached || view.number,label:view.label,ended:view.ended,live:view.live};
+    return {id:view.id,line,number:cached || view.number,label:c.missed===true?'未接来电 · '+(c.read?'已读':'未读'):view.label,ended:view.ended,live:view.live};
   }
   hydrateCallNumbers() {
     const { linePart, scope } = this.callNumberScope();
@@ -4073,7 +4073,14 @@ export class DeviceIntegration {
       }
       $('callDetailOutput').textContent=[num || '号码未知',view.label,...this.voiceDetails(reply)].join('\n');
       if (!current()) return;
-      try { await this.api.auth({op:'notification_read',entity:'calls',record_id:id}); }
+      if (!view.ended) return;
+      try {
+        await this.api.auth({op:'notification_read',entity:'calls',record_id:id});
+        if (current() && match?.label==='未接来电 · 未读') {
+          match.label='未接来电 · 已读';
+          this.renderCalls();
+        }
+      }
       catch (error) { if (current()) this.toast('通话提示未能标为已读：'+error.message,'info'); }
     } catch (error) { if (current()) $('callDetailOutput').textContent=error.message; }
   }

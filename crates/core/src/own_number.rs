@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Owner-only display fallback. Never sent to the modem, dialler or forwarding rules.
+//! Owner-managed display fallback, also visible to the paired NAS. Never sent to the modem, dialler or forwarding rules.
 use rustsimhub_auth::{Auth, Error, Result};
 use std::{collections::BTreeMap, fs, path::Path};
 

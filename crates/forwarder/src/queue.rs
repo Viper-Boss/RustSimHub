@@ -446,6 +446,25 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             policy,
         })
     }
+    /// Only real SMS jobs. A confirmed destination wins over other failures.
+    /// The caller already has a locally visible UUID. No payload leaves the queue.
+    pub fn confirmed_sms_id(&self, c: &Claim) -> Result<Option<String>> {
+        Ok(self.conn.query_row(&format!("SELECT message_id FROM jobs j WHERE j.id=? AND j.attempt_id=? AND j.state='confirmed' AND j.purpose='sms' AND NOT ({IS_NOTICE}) AND NOT EXISTS(SELECT 1 FROM receipt_call n WHERE n.seq=j.seq)"), params![c.id,c.attempt_id],|r|r.get(0)).optional()?)
+    }
+    pub fn sms_delivery(&self, id: &str) -> Result<(bool, bool)> {
+        if Uuid::parse_str(id).is_err() {
+            return Err(Error::Invalid);
+        }
+        Ok(self
+            .conn
+            .prepare_cached(&format!(
+                "SELECT count(*) FILTER(WHERE j.state='confirmed')>0,
+             count(*) FILTER(WHERE j.state IN ('queued','in_flight'))>0
+             FROM jobs j WHERE j.message_id=? AND j.purpose='sms' AND NOT ({IS_NOTICE})
+             AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)"
+            ))?
+            .query_row([id], |r| Ok((r.get(0)?, r.get(1)?)))?)
+    }
     pub fn status(&self) -> Result<Status> {
         let m = self.meta()?;
         let count = |state: &str| -> Result<usize> {

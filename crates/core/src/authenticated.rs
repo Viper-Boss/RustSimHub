@@ -61,7 +61,10 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
                     auth.sms_detail(&token, record_id.clone())?;
                 }
                 "calls" => {
-                    auth.call_detail(&token, record_id.clone())?;
+                    let detail = auth.call_detail(&token, record_id.clone())?;
+                    if detail.modem_state != 7 {
+                        return Err(rustsimhub_auth::Error::InvalidInput);
+                    }
                 }
                 _ => return Err(rustsimhub_auth::Error::InvalidInput),
             }
@@ -180,8 +183,12 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             token,
             before,
             limit,
-        } => serde_json::to_value(auth.calls_recent(&token, before, limit)?)
-            .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
+        } => {
+            let mut page = serde_json::to_value(auth.calls_recent(&token, before, limit)?)
+                .map_err(|_| rustsimhub_auth::Error::InvalidInput)?;
+            crate::status_led::annotate_missed(&mut page);
+            page
+        }
         CallHistoryStatus { token } => serde_json::to_value(auth.call_history_status(&token)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         DeleteCallHistory { token, call_ids } => {
@@ -1535,7 +1542,7 @@ async fn serve_inner_media(
         std::future::pending::<()>().await
     });
     let mut tasks = tokio::task::JoinSet::new();
-    let mut indicator = Box::pin(crate::status_led::run(store.handle()));
+    let mut indicator = Box::pin(crate::status_led::run(store.handle(), forwarding.clone()));
     let mut prepaid_scheduler = Box::pin(crate::prepaid::run(
         store.handle(),
         auth.clone(),

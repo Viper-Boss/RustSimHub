@@ -20,6 +20,13 @@ pub struct CallNotification {
 }
 
 impl Handle {
+    pub fn nas_missed(&self, line: u64, since_ms: i64) -> Result<Vec<(String, String, String)>> {
+        self.call(move |db|{
+          let mut q=db.connection.prepare("SELECT c.id,c.number,m.ended_at FROM call_notifications m JOIN calls c ON c.id=m.call_id WHERE c.line_epoch=? AND c.state=7 AND m.kind='missed' AND unixepoch(m.ended_at)*1000>=? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id) ORDER BY m.seq DESC LIMIT 24")?;
+          let rows=q.query_map(params![line as i64,since_ms],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
+          Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        })
+    }
     /// Include hidden events in the watermark, even though they are not deliverable.
     pub fn call_notification_head(&self) -> Result<InboxCursor> {
         self.call(|db| {

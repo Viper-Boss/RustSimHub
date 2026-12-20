@@ -222,7 +222,7 @@ async fn read_request_line(remote: &mut UnixStream, pairing: bool) -> io::Result
                 (
                     "POST",
                     "/api/calls/dial" | "/api/calls/answer" | "/api/calls/reject"
-                    | "/api/calls/hangup" | "/api/calls/dtmf",
+                    | "/api/calls/hangup" | "/api/calls/dtmf" | "/api/read-sync" | "/api/sms/ack",
                 ) => true,
                 _ => false,
             }

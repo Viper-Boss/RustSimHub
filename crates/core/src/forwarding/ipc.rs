@@ -349,6 +349,17 @@ impl Management {
                     self.retire();
                     return Err(Error::Forbidden);
                 }
+                // A committed delivery is a read only for the exact incoming SMS.
+                // The periodic reconciler retries if the indicator ledger is busy.
+                if state == State::Confirmed {
+                    if let Some(id) = self
+                        .queue
+                        .as_ref()
+                        .and_then(|q| q.confirmed_sms_id(c).ok().flatten())
+                    {
+                        let _ = crate::status_led::read(&id, true);
+                    }
+                }
                 let s = self.worker.as_mut().ok_or(Error::Forbidden)?;
                 s.claim = None;
                 s.next_stage = 0;
