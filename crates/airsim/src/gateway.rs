@@ -55,6 +55,7 @@ const POST_ROUTES: &[&str] = &[
     "/api/push/register",
     "/api/sms/send",
     "/api/sms/ack",
+    "/api/read-sync",
     "/api/sms/refresh",
 ];
 
@@ -207,6 +208,14 @@ pub trait Backend {
         since_ms: i64,
         limit: usize,
     ) -> Result<Vec<Message>, BackendError>;
+    fn sync_read(
+        &mut self,
+        _agent: &str,
+        _since: i64,
+        _body: &Value,
+    ) -> Result<Value, BackendError> {
+        Err(BackendError::Forbidden)
+    }
     fn acknowledge(&mut self, _pairing_id: &str, _ids: &[String]) -> Result<(), BackendError> {
         Ok(())
     }
@@ -1062,6 +1071,19 @@ impl Gateway {
                     200,
                     json!({"auto_cleanup_me": false, "count": pending.len(), "last_poll_error": ""}),
                 ))
+            }
+            "/api/read-sync" => {
+                if self.pairing_limit != 1 || body.get("expected_line_epoch").is_none() {
+                    return done(fail(403, "forbidden"));
+                }
+                let result = backend!(backend.sync_read(
+                    &self.state.agent_id,
+                    self.state.pairings[index].created_ms,
+                    &body
+                ));
+                let payload = result.to_string();
+                let proof = crate::sign(&secret, &format!("read-sync-v1\n{nonce}\n{payload}"));
+                done(reply(200, json!({"payload":payload,"proof":proof})))
             }
             "/api/sms/ack" => {
                 let ids: Vec<String> = body["ids"]

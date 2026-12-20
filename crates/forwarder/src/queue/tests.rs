@@ -127,7 +127,18 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
     assert!(!body.contains("123456"));
     assert!(!body.contains("synthetic sender"));
     assert_eq!(q.ingest(&binding(), 1, head(7), Some(&m)).unwrap(), 0);
+    assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, true));
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    assert_eq!(q.sms_delivery(&m.id).unwrap(), (true, false));
+    assert_eq!(q.confirmed_sms_id(&claim).unwrap().as_ref(), Some(&m.id));
+    q.conn
+        .execute(
+            "INSERT INTO receipt_call(seq,kind) SELECT seq,'missed_call' FROM jobs WHERE id=?",
+            [&claim.id],
+        )
+        .unwrap();
+    assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, false));
+    assert!(q.confirmed_sms_id(&claim).unwrap().is_none());
 }
 
 #[test]
@@ -1241,6 +1252,13 @@ fn synthetic_test_is_single_target_idempotent_and_survives_pruning_and_restart()
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
     assert_eq!(q.status().unwrap().last_confirmed_at, None);
     assert_eq!(q.status().unwrap().sms_today["confirmed"], 0);
+    let test_id: String = q
+        .conn
+        .query_row("SELECT message_id FROM jobs WHERE id=?", [&claim.id], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(q.sms_delivery(&test_id).unwrap(), (false, false));
     assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 0);
     drop(q);
     let mut q = Queue::open(d.path(), binding()).unwrap();

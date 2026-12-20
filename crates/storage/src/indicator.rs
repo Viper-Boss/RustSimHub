@@ -22,7 +22,7 @@ impl Handle {
             let mut value = IndicatorSnapshot::default();
             let mut s = db.connection.prepare("SELECT id FROM inbox WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| r.get::<_, String>(0))? { value.sms.push(row?); }
-            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND (availability='observed' OR state=7) AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
+            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE (state<>7 OR (NOT EXISTS(SELECT 1 FROM call_notifications n WHERE n.call_id=calls.id AND n.kind IN ('answered','rejected')) AND NOT EXISTS(SELECT 1 FROM call_clock k WHERE k.call_id=calls.id AND k.connected IS NOT NULL))) AND line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND (availability='observed' OR state=7) AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,i32>(2)?)))? { value.calls.push(row?); }
             if value.sms.len()>32768 || value.calls.len()>32768 { return Err(Error::Full); }
             Ok(value)

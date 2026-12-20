@@ -62,6 +62,21 @@ impl Controller {
     pub fn service_management(&self) -> bool {
         self.1.is_some()
     }
+    pub(crate) fn sms_receipts(&self, ids: &[String]) -> Vec<(String, bool, bool)> {
+        let Ok(state) = self.0.try_lock() else {
+            return vec![];
+        };
+        let Some(q) = state.queue.as_ref() else {
+            return vec![];
+        };
+        ids.iter()
+            .filter_map(|id| {
+                q.sms_delivery(id)
+                    .ok()
+                    .map(|(ok, pending)| (id.clone(), ok, pending))
+            })
+            .collect()
+    }
     pub(crate) fn notice_snapshot(
         &self,
         auth: &Auth,

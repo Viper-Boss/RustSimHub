@@ -145,6 +145,13 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
     let Some(stats) = metrics.and_then(|m| m.lock().ok()) else {
         return;
     };
+    if let Some((_, n)) = stats
+        .own_number
+        .as_ref()
+        .filter(|(line, _)| line.0 == epoch)
+    {
+        body["phone_number"] = json!(n);
+    }
     let Some(radio) = stats.radio(rustsimhub_domain::LineEpoch(epoch)) else {
         return;
     };
@@ -546,6 +553,25 @@ impl Core<'_> {
 impl rustsimhub_airsim::Backend for Core<'_> {
     fn authorize(&mut self, _: &str) -> Result<(), BackendError> {
         self.token().map(|_| ())
+    }
+    fn sync_read(&mut self, agent: &str, since: i64, body: &Value) -> Result<Value, BackendError> {
+        if !self.nas_scope {
+            return Err(BackendError::Forbidden);
+        }
+        let epoch = self.expected_line.ok_or(BackendError::Forbidden)?;
+        let token = self.token()?;
+        let mut a = lock_auth(self.auth)?;
+        a.authorize(&token, Scope::SmsRead).map_err(storage)?;
+        a.authorize(&token, Scope::CallsRead).map_err(storage)?;
+        let view = a.line_status(&token).map_err(storage)?;
+        if view.line.0 != epoch || view.status != LineStatus::Ready {
+            return Err(BackendError::Conflict);
+        }
+        let mut value = crate::status_led::sync_read(agent, epoch, body).map_err(storage)?;
+        if body["include_missed"] == true {
+            value["missed"] = json!(a.nas_missed(&token, epoch, since).map_err(storage)?);
+        }
+        Ok(value)
     }
     fn require_line(&mut self, _: &str, epoch: u64) -> Result<(), BackendError> {
         let token = self.token()?;
@@ -1239,6 +1265,26 @@ impl Controller {
                             response.body["pcm_rate"] = json!(pcm_rate);
                             nas_sim(&mut response.body, core.observed_sim);
                             nas_radio(&mut response.body, self.nas_metrics.as_ref());
+                            response.body["read_sync"] = json!(1);
+                            if let Some((epoch, LineStatus::Ready)) = core.observed_sim {
+                                if response.body["phone_number"]
+                                    .as_str()
+                                    .unwrap_or("")
+                                    .is_empty()
+                                {
+                                    if let Some(card) = lock_auth(core.auth)
+                                        .ok()
+                                        .and_then(|a| crate::own_number::card(&a, epoch))
+                                    {
+                                        if let Ok(Some(n)) = crate::own_number::get(
+                                            &self.path.with_file_name("display-numbers.json"),
+                                            &card,
+                                        ) {
+                                            response.body["phone_number"] = json!(n);
+                                        }
+                                    }
+                                }
+                            }
                             let sample = crate::system_status::snapshot();
                             for key in [
                                 "firmware_epoch",

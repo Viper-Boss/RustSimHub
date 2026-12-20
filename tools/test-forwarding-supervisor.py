@@ -342,7 +342,8 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
             core.send_signal(signal.SIGUSR1)
             fixture.wait_for(lambda: event_count() == 2, 8)
             fixture.wait_for(lambda: sum(v['state'] == 'confirmed' for v in rpc(EDGE,
-                {'op': 'forwarding_receipts', 'token': owner, 'after': '0', 'limit': 32}, 2)['receipts']) == 2, 5)
+                {'op': 'forwarding_receipts', 'token': owner, 'after': '0', 'limit': 32}, 2,
+                polling_receipt=True).get('receipts', [])) == 2, 5)
             if managed:
                 test_id = str(uuid.uuid4())
                 test_command = {'op': 'forwarding_test', 'token': owner, 'expected_generation': 3,
@@ -351,8 +352,9 @@ def test(core_binary, worker_binary, managed=False, close_at=None):
                 assert test_result['accepted'] and test_result['receipt']['synthetic']
                 fixture.wait_for(lambda: event_count() == 3, 8)
                 def test_confirmed():
-                    receipt = rpc(EDGE, {'op': 'forwarding_test_request', 'token': owner, 'request_id': test_id}, 2)
-                    return receipt['known'] and receipt['receipt']['synthetic'] and receipt['receipt']['state'] == 'confirmed'
+                    receipt = rpc(EDGE, {'op': 'forwarding_test_request', 'token': owner, 'request_id': test_id}, 2,
+                                  polling_receipt=True)
+                    return receipt.get('known', False) and receipt['receipt']['synthetic'] and receipt['receipt']['state'] == 'confirmed'
                 fixture.wait_for(test_confirmed, 5)
                 assert rpc(EDGE, test_command, 2)['receipt']['state'] == 'confirmed'
             credential_guards(base)
