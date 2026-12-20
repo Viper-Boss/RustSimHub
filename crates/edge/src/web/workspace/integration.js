@@ -920,6 +920,8 @@ export class DeviceIntegration {
       $('contactRows').replaceChildren();
       $('dialRegion').hidden=true;
       $('phone-number').value='';
+      this.lastCallMetaArgs=null;
+      this.renderCallMeta([],null);
       this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
       this.resetForwardingHealth();
@@ -1886,7 +1888,7 @@ export class DeviceIntegration {
       button.disabled=popup.hidden||!!(this.phone?.working||this.phone?.managing||this.phone?.lease||this.phone?.controlHold);
       button.onclick=()=>{
         if(button.disabled||!call||call.id!==this.ringing?.id||call.line!==this.line?.line||document.hidden)return;
-        this.phone.run(()=>this.phone.begin(action,call.id));
+        void this.phone.run(()=>this.phone.begin(action,call.id))?.finally?.(()=>this.showRinging(this.ringing));
       };
     }
   }
