@@ -19,14 +19,11 @@ pub struct CallNotification {
     pub timestamp: String,
 }
 
+pub type NasMissedPage = (Vec<(String, String, String)>, i64);
+
 impl Handle {
     /// Page backwards from a stable sequence boundary. Zero starts at the newest.
-    pub fn nas_missed(
-        &self,
-        line: u64,
-        since_ms: i64,
-        before: i64,
-    ) -> Result<(Vec<(String, String, String)>, i64)> {
+    pub fn nas_missed(&self, line: u64, since_ms: i64, before: i64) -> Result<NasMissedPage> {
         if before < 0 {
             return Err(Error::InvalidInput);
         }

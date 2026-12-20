@@ -207,7 +207,7 @@ impl Auth {
         line: u64,
         since_ms: i64,
         before: i64,
-    ) -> Result<(Vec<(String, String, String)>, i64)> {
+    ) -> Result<rustsimhub_storage::NasMissedPage> {
         self.authorize(token, Scope::CallsRead)?;
         Ok(self.store.nas_missed(line, since_ms, before)?)
     }
