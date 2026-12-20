@@ -46,7 +46,7 @@ pub mod update_health;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
 mod call_notifications;
-pub use call_notifications::{CallNotification, CallNotificationKind};
+pub use call_notifications::{CallNotification, CallNotificationKind, NasMissedPage};
 mod calls;
 pub use calls::{
     CallEvent, CallEvents, CallHistoryStatus, CallIntent, CallObservation, CallOperation, CallPage,

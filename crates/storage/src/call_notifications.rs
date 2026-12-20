@@ -19,12 +19,37 @@ pub struct CallNotification {
     pub timestamp: String,
 }
 
+pub type NasMissedPage = (Vec<(String, String, String)>, i64);
+
 impl Handle {
-    pub fn nas_missed(&self, line: u64, since_ms: i64) -> Result<Vec<(String, String, String)>> {
-        self.call(move |db|{
-          let mut q=db.connection.prepare("SELECT c.id,c.number,m.ended_at FROM call_notifications m JOIN calls c ON c.id=m.call_id WHERE c.line_epoch=? AND c.state=7 AND m.kind='missed' AND unixepoch(m.ended_at)*1000>=? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id) ORDER BY m.seq DESC LIMIT 24")?;
-          let rows=q.query_map(params![line as i64,since_ms],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?;
-          Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    /// Page backwards from a stable sequence boundary. Zero starts at the newest.
+    pub fn nas_missed(&self, line: u64, since_ms: i64, before: i64) -> Result<NasMissedPage> {
+        if before < 0 {
+            return Err(Error::InvalidInput);
+        }
+        self.call(move |db| {
+            let mut q = db.connection.prepare(
+                "SELECT c.id,c.number,m.ended_at,m.seq FROM call_notifications m
+                 JOIN calls c ON c.id=m.call_id
+                 WHERE c.line_epoch=?1 AND c.state=7 AND m.kind='missed'
+                 AND unixepoch(m.ended_at)*1000>=?2 AND (?3=0 OR m.seq<?3)
+                 AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id)
+                 ORDER BY m.seq DESC LIMIT 24",
+            )?;
+            let rows = q.query_map(params![line as i64, since_ms, before], |r| {
+                Ok(((r.get(0)?, r.get(1)?, r.get(2)?), r.get::<_, i64>(3)?))
+            })?;
+            let mut records = Vec::new();
+            let mut cursor = 0;
+            for row in rows {
+                let (record, seq) = row?;
+                records.push(record);
+                cursor = seq;
+            }
+            if records.len() < 24 {
+                cursor = 0;
+            }
+            Ok((records, cursor))
         })
     }
     /// Include hidden events in the watermark, even though they are not deliverable.
