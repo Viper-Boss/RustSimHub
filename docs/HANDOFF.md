@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+2026-12-21　[正式签名发布离线校验流程](deliveries/2026-12-21-signed-release-pipeline.md)。分支 `codex/signed-release-pipeline`（基线 `157a2b665a`）新增 `tools/product-release/signed_release.py` 与 `test_signed_release.py`，离线验证 `RSHAPP01` / `RustSimHub.AppManifest.v1\0` 双板型（`ufi003-v02` / `ufi001c`）签名、篡改拒绝、错板型拒绝与回退门禁（5/5 通过）。正式生产签名与双板型实机回退仍待维护者验收，固定里程碑 81.5%。
+
 2026-12-20　[固件 201 候选](CANDIDATE-201.md)。短信投递回执与未接来电分开处理，配对 NAS 同步已读并补读显示号码。尚未部署。固定里程碑 81.5%。
 
 2026-12-20　[固件 200 候选](CANDIDATE-200.md)。首页增加通信日统计、信号历史和布局管理。电话增加来电浮窗、联系人、计费提示、通话时长与音频质量。工作区和媒体隔离测试通过，待双板型与 NAS 验证。固定里程碑 81.5%。
