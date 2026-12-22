@@ -479,11 +479,31 @@ pub(crate) fn annotate_missed(page: &mut serde_json::Value) {
     }
 }
 
+// Storage returns links in insertion order. Walk back to the oldest visible
+// source, then forward to the rest of the group, including late copies.
+fn share_sms_flags(flags: &mut BTreeSet<String>, links: &[(String, String)]) -> bool {
+    let before = flags.len();
+    for (older, newer) in links.iter().rev() {
+        if flags.len() < 32768 && flags.contains(newer) && !flags.contains(older) && valid_id(older)
+        {
+            flags.insert(older.clone());
+        }
+    }
+    for (older, newer) in links {
+        if flags.len() < 32768 && flags.contains(older) && !flags.contains(newer) && valid_id(newer)
+        {
+            flags.insert(newer.clone());
+        }
+    }
+    before != flags.len()
+}
+
 // Do not flash between ingestion and a normal delivery receipt. Never postpone
 // an older failure because a different message arrived or was delivered.
 fn reconcile_sms(
     s: &mut State,
     unread: &[String],
+    links: &[(String, String)],
     receipts: Vec<(String, bool, bool)>,
     now: Instant,
 ) -> Result<bool> {
@@ -498,11 +518,16 @@ fn reconcile_sms(
             s.pending.remove(&id);
         }
     }
+    s.dirty |= share_sms_flags(&mut l.sms, links);
+    let mut pending = std::borrow::Cow::Borrowed(&s.pending);
+    if !pending.is_empty() && !links.is_empty() {
+        share_sms_flags(pending.to_mut(), links);
+    }
     let mut next = HashMap::new();
     let mut alert = false;
     for id in unread.iter().filter(|id| !l.sms.contains(*id)) {
         let since = s.waiting.get(id).copied().unwrap_or(now);
-        let grace = if s.pending.contains(id) { 90 } else { 15 };
+        let grace = if pending.contains(id) { 90 } else { 15 };
         alert |= now.saturating_duration_since(since) >= Duration::from_secs(grace);
         next.insert(id.clone(), since);
     }
@@ -542,7 +567,7 @@ fn publish(
         .map(|f| f.sms_receipts(&unread[from..until]))
         .unwrap_or_default();
     let mut s = state().lock().map_err(|_| Error::Busy)?;
-    let sms = reconcile_sms(&mut s, &unread, receipts, now)?;
+    let sms = reconcile_sms(&mut s, &unread, &snapshot.sms_copies, receipts, now)?;
     let (_, calls, changed) = indicators(s.ledger.as_mut().ok_or(Error::Io)?, &snapshot);
     let ringing = ringing(&snapshot);
     s.dirty |= changed;
@@ -592,6 +617,7 @@ mod tests {
         let mut s = rustsimhub_storage::IndicatorSnapshot {
             sms: vec![SMS.into()],
             calls: vec![(CALL.into(), 1, 7)],
+            ..Default::default()
         };
         assert_eq!(indicators(&mut l, &s), (true, true, false));
         l.sms.insert(SMS.into());
@@ -615,10 +641,11 @@ mod tests {
             ..Default::default()
         };
         let ids = vec![SMS.to_string(), CALL.to_string()];
-        assert!(!reconcile_sms(&mut s, &ids, vec![], now).unwrap());
+        assert!(!reconcile_sms(&mut s, &ids, &[], vec![], now).unwrap());
         assert!(!reconcile_sms(
             &mut s,
             &ids,
+            &[],
             vec![(SMS.into(), true, false), (CALL.into(), false, true)],
             now + Duration::from_secs(16)
         )
@@ -626,6 +653,7 @@ mod tests {
         assert!(reconcile_sms(
             &mut s,
             &ids,
+            &[],
             vec![(CALL.into(), false, false)],
             now + Duration::from_secs(17)
         )
@@ -633,7 +661,77 @@ mod tests {
         let l = s.ledger.as_mut().unwrap();
         assert!(l.sms.contains(SMS) && !l.sms.contains(CALL) && l.calls.is_empty());
         l.sms.insert(CALL.into());
-        assert!(!reconcile_sms(&mut s, &ids, vec![], now + Duration::from_secs(91)).unwrap());
+        assert!(!reconcile_sms(&mut s, &ids, &[], vec![], now + Duration::from_secs(91)).unwrap());
+    }
+    #[test]
+    fn confirmed_or_manually_read_copies_are_quiet_but_failure_still_alerts() {
+        let now = Instant::now();
+        let third = "33333333-3333-4333-8333-333333333333";
+        let ids = vec![SMS.to_owned(), CALL.to_owned(), third.to_owned()];
+        let links = vec![(SMS.into(), CALL.into()), (CALL.into(), third.into())];
+        let mut s = State {
+            ledger: Some(Ledger::default()),
+            ..Default::default()
+        };
+        let waiting = vec![(SMS.into(), false, true)];
+        assert!(!reconcile_sms(&mut s, &ids, &links, waiting, now).unwrap());
+        let later = now + Duration::from_secs(16);
+        assert!(!reconcile_sms(&mut s, &ids, &links, vec![], later).unwrap());
+        assert!(reconcile_sms(
+            &mut s,
+            &ids,
+            &links,
+            vec![(SMS.into(), false, false)],
+            later
+        )
+        .unwrap());
+        assert!(s.ledger.as_ref().unwrap().sms.is_empty());
+        assert!(
+            !reconcile_sms(&mut s, &ids, &links, vec![(SMS.into(), true, false)], later).unwrap()
+        );
+        assert_eq!(s.ledger.as_ref().unwrap().sms.len(), 3);
+        assert!(s.dirty && s.waiting.is_empty());
+        s.ledger = Some(Ledger::default());
+        s.ledger.as_mut().unwrap().sms.insert(third.into());
+        assert!(!reconcile_sms(&mut s, &ids, &links, vec![], later).unwrap());
+        assert_eq!(s.ledger.as_ref().unwrap().sms.len(), 3);
+        assert!(s.ledger.as_ref().unwrap().calls.is_empty());
+    }
+    #[test]
+    fn nas_read_of_copy_reaches_original_and_late_copy_without_hiding_other_unread() {
+        let other = "33333333-3333-4333-8333-333333333333";
+        let late = "44444444-4444-4444-8444-444444444444";
+        let mut s = State {
+            ledger: Some(Ledger::default()),
+            snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
+                sms: vec![SMS.into(), CALL.into(), other.into()],
+                sms_copies: vec![(SMS.into(), CALL.into())],
+                calls: vec![(CALL.into(), 1, 7)],
+            }),
+            version: Some((4, 3, 1, 0)),
+            ..Default::default()
+        };
+        let key = endpoint("nas", CALL);
+        let mut q = serde_json::json!({"sms":{},"calls":{}});
+        q["sms"][&key] = true.into();
+        read_batch(&mut s, "nas", 4, &q).unwrap();
+        let now = Instant::now();
+        let mut snap = s.snapshot.take().unwrap();
+        assert!(!reconcile_sms(&mut s, &snap.sms, &snap.sms_copies, vec![], now).unwrap());
+        snap.sms.push(late.into());
+        snap.sms_copies.push((CALL.into(), late.into()));
+        assert!(reconcile_sms(
+            &mut s,
+            &snap.sms,
+            &snap.sms_copies,
+            vec![],
+            now + Duration::from_secs(16)
+        )
+        .unwrap());
+        let ledger = s.ledger.as_mut().unwrap();
+        assert!(ledger.sms.contains(SMS) && ledger.sms.contains(late));
+        assert!(!ledger.sms.contains(other));
+        assert_eq!(indicators(ledger, &snap), (true, true, false));
     }
     #[test]
     fn read_batch_requires_matching_device_line_and_missed_record() {
@@ -642,6 +740,7 @@ mod tests {
             snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
                 sms: vec![SMS.into()],
                 calls: vec![(CALL.into(), 1, 3)],
+                ..Default::default()
             }),
             version: Some((4, 1, 1, 0)),
             ..Default::default()
@@ -665,6 +764,7 @@ mod tests {
         let mut s = rustsimhub_storage::IndicatorSnapshot {
             sms: vec![],
             calls: vec![(CALL.into(), 1, 3)],
+            ..Default::default()
         };
         assert!(ringing(&s));
         for (direction, phase) in [(2, 3), (1, 4), (1, 7), (2, 2)] {
