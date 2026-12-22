@@ -151,16 +151,15 @@ fn publish_scan_cap(
 fn publish_scan_result(env: &Env, phase: wire_rescan::Phase, ap_verified: bool) {
     let record = rescan::pending(&env.runtime.journal).unwrap().unwrap();
     let t = now().unwrap();
-    let snapshot = (phase == wire_rescan::Phase::Ready).then_some(
-        rustsimhub_setup_ap::nm::scan::Snapshot {
+    let snapshot =
+        (phase == wire_rescan::Phase::Ready).then_some(rustsimhub_setup_ap::nm::scan::Snapshot {
             requested_uptime_ms: t,
             completed_uptime_ms: t,
             last_scan_uptime_ms: t,
             networks: vec![],
             omitted: 0,
             truncated: false,
-        },
-    );
+        });
     let s = wire_rescan::Status {
         format: 1,
         intent: record.intent,
@@ -172,10 +171,7 @@ fn publish_scan_result(env: &Env, phase: wire_rescan::Phase, ap_verified: bool) 
         snapshot,
         refusal: (phase == wire_rescan::Phase::Refused).then_some(wire_rescan::Refusal::Conflict),
     };
-    env.runtime
-        .output
-        .publish(Slot::RescanStatus, &s)
-        .unwrap();
+    env.runtime.output.publish(Slot::RescanStatus, &s).unwrap();
 }
 
 fn claim_owner(env: &Env) -> (SigningKey, String) {
@@ -241,13 +237,25 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
     publish_scan_cap(&env, 8, true, None);
     let begun = env
         .runtime
-        .rescan_begin(env.auth.clone(), token.clone(), op.clone(), SCAN_1.into(), &Quiet)
+        .rescan_begin(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            SCAN_1.into(),
+            &Quiet,
+        )
         .await
         .unwrap();
     assert_eq!(begun["state"], "submitting");
     let dup = env
         .runtime
-        .rescan_begin(env.auth.clone(), token.clone(), op.clone(), SCAN_1.into(), &Quiet)
+        .rescan_begin(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            SCAN_1.into(),
+            &Quiet,
+        )
         .await
         .unwrap();
     assert_eq!(dup["scan_id"], SCAN_1);
@@ -264,7 +272,13 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
     publish_scan_cap(&env, 7, false, Some(wire_rescan::Refusal::Cooldown));
     assert!(env
         .runtime
-        .rescan_begin(env.auth.clone(), token.clone(), op.clone(), SCAN_2.into(), &Quiet)
+        .rescan_begin(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            SCAN_2.into(),
+            &Quiet
+        )
         .await
         .is_err());
     assert!(rescan::pending(&env.runtime.journal).unwrap().is_none());
@@ -283,7 +297,11 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
         .await
         .unwrap();
     let bad_req = wire_trial::Request::parse(
-        &env.runtime.input.read(Slot::StationRequest).unwrap().unwrap(),
+        &env.runtime
+            .input
+            .read(Slot::StationRequest)
+            .unwrap()
+            .unwrap(),
         &initial.binding,
         now().unwrap(),
     )
@@ -303,7 +321,12 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
         .unwrap();
     let bad_view = env
         .runtime
-        .station_status(env.auth.clone(), token.clone(), op.clone(), TRIAL_BAD.into())
+        .station_status(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            TRIAL_BAD.into(),
+        )
         .await
         .unwrap();
     assert_eq!(bad_view["state"], "failed");
@@ -322,7 +345,11 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
         .await
         .unwrap();
     let ok_req = wire_trial::Request::parse(
-        &env.runtime.input.read(Slot::StationRequest).unwrap().unwrap(),
+        &env.runtime
+            .input
+            .read(Slot::StationRequest)
+            .unwrap()
+            .unwrap(),
         &initial.binding,
         now().unwrap(),
     )
@@ -425,7 +452,13 @@ async fn already_claimed_device_owner_scan_failure_and_power_loss_recovery() {
     env.runtime.tick(env.auth.clone(), &Quiet).await.unwrap();
     publish_scan_cap(&env, 8, true, None);
     env.runtime
-        .rescan_begin(env.auth.clone(), token.clone(), op.clone(), SCAN_1.into(), &Quiet)
+        .rescan_begin(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            SCAN_1.into(),
+            &Quiet,
+        )
         .await
         .unwrap();
     publish_scan_result(&env, wire_rescan::Phase::Failed, true);
@@ -441,7 +474,13 @@ async fn already_claimed_device_owner_scan_failure_and_power_loss_recovery() {
     // Second scan interrupted by simulated restart/power loss keeps Unknown & network lock.
     publish_scan_cap(&env, 7, true, None);
     env.runtime
-        .rescan_begin(env.auth.clone(), token.clone(), op.clone(), SCAN_2.into(), &Quiet)
+        .rescan_begin(
+            env.auth.clone(),
+            token.clone(),
+            op.clone(),
+            SCAN_2.into(),
+            &Quiet,
+        )
         .await
         .unwrap();
     let env = reload(env);
@@ -512,7 +551,13 @@ async fn permission_isolation_blocks_delegated_client_and_bad_tokens() {
             .is_err());
         assert!(env
             .runtime
-            .rescan_begin(env.auth.clone(), bad.clone(), op.clone(), SCAN_1.into(), &Quiet)
+            .rescan_begin(
+                env.auth.clone(),
+                bad.clone(),
+                op.clone(),
+                SCAN_1.into(),
+                &Quiet
+            )
             .await
             .is_err());
         assert!(env
