@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-22T13:17:01.481252+00:00",
+  "updated_at": "2026-12-22T14:09:59.025660+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6499,6 +6499,30 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-22-restart-recovery.md"
+      ]
+    },
+    {
+      "at": "2026-12-22T14:09:58.547770+00:00",
+      "type": "state",
+      "title": "FWD-17 · 状态更新：换卡与疑似重复隔离",
+      "detail": "206 已验证两台设备共 11 条旧副本恢复已读，四台灯态采样均无未读提醒。新来信、换卡及再次冷启动仍待实测。",
+      "task_ids": [
+        "FWD-17"
+      ],
+      "evidence": [
+        "docs/ROADMAP-206.md"
+      ]
+    },
+    {
+      "at": "2026-12-22T14:09:59.025660+00:00",
+      "type": "state",
+      "title": "NET-02 · 状态更新：计量源失效与多接口切换",
+      "detail": "一台设备独立更新网络采样程序，连续采样和转发进程复核通过。掉电与多接口切换仍待验证。",
+      "task_ids": [
+        "NET-02"
+      ],
+      "evidence": [
+        "docs/ROADMAP-206.md"
       ]
     }
   ],
