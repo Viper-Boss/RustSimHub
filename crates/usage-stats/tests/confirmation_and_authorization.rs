@@ -370,10 +370,12 @@ mod file_store_regressions {
     };
     use tempfile::TempDir;
 
+    type QueryLog = Arc<Mutex<Vec<(u64, [u8; 32])>>>;
+
     struct RecordingTransport {
         prepares: Arc<Mutex<usize>>,
         submits: Arc<Mutex<usize>>,
-        queries: Arc<Mutex<Vec<(u64, [u8; 32])>>>,
+        queries: QueryLog,
     }
 
     impl CheckInTransport for RecordingTransport {
