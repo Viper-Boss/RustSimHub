@@ -47,6 +47,16 @@ jobs:
         run: |
           go -C tools/nas-adapter test -race -count=1 -timeout=60s ./control ./cmd/control
           go -C tools/nas-adapter vet ./control ./cmd/control
+      - name: NKN engine usage transaction and guard policy tests
+        env:
+          GO111MODULE: 'on'
+          GOWORK: 'off'
+          GOTOOLCHAIN: local
+          GOPROXY: 'off'
+          GOSUMDB: 'off'
+        run: |
+          go -C tools/nkn-engine test -race -count=1 -timeout=60s ./usagetx ./managed ./rootguard ./protocol ./bridge
+          go -C tools/nkn-engine vet ./usagetx ./managed ./rootguard ./protocol ./bridge
       - name: Committed ARM source and build manifest fixtures
         run: |
           sh -n tools/wsl-build-committed.sh

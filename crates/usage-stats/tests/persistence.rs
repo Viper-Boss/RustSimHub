@@ -71,6 +71,8 @@ fn real_file_store_survives_drop_and_reopen_with_all_reserved_fields() {
         state.windows[index].last_success = Some(LastSuccess {
             period: 99,
             confirmed_at: 100 * window.duration_secs() - 1,
+            prepared_at: None,
+            confirmation: None,
         });
     }
     store.save(&state).unwrap();

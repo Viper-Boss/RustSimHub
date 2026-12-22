@@ -57,6 +57,10 @@ impl Cancellation {
     }
 }
 
+// A clone retains the EXACT deadline and original cancellation/context. It
+// cannot mint, extend or re-enable an attempt. Production ports may retain this
+// read-only fence while the original Machine owns the attempt and lease.
+#[derive(Clone)]
 pub struct AttemptBudget {
     deadline: Instant,
     cancellation: Cancellation,
@@ -247,6 +251,131 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
     }
     pub fn cancellation(&self) -> Cancellation {
         self.cancellation.clone()
+    }
+    /// Apply policy-gated chain confirmation or reorg evidence for a bound
+    /// original digest and window period. Serialized with `Cancellation::cancel()`.
+    /// A reorg downgrade clears `last_success` and restores `pending` with the
+    /// exact original digest without ever minting a duplicate submission.
+    pub fn apply_confirmation_evidence(
+        &mut self,
+        window: Window,
+        period: u64,
+        digest: [u8; 32],
+        evidence: Option<&crate::confirmation::ChainEvidence>,
+        policy: &dyn crate::confirmation::ConfirmationPolicy,
+    ) -> Result<crate::confirmation::ConfirmationDecision, Error> {
+        use crate::confirmation::{
+            evaluate_confirmation, ConfirmationDecision, ConfirmationReason,
+        };
+        if self.poisoned {
+            return Err(Error::Poisoned);
+        }
+        let control = self.cancellation.0.clone();
+        let _commit = control.commit.lock().map_err(|_| Error::Poisoned)?;
+        let context = self.cancellation.0.state.load(Ordering::SeqCst);
+        if context & 1 == 0 {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::NoApprovedPolicy,
+            });
+        }
+        let mut state = self.load()?;
+        let index = window.index();
+        // Reject stale-period or foreign-digest evidence before any evaluation or write.
+        if state.windows[index].period != Some(period) {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::InvalidHeight,
+            });
+        }
+        if state.windows[index]
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.digest != digest)
+        {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::DigestMismatch,
+            });
+        }
+        let previous = state.windows[index]
+            .last_success
+            .as_ref()
+            .filter(|s| s.period == period)
+            .and_then(|s| s.confirmation.as_ref())
+            .cloned();
+        let matches_pending = state.windows[index]
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.digest == digest);
+        let matches_confirmed = previous.as_ref().is_some_and(|c| c.digest == digest);
+        if !matches_pending && !matches_confirmed {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::DigestMismatch,
+            });
+        }
+        let decision = evaluate_confirmation(digest, previous.as_ref(), evidence, policy);
+        match &decision {
+            ConfirmationDecision::Confirmed { receipt } => {
+                let original_prepared_at = state.windows[index]
+                    .pending
+                    .as_ref()
+                    .map(|p| p.prepared_at)
+                    .or_else(|| {
+                        state.windows[index]
+                            .last_success
+                            .as_ref()
+                            .and_then(|s| s.prepared_at)
+                    })
+                    .or_else(|| period.checked_mul(RENEW_INTERVAL_SECS));
+                let Some(prepared_at) = original_prepared_at
+                    .filter(|t| *t / RENEW_INTERVAL_SECS == period && *t <= receipt.verified_at)
+                else {
+                    return Ok(ConfirmationDecision::Unknown {
+                        reason: ConfirmationReason::InvalidHeight,
+                    });
+                };
+                self.ready[index] = None;
+                state.windows[index].pending = None;
+                state.windows[index].last_success = Some(LastSuccess {
+                    period,
+                    confirmed_at: receipt.verified_at,
+                    prepared_at: Some(prepared_at),
+                    confirmation: Some(receipt.clone()),
+                });
+                self.save(&state)?;
+            }
+            ConfirmationDecision::DowngradedReorg { .. } => {
+                if !matches_confirmed {
+                    return Ok(decision);
+                }
+                self.ready[index] = None;
+                let previous_prepared_at = state.windows[index]
+                    .last_success
+                    .as_ref()
+                    .and_then(|s| s.prepared_at);
+                let other_pending = state
+                    .windows
+                    .iter()
+                    .enumerate()
+                    .any(|(i, w)| i != index && w.pending.is_some());
+                state.windows[index].last_success = None;
+                if other_pending {
+                    // Keep the single-pending-nonce invariant and preserve the other
+                    // window's pending task, while clearing the invalidated confirmation.
+                    state.windows[index].pending = None;
+                } else {
+                    let original_prepared_at = previous_prepared_at
+                        .filter(|t| *t / RENEW_INTERVAL_SECS == period)
+                        .or_else(|| period.checked_mul(RENEW_INTERVAL_SECS))
+                        .ok_or(Error::Protocol)?;
+                    state.windows[index].pending = Some(PendingTransaction {
+                        digest,
+                        prepared_at: original_prepared_at,
+                    });
+                }
+                self.save(&state)?;
+            }
+            ConfirmationDecision::Unknown { .. } | ConfirmationDecision::Pending { .. } => {}
+        }
+        Ok(decision)
     }
     fn release(&mut self) {
         if let Some(lease) = self.lease.take() {
@@ -553,6 +682,8 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
                         state.windows[index].last_success = Some(LastSuccess {
                             period: intent.renewal_period(),
                             confirmed_at: self.last_clock.ok_or(Error::Clock)?,
+                            prepared_at: Some(pending.prepared_at),
+                            confirmation: None,
                         });
                     }
                     // Linearize adoption with cancellation. A cancel which
