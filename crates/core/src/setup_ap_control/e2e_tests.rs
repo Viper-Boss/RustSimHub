@@ -149,7 +149,12 @@ fn publish_scan_cap(
 }
 
 fn publish_scan_result(env: &Env, phase: wire_rescan::Phase, ap_verified: bool) {
-    let raw = env.runtime.input.read(Slot::RescanRequest).unwrap().unwrap();
+    let raw = env
+        .runtime
+        .input
+        .read(Slot::RescanRequest)
+        .unwrap()
+        .unwrap();
     let req: wire_rescan::Request = serde_json::from_slice(&raw).unwrap();
     let t = now().unwrap();
     let snapshot =
@@ -433,15 +438,22 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
 #[tokio::test]
 async fn already_claimed_device_owner_scan_failure_and_power_loss_recovery() {
     let env = fresh_env();
-    // Claim device first so open bootstrap challenge is permanently denied.
+    // A challenge does not grant ownership. The durable claim must refuse a second owner.
     let (_owner_key, token) = claim_owner(&env);
     let intruder = SigningKey::from_bytes(&[122; 32]);
-    assert!(env
-        .auth
-        .lock()
-        .unwrap()
-        .bootstrap_challenge(intruder.verifying_key().to_bytes())
-        .is_err());
+    {
+        let mut auth = env.auth.lock().unwrap();
+        let challenge = auth
+            .bootstrap_challenge(intruder.verifying_key().to_bytes())
+            .unwrap();
+        assert!(auth
+            .bootstrap_finish(
+                &challenge.id,
+                &intruder.sign(&challenge.transcript).to_bytes(),
+            )
+            .is_err());
+        assert!(auth.recent_network_owner(&token).is_ok());
+    }
 
     // Owner opens encrypted AP, runs a failing scan, verifies clean restoration.
     env.runtime

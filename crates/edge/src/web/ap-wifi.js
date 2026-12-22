@@ -362,9 +362,11 @@ export class ApConfigurator {
   await this.scanCurrent(g);const r=this.scanRecord;
   if(v?.known===false){
    need(v.not_found_is_not_proof===true);
-   if(this.record){
-    try{await this.parentStatus(g);}catch{this.check(g);}
-    if(this.terminal&&this.phase==='closed'){
+   if(this.record?.operation_id===r.operation_id&&this.record.request_key_sha256===r.request_key_sha256){
+    await this.currentRecord(g);
+    const parent=await this.parentStatus(g);
+    if(parent?.state==='closed'){
+     await this.currentRecord(g);
      await this.scanCurrent(g);await this.scan.save(null,r);this.check(g);this.scanRecord=null;
      this.scan.note.textContent='原配置窗口已确认关闭，且设备未记录本次扫描；本地待查扫描已清理。';
      this.render();return true;

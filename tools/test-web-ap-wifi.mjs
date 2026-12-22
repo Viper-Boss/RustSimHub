@@ -403,6 +403,15 @@ console.log(`WEB3-AP: ${fixtureCount} actual-controller fixtures completed; stal
  }});
  await offline.scanButton.onclick();
  assert.deepEqual(offline.scanStore(),orphan);
+ // A different closed operation on the same device cannot retire this scan.
+ const other={...orphan,operation_id:'22222222-2222-4222-8222-222222222222',request_key_sha256:'b'.repeat(64)};
+ const unrelated=await fixture({scanning:true,record:parentRec,retainedScan:other,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_status')return {known:false,not_found_is_not_proof:true};
+  if(c.op==='setup_ap_operation_status')return {...x.parent(),state:'closed'};
+  return x.defaults(c);
+ }});
+ await unrelated.scanButton.onclick();
+ assert.deepEqual(unrelated.scanStore(),other);
  // Confirmed closed parent -> clear orphaned scanRecord and unblock controls.
  const closed=await fixture({scanning:true,record:parentRec,retainedScan:orphan,hook:async(c,x)=>{
   if(c.op==='setup_ap_scan_status')return {known:false,not_found_is_not_proof:true};
