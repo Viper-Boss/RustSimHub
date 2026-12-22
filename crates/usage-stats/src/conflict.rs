@@ -25,7 +25,7 @@ impl std::fmt::Display for ConflictError {
 
 impl std::error::Error for ConflictError {}
 
-pub trait IndependentCheckinDetector {
+pub trait IndependentCheckinDetector: Send + Sync {
     fn status(&self) -> StandaloneCheckinStatus;
 }
 

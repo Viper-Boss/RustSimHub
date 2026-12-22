@@ -318,6 +318,44 @@ fn query_off_preserves_reporting_and_reporting_off_does_not_require_live_auth() 
         assert_eq!(c.snapshot().unwrap().unwrap().references, 2);
     });
 }
+struct AbsentStandalone;
+impl rustsimhub_usage_stats::conflict::IndependentCheckinDetector for AbsentStandalone {
+    fn status(&self) -> rustsimhub_usage_stats::conflict::StandaloneCheckinStatus {
+        rustsimhub_usage_stats::conflict::StandaloneCheckinStatus::Absent
+    }
+}
+struct ActiveStandalone;
+impl rustsimhub_usage_stats::conflict::IndependentCheckinDetector for ActiveStandalone {
+    fn status(&self) -> rustsimhub_usage_stats::conflict::StandaloneCheckinStatus {
+        rustsimhub_usage_stats::conflict::StandaloneCheckinStatus::Active
+    }
+}
+#[test]
+fn default_or_active_standalone_checkin_blocks_managed_reporting_before_root_lease() {
+    for active in [false, true] {
+        let f = Fixture::new();
+        f.consent(true);
+        let store = f.statistics();
+        let signer = f.signer();
+        let root = Arc::new(Controller::new(f.auth.clone()));
+        let transport = if active {
+            StatisticsTransport::new(root.clone(), signer, store.clone())
+                .unwrap()
+                .with_conflict_detector(Arc::new(ActiveStandalone))
+        } else {
+            StatisticsTransport::new(root.clone(), signer, store.clone()).unwrap()
+        };
+        let before = serde_json::to_value(store.load().unwrap()).unwrap();
+        assert!(matches!(
+            transport.run_once(Window::Last24Hours).unwrap(),
+            Outcome::Failed {
+                reason: Failure::Prepare
+            }
+        ));
+        assert_eq!(serde_json::to_value(store.load().unwrap()).unwrap(), before);
+        assert!(root.snapshot().unwrap().is_none());
+    }
+}
 #[test]
 fn completed_off_prevents_run_once_from_acquiring_or_changing_pending() {
     let f = Fixture::new();
@@ -325,7 +363,9 @@ fn completed_off_prevents_run_once_from_acquiring_or_changing_pending() {
     let store = f.statistics();
     let signer = f.signer();
     let root = Arc::new(Controller::new(f.auth.clone()));
-    let transport = StatisticsTransport::new(root.clone(), signer, store.clone()).unwrap();
+    let transport = StatisticsTransport::new(root.clone(), signer, store.clone())
+        .unwrap()
+        .with_conflict_detector(Arc::new(AbsentStandalone));
     off(&f);
     let before = store.load().unwrap();
     assert!(matches!(
@@ -378,7 +418,9 @@ fn restart_pending_is_preserved_when_installed_root_is_unavailable() {
     });
     store.save(&state).unwrap();
     let root = Arc::new(Controller::new(f.auth.clone()));
-    let transport = StatisticsTransport::new(root.clone(), signer, store.clone()).unwrap();
+    let transport = StatisticsTransport::new(root.clone(), signer, store.clone())
+        .unwrap()
+        .with_conflict_detector(Arc::new(AbsentStandalone));
     assert!(
         matches!(transport.run_once(Window::Last24Hours).unwrap(),Outcome::Unknown{digest:d,..} if d==digest)
     );
@@ -416,7 +458,9 @@ fn restart_kernel_check_in(f: &Fixture) {
     assert_eq!(outcomes.len(), 2);
     assert_eq!(outcomes[1]["method"], "sendrawtransaction");
     let root = Arc::new(Controller::new(f.auth.clone()));
-    let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone()).unwrap();
+    let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone())
+        .unwrap()
+        .with_conflict_detector(Arc::new(AbsentStandalone));
     let mut machine = CheckInMachine::new(
         SharedStatisticsStore(store.clone()),
         transport,
@@ -604,7 +648,9 @@ fn statistics_transport_kernel_sdk() {
             rustsimhub_nkn_agent::Phase::Ready
         );
     }
-    let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone()).unwrap();
+    let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone())
+        .unwrap()
+        .with_conflict_detector(Arc::new(AbsentStandalone));
     let mut machine =
         CheckInMachine::new(SharedStatisticsStore(store.clone()), transport, UsageClock);
     if ["expired_prepare", "late_reply"].contains(&scenario.as_str()) {
@@ -940,7 +986,9 @@ fn statistics_transport_kernel_sdk() {
             }
         }
         let before = serde_json::to_value(store.load().unwrap()).unwrap();
-        let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone()).unwrap();
+        let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone())
+        .unwrap()
+        .with_conflict_detector(Arc::new(AbsentStandalone));
         let logical_clock = Arc::new(AtomicU64::new(pending.prepared_at + RETRY_AFTER_SECS + 1));
         let mut restarted = CheckInMachine::new(
             SharedStatisticsStore(store.clone()),

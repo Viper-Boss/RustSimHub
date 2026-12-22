@@ -5,6 +5,7 @@ use super::*;
 use crate::nkn_statistics::{Error as SignerError, SubscriptionSigner};
 use rustsimhub_usage_stats::{
     check_in::{AttemptBudget, CheckInStore, CheckInTransport, StatisticsLease},
+    conflict::{check_reporting_conflict, IndependentCheckinDetector, UnknownDetector},
     protocol::CheckInIntent,
     query::TransportError,
     store::{FileStore, StoreError, StoredState},
@@ -222,6 +223,7 @@ pub struct StatisticsTransport {
     root: Arc<Controller>,
     signer: Arc<SubscriptionSigner>,
     store: Arc<FileStore>,
+    conflict_detector: Arc<dyn IndependentCheckinDetector>,
     attempt: Option<Attempt>,
 }
 impl StatisticsTransport {
@@ -271,8 +273,18 @@ impl StatisticsTransport {
             root,
             signer: Arc::new(signer),
             store,
+            conflict_detector: Arc::new(UnknownDetector),
             attempt: None,
         })
+    }
+    /// Inject a verified detector for the standalone `tools/nkn-usage-checkin` daemon.
+    /// Production defaults to `UnknownDetector` (fail-closed) until verified absent.
+    pub fn with_conflict_detector(
+        mut self,
+        detector: Arc<dyn IndependentCheckinDetector>,
+    ) -> Self {
+        self.conflict_detector = detector;
+        self
     }
     fn check(&self, lease: &StatisticsLease, budget: &AttemptBudget) -> Result<()> {
         self.signer
@@ -302,6 +314,10 @@ impl CheckInTransport for StatisticsTransport {
         if self.attempt.is_some() {
             return Err(TransportError::Rejected);
         }
+        // Fail closed before taking any Root lease or issuing any preflight/RPC
+        // if standalone check-in (Path A) is active or its state is unknown.
+        check_reporting_conflict(self.conflict_detector.as_ref())
+            .map_err(|_| TransportError::Rejected)?;
         let scope = Arc::new(Startup {
             signer: self.signer.clone(),
             store: self.store.clone(),

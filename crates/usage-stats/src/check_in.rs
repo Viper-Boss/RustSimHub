@@ -280,6 +280,21 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
         }
         let mut state = self.load()?;
         let index = window.index();
+        // Reject stale-period or foreign-digest evidence before any evaluation or write.
+        if state.windows[index].period != Some(period) {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::InvalidHeight,
+            });
+        }
+        if state.windows[index]
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.digest != digest)
+        {
+            return Ok(ConfirmationDecision::Unknown {
+                reason: ConfirmationReason::DigestMismatch,
+            });
+        }
         let previous = state.windows[index]
             .last_success
             .as_ref()
@@ -299,15 +314,30 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
         let decision = evaluate_confirmation(digest, previous.as_ref(), evidence, policy);
         match &decision {
             ConfirmationDecision::Confirmed { receipt } => {
-                if state.windows[index].period != Some(period) {
+                let original_prepared_at = state.windows[index]
+                    .pending
+                    .as_ref()
+                    .map(|p| p.prepared_at)
+                    .or_else(|| {
+                        state.windows[index]
+                            .last_success
+                            .as_ref()
+                            .and_then(|s| s.prepared_at)
+                    })
+                    .or_else(|| period.checked_mul(RENEW_INTERVAL_SECS));
+                let Some(prepared_at) = original_prepared_at
+                    .filter(|t| *t / RENEW_INTERVAL_SECS == period && *t <= receipt.verified_at)
+                else {
                     return Ok(ConfirmationDecision::Unknown {
                         reason: ConfirmationReason::InvalidHeight,
                     });
-                }
+                };
+                self.ready[index] = None;
                 state.windows[index].pending = None;
                 state.windows[index].last_success = Some(LastSuccess {
                     period,
                     confirmed_at: receipt.verified_at,
+                    prepared_at: Some(prepared_at),
                     confirmation: Some(receipt.clone()),
                 });
                 self.save(&state)?;
@@ -316,25 +346,31 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
                 if !matches_confirmed {
                     return Ok(decision);
                 }
+                self.ready[index] = None;
+                let previous_prepared_at = state.windows[index]
+                    .last_success
+                    .as_ref()
+                    .and_then(|s| s.prepared_at);
                 let other_pending = state
                     .windows
                     .iter()
                     .enumerate()
                     .any(|(i, w)| i != index && w.pending.is_some());
+                state.windows[index].last_success = None;
                 if other_pending {
-                    return Ok(ConfirmationDecision::Unknown {
-                        reason: ConfirmationReason::ReorgDetected,
+                    // Keep the single-pending-nonce invariant and preserve the other
+                    // window's pending task, while clearing the invalidated confirmation.
+                    state.windows[index].pending = None;
+                } else {
+                    let original_prepared_at = previous_prepared_at
+                        .filter(|t| *t / RENEW_INTERVAL_SECS == period)
+                        .or_else(|| period.checked_mul(RENEW_INTERVAL_SECS))
+                        .ok_or(Error::Protocol)?;
+                    state.windows[index].pending = Some(PendingTransaction {
+                        digest,
+                        prepared_at: original_prepared_at,
                     });
                 }
-                let prepared_at = evidence
-                    .map(|e| e.observed_at)
-                    .or(self.last_clock)
-                    .unwrap_or(0);
-                state.windows[index].last_success = None;
-                state.windows[index].pending = Some(PendingTransaction {
-                    digest,
-                    prepared_at,
-                });
                 self.save(&state)?;
             }
             ConfirmationDecision::Unknown { .. } | ConfirmationDecision::Pending { .. } => {}
@@ -646,6 +682,7 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
                         state.windows[index].last_success = Some(LastSuccess {
                             period: intent.renewal_period(),
                             confirmed_at: self.last_clock.ok_or(Error::Clock)?,
+                            prepared_at: Some(pending.prepared_at),
                             confirmation: None,
                         });
                     }

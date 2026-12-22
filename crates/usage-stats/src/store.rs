@@ -32,6 +32,8 @@ pub struct LastSuccess {
     pub period: u64,
     pub confirmed_at: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_at: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmation: Option<crate::confirmation::ConfirmationReceipt>,
 }
 
@@ -87,6 +89,9 @@ impl StoredState {
                         .and_then(|next| next.checked_mul(RENEW_INTERVAL_SECS))
                         .is_none()
                         || state.period.is_none_or(|period| last.period > period)
+                        || last.prepared_at.is_some_and(|t| {
+                            t / RENEW_INTERVAL_SECS != last.period || t > last.confirmed_at
+                        })
                         || last.confirmation.as_ref().is_some_and(|c| !c.validate())
                 })
             {
