@@ -86,11 +86,11 @@ const scan={
   const old=scanPendingInput(stored(s,scanKey()),hex(device));
   if(JSON.stringify(old)!==JSON.stringify(expected))throw Error('扫描记录已在另一页面更新');
   writeStored(s,scanKey(),JSON.stringify(value));},
- snapshot:value=>showNetworks(value.networks.map(n=>({...n,selectable:n.security==='wpa2_personal'}))),
+ snapshot:value=>{gotFreshSnapshot=true;showNetworks(value.networks.map(n=>({...n,selectable:n.security==='wpa2_personal'})));},
 };
 const wifi=new ApConfigurator({document,env:globalThis,crypto:pageCrypto,request:command=>{if(!token)throw Error('请先设置管理员账号');return api({...command,token});},
  login,getToken:()=>token,blocked:()=>busy||listing,loadPending:pending.load,savePending:pending.save,archivePending:pending.archive,scan});
-let listing=false;
+let listing=false,gotFreshSnapshot=false;
 function showNetworks(rows){
  const list=$('setup-networks'),chosen=list.value,placeholder=list.children[0];
  list.replaceChildren(placeholder);
@@ -135,11 +135,11 @@ async function account(create){
   selectPendingNamespace(create);
   $('setup-notice').textContent='正在读取 Wi-Fi 缓存和已有配网进度…';
   watchNetworks();await wifi.initialize();
-  const recoveringScan=!!wifi.scanRecord;
+  gotFreshSnapshot=false;
   // Account authentication/list loading is finished. The shared controller
   // must be allowed to read its pending operation before the Wi-Fi step opens.
   busy=false;await wifi.open();
-  if(!recoveringScan)await networks();
+  if(!gotFreshSnapshot&&!wifi.scanRecord)await networks();
   if(closed||epoch!==pageEpoch)return;
   $('setup-account').hidden=true;$('setup-wifi').hidden=false;
   $('setup-notice').textContent=create?'管理员已创建。请选择要连接的 Wi-Fi。':'已登录。请选择要连接的 Wi-Fi。';
@@ -159,6 +159,8 @@ async function start(){
   $('setup-notice').textContent=create?'这台设备还没有管理员。':'这台设备已经有管理员，请用原来的用户名和密码登录。';
  }catch{if(!closed&&epoch===pageEpoch)$('setup-notice').textContent='无法连接设备，请确认已连上 RustSimHub 热点后刷新本页。';}
 }
-globalThis.addEventListener?.('pagehide',()=>{closed=true;pageEpoch++;wifi.suspend();seed=null;token=null;$('setup-password').value='';$('setup-confirm').value='';$('setup-account-go').disabled=true;});
+const onOnline=()=>{if(!closed)void wifi.reconnectQuery();};
+globalThis.addEventListener?.('online',onOnline);
+globalThis.addEventListener?.('pagehide',()=>{closed=true;pageEpoch++;globalThis.removeEventListener?.('online',onOnline);wifi.suspend();seed=null;token=null;$('setup-password').value='';$('setup-confirm').value='';$('setup-account-go').disabled=true;});
 globalThis.addEventListener?.('pageshow',event=>{if(event.persisted)globalThis.location.reload();});
 void start();

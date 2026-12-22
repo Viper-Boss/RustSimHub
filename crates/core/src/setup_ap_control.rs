@@ -1010,4 +1010,6 @@ pub(crate) async fn authorized(
 }
 
 #[cfg(test)]
+mod e2e_tests;
+#[cfg(test)]
 mod tests;

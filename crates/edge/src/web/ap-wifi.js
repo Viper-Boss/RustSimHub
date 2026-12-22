@@ -340,9 +340,15 @@ export class ApConfigurator {
   try{const v=await this.call({op:'setup_ap_scan_begin',operation_id:r.operation_id,scan_id:r.scan_id},g);if(await this.scanAccept(v,g))return;}
   catch{this.check(g);this.scan.note.textContent='扫描请求结果未确认，请重新连接原热点后查询；不会再次提交。';return;}
   const clock=()=>this.env.performance?.now?.()??Date.now(),deadline=clock()+45000;
+  let errors=0;
   for(let i=0;i<40&&clock()<deadline;i++){
    await this.pause(1000,g);
-   try{if(await this.scanRead(g))return;}catch{this.check(g);this.scan.note.textContent='热点暂时断开，请重新连接后点击“查询扫描结果”。';return;}
+   try{if(await this.scanRead(g))return;errors=0;}
+   catch{
+    this.check(g);
+    if(++errors>=6){this.scan.note.textContent='热点暂时断开，请重新连接后点击“查询扫描结果”。';return;}
+    this.scan.note.textContent='热点暂时断开，正在只读查询原扫描；不会重复扫描。';
+   }
   }
   this.scan.note.textContent='扫描结果及热点恢复尚未确认，记录已保留，请重新连接原热点后查询。';
  }
@@ -354,7 +360,20 @@ export class ApConfigurator {
  }
  async scanAccept(v,g){
   await this.scanCurrent(g);const r=this.scanRecord;
-  if(v?.known===false){need(v.not_found_is_not_proof===true);this.scan.note.textContent='尚未查到原扫描，不能证明未执行；记录已保留，只会查询。';return false;}
+  if(v?.known===false){
+   need(v.not_found_is_not_proof===true);
+   if(this.record?.operation_id===r.operation_id&&this.record.request_key_sha256===r.request_key_sha256){
+    await this.currentRecord(g);
+    const parent=await this.parentStatus(g);
+    if(parent?.state==='closed'){
+     await this.currentRecord(g);
+     await this.scanCurrent(g);await this.scan.save(null,r);this.check(g);this.scanRecord=null;
+     this.scan.note.textContent='原配置窗口已确认关闭，且设备未记录本次扫描；本地待查扫描已清理。';
+     this.render();return true;
+    }
+   }
+   this.scan.note.textContent='尚未查到原扫描，不能证明未执行；记录已保留，只会查询。';return false;
+  }
   need(v&&v.operation_id===r.operation_id&&v.scan_id===r.scan_id&&v.credentials_returned===false&&v.cellular_activation===false&&v.settings_saved===false);
   need(v.known===true&&['submitting','scanning','ready','failed','refused','cancelled','unknown'].includes(v.state)&&typeof v.authoritative_result==='boolean');
   this.setScanFacts(v.scan,v.parent_expires_in_seconds);
@@ -380,6 +399,11 @@ export class ApConfigurator {
    catch{this.check(g);this.phase='unknown';this.render('扫描回执已核对，父配置进度暂不可读，请查询原配置；尚未保存 Wi-Fi。');}
   }else {this.phase='idle';this.render();}
   return true;
+ }
+ reconnectQuery(){
+  if(!this.opened||this.working||this.blocked()||!this.getToken())return;
+  const activeParent=this.record&&!this.terminal&&['unknown','starting','testing','saving','closing'].includes(this.phase);
+  if(this.scanRecord||activeParent)return this.action(()=>this.refresh());
  }
 }
 export function scanPendingInput(v,domain){

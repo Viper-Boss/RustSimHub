@@ -350,3 +350,94 @@ for(const change of ['close','device']){
  await f.scanButton.onclick();assert(f.scanStore());assert.equal(f.snapshots.length,0);
 }
 console.log(`WEB3-AP: ${fixtureCount} actual-controller fixtures completed; stale-tab publication, exact cancel, legacy recovery, restoration uncertainty, revocation and late-response fences passed.`);
+// Transient disconnect errors during read-only scan polling tolerate up to 5 errors and recover
+// on a valid reply without ever re-sending setup_ap_scan_begin.
+{
+ let statusCalls=0;
+ const f=await fixture({scanning:true,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_begin')return {...await x.defaults(c),state:'scanning',authoritative_result:false,ap_return_verified:false,snapshot:null};
+  if(c.op==='setup_ap_scan_status'){
+   statusCalls++;
+   if(statusCalls<=3)throw Error('transient ap disconnect');
+   return x.defaults(c);
+  }
+  return x.defaults(c);
+ }});
+ await f.scanButton.onclick();
+ assert.equal(statusCalls,4);
+ assert.equal(f.calls.filter(c=>c.op==='setup_ap_scan_begin').length,1);
+ assert.equal(f.scanStore(),null);
+ assert.equal(f.snapshots.length,1);
+ assert.match(f.scanNote.textContent,/扫描完成/);
+}
+// Six consecutive transient errors stop polling, keep scanRecord, and never replay Begin.
+{
+ let statusCalls=0;
+ const f=await fixture({scanning:true,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_begin')return {...await x.defaults(c),state:'scanning',authoritative_result:false,ap_return_verified:false,snapshot:null};
+  if(c.op==='setup_ap_scan_status'){statusCalls++;throw Error('still disconnected');}
+  return x.defaults(c);
+ }});
+ await f.scanButton.onclick();
+ assert.equal(statusCalls,6);
+ assert.equal(f.calls.filter(c=>c.op==='setup_ap_scan_begin').length,1);
+ assert(f.scanStore());
+ assert.equal(f.snapshots.length,0);
+ assert.match(f.scanNote.textContent,/查询扫描结果/);
+}
+// Orphaned not_found scanRecord is cleared ONLY when parent operation_status confirms closed.
+{
+ const seed=await fixture({scanning:true,hook:async(c,x)=>{if(c.op==='setup_ap_scan_begin')throw Error('lost');return x.defaults(c);}});
+ await seed.scanButton.onclick();const orphan=seed.scanStore();const parentRec=seed.storage();
+ // Still open parent -> keep scanRecord.
+ const open=await fixture({scanning:true,record:parentRec,retainedScan:orphan,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_status')return {known:false,not_found_is_not_proof:true};
+  return x.defaults(c);
+ }});
+ await open.scanButton.onclick();
+ assert.deepEqual(open.scanStore(),orphan);
+ // Offline parent -> keep scanRecord.
+ const offline=await fixture({scanning:true,record:parentRec,retainedScan:orphan,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_status')throw Error('unreachable');
+  return x.defaults(c);
+ }});
+ await offline.scanButton.onclick();
+ assert.deepEqual(offline.scanStore(),orphan);
+ // A different closed operation on the same device cannot retire this scan.
+ const other={...orphan,operation_id:'22222222-2222-4222-8222-222222222222',request_key_sha256:'b'.repeat(64)};
+ const unrelated=await fixture({scanning:true,record:parentRec,retainedScan:other,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_status')return {known:false,not_found_is_not_proof:true};
+  if(c.op==='setup_ap_operation_status')return {...x.parent(),state:'closed'};
+  return x.defaults(c);
+ }});
+ await unrelated.scanButton.onclick();
+ assert.deepEqual(unrelated.scanStore(),other);
+ // Confirmed closed parent -> clear orphaned scanRecord and unblock controls.
+ const closed=await fixture({scanning:true,record:parentRec,retainedScan:orphan,hook:async(c,x)=>{
+  if(c.op==='setup_ap_scan_status')return {known:false,not_found_is_not_proof:true};
+  if(c.op==='setup_ap_operation_status')return {...x.parent(),state:'closed'};
+  return x.defaults(c);
+ }});
+ await closed.scanButton.onclick();
+ assert.equal(closed.scanStore(),null);
+ assert.equal(closed.panel.phase,'closed');
+ assert.equal(closed.panel.terminal,true);
+ assert.match(closed.scanNote.textContent,/已确认关闭/);
+ assert.equal(closed.calls.filter(c=>c.op==='setup_ap_scan_begin').length,0);
+}
+// reconnectQuery() is strictly read-only and guarded by open/idle/token state.
+{
+ const seed=await fixture({scanning:true,hook:async(c,x)=>{if(c.op==='setup_ap_scan_begin')throw Error('lost');return x.defaults(c);}});
+ await seed.scanButton.onclick();const saved=seed.scanStore();const parentRec=seed.storage();
+ const idle=await fixture({scanning:true});
+ const n0=idle.calls.length;await idle.panel.reconnectQuery();assert.equal(idle.calls.length,n0);
+ const f=await fixture({scanning:true,record:parentRec,retainedScan:saved});
+ // Without token yet, reconnectQuery() is a no-op.
+ assert.equal(f.calls.length,0);await f.panel.reconnectQuery();assert.equal(f.calls.length,0);
+ // Authenticate once, then reconnectQuery() runs read-only scan status.
+ await f.panel.login();await f.panel.reconnectQuery();
+ assert(f.calls.some(c=>c.op==='setup_ap_scan_status'));
+ assert(!f.calls.some(c=>c.op==='setup_ap_scan_begin'||c.op==='setup_ap_wifi_begin'||c.op==='setup_ap_wifi_confirm'));
+ assert.equal(f.scanStore(),null);
+}
+console.log('WEB3-AP extended checks: transient retry, 6-error cap, orphaned not_found close recovery, and reconnectQuery guards passed.');
