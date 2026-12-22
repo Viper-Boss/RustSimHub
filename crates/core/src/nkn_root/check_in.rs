@@ -279,10 +279,7 @@ impl StatisticsTransport {
     }
     /// Inject a verified detector for the standalone `tools/nkn-usage-checkin` daemon.
     /// Production defaults to `UnknownDetector` (fail-closed) until verified absent.
-    pub fn with_conflict_detector(
-        mut self,
-        detector: Arc<dyn IndependentCheckinDetector>,
-    ) -> Self {
+    pub fn with_conflict_detector(mut self, detector: Arc<dyn IndependentCheckinDetector>) -> Self {
         self.conflict_detector = detector;
         self
     }

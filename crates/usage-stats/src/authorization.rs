@@ -130,10 +130,7 @@ impl LongTermGrant {
         if ttl_secs == 0 || ttl_secs > max_ttl {
             return Err(AuthError::InvalidInput);
         }
-        if grant_id == [0; 16]
-            || !valid_binding(&binding)
-            || !valid_actor(&owner)
-            || now_secs == 0
+        if grant_id == [0; 16] || !valid_binding(&binding) || !valid_actor(&owner) || now_secs == 0
         {
             return Err(AuthError::InvalidInput);
         }

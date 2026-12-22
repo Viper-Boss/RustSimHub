@@ -507,7 +507,10 @@ mod file_store_regressions {
         let st = reopened.load().unwrap();
         assert_eq!(st.windows[idx].period, Some(PERIOD + 1));
         assert_eq!(st.windows[idx].pending.as_ref().unwrap().digest, DIGEST_2);
-        assert_eq!(st.windows[idx].last_success.as_ref().unwrap().period, PERIOD);
+        assert_eq!(
+            st.windows[idx].last_success.as_ref().unwrap().period,
+            PERIOD
+        );
     }
 
     #[test]

@@ -987,8 +987,8 @@ fn statistics_transport_kernel_sdk() {
         }
         let before = serde_json::to_value(store.load().unwrap()).unwrap();
         let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone())
-        .unwrap()
-        .with_conflict_detector(Arc::new(AbsentStandalone));
+            .unwrap()
+            .with_conflict_detector(Arc::new(AbsentStandalone));
         let logical_clock = Arc::new(AtomicU64::new(pending.prepared_at + RETRY_AFTER_SECS + 1));
         let mut restarted = CheckInMachine::new(
             SharedStatisticsStore(store.clone()),
