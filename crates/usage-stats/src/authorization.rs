@@ -48,7 +48,7 @@ impl LongTermAuthPolicy for UnapprovedLongTermPolicy {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LongTermGrant {
     pub grant_id: [u8; 16],
@@ -59,6 +59,18 @@ pub struct LongTermGrant {
     pub expires_at: u64,
     pub revoked_at: Option<u64>,
     pub revision: u64,
+}
+
+impl std::fmt::Debug for LongTermGrant {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LongTermGrant")
+            .field("participation_generation", &self.participation_generation)
+            .field("issued_at", &self.issued_at)
+            .field("expires_at", &self.expires_at)
+            .field("revoked_at", &self.revoked_at)
+            .field("revision", &self.revision)
+            .finish_non_exhaustive()
+    }
 }
 
 fn approved_ttl(policy: &dyn LongTermAuthPolicy, ttl_secs: u64) -> Result<u64, AuthError> {
