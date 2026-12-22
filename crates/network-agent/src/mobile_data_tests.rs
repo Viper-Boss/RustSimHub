@@ -12,6 +12,7 @@ const SIM: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 const OTHER_SIM: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const DEVICE: &str = "wwan0qmi0";
 const UNICOM: &str = "46001";
+const TELECOM: &str = "46011";
 
 struct Fake<'a> {
     profile: Option<String>,
@@ -99,9 +100,16 @@ impl Fake<'_> {
                 let autoconnect = if self.autoconnect { "yes" } else { "no" };
                 let eps = if self.eps { "yes" } else { "no" };
                 let network = if self.forced_network { UNICOM } else { "" };
-                let sim_operator = if *id == PROFILE { "" } else { UNICOM };
+                let (apn, sim_operator) = if *id == PROFILE {
+                    (UNICOM_APN, "")
+                } else {
+                    let operator = self.operator.unwrap();
+                    (default_apn(operator).unwrap(), operator)
+                };
                 // This mirrors nmcli's empty lines for unset string properties.
-                format!("{UNICOM_APN}\nno\n{autoconnect}\nyes\n{eps}\n{network}\n{sim_operator}\n{DEVICE}\n")
+                format!(
+                    "{apn}\nno\n{autoconnect}\nyes\n{eps}\n{network}\n{sim_operator}\n{DEVICE}\n"
+                )
             }
             ["-w", "3", "connection", operation @ ("add" | "up" | "down"), ..] => {
                 let consumed = self.journal.last().unwrap();
@@ -111,16 +119,17 @@ impl Fake<'_> {
                 match *operation {
                     "add" => {
                         assert!(self.profile.is_none());
+                        let operator = self.operator.unwrap();
                         for pair in [
                             ["save", "no"],
                             ["type", "gsm"],
                             ["ifname", DEVICE],
                             ["connection.autoconnect", "no"],
                             ["gsm.auto-config", "no"],
-                            ["gsm.apn", UNICOM_APN],
+                            ["gsm.apn", default_apn(operator).unwrap()],
                             ["gsm.home-only", "yes"],
                             ["gsm.initial-eps-bearer-configure", "no"],
-                            ["gsm.sim-operator-id", UNICOM],
+                            ["gsm.sim-operator-id", operator],
                         ] {
                             assert!(args.windows(2).any(|window| window == pair));
                         }
@@ -238,30 +247,50 @@ fn configured_profile_is_observed_then_switched_once_and_never_replayed_after_re
 }
 
 #[test]
-fn registered_unicom_without_a_profile_only_creates_a_temporary_one_after_explicit_on() {
+fn supported_home_carriers_create_a_temporary_profile_only_after_explicit_on() {
+    for (operator, apn) in [(UNICOM, "3gnet"), (TELECOM, "ctnet")] {
+        let mut monitor = Monitor::with_ledger(Some(Ledger::new(BOOT)));
+        let fake = RefCell::new(Fake {
+            profile: None,
+            operator: Some(operator),
+            ..Fake::default()
+        });
+        let off = sample(&mut monitor, &fake, None);
+        assert_eq!(off["available"], true);
+        assert_eq!(off["enabled"], false);
+        assert!(fake.borrow().profile.is_none());
+        let unchanged = sample(&mut monitor, &fake, Some(request(&off, FIRST, false)));
+        assert_eq!(unchanged["state"], "applied");
+        assert!(fake.borrow().profile.is_none());
+        let on = sample(&mut monitor, &fake, Some(request(&unchanged, SECOND, true)));
+        assert_eq!(on["enabled"], true);
+        assert_eq!(on["state"], "applied");
+        assert_eq!(fake.borrow().profile.as_deref(), Some(SECOND));
+        assert_eq!(
+            fake.borrow()
+                .writes
+                .iter()
+                .map(|cmd| cmd[3].as_str())
+                .collect::<Vec<_>>(),
+            ["add", "up"]
+        );
+        assert!(fake.borrow().writes[0]
+            .windows(2)
+            .any(|pair| pair == ["gsm.apn", apn]));
+    }
+}
+
+#[test]
+fn telecom_roaming_without_a_profile_has_no_candidate() {
     let mut monitor = Monitor::with_ledger(Some(Ledger::new(BOOT)));
     let fake = RefCell::new(Fake {
         profile: None,
+        operator: Some(TELECOM),
+        home: false,
         ..Fake::default()
     });
-    let off = sample(&mut monitor, &fake, None);
-    assert_eq!(off["enabled"], false);
-    assert!(fake.borrow().profile.is_none());
-    let unchanged = sample(&mut monitor, &fake, Some(request(&off, FIRST, false)));
-    assert_eq!(unchanged["state"], "applied");
-    assert!(fake.borrow().profile.is_none());
-    let on = sample(&mut monitor, &fake, Some(request(&unchanged, SECOND, true)));
-    assert_eq!(on["enabled"], true);
-    assert_eq!(on["state"], "applied");
-    assert_eq!(fake.borrow().profile.as_deref(), Some(SECOND));
-    assert_eq!(
-        fake.borrow()
-            .writes
-            .iter()
-            .map(|cmd| cmd[3].as_str())
-            .collect::<Vec<_>>(),
-        ["add", "up"]
-    );
+    assert_eq!(sample(&mut monitor, &fake, None)["available"], false);
+    assert!(fake.borrow().writes.is_empty());
 }
 
 #[test]
