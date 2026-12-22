@@ -273,9 +273,11 @@ fn confirmation_depth_reorg_downgrade_and_same_digest_recovery_preserve_nonce() 
         NoopTransport,
         FixedClock(BASE_TS + 5),
     );
-    let enabled =
-        EnabledPolicy::from_owner_consent(OwnerConsent::Granted, DisclosureAcknowledgement::Current)
-            .unwrap();
+    let enabled = EnabledPolicy::from_owner_consent(
+        OwnerConsent::Granted,
+        DisclosureAcknowledgement::Current,
+    )
+    .unwrap();
     machine.set_policy(enabled).unwrap();
     let policy = TestPolicy {
         min_k: 6,
@@ -421,9 +423,11 @@ fn long_term_grant_lifecycle_enforces_policy_expiry_owner_gen_reload_and_revocat
         NoopTransport,
         FixedClock(3200),
     );
-    let enabled =
-        EnabledPolicy::from_owner_consent(OwnerConsent::Granted, DisclosureAcknowledgement::Current)
-            .unwrap();
+    let enabled = EnabledPolicy::from_owner_consent(
+        OwnerConsent::Granted,
+        DisclosureAcknowledgement::Current,
+    )
+    .unwrap();
     machine.set_policy(enabled).unwrap();
     let cancel = machine.cancellation();
     restored.revoke(&o, 3200, &cancel).unwrap();

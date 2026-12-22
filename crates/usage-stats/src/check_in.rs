@@ -264,7 +264,9 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
         evidence: Option<&crate::confirmation::ChainEvidence>,
         policy: &dyn crate::confirmation::ConfirmationPolicy,
     ) -> Result<crate::confirmation::ConfirmationDecision, Error> {
-        use crate::confirmation::{evaluate_confirmation, ConfirmationDecision, ConfirmationReason};
+        use crate::confirmation::{
+            evaluate_confirmation, ConfirmationDecision, ConfirmationReason,
+        };
         if self.poisoned {
             return Err(Error::Poisoned);
         }
@@ -324,7 +326,10 @@ impl<S: CheckInStore, T: CheckInTransport, C: Clock> CheckInMachine<S, T, C> {
                         reason: ConfirmationReason::ReorgDetected,
                     });
                 }
-                let prepared_at = evidence.map(|e| e.observed_at).or(self.last_clock).unwrap_or(0);
+                let prepared_at = evidence
+                    .map(|e| e.observed_at)
+                    .or(self.last_clock)
+                    .unwrap_or(0);
                 state.windows[index].last_success = None;
                 state.windows[index].pending = Some(PendingTransaction {
                     digest,
