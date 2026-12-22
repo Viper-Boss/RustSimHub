@@ -3,6 +3,8 @@
 //! The tiny request reader below is a bounded TEST fixture, not a production
 //! HTTP implementation; production uses Hyper and rustls without bypasses.
 mod call_dingtalk;
+mod prepaid;
+mod recovery;
 
 use super::*;
 use crate::{
@@ -888,6 +890,26 @@ struct Business {
 fn business(url: String) -> Business {
     business_with_masked_rule(url, false)
 }
+impl Business {
+    fn reopen_and_check_terminal(self, expected: State) {
+        let reader = self.store.handle();
+        drop(self.q);
+        let mut queue = Queue::open(self._directories[2].path(), self.binding).unwrap();
+        assert_eq!(queue.capture_current(&self.auth, &reader, 1).unwrap(), 0);
+        assert!(queue
+            .claim_current(&self.auth, &reader, 1)
+            .unwrap()
+            .is_none());
+        let receipts = queue.receipts(0, 32).unwrap();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].id, self.claim.id);
+        assert_eq!(receipts[0].state, expected);
+        assert_eq!(
+            queue.sms_delivery(&receipts[0].message_id).unwrap(),
+            (expected == State::Confirmed, false)
+        );
+    }
+}
 struct SignedStore {
     store: rustsimhub_storage::Store,
     auth: rustsimhub_auth::Auth,
@@ -1110,6 +1132,7 @@ async fn real_authority_queue_and_https_ack_commit_once_and_remain_terminal() {
     server.joined().await;
     assert_eq!(server.seen.lock().unwrap().len(), 1);
     assert_eq!(b.q.receipts(0, 32).unwrap()[0].state, State::Confirmed);
+    b.reopen_and_check_terminal(State::Confirmed);
 }
 #[tokio::test]
 async fn actual_owner_revocation_after_tls_prevents_application_data() {
@@ -1171,4 +1194,31 @@ async fn real_received_request_with_lost_ack_survives_as_unknown_without_redeliv
     server.joined().await;
     assert_eq!(server.seen.lock().unwrap().len(), 1);
     assert_eq!(b.q.receipts(0, 32).unwrap()[0].state, State::Unknown);
+    b.reopen_and_check_terminal(State::Unknown);
+}
+
+#[tokio::test]
+async fn interrupted_worker_after_submit_does_not_replay_sms_on_reopen() {
+    let mut server = Server::start(response("200 OK", b"{}")).await;
+    let b = business(server.url());
+    let sender = HttpsSender::new(vec![server.certificate.clone()]).unwrap();
+    let (_stop, cancel) = watch::channel(false);
+    let outcome = sender
+        .deliver(
+            &b.claim,
+            &mut route(&server),
+            &mut Current {
+                q: &b.q,
+                auth: &b.auth,
+                reader: b.store.handle(),
+                revoke: None,
+            },
+            cancel,
+        )
+        .await;
+    assert!(outcome.is_confirmed());
+    server.joined().await;
+    assert_eq!(server.seen.lock().unwrap().len(), 1);
+    // Simulate losing the process between the remote ACK and the local commit.
+    b.reopen_and_check_terminal(State::Unknown);
 }
