@@ -3,7 +3,10 @@
 //! service registration. Submission is possible only via an injected adapter.
 #![forbid(unsafe_code)]
 
+pub mod authorization;
 pub mod check_in;
+pub mod confirmation;
+pub mod conflict;
 pub mod identity;
 pub mod protocol;
 pub mod query;

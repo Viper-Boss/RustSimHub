@@ -36,14 +36,25 @@ type nonceReservation struct {
 	state      string
 }
 
+type confirmedRecord struct {
+	height    uint64
+	blockHash string
+	tipHeight uint64
+	digest    string
+	policyID  string
+}
+
 // No exported constructor, endpoint argument, general RPC API, key/seed access,
 // signing, Root stop, or shared-reference release. Not wired into runtime yet.
+// confirmationPolicy stays nil in production, preserving the "unknown" default.
 type usageTransactions struct {
-	mu       sync.Mutex
-	lease    *Lease
-	client   *http.Client
-	address  string
-	reserved *nonceReservation
+	mu                 sync.Mutex
+	lease              *Lease
+	client             *http.Client
+	address            string
+	reserved           *nonceReservation
+	confirmationPolicy usagetx.ConfirmationPolicy
+	confirmed          *confirmedRecord
 }
 
 func newUsageTransactions(lease *Lease, dial *scopedDialer) (*usageTransactions, error) {
@@ -144,10 +155,42 @@ func (c *usageTransactions) execute(ctx context.Context, op usagetx.Operation, r
 			return transactionReply{}, ErrLaunch
 		}
 		// Restart recovery may query the persisted ORIGINAL intent/digest without
-		// preflight or resubmitting. Trust/depth policy is not approved: even a
-		// node's plausible result cannot release a pending nonce or confirm it.
-		_, _ = c.rpc(ctx, "gettransaction", map[string]string{"hash": r.Digest}, 16*1024)
-		return transactionReply{State: "unknown"}, nil
+		// preflight or resubmitting. Trust/depth policy is not approved by default:
+		// when confirmationPolicy is nil, even a plausible node reply stays "unknown".
+		raw, rpcErr := c.rpc(ctx, "gettransaction", map[string]string{"hash": r.Digest}, 16*1024)
+		if c.confirmationPolicy == nil || rpcErr != nil || !c.live(ctx) {
+			return transactionReply{State: "unknown"}, nil
+		}
+		ev, evErr := usagetx.ParseTransactionEvidence(raw, r.Digest)
+		if evErr != nil {
+			return transactionReply{State: "unknown"}, nil
+		}
+		var prev *usagetx.ConfirmationResult
+		if c.confirmed != nil && c.confirmed.digest == r.Digest {
+			prev = &usagetx.ConfirmationResult{
+				State:     "confirmed",
+				Height:    c.confirmed.height,
+				BlockHash: c.confirmed.blockHash,
+				TipHeight: c.confirmed.tipHeight,
+				PolicyID:  c.confirmed.policyID,
+			}
+		}
+		res := usagetx.EvaluateConfirmation(r.Digest, prev, &ev, c.confirmationPolicy)
+		switch res.State {
+		case "confirmed":
+			c.confirmed = &confirmedRecord{
+				height:    res.Height,
+				blockHash: res.BlockHash,
+				tipHeight: res.TipHeight,
+				digest:    r.Digest,
+				policyID:  res.PolicyID,
+			}
+		case "downgraded_reorg":
+			// Clear confirmation state while keeping reserved.consumed == true so
+			// no duplicate transaction submission can ever occur for this nonce.
+			c.confirmed = nil
+		}
+		return transactionReply{State: res.State}, nil
 	}
 	return transactionReply{}, ErrLaunch
 }
