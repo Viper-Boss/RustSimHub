@@ -10,47 +10,71 @@ test "$(id -u)" = "$owner"
 check=no
 case ${1:-} in '') ;; --check) check=yes;; *) exit 2;; esac
 marker=/var/lib/rustsimhub/rustsimhub-v1/system/carrier-voice.enabled
+telecom_marker=/var/lib/rustsimhub/rustsimhub-v1/system/telecom-volte.enabled
 profile=/var/lib/rustsimhub/.private-modem/local-volte
 compatible=/proc/device-tree/compatible
-if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
+original_storage() {
  if [ "$check" = yes ]; then echo 'rmtfs profile: original read-only partitions'; exit 0; fi
  exec /usr/bin/rmtfs -r -P -s
+}
+owner_file() {
+ test -f "$1" && test ! -L "$1" &&
+  test "$(stat -c '%u:%g:%a:%h' "$1")" = "$owner:$owner:600:1"
+}
+verify_profile() {
+ /usr/local/libexec/rustsimhub-state-check --read-only || return 1
+ tr '\000' '\n' < "$compatible" | grep -Fqx "$board" || return 1
+ for folder in /var/lib/rustsimhub/.private-modem "$profile"; do
+  test -d "$folder" && test ! -L "$folder" &&
+   test "$(stat -c '%u:%g:%a' "$folder")" = "$owner:$owner:700" || return 1
+ done
+ for name in SHA256SUMS modem_fs1 modem_fs2 modem_fsc modem_fsg; do
+  owner_file "$profile/$name" || return 1
+ done
+ test "$(stat -c %s "$profile/SHA256SUMS")" -le 4096 || return 1
+ awk '
+  NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ { exit 1 }
+  $2 !~ /^(modem_fs1|modem_fs2|modem_fsc|modem_fsg)$/ { exit 1 }
+  seen[$2]++ { exit 1 }
+  END { if (length(seen) != 4) exit 1 }
+ ' "$profile/SHA256SUMS" || return 1
+ (cd "$profile" && sha256sum --status -c SHA256SUMS)
+}
+verify_device() {
+ # The files contain local modem state. Verify the physical device as well as the board.
+ identity="$profile/device-cid.sha256"
+ cid=/sys/class/block/mmcblk0/device/cid
+ owner_file "$identity" || return 1
+ test "$(stat -c %s "$identity")" -eq 65 || return 1
+ grep -Eq '^[a-f0-9]{64}$' "$identity" || return 1
+ grep -Eq '^[a-fA-F0-9]{32}$' "$cid" || return 1
+ observed=$(sha256sum "$cid") || return 1
+ test "${observed%% *}" = "$(cat "$identity")"
+}
+if [ -e "$telecom_marker" ] || [ -L "$telecom_marker" ]; then
+ board=thwc,ufi003
+ profile=/var/lib/rustsimhub/.private-modem/ct-volte
+ if [ ! -e "$marker" ] && [ ! -L "$marker" ] &&
+  owner_file "$telecom_marker" &&
+  [ "$(cat "$telecom_marker")" = RustSimHub.Ufi003.Telecom.VoLTE.v1 ] &&
+  verify_profile && verify_device; then
+  if [ "$check" = yes ]; then echo 'rmtfs profile: Telecom read-only owner copy verified'; exit 0; fi
+  exec /usr/bin/rmtfs -r -o "$profile" -s
+ fi
+ echo 'rmtfs profile: Telecom owner copy rejected; original storage only' >&2
+ if [ "$check" = yes ]; then exit 1; fi
+ original_storage
 fi
-test -f "$marker" && test ! -L "$marker"
-test "$(stat -c '%u:%g:%a:%h' "$marker")" = "$owner:$owner:600:1"
+if [ ! -e "$marker" ] && [ ! -L "$marker" ]; then original_storage; fi
+owner_file "$marker"
 case "$(cat "$marker")" in
  RustSimHub.Ufi003.Unicom.VoLTE.v1) board=thwc,ufi003 ;;
  RustSimHub.Ufi001c.Unicom.VoLTE.v1) board=thwc,ufi001c ;;
  *) exit 1 ;;
 esac
-/usr/local/libexec/rustsimhub-state-check --read-only
-tr '\000' '\n' < "$compatible" | grep -Fqx "$board"
-for folder in /var/lib/rustsimhub/.private-modem "$profile"; do
- test -d "$folder" && test ! -L "$folder"
- test "$(stat -c '%u:%g:%a' "$folder")" = "$owner:$owner:700"
-done
-for name in SHA256SUMS modem_fs1 modem_fs2 modem_fsc modem_fsg; do
- test -f "$profile/$name" && test ! -L "$profile/$name"
- test "$(stat -c '%u:%g:%a:%h' "$profile/$name")" = "$owner:$owner:600:1"
-done
-test "$(stat -c %s "$profile/SHA256SUMS")" -le 4096
-awk '
- NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ { exit 1 }
- $2 !~ /^(modem_fs1|modem_fs2|modem_fsc|modem_fsg)$/ { exit 1 }
- seen[$2]++ { exit 1 }
- END { if (length(seen) != 4) exit 1 }
-' "$profile/SHA256SUMS"
-(cd "$profile" && sha256sum --status -c SHA256SUMS)
+verify_profile
 if [ "$board" = thwc,ufi001c ]; then
- # The files contain local modem state. Verify the physical device as well as the board.
- identity="$profile/device-cid.sha256"
- cid=/sys/class/block/mmcblk0/device/cid
- test -f "$identity" && test ! -L "$identity"
- test "$(stat -c '%u:%g:%a:%h:%s' "$identity")" = "$owner:$owner:600:1:65"
- LC_ALL=C grep -Eq '^[a-f0-9]{64}$' "$identity"
- LC_ALL=C grep -Eq '^[a-fA-F0-9]{32}$' "$cid"
- observed=$(sha256sum "$cid")
- test "${observed%% *}" = "$(cat "$identity")"
+ verify_device
 fi
 if [ "$check" = yes ]; then echo 'rmtfs profile: private owner shadow verified; no change'; exit 0; fi
 if [ "$board" = thwc,ufi001c ]; then

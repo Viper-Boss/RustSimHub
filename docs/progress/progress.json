@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-22T14:09:59.025660+00:00",
+  "updated_at": "2026-12-22T14:57:04.113851+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6523,6 +6523,18 @@
       ],
       "evidence": [
         "docs/ROADMAP-206.md"
+      ]
+    },
+    {
+      "at": "2026-12-22T14:57:04.113851+00:00",
+      "type": "state",
+      "title": "NET-03 · 状态更新：网络信息缺值与显示核对",
+      "detail": "区分普通 4G 上网配置与语音短信服务，细化控制台缺配置提示。其余网络字段仍按原验收范围。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-22-telecom-volte.md"
       ]
     }
   ],

@@ -985,7 +985,7 @@ pub fn run() -> Result<()> {
         let mobile_data = mobile.tick(
             &sim,
             radio["operator_code"].as_str().filter(|code| {
-                radio["registration"] == "home" && crate::mobile_data::unicom_operator(Some(code))
+                radio["registration"] == "home" && crate::mobile_data::default_apn(code).is_some()
             }),
             mobile_request,
             crate::mobile_data::Guard {

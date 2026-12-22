@@ -19,6 +19,7 @@ const MAX_REQUESTS: usize = 512;
 pub(crate) const MAX_SAVED_GSM: usize = 8;
 const MAX_TTL_MS: u64 = 15_000;
 const UNICOM_APN: &str = "3gnet";
+const TELECOM_APN: &str = "ctnet";
 pub(crate) const TEMP_PROFILE_NAME: &str = "RustSimHub ordinary mobile data";
 
 #[derive(Deserialize)]
@@ -84,7 +85,7 @@ impl Ledger {
         let path = dir.join(JOURNAL);
         match fs::symlink_metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::new(boot))
+                return Ok(Self::new(boot));
             }
             other => {
                 other?;
@@ -180,8 +181,12 @@ fn blank(value: &str) -> bool {
     value.is_empty() || value == "--"
 }
 
-pub(crate) fn unicom_operator(operator: Option<&str>) -> bool {
-    matches!(operator, Some("46001" | "46006" | "46009"))
+pub(crate) fn default_apn(operator: &str) -> Option<&'static str> {
+    match operator {
+        "46001" | "46006" | "46009" => Some(UNICOM_APN),
+        "46011" => Some(TELECOM_APN),
+        _ => None,
+    }
 }
 
 type Nm<'a> = dyn FnMut(&[&str]) -> Result<String> + 'a;
@@ -218,8 +223,12 @@ fn eligible_profile(nm: &mut Nm<'_>, fallback_operator: Option<&str>) -> Result<
             return Ok(None);
         }
         let details = nm(&[
-            "-g", "gsm.apn,gsm.auto-config,connection.autoconnect,gsm.home-only,gsm.initial-eps-bearer-configure,gsm.network-id,gsm.sim-operator-id,connection.interface-name",
-            "connection", "show", "uuid", id,
+            "-g",
+            "gsm.apn,gsm.auto-config,connection.autoconnect,gsm.home-only,gsm.initial-eps-bearer-configure,gsm.network-id,gsm.sim-operator-id,connection.interface-name",
+            "connection",
+            "show",
+            "uuid",
+            id,
         ])?;
         let mut values = details.lines();
         let apn = values.next().unwrap_or("");
@@ -272,15 +281,22 @@ fn eligible_profile(nm: &mut Nm<'_>, fallback_operator: Option<&str>) -> Result<
     }
     let (id, apn, connected, bound_device, sim_operator, home_only, enabled) = match candidate {
         Some(profile) => profile,
-        None if gsm_count == 0 && unicom_operator(fallback_operator) => (
-            "",
-            UNICOM_APN.to_owned(),
-            "",
-            String::new(),
-            fallback_operator.unwrap_or_default().to_owned(),
-            true,
-            false,
-        ),
+        None if gsm_count == 0 => {
+            let Some((operator, apn)) =
+                fallback_operator.and_then(|code| default_apn(code).map(|apn| (code, apn)))
+            else {
+                return Ok(None);
+            };
+            (
+                "",
+                apn.to_owned(),
+                "",
+                String::new(),
+                operator.to_owned(),
+                true,
+                false,
+            )
+        }
         None => return Ok(None),
     };
     let devices = nm(&[
@@ -365,7 +381,7 @@ impl Radio {
         self.home
             .then_some(self.operator.as_deref())
             .flatten()
-            .filter(|operator| unicom_operator(Some(operator)))
+            .filter(|operator| default_apn(operator).is_some())
     }
 
     fn allows_profile(&self, profile: &Profile) -> bool {
@@ -616,7 +632,7 @@ fn create_profile(nm: &mut Nm<'_>, target: &Profile, id: &str) -> Result<()> {
         "gsm.auto-config",
         "no",
         "gsm.apn",
-        UNICOM_APN,
+        &target.apn,
         "gsm.home-only",
         "yes",
         "gsm.initial-eps-bearer-configure",
