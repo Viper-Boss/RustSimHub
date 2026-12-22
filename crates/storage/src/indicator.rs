@@ -8,6 +8,9 @@ pub struct IndicatorSnapshot {
     /// Older, newer IDs in insertion order. Only visible, timestamped copies
     /// on this exact SIM and line epoch qualify. No payload leaves storage.
     pub sms_copies: Vec<(String, String)>,
+    /// Earlier epochs can only supply an existing read mark, never receive
+    /// one or participate in current-line receipt and pending-state queries.
+    pub prior_sms_copies: Vec<(String, String)>,
     pub calls: Vec<(String, i32, i32)>,
 }
 impl Handle {
@@ -24,9 +27,9 @@ impl Handle {
         self.call(|db| {
             let mut value = IndicatorSnapshot::default();
             let mut s = db.connection.prepare(
-                "SELECT i.id, p.id, p.timestamp FROM inbox i LEFT JOIN inbox p
+                "SELECT i.id, p.id, p.timestamp, p.line_epoch=i.line_epoch FROM inbox i LEFT JOIN inbox p
                  ON p.id=i.duplicate_candidate AND p.seq<i.seq
-                 AND p.line_epoch=i.line_epoch AND p.sim_fingerprint=i.sim_fingerprint
+                 AND p.line_epoch<=i.line_epoch AND p.sim_fingerprint=i.sim_fingerprint
                  AND p.content_hash=i.content_hash AND p.timestamp=i.timestamp
                  AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=p.id)
                  WHERE i.line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1)
@@ -39,11 +42,16 @@ impl Handle {
                     Some(ts) if !ts.trim().is_empty() => r.get::<_, Option<String>>(1)?,
                     _ => None,
                 };
-                Ok((r.get::<_, String>(0)?, parent))
+                Ok((r.get::<_, String>(0)?, parent, r.get::<_, Option<bool>>(3)?))
             })? {
-                let (id, parent) = row?;
+                let (id, parent, same_epoch) = row?;
                 if let Some(parent) = parent {
-                    value.sms_copies.push((parent, id.clone()));
+                    let links = if same_epoch == Some(true) {
+                        &mut value.sms_copies
+                    } else {
+                        &mut value.prior_sms_copies
+                    };
+                    links.push((parent, id.clone()));
                 }
                 value.sms.push(id);
             }
@@ -82,7 +90,9 @@ mod tests {
                       ('l',1,zeroblob(32),'l',zeroblob(32),'s','11','x',X'','a');")?;
             Ok(())
         }).unwrap();
-        let copies = h.indicator_snapshot().unwrap().sms_copies;
+        let snapshot = h.indicator_snapshot().unwrap();
+        assert!(snapshot.prior_sms_copies.is_empty());
+        let copies = snapshot.sms_copies;
         assert_eq!(copies, [("a".into(), "b".into()), ("b".into(), "c".into())]);
         let owner = h.bootstrap_owner([5; 32]).unwrap();
         h.call(move |db| {
@@ -94,6 +104,40 @@ mod tests {
         })
         .unwrap();
         assert!(h.indicator_snapshot().unwrap().sms_copies.is_empty());
+    }
+    #[test]
+    fn prior_epoch_links_only_visible_exact_dated_same_sim_parents() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let store = Store::open(dir.path()).unwrap();
+        let h = store.handle();
+        let owner = h.bootstrap_owner([5; 32]).unwrap();
+        h.call(|db| {
+            db.connection.execute_batch("
+                UPDATE meta SET line_epoch=3;
+                INSERT INTO inbox(id,line_epoch,sim_fingerprint,source,content_hash,sender,timestamp,body,data,duplicate_candidate)
+                VALUES('old',1,zeroblob(32),'a',zeroblob(32),'s','10','x',X'',NULL),
+                      ('copy',3,zeroblob(32),'a',zeroblob(32),'s','10','x',X'','old'),
+                      ('foreign',3,randomblob(32),'b',zeroblob(32),'s','10','x',X'','old'),
+                      ('changed',3,zeroblob(32),'c',randomblob(32),'s','10','y',X'','old'),
+                      ('later',3,zeroblob(32),'d',zeroblob(32),'s','11','x',X'','old'),
+                      ('blank',1,zeroblob(32),'e',zeroblob(32),'s',' ','x',X'',NULL),
+                      ('blank-copy',3,zeroblob(32),'e',zeroblob(32),'s',' ','x',X'','blank');")?;
+            Ok(())
+        }).unwrap();
+        let snapshot = h.indicator_snapshot().unwrap();
+        assert_eq!(snapshot.prior_sms_copies, [("old".into(), "copy".into())]);
+        assert!(snapshot.sms_copies.is_empty());
+        assert!(!snapshot.sms.iter().any(|id| id == "old"));
+        h.call(move |db| {
+            db.connection.execute(
+                "INSERT INTO inbox_tombstones(sms_id,deleted_by) VALUES('old',?)",
+                [owner.id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        assert!(h.indicator_snapshot().unwrap().prior_sms_copies.is_empty());
     }
     #[test]
     fn projection_tracks_current_line_and_version_without_changing_business_schema() {

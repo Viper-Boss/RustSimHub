@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-22T09:39:22.920658+00:00",
+  "updated_at": "2026-12-22T13:17:01.481252+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6475,6 +6475,30 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-22-sms-copy-read.md"
+      ]
+    },
+    {
+      "at": "2026-12-22T13:17:00.982633+00:00",
+      "type": "state",
+      "title": "FWD-17 · 状态更新：换卡与疑似重复隔离",
+      "detail": "已读原件可向同卡重启副本单向传递已读，待固件复验。",
+      "task_ids": [
+        "FWD-17"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-22-restart-recovery.md"
+      ]
+    },
+    {
+      "at": "2026-12-22T13:17:01.481252+00:00",
+      "type": "state",
+      "title": "NET-02 · 状态更新：计量源失效与多接口切换",
+      "detail": "已验证相同计量检查点恢复及异常文件保留，待独立网络组件实测。",
+      "task_ids": [
+        "NET-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-22-restart-recovery.md"
       ]
     }
   ],

@@ -498,6 +498,18 @@ fn share_sms_flags(flags: &mut BTreeSet<String>, links: &[(String, String)]) -> 
     before != flags.len()
 }
 
+// Only accept an already persisted read mark as evidence across a modem
+// restart. Never mark a past line read, or borrow a prior pending delivery.
+fn inherit_prior_reads(s: &mut State, links: &[(String, String)]) -> Result<()> {
+    let flags = &mut s.ledger.as_mut().ok_or(Error::Busy)?.sms;
+    for (old, current) in links {
+        if flags.len() < 32768 && flags.contains(old) && valid_id(current) {
+            s.dirty |= flags.insert(current.clone());
+        }
+    }
+    Ok(())
+}
+
 // Do not flash between ingestion and a normal delivery receipt. Never postpone
 // an older failure because a different message arrived or was delivered.
 fn reconcile_sms(
@@ -548,6 +560,7 @@ fn publish(
         store.indicator_snapshot().map_err(|_| Error::Io)?
     };
     load(&mut s, &snapshot)?;
+    inherit_prior_reads(&mut s, &snapshot.prior_sms_copies)?;
     let now = Instant::now();
     s.views.retain(|_, end| *end > now);
     let configuring = !s.views.is_empty();
@@ -698,6 +711,47 @@ mod tests {
         assert!(s.ledger.as_ref().unwrap().calls.is_empty());
     }
     #[test]
+    fn reboot_copy_inherits_read_once_without_reverse_marks_or_pending_grace() {
+        let late = "44444444-4444-4444-8444-444444444444";
+        let links = [(SMS.into(), CALL.into())];
+        let mut s = State {
+            ledger: Some(Ledger::default()),
+            ..Default::default()
+        };
+        s.pending.insert(SMS.into());
+        let now = Instant::now();
+        inherit_prior_reads(&mut s, &links).unwrap();
+        let ids = [CALL.into(), late.into()];
+        let current = [(CALL.into(), late.into())];
+        assert!(!reconcile_sms(&mut s, &ids, &current, vec![], now).unwrap());
+        assert!(reconcile_sms(
+            &mut s,
+            &ids,
+            &current,
+            vec![],
+            now + Duration::from_secs(16)
+        )
+        .unwrap());
+        s.ledger.as_mut().unwrap().sms.insert(CALL.into());
+        inherit_prior_reads(&mut s, &links).unwrap();
+        assert!(!s.ledger.as_ref().unwrap().sms.contains(SMS));
+        s.ledger.as_mut().unwrap().sms = [SMS.into()].into();
+        inherit_prior_reads(&mut s, &links).unwrap();
+        assert!(s.dirty);
+        assert!(!reconcile_sms(
+            &mut s,
+            &ids,
+            &current,
+            vec![],
+            now + Duration::from_secs(17)
+        )
+        .unwrap());
+        assert_eq!(s.ledger.as_ref().unwrap().sms.len(), 3);
+        s.dirty = false;
+        inherit_prior_reads(&mut s, &links).unwrap();
+        assert!(!s.dirty);
+    }
+    #[test]
     fn nas_read_of_copy_reaches_original_and_late_copy_without_hiding_other_unread() {
         let other = "33333333-3333-4333-8333-333333333333";
         let late = "44444444-4444-4444-8444-444444444444";
@@ -706,6 +760,7 @@ mod tests {
             snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
                 sms: vec![SMS.into(), CALL.into(), other.into()],
                 sms_copies: vec![(SMS.into(), CALL.into())],
+                prior_sms_copies: vec![],
                 calls: vec![(CALL.into(), 1, 7)],
             }),
             version: Some((4, 3, 1, 0)),

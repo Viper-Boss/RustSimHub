@@ -12,6 +12,14 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use tokio::net::UnixStream;
 mod history;
 
+// HTTP outcomes are already wire outcomes in the default build. The SMTP
+// candidate uses the extended wire representation instead.
+pub(super) fn wire_outcome(
+    result: impl Into<rustsimhub_forwarder::worker_ipc::Outcome>,
+) -> rustsimhub_forwarder::worker_ipc::Outcome {
+    result.into()
+}
+
 pub(super) const REQUEST: &str = "11111111-1111-4111-8111-111111111111";
 pub(super) const CHANGE: &str = "22222222-2222-4222-8222-222222222222";
 const TARGET: &str = "33333333-3333-4333-8333-333333333333";
