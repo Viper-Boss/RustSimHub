@@ -126,7 +126,7 @@ fn publish_parent(env: &Env, state: State) {
 
 fn publish_scan_cap(
     env: &Env,
-    remaining: u8,
+    remaining: usize,
     available: bool,
     refusal: Option<wire_rescan::Refusal>,
 ) {
@@ -149,7 +149,8 @@ fn publish_scan_cap(
 }
 
 fn publish_scan_result(env: &Env, phase: wire_rescan::Phase, ap_verified: bool) {
-    let record = rescan::pending(&env.runtime.journal).unwrap().unwrap();
+    let raw = env.runtime.input.read(Slot::RescanRequest).unwrap().unwrap();
+    let req: wire_rescan::Request = serde_json::from_slice(&raw).unwrap();
     let t = now().unwrap();
     let snapshot =
         (phase == wire_rescan::Phase::Ready).then_some(rustsimhub_setup_ap::nm::scan::Snapshot {
@@ -162,7 +163,7 @@ fn publish_scan_result(env: &Env, phase: wire_rescan::Phase, ap_verified: bool) 
         });
     let s = wire_rescan::Status {
         format: 1,
-        intent: record.intent,
+        intent: req.intent().unwrap(),
         phase,
         sample_boot_id: boot().unwrap(),
         sample_uptime_ms: t,
