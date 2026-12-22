@@ -49,3 +49,14 @@ Root网络组件内的Rust有限QMI代理工具、`rustsimhub-carrier-voice.serv
 [P4C](../../docs/VALIDATION-CARRIER-STARTUP-P4C.md)。默认不带启用标记或私有profile；
 启用须先核对本机备份、板型、摘要和无活动呼叫。只读shadow与本次上电语音偏好
 不等同于修改硬件NV；尚未完成的冷启动和语音验收不能记为通过。
+
+## UFI003 电信 VoLTE 可选启动适配
+
+设备维护人员可以为已完成本机验证的 UFI003 启用电信只读副本。通用镜像默认从原分区只读启动，设备专属副本由本机维护流程提供。
+
+- 本机文件存放在 `/var/lib/rustsimhub/.private-modem/ct-volte`。副本应来自同一台设备，包含 `modem_fs1`、`modem_fs2`、`modem_fsc`、`modem_fsg` 和仅列出这四个文件的 `SHA256SUMS`。
+- `device-cid.sha256` 保存当前设备 `/sys/class/block/mmcblk0/device/cid` 文件的 SHA-256 摘要，格式为 64 个小写十六进制字符加换行。私有目录为 root:root 0700，副本文件、摘要与启用标记为 root:root 0600，文件须为单链接普通文件。
+- 启用标记为 `/var/lib/rustsimhub/rustsimhub-v1/system/telecom-volte.enabled`，内容为 `RustSimHub.Ufi003.Telecom.VoLTE.v1`。完成布置后先执行 `/usr/local/libexec/rustsimhub-rmtfs-profile --check`。与联通标记冲突或校验失败时，开机使用原分区只读路径，检查命令返回失败。停用电信标记后，于下一次启动使用原路径。
+- 此模式沿用本机语音偏好，普通蜂窝上网仍由独立的上网配置控制。已有本机 systemd 启动覆盖时，迁移须先验副本、留存原启动配置，再于空闲窗口验证重启。
+
+实机与源码的验收范围见[电信语音和短信恢复](../../docs/deliveries/2026-12-22-telecom-volte.md)。

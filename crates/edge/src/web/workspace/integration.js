@@ -427,8 +427,8 @@ function bindMobileData(view) {
     const off = view.real && view.line?.status === 'ready' && state === 'off';
     reason = off && roaming ? '当前 SIM 卡正在漫游。此版本仅支持在归属网络开启普通蜂窝数据。' +
       (noProfile ? '设备也没有可用的普通蜂窝数据配置。' : '') + '接收短信不需要打开流量，转发可使用 Wi-Fi。'
-      : off && noProfile ? '没有可用的普通蜂窝数据配置。需要一份关闭自动连接、与当前 SIM 卡匹配的配置。' : '';
-    help.textContent = reason ? roaming ? '漫游受限' : '配置不可用' : '';
+      : off && noProfile ? '没有可用的 4G 上网配置。需要一份关闭自动连接、与当前 SIM 卡匹配的上网配置。通话和短信使用独立的服务。' : '';
+    help.textContent = reason ? roaming ? '漫游受限' : '上网配置不可用' : '';
     help.title = reason;
     sample = !reason && view.real && view.line?.status === 'ready' && data?.available === true &&
       typeof data.enabled === 'boolean' && /^[a-f0-9]{64}$/.test(data.version) ? data : null;

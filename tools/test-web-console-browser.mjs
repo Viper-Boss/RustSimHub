@@ -143,8 +143,8 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {request_id:mobileData.request_id,state:'pending'};
  }
  case 'network_diagnostics':{
-  if(mode==='topbar-roam-off'||mode==='topbar-roam-profile')return {schema:1,available:true,
-    devices:[{kind:'cellular',state:'30 (disconnected)'}],cellular:{registration:'roaming'},
+  if(['topbar-roam-off','topbar-roam-profile','topbar-home-no-profile'].includes(mode))return {schema:1,available:true,
+    devices:[{kind:'cellular',state:'30 (disconnected)'}],cellular:{registration:mode==='topbar-home-no-profile'?'home':'roaming'},
     mobile_data:mode==='topbar-roam-profile'?{available:true,enabled:false,version:'c'.repeat(64)}:
       {available:false,reason:'需要唯一、停用自动连接且能确认状态的普通蜂窝数据配置'}};
   if(['topbar-active','topbar-local','topbar-cn-prefix','topbar-cn-plus','topbar-hk','topbar-pt','topbar-control'].includes(mode)){

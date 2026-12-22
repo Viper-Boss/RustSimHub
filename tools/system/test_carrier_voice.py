@@ -12,6 +12,7 @@ class ProfileTests(unittest.TestCase):
         self.runtime=self.root/'runtime';self.runtime.mkdir(mode=0o700)
         (self.runtime/'tmpfs').touch()
         self.marker=self.root/'enabled';self.marker.write_text('RustSimHub.Ufi003.Unicom.VoLTE.v1\n');self.marker.chmod(0o600)
+        self.telecom_marker=self.root/'telecom-enabled'
         self.board=self.root/'compatible';self.board.write_bytes(b'thwc,ufi003\0qcom,msm8916\0')
         self.cid=self.root/'emmc-cid'
         self.cid.write_text('0'*32+'\n')
@@ -31,6 +32,7 @@ class ProfileTests(unittest.TestCase):
         text=text.replace('test "$(findmnt -rn -T "$run" -o FSTYPE)" = tmpfs',
                           'test -f "$run/tmpfs"').replace('/run/rustsimhub-rmtfs',str(self.runtime))
         text=text.replace('/sys/class/block/mmcblk0/device/cid',str(self.cid))
+        text=text.replace('/var/lib/rustsimhub/rustsimhub-v1/system/telecom-volte.enabled',str(self.telecom_marker))
         script=self.root/'script';script.write_text(text)
         return subprocess.run(['sh',str(script)]+(['--check'] if check else []),capture_output=True,text=True)
     def test_opt_in_selects_exact_read_only_shadow_and_check_does_not_start(self):
@@ -38,6 +40,53 @@ class ProfileTests(unittest.TestCase):
         p=self.run_script(True);self.assertEqual(p.returncode,0,p.stderr);self.assertNotIn('-o',p.stdout)
     def test_absent_marker_preserves_original_read_only_mode(self):
         self.marker.unlink();p=self.run_script();self.assertEqual(p.returncode,0,p.stderr);self.assertEqual(p.stdout.splitlines(),['-r','-P','-s'])
+    def prepare_telecom(self):
+        self.marker.unlink()
+        path=self.base/'ct-volte'
+        self.profile.rename(path)
+        self.telecom_marker.write_text('RustSimHub.Ufi003.Telecom.VoLTE.v1\n')
+        self.telecom_marker.chmod(0o600)
+        return path
+    def assert_telecom_fallback(self):
+        result=self.run_script()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.splitlines(),['-r','-P','-s'])
+        self.assertNotEqual(self.run_script(check=True).returncode,0)
+    def test_telecom_requires_opt_in_and_uses_read_only_copy(self):
+        path=self.prepare_telecom()
+        result=self.run_script()
+        self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(result.stdout.splitlines(),['-r','-o',str(path),'-s'])
+        self.assertEqual(self.run_script(check=True).returncode,0)
+        self.assertEqual(list(self.runtime.iterdir()),[self.runtime/'tmpfs'])
+        self.telecom_marker.unlink()
+        self.assertEqual(self.run_script().stdout.splitlines(),['-r','-P','-s'])
+    def test_telecom_rejects_wrong_device_board_and_conflicting_marker(self):
+        self.prepare_telecom()
+        original_cid=self.cid.read_bytes()
+        self.cid.write_text('1'*32+'\n')
+        self.assert_telecom_fallback()
+        self.cid.write_bytes(original_cid)
+        original_board=self.board.read_bytes()
+        self.board.write_bytes(b'thwc,ufi001c\0')
+        self.assert_telecom_fallback()
+        self.board.write_bytes(original_board)
+        self.marker.symlink_to(self.telecom_marker)
+        self.assert_telecom_fallback()
+    def test_telecom_rejects_bad_permissions_checksum_and_symlink(self):
+        path=self.prepare_telecom()
+        image=path/'modem_fs1'
+        image.chmod(0o644)
+        self.assert_telecom_fallback()
+        image.chmod(0o600)
+        original=image.read_bytes()
+        image.write_text('modified')
+        self.assert_telecom_fallback()
+        image.write_bytes(original)
+        marker_backup=self.root/'marker-backup'
+        self.telecom_marker.rename(marker_backup)
+        self.telecom_marker.symlink_to(marker_backup)
+        self.assert_telecom_fallback()
     def test_bad_checksum_does_not_silently_fall_back(self):
         (self.profile/'modem_fs1').write_bytes(b'corrupted');self.assertNotEqual(self.run_script().returncode,0)
     def test_unknown_marker_and_foreign_board_refuse(self):
