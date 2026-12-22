@@ -343,9 +343,14 @@ mod tests {
             .unwrap()
             .contains("default-src 'none'"));
         let inbox = r#"{"protocol":2,"id":"t","command":{"op":"inbox","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","after":null,"limit":10}}"#;
+        let hidden = r#"{"protocol":2,"id":"t","command":{"op":"wifi_begin_hidden","token":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","ssid":"HiddenNet","passphrase":"synthetic-password"}}"#;
         let identity = r#"{"protocol":2,"id":"t","command":{"op":"identity"}}"#;
         assert_eq!(
             send(post("http://192.168.100.1", inbox)).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            send(post("http://192.168.100.1", hidden)).await.status(),
             StatusCode::NOT_FOUND
         );
         assert_eq!(

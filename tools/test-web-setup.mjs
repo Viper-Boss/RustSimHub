@@ -10,7 +10,7 @@ function documentStub(){
   setAttribute(){},focus(){},append(c){this.children.push(c);},replaceChildren(...children){this.children=children;},onclick:null,onchange:null});
  return {els,getElementById:id=>{if(!els.has(id))els.set(id,make(id));return els.get(id);},createElement:()=>make('')};
 }
-async function run({password,ownerExists=false,catalogue=null,retainedRecord=null,scopedRecord=null,legacyRecord=null,beforeCommand=null}){
+async function run({password,ownerExists=false,catalogue=null,retainedRecord=null,scopedRecord=null,legacyRecord=null,retainedScan=null,scanReply=null,beforeCommand=null,listeners=null}){
  const device=await subtle.generateKey({name:'Ed25519'},true,['sign','verify']);
  const devicePk=new Uint8Array(await subtle.exportKey('raw',device.publicKey));
  const prior=scopedRecord||retainedRecord;
@@ -53,6 +53,8 @@ async function run({password,ownerExists=false,catalogue=null,retainedRecord=nul
     assert.equal(saved.scan_id,cmd.scan_id);assert.equal(saved.operation_id,cmd.operation_id);
     return {known:true,operation_id:operationId,scan_id:cmd.scan_id,state:'ready',authoritative_result:true,ap_return_verified:true,historical:false,settings_saved:false,credentials_returned:false,cellular_activation:false,snapshot:{requested_uptime_ms:10,last_scan_uptime_ms:11,completed_uptime_ms:12,networks:[],omitted:0,truncated:false}};
    }
+   case 'setup_ap_scan_status':
+    return scanReply?scanReply(cmd,operationId):{known:true,operation_id:operationId,scan_id:cmd.scan_id,state:'ready',authoritative_result:true,ap_return_verified:true,historical:false,settings_saved:false,credentials_returned:false,cellular_activation:false,snapshot:{requested_uptime_ms:10,last_scan_uptime_ms:11,completed_uptime_ms:12,networks:[],omitted:0,truncated:false}};
    default:throw Error('Unexpected first-setup command '+cmd.op);
   }
  }
@@ -61,6 +63,13 @@ async function run({password,ownerExists=false,catalogue=null,retainedRecord=nul
  if(retainedRecord)globalThis.localStorage.setItem('rustsimhub-setup-ap-wifi-pending',JSON.stringify(retainedRecord));
  if(legacyRecord)globalThis.localStorage.setItem('rustsimhub-setup-ap-wifi-pending',legacyRecord);
  if(scopedRecord)globalThis.localStorage.setItem('rustsimhub-setup-ap-wifi-pending:'+hex(devicePk),JSON.stringify(scopedRecord));
+ if(retainedScan)globalThis.localStorage.setItem('rustsimhub-setup-ap-wifi-pending:scan:'+hex(devicePk),JSON.stringify({...retainedScan,device_key:hex(devicePk)}));
+ if(listeners){
+  globalThis.addEventListener=(type,fn)=>{listeners.set(type,[...(listeners.get(type)||[]),fn]);};
+  globalThis.removeEventListener=(type,fn)=>{listeners.set(type,(listeners.get(type)||[]).filter(f=>f!==fn));};
+ }else{
+  globalThis.addEventListener=undefined;globalThis.removeEventListener=undefined;
+ }
  globalThis.fetch=async(url,init)=>{assert.equal(url,'/api/v2');assert.equal(init.headers['X-RustSimHub-Request'],'2');const body=JSON.parse(init.body);
   const v=await handle(body.command);
   // Real Core envelope (errors inside result), so unwrapping bugs cannot hide.
@@ -237,3 +246,39 @@ for(const mode of ['pending-clear-fails','malformed-archive','bounded-archive'])
  assert.equal(r.log.filter(op=>op==='setup_ap_wifi_confirm').length,1,'finish/query must never resubmit saved Wi-Fi');
 }
 console.log('setup page account/adoption/trial/save, catalogue and durable storage failure checks passed');
+// Reload recovering a non-snapshot terminal scan falls back to wifi_networks.
+for(const scanCase of [
+ {state:'failed',historical:false,ap_return_verified:true,snapshot:null},
+ {state:'refused',historical:false,ap_return_verified:false,execution_started:false,refusal:'cooldown',snapshot:null},
+ {state:'cancelled',historical:false,ap_return_verified:true,snapshot:null},
+ {state:'ready',historical:true,ap_return_verified:false,snapshot:{requested_uptime_ms:10,last_scan_uptime_ms:11,completed_uptime_ms:12,networks:[{ssid:'Stale',strength:90,frequency_mhz:2412,security:'wpa2_personal'}],omitted:0,truncated:false}},
+]){
+ const scanRec={format:2,cancel_sent:false,operation_id:'11111111-1111-4111-8111-111111111111',request_key_sha256:'a'.repeat(64),scan_id:'44444444-4444-4444-8444-444444444444'};
+ const page=await run({password:'correct horse',ownerExists:true,retainedScan:scanRec,scanReply:(cmd,op)=>({known:true,operation_id:op,scan_id:cmd.scan_id,authoritative_result:true,settings_saved:false,credentials_returned:false,cellular_activation:false,...scanCase})});
+ assert.equal(page.log.filter(op=>op==='setup_ap_scan_status').length,1);
+ assert.equal(page.log.filter(op=>op==='wifi_networks').length,1,scanCase.state+' must fall back to wifi_networks');
+ assert.equal(page.$('setup-networks').children.length,2);
+ assert.equal(page.$('setup-networks').children[1].value,'Home');
+}
+// Reload recovering a fresh empty Ready scan keeps the authoritative empty list.
+{
+ const scanRec={format:2,cancel_sent:false,operation_id:'11111111-1111-4111-8111-111111111111',request_key_sha256:'a'.repeat(64),scan_id:'44444444-4444-4444-8444-444444444444'};
+ const page=await run({password:'correct horse',ownerExists:true,retainedScan:scanRec,scanReply:(cmd,op)=>({known:true,operation_id:op,scan_id:cmd.scan_id,state:'ready',authoritative_result:true,ap_return_verified:true,historical:false,settings_saved:false,credentials_returned:false,cellular_activation:false,snapshot:{requested_uptime_ms:10,last_scan_uptime_ms:11,completed_uptime_ms:12,networks:[],omitted:0,truncated:false}})});
+ assert.equal(page.log.filter(op=>op==='wifi_networks').length,0);
+ assert.equal(page.$('setup-networks').children.length,1);
+}
+// online event triggers read-only query while a scan is pending, and stops after pagehide.
+{
+ const listeners=new Map();let calls=0;
+ const scanRec={format:2,cancel_sent:false,operation_id:'11111111-1111-4111-8111-111111111111',request_key_sha256:'a'.repeat(64),scan_id:'44444444-4444-4444-8444-444444444444'};
+ const page=await run({password:'correct horse',ownerExists:true,retainedScan:scanRec,listeners,scanReply:(cmd,op)=>{calls++;return {known:true,operation_id:op,scan_id:cmd.scan_id,state:'scanning',authoritative_result:false,ap_return_verified:false,settings_saved:false,credentials_returned:false,cellular_activation:false,snapshot:null};}});
+ assert.equal(calls,1);
+ const onlineHandlers=listeners.get('online')||[];
+ assert.equal(onlineHandlers.length,1);
+ await onlineHandlers[0]();await new Promise(r=>setTimeout(r,20));
+ assert.equal(calls,2);
+ assert(!page.log.includes('setup_ap_scan_begin'));
+ for(const fn of listeners.get('pagehide')||[])fn();
+ assert.equal((listeners.get('online')||[]).length,0);
+}
+console.log('setup page reload fallback and online reconnect query checks passed');
