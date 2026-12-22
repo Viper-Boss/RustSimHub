@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::forwarding::tests::{Fixture, CHANGE, REQUEST};
+use crate::forwarding::tests::{wire_outcome, Fixture, CHANGE, REQUEST};
 use rustsimhub_forwarder::{DeliveryOutcome, Failure, Fence, Stage};
 use std::os::unix::fs::PermissionsExt;
 use tokio::net::UnixListener;
@@ -176,7 +176,7 @@ async fn real_auth_queue_grant_claim_staged_fence_and_receipt_are_single_use() {
         wire::Command::Finish {
             lease: token(&lease),
             attempt_id: claim.attempt_id.clone(),
-            outcome: DeliveryOutcome::Confirmed { status: 200 }.into()
+            outcome: wire_outcome(DeliveryOutcome::Confirmed { status: 200 })
         }
     )
     .await
@@ -203,7 +203,7 @@ async fn real_auth_queue_grant_claim_staged_fence_and_receipt_are_single_use() {
             wire::Command::Finish {
                 lease: token(&lease),
                 attempt_id: claim.attempt_id.clone(),
-                outcome: DeliveryOutcome::Confirmed { status: 200 }.into()
+                outcome: wire_outcome(DeliveryOutcome::Confirmed { status: 200 })
             }
         )
         .await
@@ -215,7 +215,7 @@ async fn real_auth_queue_grant_claim_staged_fence_and_receipt_are_single_use() {
         wire::Command::Finish {
             lease: token(&lease),
             attempt_id: claim.attempt_id.clone(),
-            outcome: DeliveryOutcome::Confirmed { status: 200 }.into()
+            outcome: wire_outcome(DeliveryOutcome::Confirmed { status: 200 })
         }
     )
     .await
@@ -423,10 +423,9 @@ async fn lost_submit_permission_ack_is_unknown_even_if_worker_says_not_submitted
         wire::Command::Finish {
             lease: token(&lease),
             attempt_id: claim.attempt_id,
-            outcome: DeliveryOutcome::NotSubmitted {
+            outcome: wire_outcome(DeliveryOutcome::NotSubmitted {
                 reason: Failure::Denied,
-            }
-            .into(),
+            }),
         },
     )
     .await

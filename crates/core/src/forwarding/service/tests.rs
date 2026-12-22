@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use crate::forwarding::tests::{Fixture, CHANGE, REQUEST};
+use crate::forwarding::tests::{wire_outcome, Fixture, CHANGE, REQUEST};
 use std::{
     os::unix::fs::{symlink, PermissionsExt},
     sync::atomic::{AtomicUsize, Ordering},
@@ -711,10 +711,9 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             wire::Command::Finish {
                 lease,
                 attempt_id: claim.attempt_id,
-                outcome: DeliveryOutcome::NotSubmitted {
+                outcome: wire_outcome(DeliveryOutcome::NotSubmitted {
                     reason: Failure::Connect,
-                }
-                .into(),
+                }),
             },
         )
         .await
@@ -727,11 +726,10 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
             wire::Command::Finish {
                 lease: lease2,
                 attempt_id: claim2.attempt_id,
-                outcome: DeliveryOutcome::Unknown {
+                outcome: wire_outcome(DeliveryOutcome::Unknown {
                     status: None,
                     reason: Failure::Unconfirmed,
-                }
-                .into(),
+                }),
             },
         )
         .await

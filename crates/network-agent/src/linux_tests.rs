@@ -243,6 +243,34 @@ fn checked_rejects_wrong_mode_owner_links_and_nonregular_files() {
 }
 
 #[test]
+fn restart_recovers_only_an_identical_private_meter_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let path = dir.path().join("meter.json");
+    let pending = dir.path().join(".meter.json.pending");
+    let mut state = State::new("a".repeat(64));
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    fs::copy(&path, &pending).unwrap();
+    state.was_running = true;
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    assert!(!pending.exists());
+    assert!(read_state(&path).unwrap().was_running);
+    fs::copy(&path, &pending).unwrap();
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(publish(base, "meter.json", &state, 0o600).is_err());
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+    state.uncertain = true;
+    let different = serde_json::to_vec(&state).unwrap();
+    fs::write(&pending, &different).unwrap();
+    assert!(publish(base, "meter.json", &state, 0o600).is_err());
+    assert_eq!(fs::read(&pending).unwrap(), different);
+    assert!(!read_state(&path).unwrap().uncertain);
+    fs::remove_file(&pending).unwrap();
+    fs::hard_link(&path, &pending).unwrap();
+    assert!(publish(base, "meter.json", &state, 0o600).is_err());
+}
+
+#[test]
 fn failed_publish_retains_old_ledger_and_unexpected_pending_evidence() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_str().unwrap();

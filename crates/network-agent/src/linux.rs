@@ -64,11 +64,37 @@ pub(crate) fn publish(
     }
     let tmp = Path::new(dir).join(format!(".{name}.pending"));
     // The only directory writers are this singleton and Root. Retain unexpected pending data.
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(mode)
-        .open(&tmp)?;
+    let create = || {
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(mode)
+            .open(&tmp)
+    };
+    let mut f = match create() {
+        Ok(f) => f,
+        Err(e)
+            if e.kind() == std::io::ErrorKind::AlreadyExists
+                && name == "meter.json"
+                && mode == 0o600 =>
+        {
+            // Power loss between fsync and rename can leave the previous
+            // checkpoint twice. Never promote a pending ledger or discard
+            // divergent data. The singleton owns this private directory.
+            let uid = rustix::process::geteuid().as_raw();
+            let committed = checked(&Path::new(dir).join(name), uid, mode)?;
+            if checked(&tmp, uid, mode)? != committed {
+                return Err(e.into());
+            }
+            let ledger: State = serde_json::from_slice(&committed)?;
+            if !ledger.valid() {
+                return Err(e.into());
+            }
+            fs::remove_file(&tmp)?;
+            create()?
+        }
+        Err(e) => return Err(e.into()),
+    };
     f.set_permissions(fs::Permissions::from_mode(mode))?;
     f.write_all(&bytes)?;
     f.sync_all()?;
