@@ -629,8 +629,11 @@ impl Coordinator {
         let state = controller.0.clone();
         let id = id.to_owned();
         let snapshot = tokio::task::spawn_blocking(move || {
-            let a = auth.try_lock().map_err(|_| Error::Busy)?;
-            let s = state.try_lock().map_err(|_| Error::Busy)?;
+            // This runs once per probe. Wait for a page poll to release the locks:
+            // skipping it would leave a completed stop unverified and keep update
+            // health Busy. Both are released again before the Root call.
+            let a = auth.lock().map_err(|_| Error::Io)?;
+            let s = state.lock().map_err(|_| Error::Io)?;
             if s.quick.as_deref() != Some(id.as_str()) {
                 return Err(Error::Forbidden);
             }

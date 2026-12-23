@@ -59,7 +59,11 @@ impl Manager {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // Real re-entrant Core dispatch proves no Auth/Management lock was
         // held across the DBus await. All data is synthetic; not PID1 proof.
-        self.controller
+        // A page poll may hold a lock for an instant, but a lock held across the
+        // call never clears and still fails here.
+        let mut attempts = 0;
+        while let Err(error) = self
+            .controller
             .passive_request(
                 self.auth.clone(),
                 AuthCommand::ForwardingStatus {
@@ -67,7 +71,13 @@ impl Manager {
                 },
             )
             .await
-            .map_err(|_| zbus::fdo::Error::Failed("locked".into()))?;
+        {
+            attempts += 1;
+            if !matches!(error, Error::Busy) || attempts == 100 {
+                return Err(zbus::fdo::Error::Failed("locked".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let snapshot = {
             let mut a = self.auth.lock().unwrap();
             let mut s = self.controller.0.lock().unwrap();
@@ -415,6 +425,30 @@ async fn quick_probe_owns_start_and_cleanup_without_changing_the_saved_policy() 
     assert!(!q.status().unwrap().enabled);
     assert_eq!(q.status().unwrap().generation, 1);
     assert_eq!(q.receipts(0, 16).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn probe_cleanup_waits_for_a_page_poll_instead_of_reporting_an_unverified_stop() {
+    let mut f = Fixture::new();
+    let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
+    f.request(f.configure(0, REQUEST, false)).await;
+    f.control.0.lock().unwrap().quick = Some(CHANGE.into());
+    let before = calls.load(Ordering::SeqCst);
+    let auth = f.auth.clone();
+    let (ready, held) = std::sync::mpsc::sync_channel(0);
+    let holder = std::thread::spawn(move || {
+        let _guard = auth.lock().unwrap();
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    held.recv().unwrap();
+    let service = f.control.1.clone().unwrap();
+    assert!(service
+        .cleanup_probe(&f.control, f.auth.clone(), CHANGE)
+        .await
+        .unwrap());
+    holder.join().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), before + 1);
 }
 
 #[tokio::test]
