@@ -32,8 +32,8 @@
       "install"
     ],
     "blocks_stable": false,
-    "zh": "UFI001C 只在 4 GB 存储上验证过，8 GB 未验证。",
-    "en": "UFI001C has been verified with 4 GB storage only. 8 GB is unverified."
+    "zh": "UFI001C 只在 4 GB 存储上验证过，没有 8 GB 的安装文件。",
+    "en": "UFI001C has been verified with 4 GB storage only. There are no install files for 8 GB."
   },
   {
     "id": "boot-chain",

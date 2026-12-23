@@ -29,6 +29,11 @@ STORAGE = (4, 8)
 ROLES = ('system', 'application', 'flasher', 'document')
 CHANNELS = ('preview', 'stable')
 ACTIONS = ('install', 'upgrade', 'recover')
+STATUS = {'verified': ('实机通过', 'verified'), 'partial': ('部分实机', 'partly verified'),
+          'offline': ('仅离线测试', 'offline tests only'), 'unverified': ('未验证', 'unverified'),
+          'unsupported': ('不支持', 'unsupported')}
+LAYOUTS = {'ab': ('A/B 双系统', 'A/B system'), 'single': ('旧版单系统', 'older single system'),
+           'stock': ('原厂系统', 'factory system')}
 FORMAT_FILES = {
     1: ('rustsimhub-core', 'simhubctl', 'rustsimhub-edge', 'rustsimhub-audio-alsa',
         'Opus-COPYING.txt'),
@@ -65,6 +70,9 @@ REASONS = {
     'unsupported': ('本次发行没有适用于 {} {} GB 的{}。请勿使用其他板型的文件。',
                     'This release has no matching file for {} {} GB ({}). Do not use files for '
                     'another board.'),
+    'revision': ('板号 {} 不在兼容清单里。已验证的硬件版本：{}。请核对电路板上的印字，不要仅凭芯片、外壳或基带型号判断。',
+                 'Board marking {} is not on the compatibility list. Verified hardware: {}. Read '
+                 'the marking on the circuit board; chip, case and baseband labels are not enough.'),
     'rollback': ('发行里的应用版本 {} 不高于当前版本 {}，设备会拒绝安装。',
                  'Application {} is not newer than the installed {}. The stick refuses it.'),
     'backup_digest': ('备份摘要与记录不一致，不能用于恢复。请重新完整备份。',
@@ -239,7 +247,8 @@ def check_manifest(value):
         need(condition, 'manifest', what)
 
     good(type(value) is dict and set(value) == {'format', 'kind', 'version', 'channel',
-                                                'source_commit', 'assets', 'limits'}, 'fields')
+                                                'source_commit', 'assets', 'limits', 'boards'},
+         'fields')
     good(value['format'] == 1 and type(value['format']) is int
          and value['kind'] == 'rustsimhub-release', 'format')
     good(type(value['version']) is str and re.fullmatch('[0-9A-Za-z][0-9A-Za-z.+-]{0,31}',
@@ -271,6 +280,11 @@ def check_manifest(value):
                ('system', 'application') for board in a['boards'] for size in a['storage_gb']]
     good(len(set(targets)) == len(targets), 'two files for one device')
     check_limits(value['limits'])
+    check_boards(value['boards'])
+    tested = {(row['id'], size['gb']) for row in value['boards'] for size in row['storage']
+              if size['status'] in ('verified', 'partial')}
+    # No files for hardware nobody has run this on.
+    good(all(target[1:] in tested for target in targets), 'untested hardware')
     good(value['channel'] == 'preview' or not any(v['blocks_stable'] for v in value['limits']),
          'stable with open limits')
     return value
@@ -290,6 +304,41 @@ def check_limits(value):
         good(all(type(row[k]) is str and 0 < len(row[k]) <= 500 and row[k].isprintable()
                  for k in ('zh', 'en')))
     good(len({row['id'] for row in value}) == len(value))
+    return value
+
+
+def check_boards(value):
+    def good(condition):
+        need(condition, 'manifest', 'boards')
+
+    def rows(items, extra):
+        good(type(items) is list and 0 < len(items) <= 16)
+        for row in items:
+            good(type(row) is dict and set(row) == {'id', 'status', 'zh', 'en', 'evidence', *extra})
+            good(type(row['id']) is str and re.fullmatch('[a-z0-9-]{1,40}', row['id']))
+            good(type(row['status']) is str and row['status'] in STATUS)
+            good(all(type(row[k]) is str and 0 < len(row[k]) <= 500 and row[k].isprintable()
+                     for k in ('zh', 'en')))
+            good(type(row['evidence']) is list and all(
+                type(v) is str and re.fullmatch('docs/[A-Za-z0-9/_.-]{1,120}[.]md', v)
+                and '..' not in v for v in row['evidence']))
+            # A claim that something works has to say where that was seen.
+            good(bool(row['evidence']) or row['status'] in ('unverified', 'unsupported'))
+
+    good(type(value) is list and [row['id'] if type(row) is dict and 'id' in row else None
+                                  for row in value] == list(BOARDS))
+    for board in value:
+        good(set(board) == {'id', 'pcb', 'device_tree', 'storage', 'functions', 'recovery'})
+        good(type(board['pcb']) is list and board['pcb'] and all(
+            type(v) is str and re.fullmatch('[A-Z0-9_]{4,32}', v) for v in board['pcb']))
+        good(type(board['device_tree']) is str
+             and re.fullmatch('[a-z0-9,-]{3,40}', board['device_tree']))
+        rows(board['storage'], ('gb',))
+        good([row['gb'] for row in board['storage']] == list(STORAGE)
+             and all(type(row['gb']) is int for row in board['storage']))
+        for part in ('functions', 'recovery'):
+            rows(board[part], ())
+            good(len({row['id'] for row in board[part]}) == len(board[part]))
     return value
 
 
@@ -358,6 +407,13 @@ def pick(release, role, board, storage, label):
         if asset['role'] == role and board in asset['boards'] and storage in asset['storage_gb']:
             return asset
     raise Refused('unsupported', BOARDS[board], storage, label)
+
+
+def hardware(release, board, pcb):
+    row = next(row for row in release['boards'] if row['id'] == board)
+    marking = re.sub('[^A-Z0-9]+', '_', pcb.upper()).strip('_')
+    need(marking in row['pcb'], 'revision', marking or '?', ', '.join(row['pcb']))
+    return row
 
 
 def gpt(header, entries_at, lba, sectors):
@@ -444,14 +500,15 @@ def check_backup(path, expected, storage=None):
         unchanged(stream, info, path)
     need(offset == size and whole.hexdigest() == expected, 'backup_digest')
     return {
-        'bytes': size, 'sha256': expected, 'ab_system': 'RSH_A' in table,
+        'bytes': size, 'sha256': expected, 'layout': (
+            'ab' if 'RSH_A' in table else 'single' if 'rootfs' in table else 'stock'),
         'restorable': [{'name': name, **restore[name], 'sha256': hashes[name].hexdigest()}
                        for name in sorted(restore, key=lambda n: restore[n]['first_sector'])],
         'keep': sorted(set(table) - set(restore)),
     }
 
 
-def steps(action, asset, flasher, epoch):
+def steps(action, asset, flasher, epoch, layout=None):
     """Bilingual steps. Only entries that exist in this repository are named."""
     if action == 'install':
         tool = flasher['name'] if flasher else 'RustFlashKit'
@@ -473,9 +530,9 @@ def steps(action, asset, flasher, epoch):
         ]
     if action == 'upgrade':
         return [
-            ('确认没有正在进行的通话。需要留底时，先由设备本地 Root 用 rustsimhub-recovery export-device 导出加密备份。',
-             'Make sure no call is active. To keep a copy of the data, local root exports an '
-             'encrypted backup with rustsimhub-recovery export-device first.'),
+            ('确认没有正在进行的通话。需要留底时，由设备本地 Root 停止 Core，再用 rustsimhub-recovery export-device 导出加密备份。',
+             'Make sure no call is active. To keep a copy of the data, local root stops Core '
+             'and exports an encrypted backup with rustsimhub-recovery export-device.'),
             (f'以所有者登录，打开“系统设置 → 固件更新”，选择 {asset["name"]}，核对版本为 {epoch}。',
              f'Sign in as owner, open Settings → Firmware update, choose {asset["name"]} and check '
              f'that the version is {epoch}.'),
@@ -486,13 +543,26 @@ def steps(action, asset, flasher, epoch):
              'If the result is unknown, refresh the status instead of installing again. Upgrade '
              'several sticks one at a time.'),
         ]
+    if layout == 'stock':
+        return [
+            ('这份备份是原厂系统。安装 RustSimHub 会改变分区表，之后不能把它直接写回，目前没有恢复原厂系统的步骤。',
+             'This backup holds the factory system. Installing RustSimHub changes the partition '
+             'table, so it cannot simply be written back. There are no steps back to factory '
+             'firmware yet.'),
+            ('请妥善保存它，其中有这根棒子自己的基带、NV 和校准数据，丢失后无法重做。',
+             'Keep it safe. It holds this stick\'s own baseband, NV and calibration data, which '
+             'cannot be recreated.'),
+            ('要恢复已装好的 RustSimHub，请改用安装之后做的整机备份。',
+             'To recover an installed RustSimHub, use a full backup made after installation.'),
+        ]
+    slot = [('A/B 系统仍能启动：由设备本地 Root 运行 rustsimhub-firmware-slot rollback，下次启动改用备用系统。',
+             'A/B system still boots: local root runs rustsimhub-firmware-slot rollback on the '
+             'stick, and the next boot uses the other slot.')]
     return [
         ('应用升级失败：等待设备自动恢复原版本，再刷新“固件更新”核对。无需刷机。',
          'Failed application update: wait for the automatic return to the previous version, then '
          'refresh Firmware update. No flashing is needed.'),
-        ('A/B 系统仍能启动：由设备本地 Root 运行 rustsimhub-firmware-slot rollback，下次启动改用备用系统。',
-         'A/B system still boots: local root runs rustsimhub-firmware-slot rollback on the stick, '
-         'and the next boot uses the other slot.'),
+        *(slot if layout == 'ab' else []),
         ('无法启动：先用 RustFlashKit 只读核对型号，并确认当前分区表与备份一致，不一致就停止。',
          'Does not boot: read the model with RustFlashKit first and confirm that the current '
          'partition table equals the backup. Stop if it does not.'),
@@ -531,18 +601,32 @@ def show(report, lang, stream):
         b = report['backup']
         line(f'备份可读，摘要一致，共 {b["bytes"]} 字节。',
              f'Backup readable, digest matches, {b["bytes"]} bytes.')
+        name = LAYOUTS[b['layout']]
+        line(f'备份内的系统：{name[0]}', f'System in the backup: {name[1]}')
     if report.get('steps'):
         line('\n步骤：', '\nSteps:')
         for number, pair in enumerate(report['steps'], 1):
             line(f'{number}. {pair[0]}', f'{number}. {pair[1]}')
-    if report.get('backup') and report['action'] in ('backup', 'recover'):
+    if report.get('backup') and report['backup']['layout'] != 'stock' and \
+            report['action'] in ('backup', 'recover'):
         line('\n可恢复的系统分区（起始扇区、扇区数、SHA-256）：',
              '\nRestorable system partitions (first sector, sectors, SHA-256):')
         for row in report['backup']['restorable']:
             print(f'  {row["name"]:<12} {row["first_sector"]:>9} {row["sectors"]:>9}  '
                   f'{row["sha256"]}', file=stream)
+    if report.get('backup') and report['action'] in ('backup', 'recover'):
         keep = ', '.join(report['backup']['keep'])
         line('不得写入：' + keep, 'Never write: ' + keep)
+    for board in report.get('boards', ()):
+        line(f'\n{BOARDS[board["id"]]}，硬件版本 {", ".join(board["pcb"])}：',
+             f'\n{BOARDS[board["id"]]}, hardware {", ".join(board["pcb"])}:')
+        for part, title in (('storage', ('安装', 'install')), ('functions', None),
+                            ('recovery', ('恢复', 'recovery'))):
+            for row in board[part]:
+                zh, en = title or ('功能', 'function')
+                size = f' {row["gb"]} GB' if part == 'storage' else ''
+                line(f'- [{zh}{size}] {STATUS[row["status"]][0]}：{row["zh"]}',
+                     f'- [{en}{size}] {STATUS[row["status"]][1]}: {row["en"]}')
     if report.get('limits'):
         line('\n已知限制：', '\nKnown limitations:')
         for row in report['limits']:
@@ -552,7 +636,7 @@ def show(report, lang, stream):
 
 def run(args):
     report = {'action': args.action, 'passed': True, 'device_written': False}
-    if args.action in ('verify', 'install', 'upgrade'):
+    if args.action in ('verify', 'boards', 'install', 'upgrade'):
         key = public_key(args.key)
         app_key = public_key(args.app_key) if args.app_key else key
         report['key_sha256'] = hashlib.sha256(key).hexdigest()
@@ -560,8 +644,14 @@ def run(args):
             release, epochs = verify(args.directory, key, app_key)
             report['checked'] = sorted(epochs)
             limits = release['limits']
+        elif args.action == 'boards':
+            release = load(args.directory, key)
+            report['checked'], report['boards'], limits = [], release['boards'], []
         else:
             release = load(args.directory, key)
+            board = next(row for row in release['boards'] if row['id'] == args.board)
+            if args.action == 'install':
+                hardware(release, args.board, args.pcb)
             role, label = (('system', '整机包 / system package') if args.action == 'install'
                            else ('application', '应用包 / application'))
             asset = pick(release, role, args.board, args.storage, label)
@@ -573,9 +663,13 @@ def run(args):
                 report['epoch'] = epoch
             else:
                 report['backup'] = check_backup(args.backup, args.backup_sha256, args.storage)
-                need(not report['backup']['ab_system'], 'installed')
+                need(report['backup']['layout'] != 'ab', 'installed')
             report['checked'] = [a['name'] for a in wanted]
             report['steps'] = steps(args.action, asset, flasher, epoch)
+            # The person is about to change this stick: show what can go wrong
+            # and which ways back exist, not the whole list of functions.
+            report['boards'] = [{**board, 'functions': [], 'storage': [
+                row for row in board['storage'] if row['gb'] == args.storage]}]
             limits = [row for row in release['limits'] if args.board in row['boards']
                       and (not row['actions'] or args.action in row['actions'])]
         report['release'] = {k: release[k] for k in ('version', 'channel', 'source_commit')}
@@ -583,7 +677,8 @@ def run(args):
     else:
         report['backup'] = check_backup(args.image, args.sha256, args.storage)
         if args.action == 'recover':
-            report['steps'] = steps('recover', None, None, None)
+            report['steps'] = steps('recover', None, None, None,
+                                    report['backup']['layout'])
     return report
 
 
@@ -609,8 +704,12 @@ def parser():
     sub = result.add_subparsers(dest='action', required=True)
     sub.add_parser('verify', parents=[common, signed], help='核对全部发行文件 · check a release')
     sub.add_parser('backup', parents=[common, image], help='核对整机备份 · check a backup')
+    sub.add_parser('boards', parents=[common, signed],
+                   help='兼容与恢复清单 · compatibility and recovery list')
     install = sub.add_parser('install', parents=[common, signed, device],
                              help='初装前检查和步骤 · before a first install')
+    install.add_argument('--pcb', required=True, help='电路板上印的完整板号 · full marking printed '
+                                                      'on the circuit board, e.g. UFI001C_MB_V01')
     install.add_argument('--backup', type=Path, required=True)
     install.add_argument('--backup-sha256', required=True)
     upgrade = sub.add_parser('upgrade', parents=[common, signed, device],

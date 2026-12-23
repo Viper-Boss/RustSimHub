@@ -11,7 +11,7 @@ Generated from `tools/release/limits.json`; the same text goes into every signed
 | :---: | --- | --- | --- |
 | ● | 从原厂系统到首次开机的完整 Windows 安装流程还没有走通验证。 | UFI001C | 初装 |
 | ● | UFI003_MB_V02 还没有公开整机包，目前只能升级已装好的设备。 | UFI003_MB_V02 | 初装 |
-|  | UFI001C 只在 4 GB 存储上验证过，8 GB 未验证。 | UFI001C | 初装 |
+|  | UFI001C 只在 4 GB 存储上验证过，没有 8 GB 的安装文件。 | UFI001C | 初装 |
 |  | 部分原厂引导程序不兼容。RustFlashKit 提示引导不匹配时必须停止，不能强行写入。 | UFI003_MB_V02, UFI001C | 初装 |
 |  | 9008 模式所需的 Firehose 加载器不随发行提供，须自行准备与板型匹配的文件。 | UFI003_MB_V02, UFI001C | 初装, 恢复 |
 |  | 初装会清除原系统数据，没有从原厂系统迁移短信或设置的功能。 | UFI003_MB_V02, UFI001C | 初装 |
@@ -30,7 +30,7 @@ Generated from `tools/release/limits.json`; the same text goes into every signed
 | :---: | --- | --- | --- |
 | ● | The full Windows path from factory firmware to first boot has not been verified. | UFI001C | install |
 | ● | There is no public system package for UFI003_MB_V02 yet. Only sticks that already run RustSimHub can be upgraded. | UFI003_MB_V02 | install |
-|  | UFI001C has been verified with 4 GB storage only. 8 GB is unverified. | UFI001C | install |
+|  | UFI001C has been verified with 4 GB storage only. There are no install files for 8 GB. | UFI001C | install |
 |  | Some factory boot chains are incompatible. Stop when RustFlashKit reports a boot mismatch; never force the write. | UFI003_MB_V02, UFI001C | install |
 |  | The Firehose loader for 9008 mode is not included. Supply one that matches the board. | UFI003_MB_V02, UFI001C | install, recover |
 |  | A first install erases the old system. Messages and settings are not migrated from factory firmware. | UFI003_MB_V02, UFI001C | install |

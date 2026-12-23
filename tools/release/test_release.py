@@ -254,6 +254,13 @@ class ReleaseTests(Base):
             lambda v: v.update(format=2), lambda v: v.update(channel='beta'),
             lambda v: v.update(channel='stable'), lambda v: v.update(source_commit='main'),
             lambda v: v.update(limits=[]), lambda v: v.pop('limits'), lambda v: v.update(new=1),
+            lambda v: v.pop('boards'), lambda v: v['boards'].pop(), lambda v: v['boards'].reverse(),
+            lambda v: v['boards'][0].update(pcb=[]), lambda v: v['boards'][1]['storage'].pop(),
+            lambda v: v['boards'][0]['functions'][0].update(status='works'),
+            lambda v: v['boards'][0]['storage'][0].update(evidence=[]),
+            lambda v: v['boards'][0]['storage'][0].update(evidence=['docs/../x.md']),
+            lambda v: v['boards'][0]['storage'][1].update(status='unverified'),
+            lambda v: v['boards'][0]['recovery'].append(v['boards'][0]['recovery'][0]),
             lambda v: v['limits'][0].update(en=''), lambda v: v['limits'][0].update(zh='a\x1b[2J')]
         for number, change in enumerate(cases):
             with self.subTest(number):
@@ -287,8 +294,22 @@ class ReleaseTests(Base):
             self.assertFalse((self.folder / rr.MANIFEST).exists())
             self.assertFalse((self.folder / rr.SIGNATURE).exists())
 
+    def test_board_list(self):
+        self.make()
+        code, out, _ = self.cli('boards', self.folder, '--key', self.key.hex(), '--lang', 'en')
+        self.assertEqual(code, 0)
+        for board in maker.boards():
+            for row in board['storage'] + board['functions'] + board['recovery']:
+                self.assertIn(row['en'], out)
+                self.assertNotIn(row['zh'], out)
+        (self.folder / rr.SIGNATURE).write_bytes(bytes(64))
+        self.assertEqual(self.cli('boards', self.folder, '--key', self.key.hex())[:2], (2, ''))
+
     def test_maintainer_refusals(self):
         self.refused('manifest', self.make, channel='stable')
+        # Nobody ran this on an 8 GB UFI001C, so no file for it can be signed.
+        self.refused('manifest', self.make, specs=self.specs[:1] + [
+            'app-001.rshapp:application:ufi001c:4,8'])
         with mock.patch.object(maker, 'limits', lambda: [
                 {**row, 'blocks_stable': False} for row in
                 rr.check_limits(json.loads(maker.LIMITS.read_bytes()))]):
@@ -337,7 +358,7 @@ class ReleaseTests(Base):
         image = self.root / 'backup.img'
         digest = disk(image)
         args = ['install', self.folder, '--key', self.key.hex(), '--board', 'ufi001c',
-                '--storage', 4, '--backup', image, '--json']
+                '--storage', 4, '--pcb', 'ufi001c-mb-v01', '--backup', image, '--json']
         self.assertEqual(json.loads(self.cli(*args, '--backup-sha256', digest)[1])['reason'],
                          'backup_storage')
         # Real images are close to 4 GB; the bounds have their own test.
@@ -348,6 +369,13 @@ class ReleaseTests(Base):
             self.assertEqual(report['checked'], ['system-001.rshpack', 'flash.zip'])
             self.assertFalse(report['device_written'])
             self.assertTrue(all('ufi001c' in row['boards'] for row in report['limits']))
+            (board,) = report['boards']
+            self.assertEqual((board['id'], [row['gb'] for row in board['storage']]),
+                             ('ufi001c', [4]))
+            self.assertIn('factory', [row['id'] for row in board['recovery']])
+            for pcb in ('UFI001C_MB_V02', 'UFI003_MB_V02', 'UFI001C', 'MSM8916', ''):
+                code, out, _ = self.cli(*args, '--backup-sha256', digest, '--pcb', pcb)
+                self.assertEqual((code, json.loads(out)['reason']), (2, 'revision'))
             code, out, _ = self.cli(*args, '--backup-sha256', 'f' * 64)
             self.assertEqual((code, json.loads(out)['reason']), (2, 'backup_digest'))
             digest = disk(image, [*PARTS[:-2], ('RSH_A', 64), ('RSH_B', 64)])
@@ -385,6 +413,20 @@ class BackupTests(Base):
         self.assertIn('Never write: aboot, boot, fsg, modem, modemst1, modemst2, persist', out)
         with mock.patch.object(rr, 'BLOCK', 4096 + 512):
             self.assertEqual(rr.check_backup(self.image, digest), result)
+
+    def test_steps_follow_the_system_in_the_backup(self):
+        for layout, parts in (('stock', PARTS), ('single', [*PARTS[:-2], ('rootfs', 64),
+                                                            ('NSHSTATE', 8)]),
+                              ('ab', [*PARTS[:-2], ('RSH_A', 64), ('RSH_B', 64)])):
+            digest = disk(self.image, parts)
+            code, out, _ = self.cli('recover', self.image, '--sha256', digest)
+            self.assertEqual(code, 0)
+            self.assertIn(rr.LAYOUTS[layout][0], out)
+            self.assertEqual('firmware-slot rollback' in out, layout == 'ab')
+            # A factory backup must not be offered as a set to write back.
+            self.assertEqual('Restorable system partitions' in out, layout != 'stock')
+            self.assertEqual('这份备份是原厂系统' in out, layout == 'stock')
+            self.assertIn('Never write: aboot, boot', out)
 
     def test_radio_and_boot_partitions_are_never_restorable(self):
         fixed = {'aboot', 'boot', 'sbl1', 'tz', 'rpm', 'modem', 'modemst1', 'modemst2', 'fsg',
@@ -448,7 +490,8 @@ class BackupTests(Base):
 
 class ContentTests(unittest.TestCase):
     def test_generated_page_and_guides(self):
-        self.assertEqual(maker.PAGE.read_text(encoding='utf-8'), maker.page())
+        for path, content in maker.PAGES.items():
+            self.assertEqual(path.read_text(encoding='utf-8'), content())
         guides = [(maker.ROOT / 'docs/release' / name).read_text(encoding='utf-8')
                   for name in ('install-and-recover.md', 'install-and-recover.en.md')]
         # Both languages show the same commands, and every command parses.
@@ -456,9 +499,24 @@ class ContentTests(unittest.TestCase):
                      if line.startswith('python3 rustsimhub_release.py')] for text in guides]
         self.assertEqual(commands[0], commands[1])
         self.assertEqual({c[0] for c in commands[0]},
-                         {'verify', 'backup', 'install', 'upgrade', 'recover'})
+                         {'verify', 'boards', 'backup', 'install', 'upgrade', 'recover'})
         for command in commands[0]:
             rr.parser().parse_args(command)
+
+    def test_board_claims_match_the_repository(self):
+        lock = json.loads((maker.ROOT / 'tools/rootfs/firmware/upstream.lock.json').read_text())
+        led = (maker.ROOT / 'crates/status-led/src/linux.rs').read_text(encoding='utf-8')
+        for board in maker.boards():
+            family = board['pcb'][0].split('_')[0]
+            self.assertIn(f'name: "{board["device_tree"]}"', led)
+            for row in board['storage'] + board['functions'] + board['recovery']:
+                for path in row['evidence']:
+                    self.assertTrue((maker.ROOT / path).is_file(), path)
+            for row in board['storage'] + board['functions'][:1]:
+                for path in row['evidence']:
+                    text = (maker.ROOT / path).read_text(encoding='utf-8')
+                    self.assertIn(family, text)
+        self.assertIn(lock['board'], maker.boards()[0]['pcb'])
 
     def test_tool_runs_alone(self):
         """Users get one file: no repository modules, no write, network or process call."""

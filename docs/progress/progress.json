@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T11:31:01.216608+00:00",
+  "updated_at": "2026-12-23T11:41:11.555050+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6715,6 +6715,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-release-tool.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:41:11.555050+00:00",
+      "type": "state",
+      "title": "REL-01 · 状态更新：冻结支持矩阵与发行候选",
+      "detail": "已按板号、容量和硬件版本整理有证据的支持与恢复清单；运营商、SIM 与固定候选 SHA 仍待完成",
+      "task_ids": [
+        "REL-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-board-compatibility.md"
       ]
     }
   ],
