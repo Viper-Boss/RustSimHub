@@ -380,3 +380,43 @@ fn signal_quality_recent_parses_mmcli_strings_and_booleans() {
     assert_eq!(signal_quality_recent(&bool_false), Some(false));
     assert_eq!(signal_quality_recent(&missing), None);
 }
+
+#[test]
+fn waiting_for_the_clock_is_not_a_gap_unless_the_sim_changed() {
+    const NOW: i64 = 1_793_000_000;
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let mut state = State::new("c".repeat(64));
+    account(&mut state, "one", &a, NOW, 10, 10);
+    account(&mut state, "two", &a, 60, 5, 5);
+    assert!(!state.uncertain);
+    assert!(undated_bytes(&state, "two", 5, 5));
+    assert!(!undated_bytes(&state, "two", 0, 0));
+    assert!(!undated_bytes(&state, "one", 10, 10));
+    account(&mut state, "two", "", 60, 5, 5);
+    assert!(!state.uncertain);
+    account(&mut state, "two", &b, 60, 5, 5);
+    assert!(state.uncertain);
+    // A counter that shrinks at a valid time is still a gap.
+    let mut state = State::new("c".repeat(64));
+    account(&mut state, "one", &a, NOW, 10, 10);
+    account(&mut state, "one", &a, NOW, 9, 10);
+    assert!(state.uncertain);
+}
+
+#[test]
+fn every_roaming_registration_is_recognised_and_home_is_not() {
+    for (value, expected) in [
+        ("roaming", true),
+        ("roaming-csfb-not-preferred", true),
+        ("roaming-sms-only", true),
+        ("home", false),
+        ("searching", false),
+        ("", false),
+    ] {
+        assert_eq!(
+            roaming_registration(&json!({"registration":value})),
+            expected
+        );
+    }
+    assert!(!roaming_registration(&json!({"available":false})));
+}

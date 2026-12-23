@@ -96,9 +96,10 @@ export class NetworkPolicy {
       ['计量周期',u?.period_start && u?.period_end ? u.period_start+' 至 '+u.period_end+'（不含结束日，UTC+8）' : '—'],
       ['本期接收',bytes(u?.rx_bytes)],['本期发送',bytes(u?.tx_bytes)],
       ['剩余额度',u?.uncertain === false ? bytes(u.remaining_bytes) : u?.uncertain === true ? '计量不确定' : '—'],
-      ['限额状态',p.enabled === false ? '已关闭' : p.enabled === true && u?.limit_reached === true ? '已阻断普通蜂窝数据' :
+      ...(u?.previous ? [['上期用量（'+u.previous.period_start+' 起）',u.previous.recorded === true ? bytes(u.previous.total_bytes) : '设备没有记录']] : []),
+      ['限额状态',p.enabled === false ? '已关闭' : p.enabled === true && u?.clock_pending === true ? '校时前先阻断' : p.enabled === true && u?.limit_reached === true ? '已阻断普通蜂窝数据' :
         p.enabled === true && u?.limit_reached === false ? '已开启' : '—'],
-      ['计量状态',u?.uncertain === true ? '上次计量中断' : u?.uncertain === false ? '正常' : '—']
+      ['计量状态',u?.clock_pending === true ? '等待设备校时，校时后自动补记' : u?.uncertain === true ? '上次计量中断' : u?.uncertain === false ? '正常' : '—']
     ])] : []));
   }
   show() {
