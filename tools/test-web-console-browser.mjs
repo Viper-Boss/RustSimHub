@@ -255,7 +255,26 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {events,cursor:{db_epoch:fwId(1),seq:events.at(-1)?.seq??seq}};
  }
  case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'a'.repeat(64),last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
- case 'sim_pin_status':return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
+ case 'sim_pin_status':{
+  if(mode!=='sim-card')return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
+  const {pin,puk,unknown,...shown}=consoleData.sim;return {...shown,ticket:'view-'+ ++consoleData.simView,can_save:shown.state==='unlocked'&&shown.protection};
+ }
+ case 'unlock_sim_pin':case 'change_sim_pin':case 'unblock_sim_pin':case 'set_sim_pin_protection':case 'set_sim_pin_auto':{
+  const card=consoleData.sim;assert.equal(mode,'sim-card');
+  if(c.ticket!=='view-'+consoleData.simView)return {error:'sim_state_changed'};
+  consoleData.simView++;
+  if(c.op==='set_sim_pin_auto'){card.auto=c.pin?'on':'off';return {ok:true};}
+  if(card.unknown){card.unknown=false;return {error:'unlock_unconfirmed'};}
+  if(c.op==='unblock_sim_pin'){
+   if(c.puk!==card.puk){card.puk_retries--;return {error:'code_refused'};}
+   Object.assign(card,{pin:c.new_pin,state:'unlocked',retries:3,puk_retries:10});return {ok:true};
+  }
+  if(c.pin!==card.pin){if(--card.retries===0)card.state='puk';return {error:'code_refused'};}
+  card.retries=3;card.state='unlocked';
+  if(c.op==='change_sim_pin')card.pin=c.new_pin;
+  if(c.op==='set_sim_pin_protection')card.protection=c.enabled;
+  return {ok:true};
+ }
  case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'a'.repeat(64),confirmation:'a'.repeat(32)};
  case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
  case 'bluetooth_mode_status':{
@@ -365,11 +384,11 @@ replace("storage_total_bytes:null,storage_free_bytes:null,", "storage_total_byte
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
 let monitorTick=0,wifiTick=0;const manualSms=new Map();const manualPhone=new Map();const firstSnapshot=new Set();
-let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[],summaryRead:[]};
+let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[],summaryRead:[],simView:0,sim:null};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
 let mobileData={enabled:false,version:'a'.repeat(64)};
-const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
+const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode==='sync-read'?{read:consoleData.summaryRead.includes(n)}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
 function otpFixtureIds(){return Array.from({length:18},(_,index)=>36-index*2).filter(id=>!consoleData.deleted.includes(id));}
 function inboxPage(c){if(consoleData.denyInbox)return {error:'denied'};const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
 replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");

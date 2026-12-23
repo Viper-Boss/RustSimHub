@@ -770,7 +770,7 @@ html { scroll-padding-block: 5rem; }
 }
 .resource-window button {
   flex:1 1 auto; min-height:36px; padding:.4rem clamp(.45rem,1vw,.9rem); border-radius:9px;
-  font-size:.9rem; font-weight:550; color:var(--text-2); white-space:nowrap;
+  font-size:.9rem; font-weight:550; color:var(--text-2); background:transparent; white-space:nowrap;
 }
 .resource-window button[aria-pressed="true"] { color:var(--bg); background:var(--lime) }
 .resource-window button:hover:not([aria-pressed="true"]) { background:var(--surface); color:var(--text) }
@@ -1607,3 +1607,40 @@ a.performance-tile:hover { border-color:var(--tone) }
 .diagnose-area > p { margin:6px 0; color:var(--text-2) }
 .notification-scroll { flex:1; min-height:0; overflow:auto }
 .device-notices h3, .notification-heading { margin:16px 0 4px; font-size:var(--font-secondary); color:var(--text-2) }
+
+/* Phones and tablets: every control is at least 44px for a finger, and text
+   entry is at least 16px so that iOS does not zoom the page while typing. */
+@media (max-width:760px), (pointer:coarse) {
+  .app-shell :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])),
+  .app-shell :is(.button, .text-link, .nav-item, .brand, .day-rate, #dayVoice),
+  .login-page :is(button, summary, input:not([type="checkbox"])),
+  dialog :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height:44px; }
+  .app-shell :is(button, .button, .text-link), dialog button { min-width:44px; }
+  :is(.app-shell, .login-page, dialog) :is(input, select, textarea) { font-size:max(1rem, 16px) !important; }
+  .app-shell label:has(> input:is([type="checkbox"], [type="radio"])), dialog label:has(> input:is([type="checkbox"], [type="radio"])) { min-height:44px; align-items:center; }
+  .app-shell label:not([class]):has(> input:is([type="checkbox"], [type="radio"])) { display:inline-flex; gap:8px; }
+  .app-shell input[type="range"] { height:44px; }
+  .app-shell .text-link { justify-content:center; }
+  .app-shell summary { align-content:center; }
+  /* The switch keeps its size. The area around it answers too. */
+  .app-shell button:is(.switch, #topbarDataSwitch, #data-roaming-toggle) { position:relative; min-width:0; min-height:0; }
+  .metric-bottom a { position:relative; }
+  .hero-footer a { min-height:44px; align-items:center; }
+  .app-shell button.switch::before, :is(#topbarDataSwitch, #data-roaming-toggle)::after, .metric-bottom a::after { content:""; position:absolute; width:44px; height:44px; left:50%; top:50%; transform:translate(-50%,-50%); }
+  /* On a short screen the menu scrolls instead of squeezing its entries. */
+  .sidebar { overflow-y:auto; overscroll-behavior:contain; }
+  .sidebar > * { flex-shrink:0; }
+}
+
+/* --keyboard is set while an on-screen keyboard covers the page (app.js). */
+.keyboard-open .modal-backdrop { bottom:var(--keyboard); }
+.keyboard-open .modal { max-height:calc(100dvh - var(--keyboard) - 40px); }
+.keyboard-open .fw-dialog { bottom:var(--keyboard); }
+.keyboard-open .fw-dialog form { max-height:calc(100dvh - var(--keyboard) - 32px); }
+.keyboard-open .toast-container { bottom:calc(var(--keyboard) + 12px); }
+@media (max-width:760px) {
+  /* The way back to a call comes before the minor buttons beside it. */
+  .topbar:has(#phoneActivity:not([hidden])) :is(#safeButton, #themeButton, #refreshButton) { display:none; }
+  .keyboard-open .mobile-nav { display:none; }
+  .keyboard-open .topbar { position:static; }
+}

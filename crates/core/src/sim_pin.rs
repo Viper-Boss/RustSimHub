@@ -58,6 +58,16 @@ impl Target {
     fn pin_required(&self) -> bool {
         self.lock == PIN && self.state == LOCKED
     }
+    /// Registration comes and goes while the owner types. Only a different card,
+    /// lock, count or modem service makes an earlier view out of date.
+    fn same_view(&self, other: &Self) -> bool {
+        let class = |t: &Self| (t.pin_required(), t.unlocked(), t.state == LOCKED);
+        class(self) == class(other)
+            && Self {
+                state: other.state,
+                ..self.clone()
+            } == *other
+    }
     fn unlocked(&self) -> bool {
         matches!(self.lock, 1 | 3 | 5) && (3..=11).contains(&self.state)
     }
@@ -191,12 +201,21 @@ async fn auto_unlock(profile: &Path, boot: &str) -> Result<()> {
     let Some(raw) = read_saved(profile)? else {
         return Ok(());
     };
-    let mut saved: Saved<'_> = serde_json::from_slice(&raw)?;
+    let saved: Saved<'_> = serde_json::from_slice(&raw)?;
     if saved.pending || saved.boot == boot {
         return Ok(());
     }
     let conn = zbus::Connection::system().await?;
-    let Some(target) = target(&conn).await? else {
+    auto_unlock_on(&conn, profile, boot, saved).await
+}
+
+async fn auto_unlock_on<'a>(
+    conn: &zbus::Connection,
+    profile: &Path,
+    boot: &'a str,
+    mut saved: Saved<'a>,
+) -> Result<()> {
+    let Some(target) = target(conn).await? else {
         return Ok(());
     };
     if !auto_ready(&target, &saved, boot) {
@@ -207,7 +226,7 @@ async fn auto_unlock(profile: &Path, boot: &str) -> Result<()> {
     saved.boot = boot;
     saved.pending = true;
     save(profile, &saved)?;
-    send_pin(&conn, &target, saved.pin).await?;
+    send_pin(conn, &target, saved.pin).await?;
     saved.pending = false;
     save(profile, &saved)?;
     Ok(())
@@ -231,7 +250,12 @@ impl Tickets {
     }
     fn consume(&mut self, id: &str, t: &Option<Target>) -> bool {
         let valid = self.0.iter().any(|(key, expected, at)| {
-            key == id && t == expected && at.elapsed() < Duration::from_secs(300)
+            let same = match (t, expected) {
+                (Some(t), Some(expected)) => t.same_view(expected),
+                (None, None) => true,
+                _ => false,
+            };
+            key == id && same && at.elapsed() < Duration::from_secs(300)
         });
         if valid {
             self.0.clear();
@@ -280,14 +304,27 @@ fn forget(profile: &Path) -> Result<()> {
 
 async fn command(line: &str, profile: &Path, tickets: &mut Tickets) -> Result<Value> {
     let conn = zbus::Connection::system().await?;
-    let t = target(&conn).await?;
+    command_on(&conn, line, profile, tickets).await
+}
+
+async fn command_on(
+    conn: &zbus::Connection,
+    line: &str,
+    profile: &Path,
+    tickets: &mut Tickets,
+) -> Result<Value> {
+    let t = target(conn).await?;
     if line == "S" {
-        let raw = read_saved(profile)?;
-        let saved: Option<Saved<'_>> = raw
-            .as_deref()
-            .map(|r| serde_json::from_slice(r))
-            .transpose()?;
-        let auto = match (&saved, &t) {
+        // A damaged record must not hide the lock state or block unlocking. It is
+        // never used, and the page offers to clear it.
+        let raw = read_saved(profile);
+        let saved: Result<Option<Saved<'_>>> = match &raw {
+            Ok(Some(raw)) => serde_json::from_slice(raw).map(Some).map_err(Into::into),
+            Ok(None) => Ok(None),
+            Err(_) => Err("unreadable SIM PIN state".into()),
+        };
+        let auto = match (saved.as_ref().unwrap_or(&None), &t) {
+            _ if saved.is_err() => "damaged",
             (None, _) => "off",
             (Some(s), Some(t)) if t.iccid == Some(s.card) && s.pending => "paused",
             (Some(s), Some(t)) if t.iccid == Some(s.card) => "on",
@@ -340,17 +377,19 @@ async fn command(line: &str, profile: &Path, tickets: &mut Tickets) -> Result<Va
     }
     // A lost reply cannot leave the old saved PIN armed after a credential change.
     if matches!(action, "C" | "P" | "F" | "E") {
-        if let Some(raw) = read_saved(profile)? {
-            let saved: Saved<'_> = serde_json::from_slice(&raw)?;
-            if t.iccid.is_none() || t.iccid == Some(saved.card) {
-                forget(profile)?;
-            }
+        let other_card = read_saved(profile).ok().flatten().is_some_and(|raw| {
+            serde_json::from_slice::<Saved<'_>>(&raw)
+                .is_ok_and(|saved| t.iccid.is_some() && t.iccid != Some(saved.card))
+        });
+        // An unreadable record cannot be shown to belong to another card.
+        if !other_card {
+            forget(profile)?;
         }
     }
-    if target(&conn).await?.as_ref() != Some(&t) {
+    if !target(conn).await?.is_some_and(|now| now.same_view(&t)) {
         return Ok(json!({"error":"sim_state_changed"}));
     }
-    let object = zbus::Proxy::new(&conn, t.owner.as_str(), t.sim.as_str(), SIM).await?;
+    let object = zbus::Proxy::new(conn, t.owner.as_str(), t.sim.as_str(), SIM).await?;
     let result = match action {
         "U" => object.call::<_, _, ()>("SendPin", &(code,)).await,
         "P" => object.call::<_, _, ()>("SendPuk", &(code, new_pin)).await,
@@ -362,10 +401,19 @@ async fn command(line: &str, profile: &Path, tickets: &mut Tickets) -> Result<Va
         }
         _ => return Err("invalid operation".into()),
     };
-    Ok(if result.is_ok() {
-        json!({"ok":true})
-    } else {
-        json!({"error":"unlock_unconfirmed"})
+    Ok(match result {
+        Ok(()) => json!({"ok":true}),
+        // ModemManager names a code the card itself refused. Anything else, such
+        // as a timeout or a lost service, leaves the outcome unknown.
+        Err(zbus::Error::MethodError(name, ..))
+            if matches!(
+                name.as_str().rsplit('.').next(),
+                Some("IncorrectPassword" | "SimPuk")
+            ) =>
+        {
+            json!({"error":"code_refused"})
+        }
+        Err(_) => json!({"error":"unlock_unconfirmed"}),
     })
 }
 
@@ -507,6 +555,10 @@ pub(crate) fn dispatch(
     request.push(b'\n');
     crate::bluetooth_mode::request_on(SOCKET, &request, Duration::from_secs(12))
 }
+
+#[cfg(test)]
+#[path = "sim_pin_card_tests.rs"]
+mod card_tests;
 
 #[cfg(test)]
 mod tests {

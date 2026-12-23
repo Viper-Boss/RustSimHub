@@ -163,6 +163,9 @@ pub(super) fn list_summary(r: &rusqlite::Row<'_>) -> rusqlite::Result<SmsSummary
     });
     Ok(value)
 }
+/// Message IDs with the cursor position just after each of them.
+pub type CardInbox = Vec<(String, InboxCursor)>;
+
 impl Handle {
     /// Restore source identities only within the same verified bus/MM/SIM line epoch.
     pub fn saved_sources(&self, line: LineEpoch, paths: Vec<String>) -> Result<SourceSnapshot> {
@@ -240,6 +243,45 @@ impl Handle {
         let mut messages=Vec::new(); for row in rows {let (s,n)=row?; messages.push(s);seq=n;}
         Ok(InboxPage{messages,cursor:InboxCursor{db_epoch:epoch,seq:seq.to_string()}})
     })
+    }
+    /// Text messages of the current card, oldest first, across every line epoch
+    /// of that card. A modem lists its stored messages again after a cold boot;
+    /// such dated copies are left out, because the first record stands for them.
+    /// Also returns the card this page belongs to.
+    pub fn card_inbox(
+        &self,
+        after: InboxCursor,
+        limit: usize,
+    ) -> Result<Option<([u8; 32], CardInbox)>> {
+        self.call(move |db| {
+            let (epoch, seq) = position(&db.connection, Some(&after), "inbox", limit)?;
+            let card: Option<Vec<u8>> = db.connection.query_row(
+                "SELECT sim_fingerprint FROM line_observation WHERE singleton=1",
+                [],
+                |r| r.get(0),
+            )?;
+            let Some(card) = card else { return Ok(None) };
+            let card: [u8; 32] = card.try_into().map_err(|_| Error::Corrupt)?;
+            let mut stmt = db.connection.prepare(
+                "SELECT i.id,i.seq FROM inbox i WHERE i.seq>?1 AND i.sim_fingerprint=?2
+                 AND length(i.data)=0
+                 AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id)
+                 AND NOT EXISTS(SELECT 1 FROM inbox p WHERE p.sim_fingerprint=i.sim_fingerprint
+                  AND p.content_hash=i.content_hash AND p.seq<i.seq
+                  AND trim(i.timestamp,char(9,10,11,12,13,32))<>'')
+                 ORDER BY i.seq LIMIT ?3",
+            )?;
+            let rows = stmt.query_map(params![seq, card.as_slice(), limit as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    InboxCursor {
+                        db_epoch: epoch.clone(),
+                        seq: r.get::<_, i64>(1)?.to_string(),
+                    },
+                ))
+            })?;
+            Ok(Some((card, rows.collect::<rusqlite::Result<_>>()?)))
+        })
     }
     pub fn inbox_recent(
         &self,

@@ -5,6 +5,7 @@ import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
+import { CallRecorder } from './call-recorder.js';
 import { DeviceHealth } from './device-health.js';
 import { DailyPhone, checkedCallOperation } from '/phone.js';
 import { SmsManager, smsBodyText } from '/sms-management.js';
@@ -501,6 +502,7 @@ export class DeviceIntegration {
     this.inboxCursor = null;
     this.inboxVisibility = null;
     this.smsRead = new Set();
+    this.olderPages = {sms:[],call:[]};
     this.callsCursor = null;
     this.inboxTotal = null;
     this.callsTotal = null;
@@ -516,7 +518,17 @@ export class DeviceIntegration {
       $('phone-audio-state').dataset.normal = String(message === '声音已连接');
       $('phone-audio-state').classList.toggle('call-audio-status',state === 'active');
       if (state === 'active' || state === 'closed') this.phone?.render();
+      this.recorder?.linkChanged(state,message);
     });
+    this.recorder = new CallRecorder({
+      document, link:this.audio, device:() => this.real ? this.api.pin : null, confirm:message => window.confirm(message),
+      call:() => {
+        const number = $('phoneMetaNumber').textContent;
+        return {id:this.callConnectedId, number:number === '号码未知' ? '' : number};
+      },
+      ended:id => this.getCalls().some(row => row.id === id && row.ended)
+    });
+    this.audio.onstop = () => this.recorder.linkStopping();
     this.roaming = bindDataRoaming({
       $, auth:command => this.api.auth(command), signedIn:() => this.real, sessionEpoch:() => this.viewEpoch,
       lineKey:() => this.line?.status === 'ready' ? `${this.line.line ?? ''}|${this.line.line_epoch ?? ''}|${this.line.sim_tag ?? ''}` : this.line ? 'not-ready' : null,
@@ -928,6 +940,7 @@ export class DeviceIntegration {
       $('phone-number').value='';
       this.lastCallMetaArgs=null;
       this.renderCallMeta([],null);
+      void this.recorder?.load();
       this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
       this.health.reset();
@@ -1716,6 +1729,7 @@ export class DeviceIntegration {
   async afterLogin() {
     const epoch = ++this.viewEpoch;
     this.real = true;
+    void this.recorder?.load();
     this.clearPrepaid();
     this.resetWifiEntry();
     this.nknPanel.reset();
@@ -2457,6 +2471,8 @@ export class DeviceIntegration {
           await this.readSmsOtp();
           if (this.listNotice.sms) results.sms=false;
         }
+        if (results.sms) await this.syncOlderPage('sms',current);
+        if (results.call) await this.syncOlderPage('call',current);
         if (current()) return results;
       } finally {
         if (generation === this.listGeneration) {
@@ -2467,6 +2483,27 @@ export class DeviceIntegration {
     })();
     this.listsInFlight = job;
     return job;
+  }
+  // Another browser, or the NAS, may read a record on an earlier page. Each
+  // refresh checks one of those pages in turn, so every page is caught up
+  // without reading the whole history again.
+  async syncOlderPage(kind,current) {
+    const pages=this.olderPages[kind];
+    if (!current() || !pages.length) return;
+    const sms=kind==='sms', before=pages.shift();
+    pages.push(before);
+    let page;
+    try { page=await this.api.auth({op:sms?'inbox_recent':'calls_recent',before,limit:16}); }
+    catch { return; }
+    if (!current() || pages!==this.olderPages[kind] || page?.cursor?.db_epoch!==before.db_epoch ||
+        (sms && page.visibility_seq!==this.inboxVisibility)) return;
+    const fresh=new Map((page[sms?'messages':'calls'] || []).map(row=>[row.id,sms?this.mapMessage(row):this.mapCall(row)]));
+    let changed=false;
+    for (const row of sms?this.getMessages():this.getCalls()) {
+      const next=fresh.get(row.id), field=sms?'read':'label';
+      if (next && next[field]!==row[field]) { row[field]=next[field]; changed=true; }
+    }
+    if (changed) this.renderRecordActions();
   }
   resetSmsOtp() {
     this.smsOtpJob=null;
@@ -2547,6 +2584,7 @@ export class DeviceIntegration {
         await this.refreshLists(true);
         return;
       }
+      this.olderPages.sms.push(this.inboxCursor);
       this.appendInbox(page); this.inboxCursor = page.cursor; this.inboxTotal = page.total;
       $('moreMessages').hidden = this.getMessages().length >= Number(page.total);
     } catch (error) {
@@ -2574,6 +2612,7 @@ export class DeviceIntegration {
         await this.refreshLists(true);
         return;
       }
+      this.olderPages.call.push(before);
       this.appendCalls(page);
       this.callsCursor = page.cursor;
     } catch (error) {
@@ -3245,7 +3284,7 @@ export class DeviceIntegration {
     $('sim-number-edit').textContent = this.line?.own_number_manual ? '编辑' : '填写';
     $('sim-number-edit').disabled = busy;
     $('sim-pin-lock').textContent = pin || puk ? attempts : lock === true ? '已开启 · ' + attempts : lock === false ? '已关闭' : '暂不可用';
-    $('sim-pin-auto').textContent = ({paused:'已暂停，请清除旧记录',other_sim:'已为其他卡保存',on:'已开启 · 每次开机最多一次',
+    $('sim-pin-auto').textContent = ({paused:'已暂停，请清除旧记录',damaged:'保存的记录已损坏，请清除',other_sim:'已为其他卡保存',on:'已开启 · 每次开机最多一次',
       off:data.can_save ? '已关闭' : '需开启 PIN 保护并识别卡片'})[data.auto] || '暂不可用';
     $('sim-pin-change').hidden = !ready || lock !== true;
     $('sim-pin-change').disabled = busy || !canTry;
@@ -3257,7 +3296,7 @@ export class DeviceIntegration {
     };
     toggle('sim-pin-protect', lock === true || pin || puk, ready && canTry && typeof lock === 'boolean');
     toggle('sim-pin-auto-toggle',data.auto === 'on',data.ticket && (data.auto === 'on' || (data.auto === 'off' && data.can_save)));
-    $('sim-pin-forget').hidden = !['paused','other_sim'].includes(data.auto);
+    $('sim-pin-forget').hidden = !['paused','other_sim','damaged'].includes(data.auto);
     $('sim-pin-auto-toggle').hidden = !$('sim-pin-forget').hidden;
     $('sim-pin-forget').disabled = busy || !data.ticket;
     $('sim-pin-submit').disabled = busy;
@@ -3340,7 +3379,9 @@ export class DeviceIntegration {
       if (['puk','change','save'].includes(action) && $('sim-pin-repeat').value !== (action === 'save' ? pin : next)) return feedback('两次 PIN 输入不一致');
       const tries = action === 'puk' ? data.puk_retries : data.retries;
       if (!['save','forget'].includes(action) && !(Number.isInteger(tries) && tries > 0)) return feedback('请先核对剩余次数');
-      if (!['save','forget'].includes(action) && !window.confirm(title+'？剩余 '+tries+' 次机会。'+(action==='puk'?'PUK 耗尽会永久锁卡。':'输入错误将扣减次数。'))) return;
+      if (!['save','forget'].includes(action) && !window.confirm(tries===1
+        ? title+'？这是最后 1 次机会。'+(action==='puk'?'再输错将永久锁卡，建议先向运营商核对 PUK。':'再输错将锁定 SIM，需要运营商提供的 PUK 才能解锁。')
+        : title+'？剩余 '+tries+' 次机会。'+(action==='puk'?'PUK 耗尽会永久锁卡。':'输入错误将扣减次数。'))) return;
       if (action === 'puk') request = {op:'unblock_sim_pin',ticket,puk:pin,new_pin:next};
       else if (action === 'change') request = {op:'change_sim_pin',ticket,pin,new_pin:next};
       else if (action === 'unlock') request = {op:'unlock_sim_pin',ticket,pin};
@@ -3352,16 +3393,25 @@ export class DeviceIntegration {
     feedback('正在提交…');
     this.simPinBusy = true;
     this.paintSimPin();
-    let result;
-    try { result = await this.api.auth(request,14000); } catch {}
+    let result, refused;
+    try { result = await this.api.auth(request,14000); } catch (error) { refused = error?.coreCode; }
     this.simPinBusy = false;
     if (!this.current(epoch)) return;
     if (read !== this.simPinRead) {
       if (this.activePage === 'sim') void this.readSimPin();
       return;
     }
-    feedback(result?.ok ? '已完成 · '+title : '未确认成功，请核对状态和剩余次数，不会自动重试。');
+    const message = result?.ok ? '已完成 · '+title : ({
+      code_refused:'SIM 卡拒绝了输入的密码，本次未生效。',
+      sim_state_changed:'SIM 状态已变化，本次没有提交，请核对后重试。'
+    })[refused] || '未确认成功，请核对状态和剩余次数，不会自动重试。';
+    feedback(message);
     await this.readSimPin(true);
+    if (refused === 'code_refused' && this.current(epoch) && $('sim-pin-feedback').textContent === message) {
+      const {state,retries,puk_retries} = this.simPinStatus || {};
+      const left = state === 'puk' ? puk_retries : retries;
+      if (Number.isInteger(left)) feedback(message+(state === 'puk' && action !== 'puk' ? 'PIN 次数已用完，需要 PUK，' : '')+'剩余 '+left+' 次。');
+    }
     if (result?.ok) void this.refreshStatus(true);
   }
 
@@ -3655,7 +3705,7 @@ export class DeviceIntegration {
     const combined=preserve?[...list,...rows.filter(row=>!latestIds.has(row.id))]:list;
     rows.splice(0,rows.length,...combined);
     this.inboxVisibility=page.visibility_seq;
-    if (!preserve) this.inboxCursor=page.cursor;
+    if (!preserve) { this.inboxCursor=page.cursor; this.olderPages.sms=[]; }
     this.inboxTotal=page.total;
     this.renderRecordActions();
     $('moreMessages').hidden=!this.inboxCursor || rows.length>=Number(this.inboxTotal);
@@ -3715,7 +3765,7 @@ export class DeviceIntegration {
       typeof page.cursor?.db_epoch==='string' && page.cursor.db_epoch===this.callsCursor?.db_epoch &&
       list.every((call,index) => call.id===rows[index].id) && rows.slice(16).every(row => row.ended);
     rows.splice(0,preserve ? 16 : rows.length,...list.map(c => this.mapCall(c)));
-    if (!preserve) this.callsCursor = page.cursor;
+    if (!preserve) { this.callsCursor = page.cursor; this.olderPages.call = []; }
     this.callsTotal = page.total;
     if (this.callDetailId && !rows.some(row => row.id === this.callDetailId) &&
         this.isCallConfirmedRemoved(this.callDetailId, prevRows, prevCursor, page, rows)) {

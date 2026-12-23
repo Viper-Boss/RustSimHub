@@ -20,6 +20,8 @@ struct Device {
     policy: Policy,
     now: Instant,
     clock: u64,
+    /// Changes with every cold boot, which starts a new line epoch.
+    boot: String,
 }
 impl Device {
     fn new() -> Self {
@@ -33,6 +35,7 @@ impl Device {
             policy: Policy::default(),
             now: Instant::now(),
             clock: 0,
+            boot: "synthetic".into(),
         };
         device.line();
         // Adopt an empty baseline, as the first start does.
@@ -45,7 +48,7 @@ impl Device {
     fn line(&self) -> LineEpoch {
         self.handle()
             .observe_line(LineObservation {
-                backend: "synthetic".into(),
+                backend: self.boot.clone(),
                 fingerprint: Some(FINGERPRINT),
                 status: LineStatus::Ready,
             })
@@ -68,7 +71,7 @@ impl Device {
     fn call(&self, source: &str, state: i32) -> String {
         let context = SendContext {
             line: self.line(),
-            backend: "synthetic".into(),
+            backend: self.boot.clone(),
             owner: ":1.1".into(),
             modem: "/org/freedesktop/ModemManager1/Modem/0".into(),
             fingerprint: FINGERPRINT,
@@ -307,4 +310,58 @@ fn only_a_missed_call_stays_unread_whatever_was_forwarded() {
     device.mark(false, &waiting);
     device.after(0);
     assert!(unread(&device).is_empty());
+}
+
+#[test]
+fn a_cold_boot_keeps_missed_calls_and_reads_from_every_client() {
+    let mut d = Device::new();
+    let (first, second) = (d.sms(1), d.sms(2));
+    let (one, two) = (d.missed("one"), d.missed("two"));
+    d.after(0);
+    d.nas_read(&first);
+    d.mark(false, &one);
+    d.after(0);
+    let since = d.handle().nas_missed(d.line().0, 0, 0).unwrap().0;
+    assert_eq!(since.len(), 2);
+
+    d.boot = "second boot".into();
+    d.restart();
+    // The modem lists both messages again under the new epoch.
+    let copies = (d.sms(1), d.sms(2));
+    assert_ne!(copies.0, first);
+    d.after(0);
+    assert_eq!(d.after(0), with_base(BOTH));
+    // The NAS still sees both calls, with the same read state as the web page.
+    assert_eq!(d.handle().nas_missed(d.line().0, 0, 0).unwrap().0, since);
+    let mut page = serde_json::json!({"calls":[{"id":one},{"id":two}]});
+    let unread = unread_missed_in(&d.state.lock().unwrap()).unwrap();
+    assert!(unread.contains(&two) && !unread.contains(&one));
+    annotate_missed_in(&d.state.lock().unwrap(), &mut page);
+    assert_eq!(page["calls"][0]["read"], true);
+    assert_eq!(page["calls"][1]["read"], false);
+    // Reading the first record on the NAS reaches the copy shown by the light,
+    // and a read of the copy in a browser reaches the record kept by the NAS.
+    d.mark(true, &copies.1);
+    let query = |d: &Device, id: &str| {
+        let mut s = d.state.lock().unwrap();
+        let epoch = s.version.unwrap().0 as u64;
+        let key = endpoint("nas", id);
+        let body = serde_json::json!({"sms":{key.as_str():false},"calls":{two.as_str():true}});
+        read_batch(&mut s, "nas", epoch, &body).unwrap()["sms"][&key] == true
+    };
+    assert!(query(&d, &second) && query(&d, &first));
+    assert_eq!(d.after(0), [Color::Blue]);
+
+    // A different card never inherits the first card's calls or reads.
+    d.handle()
+        .observe_line(LineObservation {
+            backend: "second boot".into(),
+            fingerprint: Some([9; 32]),
+            status: LineStatus::Ready,
+        })
+        .unwrap();
+    let line = d.handle().line_epoch().unwrap().0;
+    assert!(d.handle().nas_missed(line, 0, 0).unwrap().0.is_empty());
+    let snapshot = d.handle().indicator_snapshot().unwrap();
+    assert!(snapshot.calls.is_empty() && snapshot.prior_sms.is_empty());
 }

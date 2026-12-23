@@ -1404,3 +1404,115 @@ fn nas_sim_uses_observed_state_instead_of_redacted_identifiers() {
         assert_eq!(body["imsi"], "");
     }
 }
+
+impl Fixture {
+    fn line(&self, backend: &str, card: u8) -> u64 {
+        self.store
+            .handle()
+            .observe_line(LineObservation {
+                backend: backend.into(),
+                fingerprint: (card > 0).then_some([card; 32]),
+                status: if card > 0 {
+                    LineStatus::Ready
+                } else {
+                    LineStatus::Absent
+                },
+            })
+            .unwrap()
+            .line
+            .0
+    }
+    fn dated(&self, source: u32, day: u32) -> String {
+        let h = self.store.handle();
+        h.receive_sms(IncomingSms {
+            line: h.line_epoch().unwrap(),
+            source: format!("modem-{source}"),
+            sender: "synthetic-sender".into(),
+            timestamp: format!("2026-11-{day:02}T14:13:20+08:00"),
+            text: format!("message {day}"),
+            data: vec![],
+        })
+        .unwrap()
+        .id
+    }
+    async fn nas_list(&mut self) -> Vec<String> {
+        let reply = self.control("GET", "/api/sms", "").await;
+        assert_eq!(reply["status"], 200, "{reply}");
+        let mut ids: Vec<String> = reply["body"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m["delivery_id"].as_str().unwrap().to_owned())
+            .collect();
+        ids.reverse();
+        ids
+    }
+    async fn nas_save(&mut self, ids: &[&String]) {
+        let body = json!({ "ids": ids }).to_string();
+        assert_eq!(
+            self.control("POST", "/api/sms/ack", &body).await["status"],
+            200
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn nas_gets_each_message_once_across_reboots_card_swaps_and_time_offline() {
+    let mut f = fixture();
+    f.controller = Controller::open_nas(&f.state, None, None).unwrap();
+    f.line("boot-1", 1);
+    f.dated(1, 1);
+    assert_eq!(f.pair().await["status"], 200);
+    let saved = f.dated(2, 2);
+    assert_eq!(f.nas_list().await, std::slice::from_ref(&saved));
+    f.nas_save(&[&saved]).await;
+    // Unplugged while the NAS is away. The modem lists its messages again, and
+    // neither the saved one nor the one from before pairing is sent twice.
+    let missed = f.dated(3, 3);
+    f.line("boot-2", 1);
+    f.controller = Controller::open_nas(&f.state, None, None).unwrap();
+    for day in 1..=3 {
+        f.dated(day, day);
+    }
+    let later = f.dated(4, 4);
+    assert_eq!(f.nas_list().await, [missed.clone(), later.clone()]);
+    // Another card, then none: its messages never mix with the first card's.
+    f.line("boot-2:other", 2);
+    let other = f.dated(1, 5);
+    assert_eq!(f.nas_list().await, std::slice::from_ref(&other));
+    f.nas_save(&[&other]).await;
+    f.line("boot-2:none", 0);
+    assert!(f.nas_list().await.is_empty());
+    // The first card returns and the NAS still gets what it had not saved.
+    f.line("boot-2", 1);
+    for day in 1..=4 {
+        f.dated(day, day);
+    }
+    assert_eq!(f.nas_list().await, [missed.clone(), later.clone()]);
+    // Saving only the later one must not lose the earlier one.
+    f.nas_save(&[&later]).await;
+    f.controller = Controller::open_nas(&f.state, None, None).unwrap();
+    assert_eq!(f.nas_list().await, std::slice::from_ref(&missed));
+    f.nas_save(&[&missed, &later]).await;
+    f.line("boot-3", 1);
+    f.dated(4, 4);
+    assert!(f.nas_list().await.is_empty());
+    f.line("boot-3:other", 2);
+    assert!(f.nas_list().await.is_empty());
+    // Undated text cannot be proven to be a copy, so it is delivered.
+    let h = f.store.handle();
+    let undated = |source: &str| {
+        h.receive_sms(IncomingSms {
+            line: h.line_epoch().unwrap(),
+            source: source.into(),
+            sender: "synthetic-sender".into(),
+            timestamp: String::new(),
+            text: "undated".into(),
+            data: vec![],
+        })
+        .unwrap()
+        .id
+    };
+    let both = [undated("u1"), undated("u2")];
+    assert_eq!(f.nas_list().await, both);
+}

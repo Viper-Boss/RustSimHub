@@ -400,10 +400,12 @@ fn read_batch(
         return Err(Error::Busy);
     }
     let snap = s.snapshot.as_ref().ok_or(Error::Busy)?;
-    if !sms.is_empty() && (s.sms_agent != agent || s.sms_index.len() != snap.sms.len()) {
+    let known = snap.sms.len() + snap.prior_sms.len();
+    if !sms.is_empty() && (s.sms_agent != agent || s.sms_index.len() != known) {
         s.sms_index = snap
             .sms
             .iter()
+            .chain(&snap.prior_sms)
             .map(|id| (endpoint(agent, id), id.clone()))
             .collect();
         s.sms_agent = agent.into();
@@ -412,7 +414,14 @@ fn read_batch(
     let mut out = serde_json::json!({"epoch":epoch,"sms":{},"calls":{}});
     for (key, mark) in sms {
         if let Some(id) = s.sms_index.get(&key).filter(|id| valid_id(id)) {
-            if mark && l.sms.len() < 32768 {
+            // The other client keeps the first record of a message that the
+            // modem listed again after a cold boot. Either one being read counts.
+            let read = mark
+                || snap
+                    .prior_sms_copies
+                    .iter()
+                    .any(|(older, newer)| older == id && l.sms.contains(newer));
+            if read && l.sms.len() < 32768 {
                 s.dirty |= l.sms.insert(id.clone());
             }
             if l.sms.contains(id) {
@@ -484,7 +493,12 @@ fn unread_missed_in(s: &State) -> Option<BTreeSet<String>> {
 }
 
 pub(crate) fn annotate_missed(page: &mut serde_json::Value) {
-    let Ok(s) = state().lock() else { return };
+    if let Ok(s) = state().lock() {
+        annotate_missed_in(&s, page);
+    }
+}
+
+fn annotate_missed_in(s: &State, page: &mut serde_json::Value) {
     let (Some(ledger), Some(snapshot), Some(rows)) =
         (&s.ledger, &s.snapshot, page["calls"].as_array_mut())
     else {
@@ -811,6 +825,7 @@ mod tests {
                 sms: vec![SMS.into(), CALL.into(), other.into()],
                 sms_copies: vec![(SMS.into(), CALL.into())],
                 prior_sms_copies: vec![],
+                prior_sms: vec![],
                 calls: vec![(CALL.into(), 1, 7)],
             })),
             version: Some((4, 3, 1, 0)),

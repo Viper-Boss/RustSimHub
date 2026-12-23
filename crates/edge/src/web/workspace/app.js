@@ -24,8 +24,23 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     item.className = 'toast';
     item.innerHTML = `${icon(type === 'success' ? 'check' : 'shield')}<span>${escapeHtml(message)}</span>`;
     container.appendChild(item);
-    setTimeout(() => { item.classList.add('removing'); setTimeout(() => item.remove(), 260); }, 3200);
+    const close = () => { item.classList.add('removing'); setTimeout(() => item.remove(), 260); };
+    // Long messages stay long enough to be read. A tap closes any of them.
+    setTimeout(close, Math.min(12000, Math.max(3200, 1500 + String(message).length * 120)));
+    item.addEventListener('click', close);
   }
+
+  // The on-screen keyboard covers the page without resizing it. Its height is
+  // passed on so that dialogs and messages stay above it.
+  const viewport = window.visualViewport;
+  function keepAboveKeyboard() {
+    const covered = window.innerHeight - viewport.height - viewport.offsetTop;
+    const open = viewport.scale < 1.1 && covered > 100;
+    document.documentElement.style.setProperty('--keyboard', (open ? Math.round(covered) : 0) + 'px');
+    document.documentElement.classList.toggle('keyboard-open', open);
+  }
+  viewport?.addEventListener('resize', keepAboveKeyboard);
+  viewport?.addEventListener('scroll', keepAboveKeyboard);
 
   const integration = new DeviceIntegration({
     api: new RustSimHubAPI(), toast, openModal, closeModal, onAuthenticated: () => navigate(false), onSmsChange:renderSmsComposer, clearMessage, renderMessages, renderCalls, renderWifi,

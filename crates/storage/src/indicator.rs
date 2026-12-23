@@ -11,6 +11,11 @@ pub struct IndicatorSnapshot {
     /// Earlier epochs can only supply an existing read mark, never receive
     /// one or participate in current-line receipt and pending-state queries.
     pub prior_sms_copies: Vec<(String, String)>,
+    /// Visible messages of this card from earlier epochs. A read made on
+    /// another client can still name them; they never drive the light.
+    pub prior_sms: Vec<String>,
+    /// Live calls of this epoch, and missed calls of this card from any epoch:
+    /// a cold boot is not a reason to forget a missed call.
     pub calls: Vec<(String, i32, i32)>,
 }
 impl Handle {
@@ -55,7 +60,16 @@ impl Handle {
                 }
                 value.sms.push(id);
             }
-            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE (state<>7 OR (NOT EXISTS(SELECT 1 FROM call_notifications n WHERE n.call_id=calls.id AND n.kind IN ('answered','rejected')) AND NOT EXISTS(SELECT 1 FROM call_clock k WHERE k.call_id=calls.id AND k.connected IS NOT NULL))) AND line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND (availability='observed' OR state=7) AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
+            let mut s = db.connection.prepare(
+                "SELECT id FROM inbox WHERE line_epoch<(SELECT line_epoch FROM meta WHERE singleton=1)
+                 AND sim_fingerprint=(SELECT sim_fingerprint FROM line_observation WHERE singleton=1)
+                 AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id)
+                 ORDER BY seq DESC LIMIT 32768",
+            )?;
+            for row in s.query_map([], |r| r.get(0))? {
+                value.prior_sms.push(row?);
+            }
+            let mut s = db.connection.prepare("SELECT id,direction,state FROM calls WHERE (state<>7 OR (NOT EXISTS(SELECT 1 FROM call_notifications n WHERE n.call_id=calls.id AND n.kind IN ('answered','rejected')) AND NOT EXISTS(SELECT 1 FROM call_clock k WHERE k.call_id=calls.id AND k.connected IS NOT NULL))) AND ((line_epoch=(SELECT line_epoch FROM meta WHERE singleton=1) AND (availability='observed' OR state=7)) OR (state=7 AND fingerprint=(SELECT sim_fingerprint FROM line_observation WHERE singleton=1) AND EXISTS(SELECT 1 FROM call_notifications n WHERE n.call_id=calls.id AND n.kind='missed'))) AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq LIMIT 32769")?;
             for row in s.query_map([], |r| Ok((r.get::<_,String>(0)?,r.get::<_,i32>(1)?,r.get::<_,i32>(2)?)))? { value.calls.push(row?); }
             if value.sms.len()>32768 || value.calls.len()>32768 { return Err(Error::Full); }
             Ok(value)

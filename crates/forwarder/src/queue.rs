@@ -1485,5 +1485,87 @@ impl Queue {
     }
 }
 
+/// Targets and rules only, for an offline device backup. Messages, jobs and
+/// receipts stay out, so nothing can be sent a second time from a copy.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    binding: Binding,
+    policy: Policy,
+}
+/// Reads a stopped device. `None` means forwarding was never configured.
+pub fn export_configuration(
+    directory: &Path,
+) -> Result<Option<(Binding, zeroize::Zeroizing<Vec<u8>>)>> {
+    match fs::symlink_metadata(directory) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(m)
+            if m.is_dir()
+                && m.uid() == rustix::process::geteuid().as_raw()
+                && m.mode() & 0o777 == 0o700 => {}
+        _ => return Err(Error::Forbidden),
+    }
+    let path = directory.join("outbox.sqlite3");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let lock = file(&directory.join(".writer.lock"))?;
+    lock.try_lock_exclusive().map_err(|_| Error::Busy)?;
+    let _lock = WriterLock(lock);
+    file(&path)?;
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let app: i64 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    if app != APP_ID || !(version == FORMAT || OUTBOX_MIGRATION_FORMATS.contains(&version)) {
+        return Err(Error::Forbidden);
+    }
+    let (binding, policy): (String, String) = conn.query_row(
+        "SELECT binding,policy FROM meta WHERE singleton=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let policy = zeroize::Zeroizing::new(policy);
+    if binding.len() > 4096 || policy.len() > 65536 {
+        return Err(Error::Storage);
+    }
+    let saved = Saved {
+        binding: serde_json::from_str(&binding)?,
+        policy: serde_json::from_str(&policy)?,
+    };
+    saved.binding.validate()?;
+    saved.policy.validate()?;
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&saved)?);
+    Ok(Some((saved.binding, bytes)))
+}
+/// Checks and names the binding an exported configuration was made for.
+pub fn exported_binding(bytes: &[u8]) -> Result<Binding> {
+    let saved: Saved = serde_json::from_slice(bytes)?;
+    saved.binding.validate()?;
+    saved.policy.validate()?;
+    Ok(saved.binding)
+}
+/// Writes an exported configuration for a restored device, always switched off:
+/// the owner looks at the targets and turns it on again.
+pub fn import_configuration(
+    directory: &Path,
+    bytes: &[u8],
+    binding: Binding,
+    head: InboxCursor,
+) -> Result<()> {
+    let saved: Saved = serde_json::from_slice(bytes)?;
+    if saved.binding.device_key != binding.device_key
+        || saved.binding.owner_key != binding.owner_key
+        || directory.join("outbox.sqlite3").try_exists()?
+    {
+        return Err(Error::Forbidden);
+    }
+    let mut policy = saved.policy;
+    policy.enabled = false;
+    let mut queue = Queue::open(directory, binding.clone())?;
+    let request = uuid::Uuid::new_v4().to_string();
+    queue.configure_heads(&binding, 0, &request, policy, (head, None))?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

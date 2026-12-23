@@ -19,4 +19,5 @@ node tools/test-web-password.mjs
 node tools/test-web-session.mjs
 node tools/test-web-daily-phone.mjs
 node tools/test-web-daily-sms.mjs
+python3 tools/test-web-call-recorder.py
 node tools/test-web-console-browser.mjs

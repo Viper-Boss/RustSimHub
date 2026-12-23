@@ -23,6 +23,9 @@ pub type NasMissedPage = (Vec<(String, String, String)>, i64);
 
 impl Handle {
     /// Page backwards from a stable sequence boundary. Zero starts at the newest.
+    ///
+    /// `line` must be the current one. Every cold boot starts a new line epoch
+    /// for the same card, so calls are matched by card and not by epoch.
     pub fn nas_missed(&self, line: u64, since_ms: i64, before: i64) -> Result<NasMissedPage> {
         if before < 0 {
             return Err(Error::InvalidInput);
@@ -31,7 +34,9 @@ impl Handle {
             let mut q = db.connection.prepare(
                 "SELECT c.id,c.number,m.ended_at,m.seq FROM call_notifications m
                  JOIN calls c ON c.id=m.call_id
-                 WHERE c.line_epoch=?1 AND c.state=7 AND m.kind='missed'
+                 WHERE c.fingerprint=(SELECT sim_fingerprint FROM line_observation WHERE singleton=1)
+                 AND ?1=(SELECT line_epoch FROM meta WHERE singleton=1)
+                 AND c.state=7 AND m.kind='missed'
                  AND unixepoch(m.ended_at)*1000>=?2 AND (?3=0 OR m.seq<?3)
                  AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id)
                  ORDER BY m.seq DESC LIMIT 24",

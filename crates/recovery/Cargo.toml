@@ -11,12 +11,16 @@ age = { version = "=0.11.5", default-features = false }
 ed25519-dalek.workspace = true
 sha2.workspace = true
 zeroize.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { workspace = true, features = ["process"] }
+rustsimhub-storage = { path = "../storage" }
+rustsimhub-forwarder = { path = "../forwarder" }
 
 [dev-dependencies]
+rustsimhub-domain = { path = "../domain" }
 tempfile.workspace = true
 
 [lints]

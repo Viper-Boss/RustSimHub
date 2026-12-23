@@ -72,7 +72,7 @@
     <header><span class="login-brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m20 2 15.6 9v18L20 38 4.4 29V11Z" fill="currentColor"/><path d="m12 24 8-11 8 11M15 20h10" fill="none" stroke="var(--surface)" stroke-width="2.6"/></svg>RustSimHub</span><h1 id="loginTitle">登录设备</h1></header>
     <p id="loginStatus" role="status">正在连接设备…</p>
     <form id="deviceLoginForm">
-      <label class="field-label" for="loginUsername">用户名<input name="username" id="loginUsername" autocomplete="username" maxlength="32" required></label>
+      <label class="field-label" for="loginUsername">用户名<input name="username" id="loginUsername" autocapitalize="off" spellcheck="false" autocomplete="username" maxlength="32" required></label>
       <label class="field-label" for="loginPassword">密码<input name="password" id="loginPassword" type="password" autocomplete="current-password" maxlength="64" required></label>
       <button class="button primary full-width" id="passwordLogin" type="submit" disabled>登录设备</button>
     </form>
@@ -425,7 +425,7 @@
         <p id="sms-management-state" role="status"></p>
         <button class="button secondary" type="button" id="smsReviewChange" hidden>核对上次短信操作</button></div>
       <div class="messages-workspace card" id="messagesWorkspace">
-        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="unread" aria-pressed="false">未读</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar sms-record-toolbar">
+        <aside class="inbox-panel"><div class="inbox-toolbar"><div class="search-box"><svg class="i"><use href="#i-search"/></svg><input id="messageSearch" type="search" enterkeyhint="search" autocomplete="off" placeholder="搜索联系人或短信内容" aria-label="搜索短信"></div><div class="filter-tabs"><button class="active" data-filter="all" aria-pressed="true">全部</button><button data-filter="unread" aria-pressed="false">未读</button><button data-filter="otp" aria-pressed="false">验证码</button></div></div><div class="record-toolbar sms-record-toolbar">
           <button class="button secondary" id="smsSelect" type="button" aria-pressed="false">选择多条</button>
           <button class="button secondary danger-text" id="smsBatch" type="button" disabled>删除所选短信</button>
           <button class="button secondary danger-text" id="smsClear" type="button" disabled>删除全部短信</button>
@@ -554,9 +554,11 @@
               <label class="phone-mute"><input type="checkbox" id="phone-muted" aria-label="麦克风静音"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg><span>静音</span></label>
               <button class="button secondary" id="phone-connect" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>连接声音</button>
               <button class="button secondary" id="phone-play" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>播放声音</button>
+              <button class="button secondary" id="recordToggle" type="button" aria-pressed="false" aria-describedby="recordState" hidden><span class="record-dot" aria-hidden="true"></span><span id="recordLabel">开始录音</span></button>
               <button class="call-button phone-hangup" id="phone-hangup" type="button" disabled><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg><span>挂断</span><span>停止准备</span></button>
             </div>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
+            <p id="recordState" class="muted-copy"></p>
             <details class="phone-disclosure phone-receipt" id="phoneReceipt" hidden>
               <summary><span id="phoneReceiptTitle">操作回执</span><svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="phone-tool-body">
@@ -566,14 +568,14 @@
             </details>
             <details class="phone-disclosure phone-tone-options">
               <summary>手动发送按键<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
-              <div class="inline-actions phone-tone phone-tool-body"><label class="field-label">通话按键<input id="phone-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send" type="button">发送按键</button></div>
+              <div class="inline-actions phone-tone phone-tool-body"><label class="field-label">通话按键<input id="phone-tone" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send" type="button">发送按键</button></div>
             </details>
             <details class="phone-disclosure phone-manual">
               <summary>手动准备通话操作<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="phone-tool-body">
                 <div class="phone-manual-fields"><label class="field-label">操作<select id="phone-manual-kind">
                   <option value="dial">拨号</option><option value="accept">接听</option><option value="reject">拒接</option><option value="hangup">挂断</option><option value="dtmf">发送按键</option>
-                </select></label><label class="field-label" id="phone-manual-tone-field" hidden>按键<input id="phone-manual-tone" maxlength="1" placeholder="0–9、*、#、A–D"></label></div>
+                </select></label><label class="field-label" id="phone-manual-tone-field" hidden>按键<input id="phone-manual-tone" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="1" placeholder="0–9、*、#、A–D"></label></div>
                 <button class="button secondary" id="phone-manual-prepare" type="button">仅准备</button>
               </div>
             </details>
@@ -600,6 +602,20 @@
             <div class="inline-actions phone-history-actions">
               <button class="button secondary list-more" id="moreCalls" type="button" hidden>加载更多通话</button><button class="button secondary" id="phone-missed-ack" type="button">确认未接来电</button>
             </div>
+          </article>
+          <article class="card recording-card" id="recordingCard" hidden>
+            <div class="card-head">
+              <div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span><h3>通话录音</h3></div>
+            </div>
+            <p class="muted-copy">在通话中点击“开始录音”。录音只保存在此浏览器，清除网站数据会一并删除，重要内容请下载留存。</p>
+            <!-- Kept outside the list, so refreshing the list never touches playback. -->
+            <div id="recordingPlayback" hidden>
+              <div class="recording-now"><strong id="recordingTitle"></strong><button class="text-link" id="recordingClose" type="button">关闭</button></div>
+              <audio id="recordingPlayer" controls preload="auto"></audio>
+              <p class="muted-copy" id="recordingHint" role="status"></p>
+            </div>
+            <ul id="recordingList"></ul>
+            <p class="muted-copy" id="recordingEmpty"></p>
           </article>
         </div>
       </div>
@@ -678,7 +694,7 @@
   <p>通话结束后，把对方号码和时间发到对应通道。仅通知新通话，不补发历史记录。</p>
   <div id="fw-call-choices"></div>
  </div>
- <details id="forwarding-history-panel"><summary>历史短信补发</summary><p>先预览符合现有规则的短信。每批最多 32 条短信，已发送或状态不明的记录会跳过。</p><button id="forwarding-history-refresh" type="button">读取补发配置</button><label>本批从哪里开始<select id="forwarding-history-after"><option value="0">从最早保存的短信开始</option></select></label><label>本批最多查看条数<input id="forwarding-history-limit" type="number" min="1" max="32" value="16"></label><label>补发到（可多选）<select id="forwarding-history-targets" multiple size="3" disabled></select></label><button id="forwarding-history-prepare" disabled>预览这批短信</button><p id="forwarding-history-state" role="status" aria-live="polite"></p><div id="forwarding-history-preview"></div><details><summary>本机已保存的补发摘要</summary><div id="forwarding-history-saved"></div></details><label><input id="forwarding-history-full" type="checkbox" disabled>我同意本批预览中标明的完整正文和发送方外发</label><div class="actions"><button id="forwarding-history-commit" disabled>确认补发一次</button><button id="forwarding-history-cancel" disabled>取消未提交预览</button><button id="forwarding-history-query" disabled>核对本批回执</button><button id="forwarding-history-archive" disabled>保存回执并归档本批</button></div><p>五分钟或设备服务重启后，未确认预览会失效；刷新只核对，不会重新发送。存在在途或Unknown时不能归档，先保留并核对。归档只清理批次索引，递送回执仍在设备上；浏览器先保留本批摘要。</p></details>
+ <details id="forwarding-history-panel"><summary>历史短信补发</summary><p>先预览符合现有规则的短信。每批最多 32 条短信，已发送或状态不明的记录会跳过。</p><button id="forwarding-history-refresh" type="button">读取补发配置</button><label>本批从哪里开始<select id="forwarding-history-after"><option value="0">从最早保存的短信开始</option></select></label><label>本批最多查看条数<input id="forwarding-history-limit" inputmode="numeric" type="number" min="1" max="32" value="16"></label><label>补发到（可多选）<select id="forwarding-history-targets" multiple size="3" disabled></select></label><button id="forwarding-history-prepare" disabled>预览这批短信</button><p id="forwarding-history-state" role="status" aria-live="polite"></p><div id="forwarding-history-preview"></div><details><summary>本机已保存的补发摘要</summary><div id="forwarding-history-saved"></div></details><label><input id="forwarding-history-full" type="checkbox" disabled>我同意本批预览中标明的完整正文和发送方外发</label><div class="actions"><button id="forwarding-history-commit" disabled>确认补发一次</button><button id="forwarding-history-cancel" disabled>取消未提交预览</button><button id="forwarding-history-query" disabled>核对本批回执</button><button id="forwarding-history-archive" disabled>保存回执并归档本批</button></div><p>五分钟或设备服务重启后，未确认预览会失效；刷新只核对，不会重新发送。存在在途或Unknown时不能归档，先保留并核对。归档只清理批次索引，递送回执仍在设备上；浏览器先保留本批摘要。</p></details>
 </div>
 <dialog class="fw-dialog" id="fw-dialog" aria-labelledby="fw-dialog-title">
  <form id="fw-dialog-form" autocomplete="off">
@@ -975,7 +991,7 @@
         <article class="card events-card device-events">
           <div class="card-head"><div><h3>设备事件</h3><p>每类保留最近读到的 256 条，按序号从新到旧排列。</p></div></div>
           <div class="event-toolbar">
-            <label class="field-label event-search"><svg aria-hidden="true" class="i"><use href="#i-search"/></svg><input type="search" id="deviceEventFilter" aria-label="筛选设备事件" placeholder="搜索事件类型或序号" aria-controls="smsDeviceEvents callsDeviceEvents"></label>
+            <label class="field-label event-search"><svg aria-hidden="true" class="i"><use href="#i-search"/></svg><input type="search" id="deviceEventFilter" enterkeyhint="search" autocapitalize="off" aria-label="筛选设备事件" placeholder="搜索事件类型或序号" aria-controls="smsDeviceEvents callsDeviceEvents"></label>
             <button type="button" class="button primary" id="eventsRefresh"><svg aria-hidden="true" class="i"><use href="#i-refresh"/></svg>读取后续事件</button>
             <button type="button" class="button secondary" id="eventsRestart"><svg aria-hidden="true" class="i"><use href="#i-history"/></svg>从头读取</button>
           </div>
@@ -996,7 +1012,7 @@
         <article class="card events-card session-events">
           <div class="card-head"><div><h3>本次会话日志</h3><p>仅记录当前标签页的操作和状态。</p></div></div>
           <div class="event-toolbar">
-            <label class="field-label">保留条数<input id="sessionLogLimit" type="number" min="1" max="500" step="1"></label>
+            <label class="field-label">保留条数<input id="sessionLogLimit" inputmode="numeric" type="number" min="1" max="500" step="1"></label>
             <button type="button" id="sessionLogSave" class="button secondary">保存上限</button>
             <button type="button" id="sessionLogClear" class="button secondary">清空日志</button>
           </div>
@@ -1050,7 +1066,7 @@
         </dl>
       </article>
       <article class="card workspace-configuration"><div class="card-head"><div><h3>配置状态</h3><p>查询短信转发服务当前的运行证据。</p></div></div><div id="workspaceConfiguration"></div></article>
-      <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output" role="status">尚未查询</pre><details class="diagnostics-report" id="diagnosticsReport"><summary>脱敏诊断报告</summary><pre id="diagnosticsPreview" class="raw-output" aria-label="脱敏诊断报告"></pre><div class="inline-actions"><button class="button secondary" type="button" id="diagnosticsCopy">复制报告</button><button class="button secondary" type="button" id="diagnosticsDownload">下载 JSON</button></div></details></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article>
+      <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output" role="status">尚未查询</pre><details class="diagnostics-report" id="diagnosticsReport"><summary>脱敏诊断报告</summary><pre id="diagnosticsPreview" class="raw-output" aria-label="脱敏诊断报告"></pre><div class="inline-actions"><button class="button secondary" type="button" id="diagnosticsCopy">复制报告</button><button class="button secondary" type="button" id="diagnosticsDownload">下载 JSON</button></div></details></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article>
       <article class="card" id="nknToolsCounts">
         <div class="card-head"><div><h3>NKN 活跃安装估计</h3><p>公开网络统计，按观察窗口汇总。</p></div></div>
         <dl class="info-list">
@@ -1079,7 +1095,7 @@
           <legend>授权范围</legend>
           <div class="archive-controls">
             <label class="field-label">已批准的设备<select id="historyTarget"></select></label>
-            <label class="field-label">旧系统用户 ID<input id="historyUser" maxlength="128" autocomplete="off" spellcheck="false" placeholder="填写归档中的用户 ID"></label>
+            <label class="field-label">旧系统用户 ID<input id="historyUser" autocapitalize="off" maxlength="128" autocomplete="off" spellcheck="false" placeholder="填写归档中的用户 ID"></label>
           </div>
           <label class="check-label" id="historyAllUsersRow" hidden><input type="checkbox" id="historyAllUsers">向此 NAS 开放本来源全部用户的所选记录</label>
           <div class="inline-actions" id="historyTypes"></div>
@@ -1101,7 +1117,7 @@
       <div class="page-heading"><div><div class="eyebrow">系统资源</div><h1>进程管理</h1><p>查看设备上的进程、运行状态和内存占用。</p></div><button class="button secondary" id="processRefresh">刷新进程</button></div>
       <article class="card process-card">
         <div class="card-head"><div><h3>系统进程</h3><p id="processState" role="status">登录后读取</p></div></div>
-        <div class="process-filters"><label class="field-label">搜索<input id="processFilter" type="search" placeholder="进程名称、用途或 PID"></label><label class="field-label">排序方式<select id="processSort"><option value="memory">常驻内存从高到低</option><option value="pid">PID 从小到大</option><option value="name">进程名称</option></select></label>
+        <div class="process-filters"><label class="field-label">搜索<input id="processFilter" enterkeyhint="search" autocapitalize="off" spellcheck="false" type="search" placeholder="进程名称、用途或 PID"></label><label class="field-label">排序方式<select id="processSort"><option value="memory">常驻内存从高到低</option><option value="pid">PID 从小到大</option><option value="name">进程名称</option></select></label>
           <label class="check-label"><input id="processHideSleeping" type="checkbox">隐藏休眠进程</label></div>
         <nav class="process-pager" id="processPager" aria-label="进程分页" hidden>
           <button type="button" class="button secondary" id="processPrevious" aria-controls="processRows">上一页</button>
@@ -1211,8 +1227,8 @@
                 <option value="months">按自然月重计</option>
                 <option value="plan_expiry">按套餐截止日管理</option>
               </select></label>
-              <label class="field-label" id="prepaidDaysRow">有效天数（1–3650）<input id="prepaidDays" type="number" min="1" max="3650" value="180"></label>
-              <label class="field-label" id="prepaidMonthsRow" hidden>有效自然月（1–60）<input id="prepaidMonths" type="number" min="1" max="60" value="6"></label>
+              <label class="field-label" id="prepaidDaysRow">有效天数（1–3650）<input id="prepaidDays" inputmode="numeric" type="number" min="1" max="3650" value="180"></label>
+              <label class="field-label" id="prepaidMonthsRow" hidden>有效自然月（1–60）<input id="prepaidMonths" inputmode="numeric" type="number" min="1" max="60" value="6"></label>
               <label class="field-label" id="prepaidLastDateRow">上次有效通信日期<input id="prepaidLastDate" type="date"></label>
               <label class="field-label" id="prepaidPlanExpiryRow" hidden>套餐截止日<input id="prepaidPlanExpiry" type="date"></label>
               <label class="field-label">独立硬截止日（可选，不被普通通信推迟）<input id="prepaidHardDeadline" type="date"></label>
@@ -1298,7 +1314,7 @@
 </div>
 
 <!-- Wi-Fi trial -->
-<div class="modal-backdrop" id="wifiModal" role="dialog" aria-modal="true" aria-labelledby="wifiTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">先试连，再保存</span><h2 id="wifiTitle">配置 Wi-Fi</h2></div><button class="icon-button" data-close="wifiModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">网络名称<input id="wifiSsid" maxlength="32" autocomplete="off" placeholder="也支持隐藏网络"></label><label class="field-label">WPA2 密码<input id="wifiPassphrase" type="password" maxlength="64" autocomplete="off"></label><label class="check-label"><input type="checkbox" id="wifiSaveWhenReady">连接成功后自动保存</label><p class="preview-note" id="wifiTrialState" role="status">切换网络可能使当前页面暂时断开，请准备备用维护连接。</p><div class="modal-actions wifi-actions"><button class="button secondary" data-close="wifiModal">取消</button><button class="button secondary" id="wifiTrialQuery">查询进度</button><button class="button primary" id="wifiBegin" disabled>开始试连</button><button class="button primary" id="wifiConfirm" hidden>确认保存</button><button class="button secondary danger-text" id="wifiCancelTrial" hidden>取消并恢复</button></div></div></div>
+<div class="modal-backdrop" id="wifiModal" role="dialog" aria-modal="true" aria-labelledby="wifiTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">先试连，再保存</span><h2 id="wifiTitle">配置 Wi-Fi</h2></div><button class="icon-button" data-close="wifiModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">网络名称<input id="wifiSsid" autocapitalize="off" spellcheck="false" maxlength="32" autocomplete="off" placeholder="也支持隐藏网络"></label><label class="field-label">WPA2 密码<input id="wifiPassphrase" type="password" maxlength="64" autocomplete="off"></label><label class="check-label"><input type="checkbox" id="wifiSaveWhenReady">连接成功后自动保存</label><p class="preview-note" id="wifiTrialState" role="status">切换网络可能使当前页面暂时断开，请准备备用维护连接。</p><div class="modal-actions wifi-actions"><button class="button secondary" data-close="wifiModal">取消</button><button class="button secondary" id="wifiTrialQuery">查询进度</button><button class="button primary" id="wifiBegin" disabled>开始试连</button><button class="button primary" id="wifiConfirm" hidden>确认保存</button><button class="button secondary danger-text" id="wifiCancelTrial" hidden>取消并恢复</button></div></div></div>
 
 <!-- Network policy -->
 <div class="modal-backdrop" id="mobileDataModal" role="dialog" aria-modal="true" aria-labelledby="mobileDataTitle" aria-describedby="mobileDataNote">
@@ -1313,7 +1329,7 @@
   </div>
 </div>
 
-<div class="modal-backdrop" id="policyModal" role="dialog" aria-modal="true" aria-labelledby="policyTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">蜂窝计量</span><h2 id="policyTitle">流量限额</h2></div><button class="icon-button" data-close="policyModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="switch-row"><span><strong>启用月限额</strong><small>到量后断开普通蜂窝数据</small></span><input type="checkbox" id="policyEnabled"></label><label class="field-label">每月额度（GB）<input id="policyGb" type="number" min="0.000001" step="any" value="5"></label><label class="field-label">每月重置日<input id="policyResetDay" type="number" min="1" max="31" value="1"></label><label class="check-label" id="policyAckRow" hidden><input type="checkbox" id="policyAckGap">接受已保存的统计值并解除计量不确定状态</label>
+<div class="modal-backdrop" id="policyModal" role="dialog" aria-modal="true" aria-labelledby="policyTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">蜂窝计量</span><h2 id="policyTitle">流量限额</h2></div><button class="icon-button" data-close="policyModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="switch-row"><span><strong>启用月限额</strong><small>到量后断开普通蜂窝数据</small></span><input type="checkbox" id="policyEnabled"></label><label class="field-label">每月额度（GB）<input id="policyGb" inputmode="decimal" type="number" min="0.000001" step="any" value="5"></label><label class="field-label">每月重置日<input id="policyResetDay" inputmode="numeric" type="number" min="1" max="31" value="1"></label><label class="check-label" id="policyAckRow" hidden><input type="checkbox" id="policyAckGap">接受已保存的统计值并解除计量不确定状态</label>
 <p id="policyAccounting" class="muted-copy"></p><p class="preview-note">保存需要所有者最近 5 分钟内登录。</p><p class="preview-note" id="policyStatus" role="status"></p><div class="modal-actions"><button class="button secondary" data-close="policyModal">取消</button><button class="button secondary" id="policyQuery" hidden>查询原设置</button><button class="button secondary" id="policyDismiss" hidden>关闭待核对回执</button><button class="button primary" id="policySave">保存限额</button></div></div></div>
 
 <!-- Compose modal -->
