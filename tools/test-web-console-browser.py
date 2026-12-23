@@ -2454,9 +2454,19 @@ def verify_workspace(browser):
         print('PASS signed update preview reports spool space and unlocks only after it is available')
         assert page.locator('#update-package-epoch').inner_text() == '固件 144'
         assert page.locator('#update-package-submit').inner_text() == '安装固件 144'
-        page.once('dialog', lambda dialog: dialog.dismiss())
+        assert page.locator('#update-package-fallback').inner_text() == '固件 143、142'
+        assert page.locator('#update-package-cleanup').inner_text() == '固件 141，约 9.00 MiB'
+        assert '49.00 MiB' in page.locator('#update-package-free').inner_text()
+        assert '固件 138' in page.locator('#update-package-unlisted').inner_text()
+        assert page.locator('#firmwareModal').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+        out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
+        page.locator('#firmwareModal').screenshot(path=str(out/f'update-plan-{width}.png'))
+        asked=[]
+        page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
         page.locator('#update-package-submit').click()
+        assert '清理固件 141' in asked[0], asked
         assert page.locator('#update-package-submit').is_enabled()
+        print('PASS upgrade confirmation names the rollback versions, cleanup and expected space')
         if width==390:
             fixture('update-receipt-gap')
         page.once('dialog', lambda dialog: dialog.accept())

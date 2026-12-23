@@ -31,6 +31,9 @@ pub const UPDATE_INBOX_HEADER_LIMIT: usize = 2048;
 pub const UPDATE_RUN_PATH: &str = "/run/rustsimhub/web-update/current.json";
 pub const UPDATE_RUN_LIMIT: usize = 2048;
 pub const UPDATE_BACKUPS_PATH: &str = "/run/rustsimhub/web-update/backups.json";
+pub const UPDATE_CLEANUP_PATH: &str = "/run/rustsimhub/web-update/cleanup.json";
+/// Per list, so a full report stays inside `UPDATE_RUN_LIMIT`.
+pub const UPDATE_CLEANUP_LIMIT: usize = 6;
 pub const UPDATE_DELETE_BACKUP: &str = "delete-backup";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,6 +71,47 @@ impl UpdateBackups {
                 newer = backup;
                 valid
             })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSlot {
+    pub version: UpdateBackup,
+    pub bytes: u64,
+}
+
+/// What the updater may remove by itself and what it leaves alone. Published
+/// apart from `UpdateBackups` so either side can be upgraded first.
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateCleanup {
+    pub format: u8,
+    pub current: UpdateBackup,
+    /// Oldest backup, replaced once the next version is confirmed.
+    pub rotates_out: Option<UpdateSlot>,
+    pub reclaimable: Vec<UpdateSlot>,
+    /// Signed old slots outside the cleanup scope. Only the Owner removes them.
+    pub unlisted: Vec<UpdateSlot>,
+    /// Slots left out of either list, including unrecognized directories.
+    pub omitted: u16,
+}
+
+impl UpdateCleanup {
+    pub fn valid(&self) -> bool {
+        let slots = || {
+            self.rotates_out
+                .iter()
+                .chain(&self.reclaimable)
+                .chain(&self.unlisted)
+        };
+        let mut seen = std::collections::HashSet::from([&self.current.manifest_sha256]);
+        self.format == 1
+            && self.current.valid()
+            && self.reclaimable.len() <= UPDATE_CLEANUP_LIMIT
+            && self.unlisted.len() <= UPDATE_CLEANUP_LIMIT
+            && slots()
+                .all(|slot| slot.version.valid() && seen.insert(&slot.version.manifest_sha256))
     }
 }
 

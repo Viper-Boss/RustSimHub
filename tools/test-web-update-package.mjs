@@ -36,10 +36,10 @@ function fixture({native = false, storage = tabStorage(), pin = 'c'.repeat(64)} 
       if (command.op === 'delete_update_backup') return {deletion_queued:true,epoch:command.backup.epoch};
       if (state.statusError) throw state.statusError;
       return {available:true,can_submit:state.canSubmit,can_delete_backup:state.canDelete,
-        receipt:state.receipt,retention:state.retention,upload_space:state.uploadSpace};
+        receipt:state.receipt,retention:state.retention,cleanup:state.cleanup,upload_space:state.uploadSpace};
     },
     reconnect:async()=>{state.reconnects++;},
-    confirm:native ? undefined : ()=>state.consent,
+    confirm:native ? undefined : message=>{state.asked=message;return state.consent;},
     fetch:native ? undefined : async (url, options)=>{
       state.calls.push({url,options});
       if (url.endsWith('/preview')) return state.preview;
@@ -224,6 +224,68 @@ console.log('PASS: browser fetch and confirmation use the Window receiver.');
   assert.equal(element('-discard'),undefined);
 }
 console.log('PASS: backup deletion remains a separate confirmed action and only targets the selected backup.');
+
+{
+  const {panel,element,state,select,tick}=fixture();
+  const MiB=1024*1024, slot=(epoch,char,size=8)=>({version:version(epoch,char),bytes:size*MiB});
+  const current=version(122,'1'), newer=version(121,'2'), older=version(120,'3');
+  state.canDelete=true;
+  state.uploadSpace={available_bytes:40*MiB,reserve_bytes:16*MiB};
+  state.retention={format:1,current,backups:[newer,older]};
+  await panel.query();
+  await select({name:'release.rshapp',size:10*MiB});
+  // An updater without a report still states the rollback versions.
+  assert.equal(element('-fallback').textContent,'固件 122、121');
+  assert.equal(element('-cleanup').textContent,'设备尚未报告');
+  assert.equal(element('-free').textContent,'设备尚未报告');
+  assert.match(element('-scope').textContent,/未报告/);
+  assert.equal(element('-submit').disabled,false);
+  state.consent=false;
+  await panel.submit();
+  assert.match(state.asked,/保留固件 122、121供回退。设备未报告清理范围/);
+
+  const report={format:1,current,rotates_out:{version:older,bytes:8*MiB},reclaimable:[slot(118,'5',6)],
+    unlisted:[slot(117,'6')],omitted:0};
+  state.cleanup=report;
+  await panel.query();
+  assert.equal(element('-cleanup').textContent,'固件 118、120，约 14.00 MiB');
+  assert.equal(element('-free').textContent,'约 44.00 MiB');
+  assert.match(element('-scope').textContent,/可自动清理：固件 118。/);
+  await panel.submit();
+  assert.match(state.asked,/保留固件 122、121供回退，清理固件 118、120。/);
+  assert.equal(state.calls.length,1,'declining the plan uploads nothing');
+
+  // A report for another version, a kept version or missing sizes is not shown.
+  for (const bad of [{...report,current:newer},{...report,rotates_out:null},{...report,rotates_out:slot(119,'8')},
+      {...report,reclaimable:[{version:newer,bytes:1}]},{...report,unlisted:[slot(118,'5')]},{...report,omitted:-1}]) {
+    state.cleanup=bad;
+    await panel.query();
+    assert.equal(element('-cleanup').textContent,'设备尚未报告');
+    assert.equal(element('-unlisted').children.length,0);
+  }
+
+  state.cleanup=report;
+  await panel.query();
+  assert.equal(element('-unlisted').hidden,false);
+  state.consent=true;
+  await element('-unlisted').children[0].button.onclick();
+  assert.match(state.asked,/永久删除旧固件 117/);
+  assert.deepEqual(state.requests.at(-1),{op:'delete_update_backup',backup:version(117,'6')});
+  state.cleanup=undefined;
+  await tick();
+  assert.doesNotMatch(element('-state').textContent,/已删除/,'a missing report proves nothing');
+  state.cleanup={...report,unlisted:[]};
+  await tick();
+  assert.match(element('-state').textContent,/已删除固件 117/);
+  assert.equal(element('-unlisted').hidden,true);
+
+  state.retention={format:1,current,backups:[newer]};
+  state.cleanup={...report,rotates_out:null,reclaimable:[],unlisted:[]};
+  await panel.query();
+  assert.equal(element('-cleanup').textContent,'无需清理');
+  assert.equal(element('-free').textContent,'约 30.00 MiB');
+}
+console.log('PASS: upgrade forecast names rollback, cleanup and remaining space, rejects mismatched reports and removes unlisted firmware only on request.');
 
 {
   const {panel,element,state,select}=fixture();

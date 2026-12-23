@@ -204,12 +204,20 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {revoked:airsimData.pairings.length<before};
  }
  case 'update_upload_status':{
+  // Synthetic versions: the next upgrade rotates out the older backup.
+  const updateRetention=next=>{
+   const firmware=[['b',144],['a',143],['c',142],['d',141]].map(([digit,epoch])=>({epoch,manifest_sha256:digit.repeat(64)}));
+   const [current,...backups]=firmware.slice(next?0:1,next?3:4);
+   const slot=(version,bytes=9*1024*1024)=>({version,bytes});
+   return {retention:{format:1,current,backups},cleanup:{format:1,current,rotates_out:slot(backups[1]),reclaimable:[],
+     unlisted:[slot({epoch:138,manifest_sha256:'e'.repeat(64)})],omitted:0}};
+  };
   if(mode==='no-update-provider')return {error:'unsupported'};
   const reserve=16*1024*1024;
   const current=updateReceipt&&mode!=='update-receipt-gap';
   return {available:true,can_submit:true,receipt:mode==='update-receipt-gap'?null:updateReceipt,
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
-    retention:{format:1,current:{epoch:current?144:143,manifest_sha256:(current?'b':'a').repeat(64)},backups:[]}};
+    ...updateRetention(current)};
  }
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};

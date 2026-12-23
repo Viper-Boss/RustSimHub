@@ -1267,10 +1267,10 @@
     <p id="update-package-state" role="status"></p>
     <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>
     <p id="update-package-receipt" aria-live="polite" hidden></p>
-    <div id="update-package-result" class="info-list" hidden><div><span>包内版本</span><strong id="update-package-epoch"></strong></div><div><span>数据库版本范围</span><strong id="update-package-schema"></strong></div><div><span>上传暂存空间</span><strong id="update-package-space"></strong></div></div>
+    <div id="update-package-result" class="info-list" hidden><div><span>包内版本</span><strong id="update-package-epoch"></strong></div><div><span>数据库版本范围</span><strong id="update-package-schema"></strong></div><div><span>上传暂存空间</span><strong id="update-package-space"></strong></div><div><span>安装后保留回退</span><strong id="update-package-fallback"></strong></div><div><span>安装后清理</span><strong id="update-package-cleanup"></strong></div><div><span>安装后预计可用</span><strong id="update-package-free"></strong></div></div>
     <div class="inline-actions"><button class="button primary" id="update-package-submit" disabled>安装更新</button><button class="button secondary" id="update-package-preview" hidden disabled>重新检查</button></div>
     <div class="card-head"><div><h3>版本与恢复</h3><span class="pill neutral" id="update-package-current" hidden></span></div><button class="button secondary" id="update-package-query" disabled>刷新状态</button></div>
-    <div id="update-package-retention" hidden><p id="update-package-retention-state"></p><ul id="update-package-backups"></ul></div>
+    <div id="update-package-retention" hidden><p id="update-package-retention-state"></p><ul id="update-package-backups"></ul><p id="update-package-scope"></p><p id="update-package-unlisted-state" hidden></p><ul id="update-package-unlisted" hidden></ul></div>
   </div>
 </div>
 

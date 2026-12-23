@@ -12,6 +12,9 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::after(1)
+    }
+    fn after(baseline: u64) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().join("app");
         let scratch = temp.path().join("scratch");
@@ -35,7 +38,18 @@ impl Fixture {
                 &payloads,
             )
             .unwrap();
-        m.epoch = 2;
+        // Signed backups fill the history, so confirming rotates one out.
+        for epoch in 2..=baseline {
+            m.epoch = epoch;
+            let bytes = serde_json::to_vec(&m).unwrap();
+            let signature = signing
+                .sign(&crate::signing_bytes(&bytes).unwrap())
+                .to_bytes();
+            let hash = store.stage(&bytes, &signature, &payloads).unwrap();
+            store.choose().unwrap();
+            store.confirm(&hash).unwrap();
+        }
+        m.epoch = baseline + 1;
         let bytes = serde_json::to_vec(&m).unwrap();
         let hash = store
             .stage(
@@ -92,6 +106,32 @@ fn same_lock_upgrade_confirms_original_ledger_once_without_new_epoch() {
     assert!(state["state"]["candidate"].is_null());
     assert!(!f.root.join("state.next").exists());
     assert!(!f.scratch.join("confirmation.next").exists());
+}
+#[test]
+fn live_confirmation_approves_only_the_rotated_backup_for_cleanup() {
+    let f = Fixture::after(3);
+    let ledger = f.read();
+    let plan = ledger.confirmation_plan().unwrap();
+    let mut store = ledger.exclusive(&plan).unwrap();
+    let scope = f.root.join("reclaim.json");
+    assert!(store
+        .confirm_live(&plan, &f.scratch, || Err(Error::Integrity))
+        .is_err());
+    assert!(!scope.exists());
+    fs::remove_file(f.scratch.join("confirmation.next")).unwrap();
+    store
+        .confirm_live(&plan, &f.scratch, || plan.revalidate(&ledger))
+        .unwrap();
+    let scope: serde_json::Value = serde_json::from_slice(&fs::read(scope).unwrap()).unwrap();
+    let approved = scope["slots"].as_array().unwrap();
+    assert_eq!(approved.len(), 1);
+    let manifest = f
+        .root
+        .join("versions")
+        .join(approved[0].as_str().unwrap())
+        .join("manifest.json");
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
+    assert_eq!(manifest["epoch"], 1);
 }
 #[test]
 fn failed_final_gate_is_never_an_autorecoverable_confirm() {

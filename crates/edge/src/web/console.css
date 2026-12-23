@@ -605,8 +605,8 @@ html[data-page=login] .legacy #account-panel {
 .update-details{margin-top:14px;padding-top:12px;border-top:1px solid var(--line)}
 .update-details summary{color:var(--ink-2);cursor:pointer}
 .update-details[open]>*+*{margin-top:12px}
-.cs #update-package-backups li{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 12px}
-.cs #update-package-backups .pg-btn{margin:4px 0}
+.cs :is(#update-package-backups,#update-package-unlisted) li{display:flex;align-items:center;flex-wrap:wrap;justify-content:space-between;gap:6px 12px}
+.cs :is(#update-package-backups,#update-package-unlisted) .pg-btn{margin:4px 0}
 .nw-usage{display:flex;align-items:baseline;gap:8px;margin-bottom:12px}
 .nw-usage b{font-size:30px;font-weight:700}
 .nw-usage span{color:var(--ink-2)}

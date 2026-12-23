@@ -7,10 +7,10 @@ use rustsimhub_auth::Auth;
 use rustsimhub_policy::{allows, Scope};
 use rustsimhub_wire::{
     AuthCommand, AuthRequest, Response, UpdateBackup, UpdateBackupDeletion, UpdateBackups,
-    UpdateRunPhase, UpdateRunRecord, UpdateUpload, UpdateUploadBinding as Binding,
-    UpdateUploadRecord as Record, AUTH_PROTOCOL, UPDATE_BACKUPS_PATH, UPDATE_DELETE_BACKUP,
-    UPDATE_INBOX_ACCEPTED as RECEIPT, UPDATE_INBOX_HEADER_LIMIT as HEADER_LIMIT, UPDATE_RUN_LIMIT,
-    UPDATE_RUN_PATH,
+    UpdateCleanup, UpdateRunPhase, UpdateRunRecord, UpdateUpload, UpdateUploadBinding as Binding,
+    UpdateUploadRecord as Record, AUTH_PROTOCOL, UPDATE_BACKUPS_PATH, UPDATE_CLEANUP_PATH,
+    UPDATE_DELETE_BACKUP, UPDATE_INBOX_ACCEPTED as RECEIPT,
+    UPDATE_INBOX_HEADER_LIMIT as HEADER_LIMIT, UPDATE_RUN_LIMIT, UPDATE_RUN_PATH,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -176,7 +176,15 @@ impl Inbox {
             }
         }
         let status = backup_status()?.ok_or("inbox_unavailable")?;
-        if !status.backups.contains(&backup) {
+        let cleanup = cleanup_status(&status);
+        let removable = |backup: &UpdateBackup| {
+            status.backups.contains(backup)
+                || cleanup
+                    .iter()
+                    .flat_map(|cleanup| &cleanup.unlisted)
+                    .any(|slot| slot.version == *backup)
+        };
+        if !removable(&backup) {
             return Err("backup_unavailable");
         }
         let request = self.directory.join(UPDATE_DELETE_BACKUP);
@@ -188,7 +196,7 @@ impl Inbox {
             let prior: UpdateBackupDeletion = read_json(file, "inbox_unavailable")?;
             if prior.current == status.current
                 && prior.expires_unix_secs >= now
-                && status.backups.contains(&prior.backup)
+                && removable(&prior.backup)
             {
                 return if prior.backup == backup {
                     Ok(json!({"deletion_queued":true,"epoch":backup.epoch}))
@@ -378,6 +386,19 @@ fn backup_status() -> Outcome<Option<UpdateBackups>> {
     Ok(status)
 }
 
+/// Optional: an older updater does not report it, and a snapshot taken for
+/// another running version is never shown or acted on.
+fn cleanup_status(backups: &UpdateBackups) -> Option<UpdateCleanup> {
+    cleanup_at(Path::new(UPDATE_CLEANUP_PATH), 0, backups)
+}
+
+fn cleanup_at(path: &Path, uid: u32, backups: &UpdateBackups) -> Option<UpdateCleanup> {
+    read_root_json::<UpdateCleanup>(path, uid)
+        .ok()
+        .flatten()
+        .filter(|cleanup| cleanup.valid() && cleanup.current == backups.current)
+}
+
 fn run_phase(path: &Path, uid: u32, upload: &UpdateUpload) -> Outcome<Option<UpdateRunPhase>> {
     let Some(record): Option<UpdateRunRecord> = read_root_json(path, uid)? else {
         return Ok(None);
@@ -510,9 +531,11 @@ pub(crate) async fn handle(
                 let upload_space = fs2::available_space(&inbox.directory).ok().map(|available| {
                     json!({"available_bytes":available,"reserve_bytes":UPLOAD_RESERVE_BYTES})
                 });
+                let retention = backup_status()?;
+                let cleanup = retention.as_ref().and_then(cleanup_status);
                 Ok(
                     json!({"available":true,"can_submit":true,"can_delete_backup":true,
-                    "receipt":receipt,"retention":backup_status()?,"upload_space":upload_space}),
+                    "receipt":receipt,"retention":retention,"cleanup":cleanup,"upload_space":upload_space}),
                 )
             })
             .await
@@ -600,6 +623,63 @@ mod tests {
         let link = dir.path().join("symlink");
         symlink(&path, &link).unwrap();
         assert!(run_phase(&link, uid, &upload).is_err());
+    }
+
+    #[test]
+    fn cleanup_report_is_optional_and_bound_to_the_running_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cleanup.json");
+        let uid = rustix::process::geteuid().as_raw();
+        let version = |epoch, digit: &str| UpdateBackup {
+            epoch,
+            manifest_sha256: digit.repeat(64),
+        };
+        let mut backups = UpdateBackups {
+            format: 1,
+            current: version(206, "a"),
+            backups: vec![version(205, "b")],
+        };
+        assert_eq!(cleanup_at(&path, uid, &backups), None);
+        let slot = |version| rustsimhub_wire::UpdateSlot { version, bytes: 10 };
+        let mut cleanup = UpdateCleanup {
+            format: 1,
+            current: version(206, "a"),
+            rotates_out: None,
+            reclaimable: vec![slot(version(203, "c"))],
+            unlisted: vec![slot(version(202, "d"))],
+            omitted: 0,
+        };
+        let write = |cleanup: &UpdateCleanup| {
+            fs::write(&path, serde_json::to_vec(cleanup).unwrap()).unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        };
+        write(&cleanup);
+        assert_eq!(cleanup_at(&path, uid, &backups).as_ref(), Some(&cleanup));
+        backups.current = version(207, "e");
+        assert_eq!(cleanup_at(&path, uid, &backups), None);
+        backups.current = version(206, "a");
+        cleanup.unlisted.push(slot(version(206, "a")));
+        write(&cleanup);
+        assert_eq!(cleanup_at(&path, uid, &backups), None);
+        // The largest report still fits the shared snapshot limit.
+        let many = |prefix: &str| {
+            (0..rustsimhub_wire::UPDATE_CLEANUP_LIMIT)
+                .map(|i| UpdateBackup {
+                    epoch: 9_999_999,
+                    manifest_sha256: format!("{prefix}{i:063}"),
+                })
+                .map(slot)
+                .map(|slot| rustsimhub_wire::UpdateSlot {
+                    bytes: 99_999_999,
+                    ..slot
+                })
+                .collect()
+        };
+        cleanup.rotates_out = Some(slot(version(9_999_999, "f")));
+        cleanup.reclaimable = many("1");
+        cleanup.unlisted = many("2");
+        write(&cleanup);
+        assert!(cleanup_at(&path, uid, &backups).is_some());
     }
 
     #[test]
