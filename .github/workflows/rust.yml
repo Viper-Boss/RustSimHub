@@ -57,6 +57,10 @@ jobs:
         run: |
           go -C tools/nkn-engine test -race -count=1 -timeout=60s ./usagetx ./managed ./rootguard ./protocol ./bridge
           go -C tools/nkn-engine vet ./usagetx ./managed ./rootguard ./protocol ./bridge
+      - name: NKN usage check-in tests
+        run: |
+          go -C tools/nkn-usage-checkin vet -mod=readonly ./...
+          go -C tools/nkn-usage-checkin test -mod=readonly -race -count=1 -timeout=60s ./...
       - name: Committed ARM source and build manifest fixtures
         run: |
           sh -n tools/wsl-build-committed.sh

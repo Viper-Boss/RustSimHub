@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T08:03:27.289282+00:00",
+  "updated_at": "2026-12-23T08:39:28.427508+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6571,6 +6571,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-power-loss.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:39:28.427508+00:00",
+      "type": "state",
+      "title": "STAT-03 · 状态更新：链上订阅与确认实现",
+      "detail": "独立签到程序区分节点不可用、已提交、已确认和结果未知，恢复后先查原交易。隔离测试通过，真实节点与实机待验收，状态不变。",
+      "task_ids": [
+        "STAT-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-nkn-reliability.md"
       ]
     }
   ],
