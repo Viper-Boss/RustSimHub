@@ -315,7 +315,10 @@ impl Queue {
                 b
             }
         };
-        conn.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;PRAGMA max_page_count=8192;")?;
+        // DELETE mode commits by unlinking the journal. FULL does not sync that
+        // unlink: after a power cut the journal can return and roll a claimed job
+        // back to queued although its request was already sent. EXTRA syncs it.
+        conn.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA synchronous=EXTRA;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;PRAGMA max_page_count=8192;")?;
         let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
         if mode != "delete" {
             return Err(Error::Storage);

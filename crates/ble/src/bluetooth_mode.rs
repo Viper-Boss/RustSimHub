@@ -12,6 +12,7 @@ use std::{
             net::{SocketAddr, UnixListener as StdListener},
         },
     },
+    path::Path,
     process::{Command, Output},
     sync::{Arc, Mutex},
     time::Duration,
@@ -107,7 +108,17 @@ fn selected() -> io::Result<Mode> {
 }
 
 fn save(mode: Mode) -> io::Result<()> {
-    let temporary = format!("{STATE}.{}", std::process::id());
+    save_to(Path::new(STATE), mode)
+}
+
+fn save_to(state: &Path, mode: Mode) -> io::Result<()> {
+    // One fixed name: this broker is the only writer, and a write interrupted by
+    // a power cut must neither block the next one nor accumulate.
+    let temporary = state.with_extension("next");
+    match fs::remove_file(&temporary) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let file = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -117,7 +128,12 @@ fn save(mode: Mode) -> io::Result<()> {
         let mut file = file;
         writeln!(file, "{}", mode.name())?;
         file.sync_all()?;
-        fs::rename(&temporary, STATE)
+        fs::rename(&temporary, state)?;
+        // Committed: a later sync failure must not report the switch as failed.
+        let _ = state
+            .parent()
+            .map(|dir| fs::File::open(dir).and_then(|f| f.sync_all()));
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&temporary);
@@ -397,5 +413,24 @@ pub async fn serve() -> io::Result<()> {
             let _permit = permit;
             let _ = request(stream, work).await;
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn interrupted_mode_write_keeps_the_saved_mode_and_never_blocks_the_next_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("bluetooth-mode");
+        save_to(&state, Mode::Nas).unwrap();
+        let saved = fs::read(&state).unwrap();
+        fs::write(dir.path().join("bluetooth-mode.next"), b"air").unwrap();
+        assert_eq!(fs::read(&state).unwrap(), saved);
+        save_to(&state, Mode::Airsim).unwrap();
+        let text = fs::read_to_string(&state).unwrap();
+        assert!(matches!(Mode::parse(text.trim()), Some(Mode::Airsim)));
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 }

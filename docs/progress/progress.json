@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T07:27:18.731386+00:00",
+  "updated_at": "2026-12-23T08:03:27.289282+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6559,6 +6559,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-forwarding-recovery.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:03:27.289282+00:00",
+      "type": "state",
+      "title": "UPD-06 · 状态更新：迁移/写满/掉电边界矩阵",
+      "detail": "修复断电后可能重复转发，以及半截计量文件导致转发停止。短信库、发件队列、计量与配置的写入中断测试通过，真实断电待实机验收，状态不变。",
+      "task_ids": [
+        "UPD-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-power-loss.md"
       ]
     }
   ],

@@ -140,7 +140,8 @@ impl Authority {
             &file_path,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
-        db.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;PRAGMA journal_mode=DELETE;PRAGMA synchronous=FULL;")?;
+        // EXTRA also syncs the journal unlink, so a used nonce survives a power cut.
+        db.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA foreign_keys=ON;PRAGMA journal_mode=DELETE;PRAGMA synchronous=EXTRA;")?;
         let size: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
         if !(512..=65536).contains(&size) {
             return Err(Error::Storage);

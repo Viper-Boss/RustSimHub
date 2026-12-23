@@ -23,6 +23,7 @@ pub(crate) const BASE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/network"
 const OUTPUT: &str = "/run/rustsimhub-network";
 pub(crate) const INPUT: &str = "/run/rustsimhub-network-input";
 const LIMIT: usize = rustsimhub_network_agent::MAX_STATE_BYTES;
+const INTERRUPTED_KEPT: usize = 4;
 
 pub(crate) fn checked(p: &Path, uid: u32, mode: u32) -> Result<Vec<u8>> {
     let f = OpenOptions::new()
@@ -52,6 +53,42 @@ fn directory(p: &str, mode: u32) -> Result<()> {
     }
     Ok(())
 }
+/// A power cut or kill can leave any prefix of an uncommitted file behind. It is
+/// never promoted, and must not stop the next write: this agent also feeds the
+/// route check of SMS forwarding. Divergent private data is kept for inspection.
+fn retire_interrupted(dir: &Path, name: &str, tmp: &Path, mode: u32) -> Result<()> {
+    let m = fs::symlink_metadata(tmp)?;
+    // A cut between creation and chmod leaves fewer bits than the target mode.
+    if !m.is_file()
+        || m.uid() != rustix::process::geteuid().as_raw()
+        || m.nlink() != 1
+        || m.mode() & 0o7777 & !mode != 0
+        || m.len() > LIMIT as u64
+    {
+        return Err("unsafe interrupted network file; retained".into());
+    }
+    // Runtime reports are regenerated every sample. A torn or absent committed
+    // file is not touched here; its own reader decides.
+    let redundant = mode != 0o600
+        || m.len() == 0
+        || fs::read(dir.join(name)).is_ok_and(|saved| fs::read(tmp).is_ok_and(|b| b == saved));
+    if redundant {
+        fs::remove_file(tmp)?;
+    } else {
+        // Newest first. Repeated power cuts cannot fill the data partition.
+        let slot = |n: usize| dir.join(format!(".{name}.interrupted-{n}"));
+        for n in (1..INTERRUPTED_KEPT).rev() {
+            match fs::rename(slot(n), slot(n + 1)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        fs::rename(tmp, slot(1))?;
+        eprintln!("rustsimhub-network-agent: kept an interrupted write of {name} for inspection");
+    }
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
 pub(crate) fn publish(
     dir: &str,
     name: &str,
@@ -63,7 +100,7 @@ pub(crate) fn publish(
         return Err("network report too large".into());
     }
     let tmp = Path::new(dir).join(format!(".{name}.pending"));
-    // The only directory writers are this singleton and Root. Retain unexpected pending data.
+    // The only directory writers are this singleton and Root.
     let create = || {
         OpenOptions::new()
             .write(true)
@@ -73,24 +110,8 @@ pub(crate) fn publish(
     };
     let mut f = match create() {
         Ok(f) => f,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::AlreadyExists
-                && name == "meter.json"
-                && mode == 0o600 =>
-        {
-            // Power loss between fsync and rename can leave the previous
-            // checkpoint twice. Never promote a pending ledger or discard
-            // divergent data. The singleton owns this private directory.
-            let uid = rustix::process::geteuid().as_raw();
-            let committed = checked(&Path::new(dir).join(name), uid, mode)?;
-            if checked(&tmp, uid, mode)? != committed {
-                return Err(e.into());
-            }
-            let ledger: State = serde_json::from_slice(&committed)?;
-            if !ledger.valid() {
-                return Err(e.into());
-            }
-            fs::remove_file(&tmp)?;
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            retire_interrupted(Path::new(dir), name, &tmp, mode)?;
             create()?
         }
         Err(e) => return Err(e.into()),
