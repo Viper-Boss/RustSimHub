@@ -449,8 +449,8 @@
 #fw-queue-state { text-wrap:balance }
 #fw-status-breakdown p > span[data-attention="true"] { color:var(--orange) }
 @container (min-width:760px) {
-  #fw-status-breakdown > div { grid-template-columns:1fr 1.25fr 1fr }
-  #fw-status-breakdown p + p { border-inline-start:1px solid var(--border);padding-inline-start:1rem }
+  #fw-status-breakdown > div { grid-template-columns:1fr 1fr }
+  #fw-status-breakdown p:nth-of-type(even) { border-inline-start:1px solid var(--border);padding-inline-start:1rem }
 }
 @media (max-width:600px) {
   #fw-page-settings .fw-setting > .fw-actions { flex:1 1 100% }

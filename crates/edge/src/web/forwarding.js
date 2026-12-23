@@ -146,6 +146,17 @@ export function processText(s){
  if(s?.enabled===true)return '开关意图为开启，服务尚未确认';
  return '尚未读取转发状态';
 }
+// Attempts and waiting time come from the device clock. This never triggers one.
+export function recoveryText(s){
+ const r=s?.recovery;
+ if(!r||s.enabled!==true||!generation(r.attempts))return '';
+ const tried=r.attempts>0?'已尝试自动恢复 '+r.attempts+' 次':'';
+ if(r.observing===true)return tried&&tried+'，正在观察服务是否稳定';
+ const wait=r.next_attempt_seconds;
+ if(!generation(wait))return tried;
+ const next=wait===0?'有待发消息且线路就绪时自动恢复':wait<60?'约 '+wait+' 秒后自动恢复':'约 '+Math.ceil(wait/60)+' 分钟后自动恢复';
+ return tried?tried+'，'+next:next;
+}
 function viewInput(v,s){
  requireValue(v&&v.generation===s.generation&&v.enabled===s.enabled&&Array.isArray(v.targets)&&v.targets.length<=8&&Array.isArray(v.rules)&&v.rules.length<=32,'配置已变化或响应无效，请重新读取');
  const ids=new Set();
@@ -260,6 +271,9 @@ export class ForwardingPanel {
   const policyEl=this.$('fw-policy-state'),serviceEl=this.$('fw-service-state'),queueEl=this.$('fw-queue-state'),failureEl=this.$('fw-last-failure');
   if(policyEl)policyEl.textContent=!this.sample?'未读取':this.sample.enabled?'已开启':'已关闭';
   if(serviceEl)serviceEl.textContent=processText(this.sample);
+  const recoveryEl=this.$('fw-recovery-state');
+  if(recoveryEl)recoveryEl.textContent=!this.sample?'未读取':[
+   this.sampledAt?'核对于 '+this.sampledAt.toLocaleTimeString('zh-CN',{hour12:false}):'',recoveryText(this.sample)].filter(Boolean).join(' · ')||'—';
   if(queueEl){
    if(!this.sample)queueEl.textContent='—';
    else queueEl.textContent=['queued','in_flight','unknown','failed'].map((key,i)=>{
@@ -325,7 +339,7 @@ export class ForwardingPanel {
    }
   }finally{if(g===this.epoch){this.busy=false;this.update();}}
  }
- status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));return s;}
+ status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));this.sampledAt=s.process_state_verified?new Date():null;return s;}
  manageable(s){return (s.service_management_api===true||s.enabled===false)&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
  async observe(g,command){
   this.current(g);

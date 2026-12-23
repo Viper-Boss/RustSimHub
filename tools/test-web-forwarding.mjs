@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 const source=await readFile(new URL('../crates/edge/src/web/forwarding.js',import.meta.url));
-const {ForwardingPanel,ForwardingQuickTest,policyInput,pendingInput,processText,chatToken}=await import('data:text/javascript;base64,'+source.toString('base64'));
+const {ForwardingPanel,ForwardingQuickTest,policyInput,pendingInput,processText,recoveryText,chatToken}=await import('data:text/javascript;base64,'+source.toString('base64'));
 const id='11111111-1111-4111-8111-111111111111',rule='22222222-2222-4222-8222-222222222222';
 const other='33333333-3333-4333-8333-333333333333';
 const secret='synthetic-only-credential',endpoint='https://example.invalid/notify?key='+secret;
@@ -868,10 +868,29 @@ for(const change of [{generation:2},{enabled:false},{quick_test_active:true}]){
  assert.match(f.$('forwarding-state').textContent,/请刷新配置/);
  assert.equal(f.calls.filter(c=>c.op==='forwarding_recover').length,1);
 }
+{
+ const text=(recovery,enabled=true)=>recoveryText({enabled,recovery});
+ assert.equal(recoveryText({enabled:true}),'');assert.equal(text(null),'');
+ assert.equal(text({attempts:3,observing:false,next_attempt_seconds:300},false),'');
+ assert.equal(text({attempts:'<b>',next_attempt_seconds:1}),'');
+ assert.equal(text({attempts:0,observing:false,next_attempt_seconds:14}),'约 14 秒后自动恢复');
+ assert.equal(text({attempts:4,observing:false,next_attempt_seconds:241}),'已尝试自动恢复 4 次，约 5 分钟后自动恢复');
+ assert.equal(text({attempts:4,observing:false,next_attempt_seconds:0}),'已尝试自动恢复 4 次，有待发消息且线路就绪时自动恢复');
+ assert.equal(text({attempts:1,observing:true,next_attempt_seconds:null}),'已尝试自动恢复 1 次，正在观察服务是否稳定');
+ let up=false;
+ const f=fixture({existing:true,onRequest:c=>c.op==='forwarding_status'?{...f.status(),enabled:true,state:up?'running':'awaiting_service',
+  process_state_verified:up,recovery:up?null:{attempts:4,observing:false,last_attempt_seconds:59,next_attempt_seconds:241}}:undefined});
+ f.apply({enabled:true,targets:[{id,destination:{kind:'webhook',url:endpoint}}],rules:f.view().rules},1);
+ await f.read();
+ assert.equal(f.$('fw-recovery-state').textContent,'已尝试自动恢复 4 次，约 5 分钟后自动恢复');
+ up=true;await f.read();
+ assert.match(f.$('fw-recovery-state').textContent,/^核对于 \d{1,2}:\d{2}:\d{2}$/);
+ assert.equal(f.calls.filter(c=>c.op==='forwarding_recover').length,0);
+}
 console.log('PASS: explicit forwarding recovery, status breakdown, duplicate-click lock, and concurrent-disable denial behave safely.');
 for(const htmlPath of ['../crates/edge/src/web/index.html','../crates/edge/src/web/workspace/index.html']){
  const html=await readFile(new URL(htmlPath,import.meta.url),'utf8');
- for(const domId of ['forwarding-recover','fw-scope','fw-policy-state','fw-service-state','fw-queue-state','fw-last-failure']){
+ for(const domId of ['forwarding-recover','fw-scope','fw-policy-state','fw-service-state','fw-recovery-state','fw-queue-state','fw-last-failure']){
   assert.ok(html.includes(`id="${domId}"`),`${htmlPath} must include #${domId}`);
  }
 }

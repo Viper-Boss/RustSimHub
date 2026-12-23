@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T07:13:17.779489+00:00",
+  "updated_at": "2026-12-23T07:27:18.731386+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6547,6 +6547,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-cleanup-scope.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T07:27:18.731386+00:00",
+      "type": "state",
+      "title": "FWD-14 · 状态更新：断网与固定出口恢复",
+      "detail": "转发服务长时间中断后每 5 分钟继续自动恢复，进程稳定 60 秒才清零次数。隔离测试通过，Wi-Fi、USB、DNS 中断仍待实机验收，状态不变。",
+      "task_ids": [
+        "FWD-14"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-forwarding-recovery.md"
       ]
     }
   ],
