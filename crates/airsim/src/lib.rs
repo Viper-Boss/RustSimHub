@@ -34,6 +34,8 @@ pub const HEADER_SIGNATURE: &str = "X-AirSIM-VoWLAN-Signature";
 /// Opens a PCM connection; `PCM_READY` is the gateway's reply.
 pub const PCM_MAGIC: &str = "AIRSIMVWL1";
 pub const PCM_READY: &str = "AIRSIMREADY";
+/// Opens a PCM connection that names the one call it is for (app 0.9.12).
+pub const PCM_CALL_MAGIC: &str = "AIRSIMVWL2";
 
 /// Mono signed 16-bit little-endian audio in 20 ms frames. The released app
 /// speaks 8 kHz; 16 kHz is kept selectable for a future app version.
@@ -180,6 +182,39 @@ pub fn dial_proof(
     )
 }
 
+/// What became of one earlier dial request, bound to the lookup asking for it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OperationStatus<'a> {
+    pub operation_id: &'a str,
+    pub status: &'a str,
+    pub android_id: &'a str,
+    pub backend_id: &'a str,
+    pub call_state: &'a str,
+    pub ended_at: &'a str,
+}
+pub fn operation_proof(
+    secret: &[u8],
+    nonce: &str,
+    agent_id: &str,
+    operation: &OperationStatus<'_>,
+) -> String {
+    sign(
+        secret,
+        &[
+            "AIRSIM-OPERATION1",
+            nonce,
+            agent_id,
+            operation.operation_id,
+            operation.status,
+            operation.android_id,
+            operation.backend_id,
+            operation.call_state,
+            operation.ended_at,
+        ]
+        .join("\n"),
+    )
+}
+
 /// Lets a manually paired app trust the returned ports.
 pub fn direct_route_proof(
     secret: &[u8],
@@ -276,6 +311,67 @@ pub fn parse_pcm_preface(line: &str) -> Result<PcmPreface, Error> {
 /// What a PCM preface signature covers.
 pub fn pcm_canonical(preface: &PcmPreface) -> String {
     canonical("PCM", "/v1/pcm", b"", preface.timestamp, &preface.nonce)
+}
+
+/// `AIRSIMVWL2 <timestamp> <nonce> <signature> <base64 binding>\n`, where the
+/// binding is `agent_id\nbackend_call_id\nandroid_id`. An app that lost its
+/// audio reconnects with this line, so it can never be joined to a later call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PcmCallPreface {
+    pub preface: PcmPreface,
+    pub agent_id: String,
+    pub backend_id: String,
+    pub android_id: String,
+}
+
+pub fn parse_pcm_call_preface(line: &str) -> Result<PcmCallPreface, Error> {
+    if line.len() > 1024 {
+        return Err(Error::Invalid);
+    }
+    let (head, encoded) = line
+        .strip_suffix('\n')
+        .and_then(|body| body.rsplit_once(' '))
+        .ok_or(Error::Invalid)?;
+    let head = head.strip_prefix(PCM_CALL_MAGIC).ok_or(Error::Invalid)?;
+    // Apart from the binding the fields are those of the first version.
+    let preface = parse_pcm_preface(&format!("{PCM_MAGIC}{head}\n"))?;
+    // Canonical padded base64 only, as both platforms' encoders write it.
+    let binding = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .ok_or(Error::Invalid)?;
+    let ids: Vec<&str> = binding.split('\n').collect();
+    let [agent, backend, android] = ids[..] else {
+        return Err(Error::Invalid);
+    };
+    if ids
+        .iter()
+        .any(|id| id.trim().is_empty() || id.len() > 128 || id.contains(['\r', '\0']))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(PcmCallPreface {
+        preface,
+        agent_id: agent.to_owned(),
+        backend_id: backend.to_owned(),
+        android_id: android.to_owned(),
+    })
+}
+
+/// What a call-bound PCM preface signature covers.
+pub fn pcm_call_canonical(call: &PcmCallPreface) -> String {
+    canonical(
+        "PCM",
+        "/v2/pcm/call",
+        format!(
+            "{}\n{}\n{}",
+            call.agent_id, call.backend_id, call.android_id
+        )
+        .as_bytes(),
+        call.preface.timestamp,
+        &call.preface.nonce,
+    )
 }
 
 #[cfg(test)]

@@ -34,11 +34,15 @@ pub(crate) struct Stats {
 }
 impl Stats {
     pub(crate) fn radio(&self, line: LineEpoch) -> Option<&Radio> {
+        self.radio_with_age(line).map(|(radio, _)| radio)
+    }
+    pub(crate) fn radio_with_age(&self, line: LineEpoch) -> Option<(&Radio, Duration)> {
         let sample = self.radio.as_ref()?;
+        let age = sample.seen.elapsed();
         (sample.line == line
-            && sample.seen.elapsed() < Duration::from_secs(15)
+            && age < Duration::from_secs(15)
             && watch::valid(&sample.guard, sample.fence))
-        .then_some(&sample.value)
+        .then_some((&*sample.value, age))
     }
 }
 pub(crate) type Metrics = Arc<Mutex<Stats>>;
