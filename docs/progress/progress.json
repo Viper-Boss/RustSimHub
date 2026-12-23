@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T08:58:47.886739+00:00",
+  "updated_at": "2026-12-23T09:45:30.830092+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6595,6 +6595,30 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-status-light.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T09:45:30.680193+00:00",
+      "type": "state",
+      "title": "NET-05 · 状态更新：真实速率/流量/切换和掉电",
+      "detail": "修复开机校时前的计量中断、未来时钟与漫游断开，增加上期用量；隔离测试通过，待换卡后实机验收",
+      "task_ids": [
+        "NET-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-reliability-9-14-16.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T09:45:30.830092+00:00",
+      "type": "state",
+      "title": "REMOTE-07 · 状态更新：远程一键诊断与支持说明",
+      "detail": "一键诊断、设备健康、性能趋势与统一通知的源码和隔离测试完成，待实机验收",
+      "task_ids": [
+        "REMOTE-07"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-device-health.md"
       ]
     }
   ],

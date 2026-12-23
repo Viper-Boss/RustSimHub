@@ -102,6 +102,19 @@ pub struct Receipt {
     pub failure_reason: Option<crate::Failure>,
 }
 
+/// Deliveries of one line that need attention, without content or target.
+#[derive(Debug, Serialize)]
+pub struct Issue {
+    pub line: u64,
+    pub state: State,
+    pub count: u64,
+    pub latest_seq: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::Failure>,
+}
+
 // Never Debug: contains the immutable destination, credentials and SMS payload.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1060,6 +1073,42 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         self.read_receipts("WHERE j.seq>? ORDER BY j.seq LIMIT ?", after, limit)
     }
 
+    /// Owner-run tests are left out: their result was shown when they ran.
+    pub fn issues(&self) -> Result<Vec<Issue>> {
+        let mut statement = self.conn.prepare(
+            "SELECT g.line,g.state,g.n,g.seq,d.recorded_at,f.reason FROM
+             (SELECT line,state,count(*) n,max(seq) seq FROM jobs
+              WHERE state IN('failed','unknown') AND purpose!='test' GROUP BY line,state) g
+             LEFT JOIN receipt_display d ON d.seq=g.seq
+             LEFT JOIN receipt_failure f ON f.seq=g.seq ORDER BY g.seq DESC LIMIT 32",
+        )?;
+        let rows = statement.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                log::parse_failure(r.get(5)?),
+            ))
+        })?;
+        rows.map(|row| {
+            let (line, state, count, seq, latest_at, reason) = row?;
+            Ok(Issue {
+                line: line as u64,
+                state: if state == "failed" {
+                    State::Failed
+                } else {
+                    State::Unknown
+                },
+                count: count as u64,
+                latest_seq: seq.to_string(),
+                latest_at: latest_at.filter(|at| *at > 0),
+                reason,
+            })
+        })
+        .collect()
+    }
     pub fn recent_receipts(&self, before: Option<i64>, limit: usize) -> Result<Vec<Receipt>> {
         if before.is_some_and(|seq| seq <= 0) || !(1..=32).contains(&limit) {
             return Err(Error::Invalid);

@@ -1139,6 +1139,59 @@ def verify_phone_readonly(page):
     page.wait_for_function("()=>!document.querySelector('#phone-dial').disabled")
     print('PASS uninstalled and read-only call control, SMS separation and restoration')
 
+def verify_device_health(page):
+    fixture('ready')
+    page.evaluate("location.hash='hardware'")
+    page.locator('#page-hardware.active').wait_for()
+    click(page,'refreshButton')
+    expect(page.locator('#deviceHealthState')).to_have_text('2 项需处理')
+    charts=page.locator('#healthCharts .health-chart')
+    expect(charts).to_have_count(6)
+    expect(page.locator('#healthGaps')).to_contain_text('缺测 2 段')
+    assert page.locator('#healthCharts .health-gap').count()==12
+    page.locator('[data-health-window="1440"]').click()
+    expect(page.locator('[data-health-window="1440"]')).to_have_attribute('aria-pressed','true')
+    page.wait_for_function("()=>+document.querySelector('#healthCursor').max>200")
+    latest=page.locator('#healthTrendState').text_content()
+    page.locator('#healthCursor').press('Home')
+    assert page.locator('#healthTrendState').text_content()!=latest
+    page.locator('#healthTableBox summary').click()
+    # The toggle event arrives after the click returns.
+    page.wait_for_function("()=>document.querySelectorAll('#healthTable tr').length>200")
+    page.locator('#healthTableBox summary').click()
+    page.locator('[data-health-window="60"]').click()
+    # The bell groups by line. Reading it here changes nothing on the device.
+    expect(page.locator('#notificationCount')).to_have_text('6')
+    click(page,'notificationButton')
+    expect(page.locator('#deviceNotices h3')).to_have_text(['设备','线路 7 · 当前 SIM','线路 4 · 以前的 SIM'])
+    click(page,'markRead')
+    expect(page.locator('#notificationCount')).to_be_hidden()
+    page.locator('#deviceNotices a[href="#forwarding"]').first.click()
+    page.locator('#page-forwarding.active').wait_for()
+    expect(page.locator('#notificationDrawer')).not_to_have_class('drawer-backdrop open')
+    page.evaluate("location.hash='tools'")
+    page.locator('#page-tools.active').wait_for()
+    before=len(fixture()['calls'])
+    click(page,'diagnoseRun')
+    expect(page.locator('#diagnoseResult .diagnose-area')).to_have_count(3)
+    changed=[c['op'] for c in fixture()['calls'][before:] if c['op'].startswith(('set_','submit_','prepare_','delete_'))]
+    assert changed==[],changed
+    with page.expect_download() as download:
+        click(page,'diagnoseDownload')
+    report=json.loads(Path(download.value.path()).read_text())
+    assert report['format']=='rustsimhub-diagnosis' and len(report['areas'])==3
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    # A refused read clears old results instead of presenting them as current.
+    fixture('health-denied')
+    click(page,'diagnoseRun')
+    expect(page.locator('#diagnoseState')).to_have_text('需要所有者账户才能查看')
+    expect(page.locator('#diagnoseActions')).to_be_hidden()
+    expect(page.locator('#notificationCount')).to_be_hidden()
+    fixture('ready')
+    page.evaluate("location.hash='hardware'")
+    page.locator('#page-hardware.active').wait_for()
+    print('PASS device health, unmeasured intervals, notices by line, redacted diagnosis and refused reads')
+
 def verify_forward_access(page):
     def enter(mode):
         page.evaluate("location.hash='hardware'")
@@ -1863,6 +1916,8 @@ def verify_workspace(browser):
                 verify_call_paging(page)
                 verify_phone(page)
                 verify_manual_phone(page)
+            if name == 'hardware' and width == 390:
+                verify_device_health(page)
             if name == 'sim':
                 verify_data_roaming(page,width)
             if name == 'events':

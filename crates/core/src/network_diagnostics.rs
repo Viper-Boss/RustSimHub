@@ -64,7 +64,7 @@ pub(crate) fn snapshot() -> Result<Value> {
 
 // The optional network agent may be absent. WLAN counters are passive and
 // never grant access to policy, active probes or modem controls.
-fn wifi_counters(root: &Path) -> Option<Value> {
+pub(crate) fn wifi_counters(root: &Path) -> Option<Value> {
     fn number(path: &Path) -> Option<u64> {
         let mut raw = String::new();
         fs::File::open(path)

@@ -273,3 +273,38 @@ fn reads_are_accepted_while_receipts_are_being_queried() {
     // The read made in between is kept, not overwritten by the older view.
     assert_eq!(d.after(0), with_base(CALL_ONLY));
 }
+
+#[test]
+fn only_a_missed_call_stays_unread_whatever_was_forwarded() {
+    use rustsimhub_storage::CallNotificationKind::*;
+    let mut device = Device::new();
+    let from = device.handle().call_notification_head().unwrap();
+    let missed = device.missed("rang-out");
+    device.call("picked-up", 3);
+    device.call("picked-up", 4);
+    device.call("picked-up", 7);
+    // A second caller gives up while the first call goes on.
+    device.call("first", 3);
+    device.call("first", 4);
+    let waiting = {
+        device.call("second", 6);
+        device.call("second", 7)
+    };
+    device.call("first", 7);
+    let notices = device.handle().call_notifications_after(from, 16).unwrap();
+    let kinds: Vec<_> = notices.iter().map(|n| n.kind).collect();
+    assert_eq!(kinds, [Missed, Answered, Missed, Answered]);
+    // Every notice was delivered. Delivery is not the owner reading it.
+    for notice in &notices {
+        device.receipts.push((notice.id.clone(), true, true));
+    }
+    assert_eq!(device.after(0), with_base(CALL_ONLY));
+    let unread = |d: &Device| unread_missed_in(&d.state.lock().unwrap()).unwrap();
+    assert_eq!(unread(&device), [missed.clone(), waiting.clone()].into());
+    device.mark(false, &missed);
+    device.after(0);
+    assert_eq!(unread(&device), [waiting.clone()].into());
+    device.mark(false, &waiting);
+    device.after(0);
+    assert!(unread(&device).is_empty());
+}

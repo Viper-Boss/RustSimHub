@@ -743,6 +743,10 @@ async fn ipc_requires_proof_and_checks_revocation_even_from_same_uid() {
         AuthCommand::ProcessList {
             token: "0".repeat(64),
         },
+        AuthCommand::DeviceHealth {
+            token: "0".repeat(64),
+            window_minutes: Some(60),
+        },
         AuthCommand::InboxRecent {
             token: "0".repeat(64),
             before: None,

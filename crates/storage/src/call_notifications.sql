@@ -21,7 +21,7 @@ CREATE TEMP TRIGGER clock_begin AFTER INSERT ON main.calls
 WHEN NEW.state!=7 AND NEW.availability='observed'
 BEGIN
  INSERT INTO call_clock(call_id,started,connected,continuous)
- VALUES(NEW.id,unixepoch(),NULL,NEW.state IN (0,1,2,3));
+ VALUES(NEW.id,unixepoch(),NULL,NEW.state IN (0,1,2,3,6));
 END;
 CREATE TEMP TRIGGER clock_update AFTER UPDATE OF state,availability ON main.calls
 WHEN OLD.state!=7
@@ -31,14 +31,14 @@ BEGIN
   unixepoch()<COALESCE(connected,started) OR
   NOT EXISTS(SELECT 1 FROM clock_live WHERE id=NEW.id));
  UPDATE call_clock SET connected=unixepoch() WHERE call_id=NEW.id AND connected IS NULL
- AND NEW.state=4 AND continuous AND OLD.state IN (0,1,2,3);
+ AND NEW.state=4 AND continuous AND OLD.state IN (0,1,2,3,6);
  UPDATE call_clock SET ended=unixepoch() WHERE call_id=NEW.id AND NEW.state=7
  AND NEW.availability='observed' AND continuous;
  DELETE FROM clock_live WHERE id=NEW.id AND (NEW.state=7 OR NEW.availability!='observed');
 END;
 CREATE TEMP TABLE clock_live(id TEXT PRIMARY KEY) STRICT;
 CREATE TEMP TRIGGER clock_live_begin AFTER INSERT ON main.calls
-WHEN NEW.state IN (0,1,2,3) AND NEW.availability='observed'
+WHEN NEW.state IN (0,1,2,3,6) AND NEW.availability='observed'
 BEGIN
  INSERT INTO clock_live VALUES(NEW.id);
 END;
@@ -90,7 +90,7 @@ END;
 CREATE TEMP TRIGGER notify_control AFTER UPDATE OF phase ON main.call_operations
 WHEN NEW.phase='permitted' AND NEW.action IN ('accept','hangup')
  AND EXISTS(SELECT 1 FROM calls WHERE id=NEW.call_id AND direction=1
-            AND state=3 AND availability='observed')
+            AND state IN (3,6) AND availability='observed')
 BEGIN
  UPDATE call_watch SET control_id=NEW.id,rejected=0 WHERE call_id=NEW.call_id;
 END;
@@ -110,6 +110,8 @@ BEGIN
  WHERE call_id=NEW.call_id AND control_id=NEW.id AND pending_end IS NOT NULL;
 END;
 
+-- State 6 is a second caller waiting during another call. Unanswered, it is
+-- missed like any other, as the status light already reports.
 CREATE TEMP TRIGGER notify_finish AFTER UPDATE OF state ON main.calls
 WHEN OLD.state!=7 AND NEW.state=7 AND NEW.availability='observed'
 BEGIN
@@ -120,10 +122,10 @@ BEGIN
         strftime('%Y-%m-%dT%H:%M:%SZ','now')
  FROM call_watch WHERE call_id=NEW.id AND (
    (NEW.direction=2 AND dialed) OR
-   (NEW.direction=1 AND (connected OR (OLD.state=3 AND (control_id IS NULL OR rejected))))
+   (NEW.direction=1 AND (connected OR (OLD.state IN (3,6) AND (control_id IS NULL OR rejected))))
  );
  UPDATE call_watch SET pending_end=strftime('%Y-%m-%dT%H:%M:%SZ','now')
- WHERE call_id=NEW.id AND OLD.state=3 AND NOT connected AND NOT rejected
+ WHERE call_id=NEW.id AND OLD.state IN (3,6) AND NOT connected AND NOT rejected
  AND EXISTS(SELECT 1 FROM call_operations WHERE id=control_id
             AND action='hangup' AND phase='permitted' AND state='submitting');
  DELETE FROM call_watch WHERE call_id=NEW.id AND pending_end IS NULL;

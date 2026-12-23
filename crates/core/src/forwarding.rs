@@ -197,6 +197,24 @@ impl Controller {
             .map_err(|_| Error::Storage)?;
         Ok(())
     }
+    /// Failed and unconfirmed deliveries by line. Codes and counts only.
+    pub(crate) fn delivery_issues(&self, auth: &Auth) -> Result<Vec<rustsimhub_forwarder::Issue>> {
+        let mut state = self.0.try_lock().map_err(|_| Error::Busy)?;
+        if state.queue.is_none() {
+            match fs::symlink_metadata(&state.directory) {
+                Ok(_) => state.queue = Some(denied(Queue::open_current(&state.directory, auth))?),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+                Err(_) => return Err(Error::Storage),
+            }
+        }
+        denied(
+            state
+                .queue
+                .as_ref()
+                .ok_or(Error::Storage)?
+                .issues_current(auth),
+        )
+    }
     pub async fn run_recovery(&self, auth: Arc<Mutex<Auth>>) {
         if let Some(coordinator) = self.1.as_ref() {
             coordinator.run_recovery(self, auth).await;

@@ -463,6 +463,26 @@ pub(crate) fn missed_read_flags<'a>(ids: impl Iterator<Item = &'a str>) -> Vec<S
         .collect()
 }
 
+/// Missed calls on the current line that keep the light on. `None` if the
+/// ledger is not ready, which is not the same as no missed calls.
+pub(crate) fn unread_missed() -> Option<BTreeSet<String>> {
+    unread_missed_in(&*state().lock().ok()?)
+}
+
+fn unread_missed_in(s: &State) -> Option<BTreeSet<String>> {
+    let (ledger, snapshot) = (s.ledger.as_ref()?, s.snapshot.as_ref()?);
+    Some(
+        snapshot
+            .calls
+            .iter()
+            .filter(|(_, direction, phase)| *direction == 1 && *phase == 7)
+            .map(|(id, ..)| id)
+            .filter(|id| !ledger.connected.contains(*id) && !ledger.calls.contains(*id))
+            .cloned()
+            .collect(),
+    )
+}
+
 pub(crate) fn annotate_missed(page: &mut serde_json::Value) {
     let Ok(s) = state().lock() else { return };
     let (Some(ledger), Some(snapshot), Some(rows)) =

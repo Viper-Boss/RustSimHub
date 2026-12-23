@@ -548,6 +548,12 @@ pub enum AuthCommand {
     SystemStatus {
         token: String,
     },
+    /// Owner only. Checks and notices as fixed codes, with an optional trend.
+    DeviceHealth {
+        token: String,
+        #[serde(default)]
+        window_minutes: Option<u16>,
+    },
     GnssStatus {
         token: String,
     },
@@ -1953,6 +1959,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::UnlockSimPin { token, .. }
         | AuthCommand::SetSimPinAuto { token, .. }
         | AuthCommand::SystemStatus { token }
+        | AuthCommand::DeviceHealth { token, .. }
         | AuthCommand::GnssStatus { token }
         | AuthCommand::ProcessList { token }
         | AuthCommand::DataRoamingStatus { token }

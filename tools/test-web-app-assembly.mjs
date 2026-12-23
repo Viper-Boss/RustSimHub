@@ -6,6 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import { deviceHealth } from './fixtures/device-health.mjs';
 const web=new URL('../crates/edge/src/web/',import.meta.url);
 const linux=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
 const csp=linux.match(/\("content-security-policy","([^"]+)"\)/)?.[1];assert(csp,'Actual default CSP required');
@@ -50,6 +51,7 @@ async function handle(c){
  case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};
  case 'line_status':return {status:'ready',line:7};
  case 'system_status':return {schema:1,firmware_version:'0.1.0',model:null,kernel:null,os:null,cpu_cores:null,cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,storage_total_bytes:null,storage_free_bytes:null,temperature_c:null,uptime_seconds:null};
+ case 'device_health':return deviceHealth(c.window_minutes);
  case 'call_status':return {available:true,active_calls:0,live_calls:[]};
  case 'inbox':return {messages:[],cursor:null};
  case 'inbox_recent':return {messages:[],cursor:null,total:0};

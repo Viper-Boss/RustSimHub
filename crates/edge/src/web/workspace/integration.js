@@ -5,6 +5,7 @@ import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
+import { DeviceHealth } from './device-health.js';
 import { DailyPhone, checkedCallOperation } from '/phone.js';
 import { SmsManager, smsBodyText } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
@@ -649,6 +650,11 @@ export class DeviceIntegration {
       api:this.api, current:epoch => this.current(epoch), epoch:() => this.viewEpoch,
       refresh:() => this.refreshStatus(), open:() => this.openModal('policyModal'), toast:this.toast
     });
+    this.health = new DeviceHealth({
+      document, storage:localStorage, toast:this.toast,
+      read:(command,current) => this.readSnapshot(command,current), current:() => this.real, active:() => this.activePage,
+      copy:(value,message) => this.copyText(value,message), download:(value,name) => this.downloadJson(value,name)
+    });
     this.configurationState = new ConfigurationState({document,root:$('workspaceConfiguration'),read:null});
     this.configurationIndicator = new ConfigurationIndicator(command => {
       const token = this.api.token, epoch = this.viewEpoch;
@@ -924,6 +930,7 @@ export class DeviceIntegration {
       this.renderCallMeta([],null);
       this.resetCallNumberState({ clearCache: true, bumpAuth: true });
       this.clearSystemReadings();
+      this.health.reset();
       this.resetForwardingHealth();
       this.clearPrepaid();
       this.clearSimPin();
@@ -2124,6 +2131,7 @@ export class DeviceIntegration {
     if (page === 'security') void this.loadSecurityPage();
     if (page === 'events') { this.renderEvents(); this.renderDeviceEvents(); void this.readDeviceEvents(); }
     if (page === 'forwarding') void this.forwardPanel.enter();
+    if (page === 'hardware' && this.real) void this.health.refresh(true);
     if (page === 'processes') this.readProcesses().catch(error => { $('processState').textContent = error.message; });
     if (page === 'tools') {
       this.configurationState.read = options => this.readConfiguration(options);
@@ -2139,6 +2147,7 @@ export class DeviceIntegration {
     if (!this.real) { this.openLogin(); return; }
     const reads = [this.refreshStatus(true), this.refreshLists(false,true)];
     if (this.activePage === 'processes') reads.push(this.readProcesses());
+    if (this.activePage === 'hardware') reads.push(this.health.refresh(true));
     if (this.activePage === 'forwarding') reads.push(this.forwardPanel.refresh());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
@@ -2248,6 +2257,7 @@ export class DeviceIntegration {
     if (publishCall && call.status!=='fulfilled') failures.push('通话');
     const issue = failures.join('、');
     $('syncTime').textContent = issue ? issue+'更新失败' : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
+    if (responded) this.health?.poll();
     if (issue !== (this.statusIssue || '')) {
       this.statusIssue = issue;
       if (issue) this.emit('状态更新失败：'+issue,'n');
@@ -5239,11 +5249,13 @@ export class DeviceIntegration {
   }
 
   downloadDiagnostics() {
-    const report = $('diagnosticsReport').open ? this.renderDiagnostics() : this.diagnosticsSnapshot();
+    this.downloadJson($('diagnosticsReport').open ? this.renderDiagnostics() : this.diagnosticsSnapshot(),'rustsimhub-diagnostics.json');
+  }
+  downloadJson(report, name) {
     const url = URL.createObjectURL(new Blob([report+'\n'],{type:'application/json'}));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'rustsimhub-diagnostics.json';
+    link.download = name;
     document.body.append(link);
     try { link.click(); }
     finally {

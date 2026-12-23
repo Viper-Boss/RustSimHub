@@ -1721,3 +1721,55 @@ fn notice_keys_remain_private_and_do_not_hide_sms_with_the_same_rule_id() {
     );
     assert_eq!(enqueue(&mut q, daily).id, first.id);
 }
+
+#[test]
+fn issues_are_grouped_by_line_and_leave_out_tests_and_settled_work() {
+    let (_dir, queue) = enabled();
+    assert!(queue.issues().unwrap().is_empty());
+    let add = |line: i64, state: &str, purpose: &str, reason: Option<&str>| {
+        let job = id();
+        queue
+            .conn
+            .execute(
+                "INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,purpose)
+                 VALUES(?1,?1,?2,?2,1,?3,'queued',?4)",
+                params![job, TARGET, line, purpose],
+            )
+            .unwrap();
+        let seq = queue.conn.last_insert_rowid();
+        queue
+            .conn
+            .execute("UPDATE jobs SET state=? WHERE seq=?", params![state, seq])
+            .unwrap();
+        if let Some(reason) = reason {
+            queue
+                .conn
+                .execute(
+                    "INSERT OR REPLACE INTO receipt_failure(seq,reason) VALUES(?,?)",
+                    params![seq, reason],
+                )
+                .unwrap();
+        }
+        seq
+    };
+    add(1, "failed", "sms", None);
+    add(1, "confirmed", "sms", None);
+    let first = add(1, "failed", "sms", Some("connect"));
+    add(2, "failed", "test", None);
+    add(2, "cancelled", "sms", None);
+    let second = add(2, "unknown", "sms", None);
+    let issues = queue.issues().unwrap();
+    let rows: Vec<_> = issues
+        .iter()
+        .map(|i| (i.line, i.state, i.count, i.latest_seq.clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, State::Unknown, 1, second.to_string()),
+            (1, State::Failed, 2, first.to_string())
+        ]
+    );
+    assert_eq!(issues[1].reason, Some(crate::Failure::Connect));
+    assert!(issues.iter().all(|i| i.latest_at.is_some()));
+}

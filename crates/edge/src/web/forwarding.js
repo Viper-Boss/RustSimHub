@@ -19,7 +19,7 @@ const chatKinds={dingtalk:{key:'access_token（或粘贴完整 Webhook 地址）
 const tokenText=s=>typeof s==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(s);
 export function chatToken(kind,value){const s=String(value??'').trim(),m=/^https:\/\//.test(s)?chatKinds[kind]?.from?.exec(s):null;return m?m[1]:s;}
 const states={queued:'排队中',in_flight:'递送中',confirmed:'已确认',failed:'失败',unknown:'结果不确定，不会自动重发',cancelled:'已取消'};
-const failureHints={
+export const failureHints={
  connect:'未能连接投递目标，请在设备上核对网络、DNS 和目标地址。',
  tls:'未能建立安全连接，请核对目标地址、服务证书和设备时间。',
  invalid_request:'投递请求无效，请核对通道配置和消息格式。',

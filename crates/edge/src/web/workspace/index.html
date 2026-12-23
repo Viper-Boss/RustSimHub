@@ -181,7 +181,7 @@
       <button class="icon-button" id="safeButton" aria-label="脱敏快照" title="脱敏快照"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></button>
       <button class="icon-button" id="refreshButton" aria-label="刷新数据" title="刷新数据"><svg class="i"><use href="#i-refresh"/></svg></button>
       <button class="icon-button theme-button" id="themeButton" aria-label="选择配色主题" title="配色主题"><svg class="i"><use href="#i-sun"/></svg></button>
-      <button class="icon-button notification-button" id="notificationButton" aria-label="通知" title="通知"><svg class="i"><use href="#i-bell"/></svg><i></i></button>
+      <button class="icon-button notification-button" id="notificationButton" aria-label="通知" title="通知"><svg class="i"><use href="#i-bell"/></svg><b class="notification-count" id="notificationCount" hidden></b></button>
       <button class="owner-button" id="ownerButton" aria-labelledby="ownerTitle ownerAction"><span aria-hidden="true"><svg class="i"><use href="#i-shield"/></svg></span><div><strong id="ownerTitle">账户</strong><small id="ownerAction">登录设备</small></div><svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
     </div>
   </header>
@@ -836,6 +836,24 @@
           <small id="hwTempState">等待采样</small>
         </article>
       </div>
+      <article class="card device-health-card">
+        <div class="card-head"><div><h3>设备健康</h3><p id="deviceHealthTime" role="status">登录后读取</p></div><span class="pill neutral" id="deviceHealthState">待读取</span></div>
+        <ul class="health-list" id="deviceHealthRows"></ul>
+        <p class="muted-copy" id="deviceHealthOk"></p>
+      </article>
+      <article class="card health-trend-card">
+        <div class="card-head"><div><h3>性能趋势</h3><p id="healthTrendState" role="status">打开本页后读取</p></div>
+          <div class="resource-window" id="healthWindows" role="group" aria-label="趋势时间范围">
+            <button type="button" data-health-window="60" aria-pressed="true">1 小时</button>
+            <button type="button" data-health-window="360" aria-pressed="false">6 小时</button>
+            <button type="button" data-health-window="1440" aria-pressed="false">24 小时</button>
+          </div></div>
+        <div class="health-charts" id="healthCharts"></div>
+        <input type="range" id="healthCursor" aria-label="选择采样时间" min="0" max="0" value="0" disabled>
+        <p class="health-gap-note"><i aria-hidden="true"></i><span id="healthGaps"></span></p>
+        <p class="muted-copy">设备每分钟采样一次，保存在内存中。重启设备或业务服务后重新开始。</p>
+        <details id="healthTableBox"><summary>以表格查看</summary><div class="health-table"><table><thead><tr><th scope="col">时间</th><th scope="col">处理器</th><th scope="col">内存</th><th scope="col">温度</th><th scope="col">系统盘</th><th scope="col">数据分区</th><th scope="col">Wi-Fi 接收</th><th scope="col">Wi-Fi 发送</th><th scope="col">移动接收</th><th scope="col">移动发送</th></tr></thead><tbody id="healthTable"></tbody></table></div></details>
+      </article>
       <div class="settings-grid"><article class="card"><div class="card-head"><h3>设备信息</h3><span class="pill success">Linux</span></div><div class="info-list"><div><span>设备型号</span><strong id="hwModel">—</strong></div><div><span>在线核心</span><strong id="hwCores">—</strong></div><div><span>操作系统</span><strong id="hwOs">—</strong></div><div><span>内核版本</span><strong id="hwKernel">—</strong></div><div><span>当前固件</span><strong id="hwVersion">—</strong></div><div><span>应用分区</span><strong id="hwAppSpace">—</strong></div><div><span>运行时间</span><strong id="hwUptime">—</strong></div><div><span>1 分钟负载</span><strong id="hwLoad">—</strong></div></div></article><article class="card"><div class="card-head"><h3>资源趋势</h3><span class="muted-copy" id="hwTrendState">等待采样</span></div>
         <div class="resource-chart">
           <div class="resource-window" role="group" aria-label="资源趋势采样范围">
@@ -991,6 +1009,11 @@
     <section class="page" id="page-tools">
       <div class="page-heading"><div><div class="eyebrow">维护与扩展</div><h1>工具与诊断</h1><p>测试、回执、远程接入与历史记录。</p></div><span class="pill neutral large-pill">谨慎操作</span></div>
       <article class="card test-center-card"><div class="card-head"><div><h3>一键测试</h3><p>所有测试都需要你手动开始，不会自动拨号或发短信。</p></div><span class="pill neutral" id="testState">待命</span></div><div class="test-grid"><button data-test="check"><span class="metric-icon lime"><svg class="i"><use href="#i-shield"/></svg></span><strong>检查状态</strong><small>只读取，不拨号、不发短信</small></button><button data-test="outgoing"><span class="metric-icon teal"><svg class="i"><use href="#i-phone"/></svg></span><strong>测试拨出</strong><small>10010 · 约 30 秒自动挂断</small></button><button data-test="incoming"><span class="metric-icon orange"><svg class="i"><use href="#i-bell"/></svg></span><strong>测试来电</strong><small>开始后用另一部手机拨入</small></button><button data-test="sms"><span class="metric-icon blue"><svg class="i"><use href="#i-message"/></svg></span><strong>测试短信</strong><small>10010 / CXYE · 确认后发送一次</small></button><button data-test="forwarding"><span class="metric-icon lime"><svg class="i"><use href="#i-forward"/></svg></span><strong>测试 Bark</strong><small>只发合成通知 · 自动关闭</small></button></div><p id="testMediaState" class="muted" role="status"></p><pre aria-live="polite" id="testReport" class="raw-output">选择测试后，这里会显示步骤与结果。</pre><div class="inline-actions"><button class="button secondary" id="testCopy">复制测试结果</button><button class="button secondary danger-text" id="testStop" disabled>停止当前测试</button></div></article>
+      <article class="card diagnose-card">
+        <div class="card-head"><div><h3>一键诊断</h3><p id="diagnoseState" role="status">尚未诊断</p></div><button class="button primary" type="button" id="diagnoseRun">开始诊断</button></div>
+        <div class="diagnose-result" id="diagnoseResult"></div>
+        <div class="inline-actions" id="diagnoseActions" hidden><button class="button secondary" type="button" id="diagnoseDownload">下载脱敏报告</button><button class="button secondary" type="button" id="diagnoseCopy">复制报告</button></div>
+      </article>
       <article class="card pending-operation-card" id="pendingOperationCard" aria-labelledby="pendingOperationTitle" hidden>
         <div class="operation-summary">
           <span class="metric-icon lime" aria-hidden="true"><svg class="i"><use id="pendingOperationIcon" href="#i-phone"/></svg></span>
@@ -1302,7 +1325,7 @@
 <div class="toast-container" id="toastContainer" aria-live="polite"></div>
 
 <!-- Notification drawer -->
-<div class="drawer-backdrop" id="notificationDrawer" role="dialog" aria-modal="true" aria-labelledby="notificationTitle"><aside class="drawer"><div class="modal-head"><div><span class="eyebrow">设备动态</span><h2 id="notificationTitle">通知</h2></div><button class="icon-button" data-close="notificationDrawer" aria-label="关闭通知"><svg class="i"><use href="#i-close"/></svg></button></div><div class="notification-list"><div class="empty-note">本次会话没有新通知。</div></div><button class="button secondary full-width" id="markRead" hidden>全部标为已读</button></aside></div>
+<div class="drawer-backdrop" id="notificationDrawer" role="dialog" aria-modal="true" aria-labelledby="notificationTitle"><aside class="drawer"><div class="modal-head"><div><span class="eyebrow">设备动态</span><h2 id="notificationTitle">通知</h2></div><button class="icon-button" data-close="notificationDrawer" aria-label="关闭通知"><svg class="i"><use href="#i-close"/></svg></button></div><div class="notification-scroll"><div class="device-notices" id="deviceNotices"></div><h3 class="notification-heading">本次会话</h3><div class="notification-list"><div class="empty-note">本次会话没有新通知。</div></div></div><button class="button secondary full-width" id="markRead" type="button" hidden>全部标为已看</button></aside></div>
 
 <script type="module" src="/workspace/app.js"></script>
 </body>

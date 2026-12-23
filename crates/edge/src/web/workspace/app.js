@@ -511,7 +511,12 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   $$('[data-theme-choice]').forEach(button => button.addEventListener('click', () => { applyTheme(button.dataset.themeChoice); toast(`已切换至「${themeNames[button.dataset.themeChoice]}」`, 'n'); }));
   $('#refreshButton').addEventListener('click', () => integration.refreshAll());
 
-  $('#notificationButton').addEventListener('click', () => { integration.renderNotifications(); openModal('notificationDrawer'); });
+  $('#notificationButton').addEventListener('click', () => {
+    integration.renderNotifications();
+    openModal('notificationDrawer');
+    if (integration.real) void integration.health.refresh(true);
+  });
+  $('#deviceNotices').addEventListener('click', event => { if (event.target.closest('a[href^="#"]')) closeModal('notificationDrawer'); });
   $('#ownerButton').addEventListener('click', () => {
     if (integration.real) location.hash = 'account';
     else integration.openLogin();
