@@ -42,10 +42,10 @@ pub use recovery_execution::ledger::{
 pub use recovery_grants::{RecoveryChange, RecoveryGrant};
 mod auth;
 #[cfg(target_os = "linux")]
-#[cfg(target_os = "linux")]
 mod frozen;
 #[cfg(target_os = "linux")]
 pub use frozen::{Counts, Frozen};
+#[cfg(target_os = "linux")]
 pub mod update_health;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
