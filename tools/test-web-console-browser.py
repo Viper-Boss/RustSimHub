@@ -2,6 +2,7 @@
 """Fresh ephemeral Chromium profiles, loopback synthetic API, actual HTML and ESM."""
 import json, os, sys, time, urllib.request
 from pathlib import Path
+import web_mobile_audit
 from playwright.sync_api import expect, sync_playwright
 origin=sys.argv[1]
 assert origin.startswith('http://127.0.0.1:')
@@ -727,6 +728,8 @@ def verify_password_reconnect(page):
     print('PASS password-only login after changed device key, failed login preserves identity and old receipt')
 
 def verify_phone_layout(page, width):
+    # Positions are read one by one, so the page must have finished sliding in.
+    page.wait_for_function("()=>document.querySelector('#page-phone').getAnimations().every(a=>a.playState==='finished')")
     if page.locator('.phone-layout').bounding_box()['width'] >= 1216:
         tops = [page.locator(sel).bounding_box()['y'] for sel in
                 ('.dialer-card', '.live-phone-card', '.phone-history-card')]
@@ -1138,6 +1141,137 @@ def verify_phone_readonly(page):
     sample('ready','当前空闲')
     page.wait_for_function("()=>!document.querySelector('#phone-dial').disabled")
     print('PASS uninstalled and read-only call control, SMS separation and restoration')
+
+def verify_sim_security(page):
+    card=lambda **fields:fixture('sim-card',consoleData={'sim':dict(state='pin',protection=True,auto='off',retries=3,puk_retries=10,pin='1234',puk='12345678',**{}) | fields})
+    state,feedback=page.locator('#sim-pin-state'),page.locator('#sim-pin-feedback')
+    asked=[]
+    def answer(dialog):
+        asked.append(dialog.message)
+        dialog.accept()
+    page.on('dialog',answer)
+    def submit(**codes):
+        for name,value in codes.items():
+            page.locator('#sim-pin-'+name).fill(value)
+        page.locator('#sim-pin-submit').click()
+    card()
+    click(page,'sim-pin-refresh')
+    expect(state).to_have_text('需要 PIN')
+    submit(input='0000')
+    expect(feedback).to_have_text('SIM 卡拒绝了输入的密码，本次未生效。剩余 2 次。')
+    assert page.locator('#sim-pin-input').input_value()==''
+    submit(input='0000')
+    expect(feedback).to_contain_text('剩余 1 次')
+    # The last attempt is announced before it is spent.
+    submit(input='0000')
+    expect(state).to_have_text('需要 PUK')
+    assert '最后 1 次机会' in asked[-1] and 'PUK' in asked[-1],asked
+    expect(feedback).to_have_text('SIM 卡拒绝了输入的密码，本次未生效。PIN 次数已用完，需要 PUK，剩余 10 次。')
+    submit(input='12345678',new='4321',repeat='4321')
+    expect(state).to_have_text('已解锁')
+    page.locator('#sim-pin-change').click()
+    before=len(asked)
+    submit(input='4321',new='5678',repeat='8765')
+    expect(feedback).to_have_text('两次 PIN 输入不一致')
+    assert len(asked)==before
+    submit(repeat='5678')
+    expect(feedback).to_have_text('已完成 · 修改 PIN')
+    page.locator('#sim-pin-auto-toggle').click()
+    submit(input='5678',repeat='5678')
+    expect(page.locator('#sim-pin-auto')).to_contain_text('已开启')
+    page.locator('#sim-pin-protect').click()
+    submit(input='5678')
+    expect(page.locator('#sim-pin-lock')).to_have_text('已关闭')
+    # A lost reply is not reported as a wrong code and is not repeated.
+    card(state='unlocked',unknown=True,auto='damaged')
+    click(page,'sim-pin-refresh')
+    expect(page.locator('#sim-pin-auto')).to_have_text('保存的记录已损坏，请清除')
+    page.locator('#sim-pin-change').click()
+    before=len(fixture()['calls'])
+    submit(input='1234',new='5678',repeat='5678')
+    expect(feedback).to_contain_text('不会自动重试')
+    assert sum(c['op']=='change_sim_pin' for c in fixture()['calls'][before:])==1
+    page.locator('#sim-pin-forget').click()
+    submit()
+    expect(page.locator('#sim-pin-auto')).to_contain_text('已关闭')
+    # The card was changed after the form was opened: nothing is sent to it.
+    page.locator('#sim-pin-change').click()
+    fixture('sim-card',consoleData={'simView':90})
+    submit(input='1234',new='5678',repeat='5678')
+    expect(feedback).to_contain_text('本次没有提交')
+    page.remove_listener('dialog',answer)
+    fixture('ready')
+    click(page,'sim-pin-refresh')
+    expect(state).to_have_text('已解锁')
+
+def verify_read_sync(page):
+    # Reads made in another browser reach every page already loaded here.
+    fixture('sync-read',consoleData={'summaryRead':[]})
+    click(page,'refreshButton')
+    old=page.locator('#messageList [data-message="10"]')
+    recent=page.locator('#messageList [data-message="39"]')
+    expect(old.locator('.unread-dot')).to_have_count(1)
+    fixture('sync-read',consoleData={'summaryRead':[10,39]})
+    click(page,'refreshButton')
+    expect(recent.locator('.unread-dot')).to_have_count(0)
+    expect(old.locator('.unread-dot')).to_have_count(0)
+    expect(page.locator('#messageList [data-message="11"] .unread-dot')).to_have_count(1)
+    assert page.locator('#messageList [data-message]').count()==32
+    fixture('ready',consoleData={'summaryRead':[]})
+    click(page,'refreshButton')
+
+def verify_device_health(page):
+    fixture('ready')
+    page.evaluate("location.hash='hardware'")
+    page.locator('#page-hardware.active').wait_for()
+    click(page,'refreshButton')
+    expect(page.locator('#deviceHealthState')).to_have_text('2 项需处理')
+    charts=page.locator('#healthCharts .health-chart')
+    expect(charts).to_have_count(6)
+    expect(page.locator('#healthGaps')).to_contain_text('缺测 2 段')
+    assert page.locator('#healthCharts .health-gap').count()==12
+    page.locator('[data-health-window="1440"]').click()
+    expect(page.locator('[data-health-window="1440"]')).to_have_attribute('aria-pressed','true')
+    page.wait_for_function("()=>+document.querySelector('#healthCursor').max>200")
+    latest=page.locator('#healthTrendState').text_content()
+    page.locator('#healthCursor').press('Home')
+    assert page.locator('#healthTrendState').text_content()!=latest
+    page.locator('#healthTableBox summary').click()
+    # The toggle event arrives after the click returns.
+    page.wait_for_function("()=>document.querySelectorAll('#healthTable tr').length>200")
+    page.locator('#healthTableBox summary').click()
+    page.locator('[data-health-window="60"]').click()
+    # The bell groups by line. Reading it here changes nothing on the device.
+    expect(page.locator('#notificationCount')).to_have_text('6')
+    click(page,'notificationButton')
+    expect(page.locator('#deviceNotices h3')).to_have_text(['设备','线路 7 · 当前 SIM','线路 4 · 以前的 SIM'])
+    click(page,'markRead')
+    expect(page.locator('#notificationCount')).to_be_hidden()
+    page.locator('#deviceNotices a[href="#forwarding"]').first.click()
+    page.locator('#page-forwarding.active').wait_for()
+    expect(page.locator('#notificationDrawer')).not_to_have_class('drawer-backdrop open')
+    page.evaluate("location.hash='tools'")
+    page.locator('#page-tools.active').wait_for()
+    before=len(fixture()['calls'])
+    click(page,'diagnoseRun')
+    expect(page.locator('#diagnoseResult .diagnose-area')).to_have_count(3)
+    changed=[c['op'] for c in fixture()['calls'][before:] if c['op'].startswith(('set_','submit_','prepare_','delete_'))]
+    assert changed==[],changed
+    with page.expect_download() as download:
+        click(page,'diagnoseDownload')
+    report=json.loads(Path(download.value.path()).read_text())
+    assert report['format']=='rustsimhub-diagnosis' and len(report['areas'])==3
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    # A refused read clears old results instead of presenting them as current.
+    fixture('health-denied')
+    click(page,'diagnoseRun')
+    expect(page.locator('#diagnoseState')).to_have_text('需要所有者账户才能查看')
+    expect(page.locator('#diagnoseActions')).to_be_hidden()
+    expect(page.locator('#notificationCount')).to_be_hidden()
+    fixture('ready')
+    page.evaluate("location.hash='hardware'")
+    page.locator('#page-hardware.active').wait_for()
+    print('PASS device health, unmeasured intervals, notices by line, redacted diagnosis and refused reads')
 
 def verify_forward_access(page):
     def enter(mode):
@@ -1830,6 +1964,8 @@ def verify_workspace(browser):
             page.locator('[data-message-back]').click()
         page.locator('#moreMessages').click()
         page.wait_for_function("() => document.querySelectorAll('#messageList [data-message]').length === 32")
+        if width in (390,1440):
+            verify_read_sync(page)
         if width == 390:
             verify_sms_management(page, width)
             verify_comms_summary(page)
@@ -1863,6 +1999,10 @@ def verify_workspace(browser):
                 verify_call_paging(page)
                 verify_phone(page)
                 verify_manual_phone(page)
+            if name == 'hardware' and width == 390:
+                verify_device_health(page)
+            if name == 'sim' and width in (390,1440):
+                verify_sim_security(page)
             if name == 'sim':
                 verify_data_roaming(page,width)
             if name == 'events':
@@ -1919,6 +2059,21 @@ def verify_workspace(browser):
                 page.wait_for_url('**/#wifi-setup')
                 page.locator('#ap-wifi-begin').click()
                 page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('尚未提交')")
+                if width==390:
+                    # A phone on the hotspot: one confirmed rescan, pick a name, wrong password, reason.
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    page.locator('#ap-wifi-rescan').click()
+                    page.wait_for_function("() => document.querySelector('#ap-wifi-scan-note').textContent.includes('扫描完成')")
+                    assert page.locator('#ap-wifi-networks option').all_inner_texts()==['手动输入名称','Fixture-LAN（信号 71%）']
+                    assert sum(c['op']=='setup_ap_scan_begin' for c in fixture()['calls'])==1
+                    page.locator('#ap-wifi-networks').select_option('Fixture-LAN')
+                    assert page.locator('#ap-wifi-ssid').input_value()=='Fixture-LAN'
+                    page.locator('#ap-wifi-passphrase').fill('wrong-password')
+                    page.locator('#ap-wifi-begin').click()
+                    page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('密码很可能不对')")
+                    assert page.locator('#ap-wifi-confirm').is_hidden()
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                    if os.getenv('RSH_AP_SHOT'): page.screenshot(path=os.environ['RSH_AP_SHOT'],full_page=True)
                 page.locator('#ap-wifi-ssid').fill('Fixture-LAN')
                 page.locator('#ap-wifi-passphrase').fill('synthetic-password')
                 page.locator('#ap-wifi-show').check()
@@ -2454,9 +2609,19 @@ def verify_workspace(browser):
         print('PASS signed update preview reports spool space and unlocks only after it is available')
         assert page.locator('#update-package-epoch').inner_text() == '固件 144'
         assert page.locator('#update-package-submit').inner_text() == '安装固件 144'
-        page.once('dialog', lambda dialog: dialog.dismiss())
+        assert page.locator('#update-package-fallback').inner_text() == '固件 143、142'
+        assert page.locator('#update-package-cleanup').inner_text() == '固件 141，约 9.00 MiB'
+        assert '49.00 MiB' in page.locator('#update-package-free').inner_text()
+        assert '固件 138' in page.locator('#update-package-unlisted').inner_text()
+        assert page.locator('#firmwareModal').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+        out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
+        page.locator('#firmwareModal').screenshot(path=str(out/f'update-plan-{width}.png'))
+        asked=[]
+        page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
         page.locator('#update-package-submit').click()
+        assert '清理固件 141' in asked[0], asked
         assert page.locator('#update-package-submit').is_enabled()
+        print('PASS upgrade confirmation names the rollback versions, cleanup and expected space')
         if width==390:
             fixture('update-receipt-gap')
         page.once('dialog', lambda dialog: dialog.accept())
@@ -2515,11 +2680,20 @@ def verify_workspace(browser):
         print(f'PASS workspace layout, signed session, lists, tools and legacy access {width}px')
 
 
+def verify_mobile(browser):
+    found=web_mobile_audit.audit(browser,origin,fixture,expect)
+    assert not found,'\n'.join(f'{line}  <- {len(where)}: {where[0]}' for line,where in sorted(found.items()))
+    print('PASS mobile pages in light and dark: width, touch size, text entry and contrast',flush=True)
+
+
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
-        verify_workspace(browser)
-        for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" or os.getenv('RSH_TOPBAR_ONLY') == '1' else [320,390,960,1440]):
+        if os.getenv('RSH_MOBILE_ONLY')!='1':
+            verify_workspace(browser)
+        if os.getenv('RSH_WORKSPACE_ONLY')!='1' and os.getenv('RSH_TOPBAR_ONLY')!='1':
+            verify_mobile(browser)
+        for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" or '1' in (os.getenv('RSH_TOPBAR_ONLY'),os.getenv('RSH_MOBILE_ONLY')) else [320,390,960,1440]):
             fixture('ready',reset=True,consoleData=dict(head=40,deleted=[],visibility='0',realm='fixture',line=7))
             context=browser.new_context(viewport=dict(width=width,height=900),timezone_id='Asia/Shanghai')
             page=context.new_page();page.set_default_timeout(8000);errors=[];page.on('pageerror',lambda e:errors.append(str(e)))

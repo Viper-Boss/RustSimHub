@@ -2,7 +2,7 @@
 //! Confirmed history. A staged or failed version never becomes a backup.
 use super::*;
 
-const BACKUP_LIMIT: usize = 2;
+pub(super) const BACKUP_LIMIT: usize = 2;
 const RETIRED_PREFIX: &str = ".retired-";
 
 impl State {
@@ -25,13 +25,16 @@ impl State {
         })
     }
 
-    pub(super) fn confirm_candidate(&mut self, candidate: Version) {
+    /// Returns the backups this confirmation rotated out of the ledger.
+    pub(super) fn confirm_candidate(&mut self, candidate: Version) -> Vec<Version> {
+        let mut rotated = Vec::new();
         if let Some(previous) = self.confirmed.replace(candidate) {
             self.history.insert(0, previous);
-            self.history.truncate(BACKUP_LIMIT);
+            rotated = self.history.split_off(self.history.len().min(BACKUP_LIMIT));
         }
         self.candidate = None;
         self.attempted = false;
+        rotated
     }
 }
 
@@ -76,9 +79,10 @@ impl Store {
             if !self.state.attempted || target != payload_root.join(&candidate.hash) {
                 return Err(Error::Denied);
             }
-            self.state.candidate = None;
+            let failed = self.state.candidate.take();
             self.state.attempted = false;
             self.persist()?;
+            self.allow_reclaim(failed);
             return Ok(true);
         }
         if target != payload_root.join(self.confirmed_hash()?) {
@@ -139,8 +143,8 @@ impl Store {
         self.remove_slot(&path)
     }
 
-    /// Only program slots with a signed manifest and known file names can be
-    /// removed. Leave foreign paths and interrupted unknown files for review.
+    /// Only slots in the persistent cleanup scope, with a signed manifest and
+    /// known file names, can be removed. Leave foreign paths and interrupted unknown files for review.
     pub fn prune_unreferenced_applications(
         &self,
         runtime: &Path,
@@ -151,7 +155,8 @@ impl Store {
 
     /// Keep enough ordinary free space to upload and stage a maximum-size
     /// application on the shared filesystem, leaving the upload reserve.
-    /// Boot callers use this after selecting a known-good application.
+    /// Boot callers use this after selecting a known-good application. Stops at
+    /// the end of the cleanup scope even when space is still short.
     pub fn reclaim_application_space(
         &self,
         runtime: &Path,
@@ -179,37 +184,18 @@ impl Store {
         if has_space()? {
             return Ok(0);
         }
-        let confirmed = self.confirmed_hash()?;
-        let versions = self.root.join("versions");
+        let scope = self.reclaim_scope();
         let mut removed = 0;
-        let entries = fs::read_dir(versions)
-            .and_then(|entries| entries.collect::<std::io::Result<Vec<_>>>())
-            .map_err(|_| Error::Io)?;
         let mut outdated = Vec::new();
-        for entry in entries {
-            let name = entry.file_name();
-            let Some(name) = name.to_str() else { continue };
-            let retired = name.strip_prefix(RETIRED_PREFIX);
-            let hash = retired.unwrap_or(name);
-            if !hex_digest(hash) {
-                continue;
-            }
-            if hash == confirmed
-                || self
-                    .state
-                    .history
-                    .iter()
-                    .any(|version| version.hash == hash)
-            {
-                continue;
-            }
-            if retired.is_some() {
-                let path = entry.path();
-                if self.check_retired_slot(&path).is_ok() {
+        for name in self.unreferenced_slots()? {
+            if let Some(hash) = name.strip_prefix(RETIRED_PREFIX) {
+                // The rename happened only after an approved removal began.
+                let path = self.root.join("versions").join(&name);
+                if hex_digest(hash) && self.check_retired_slot(&path).is_ok() {
                     outdated.push((0, path, true));
                 }
-            } else {
-                let Ok((path, epoch)) = self.managed_slot(hash) else {
+            } else if scope.contains(&name) {
+                let Ok((path, epoch)) = self.managed_slot(&name) else {
                     continue;
                 };
                 if epoch > self.state.floor {
@@ -234,7 +220,7 @@ impl Store {
         Ok(removed)
     }
 
-    fn check_maintenance_selection(
+    pub(super) fn check_maintenance_selection(
         &self,
         runtime: &Path,
         payload_root: &Path,
@@ -250,7 +236,7 @@ impl Store {
         Ok(())
     }
 
-    fn managed_slot(&self, hash: &str) -> Result<(PathBuf, u64), Error> {
+    pub(super) fn managed_slot(&self, hash: &str) -> Result<(PathBuf, u64), Error> {
         if !hex_digest(hash) {
             return Err(Error::Denied);
         }
@@ -286,7 +272,7 @@ impl Store {
         Ok((path, parsed.epoch))
     }
 
-    fn remove_slot(&self, path: &Path) -> Result<(), Error> {
+    pub(super) fn remove_slot(&self, path: &Path) -> Result<(), Error> {
         let versions = self.root.join("versions");
         let hash = path
             .file_name()

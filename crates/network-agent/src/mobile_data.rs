@@ -402,9 +402,15 @@ pub(crate) struct Monitor {
     observed_sim: String,
     observed_fallback: Option<String>,
     status: Value,
+    home_only_active: Option<String>,
 }
 
 impl Monitor {
+    /// The connected ordinary-data profile, if it may only be used at home.
+    pub(crate) fn home_only_active(&self) -> Option<&str> {
+        self.home_only_active.as_deref()
+    }
+
     pub(crate) fn new(boot: &str) -> Self {
         Self::with_ledger(Ledger::load(Path::new(BASE), 0, boot).ok())
     }
@@ -416,6 +422,7 @@ impl Monitor {
             observed_sim: String::new(),
             observed_fallback: None,
             status: json!({"available":false}),
+            home_only_active: None,
         }
     }
 
@@ -483,6 +490,7 @@ impl Monitor {
         guard: Guard<'_>,
         io: &mut Io<'_>,
     ) -> Value {
+        self.home_only_active = None;
         let Some(ledger) = self.ledger.as_mut() else {
             return json!({"available":false,"reason":"普通数据操作记录不可用"});
         };
@@ -517,6 +525,10 @@ impl Monitor {
                 }
             }
         }
+        self.home_only_active = current
+            .as_ref()
+            .filter(|profile| profile.enabled && profile.home_only)
+            .map(|profile| profile.uuid.clone());
         status(current.as_ref(), sim, ledger)
     }
 }

@@ -629,6 +629,100 @@ fn crash_after_mark_before_ack_is_unknown_and_never_reclaimed() {
         Err(Error::Stale)
     ));
 }
+fn copy_private(from: &Path, to: &Path, name: &str) {
+    fs::copy(from.join(name), to.join(name)).unwrap();
+    fs::set_permissions(to.join(name), fs::Permissions::from_mode(0o600)).unwrap();
+}
+#[test]
+fn power_cut_during_a_commit_restores_the_last_complete_queue() {
+    const DB: &str = "outbox.sqlite3";
+    let (d, mut q) = enabled();
+    // The claim must be durable, not only atomic, before a request is sent.
+    let sync: i64 = q
+        .conn
+        .pragma_query_value(None, "synchronous", |r| r.get(0))
+        .unwrap();
+    assert_eq!(sync, 3, "journal unlink must be synced");
+    for seq in 6..10 {
+        let mut m = message();
+        m.body = "x".repeat(3000);
+        q.ingest(&binding(), 1, head(seq), Some(&m)).unwrap();
+    }
+    let committed = fs::read(d.path().join(DB)).unwrap();
+    // Force dirty pages into the file while the transaction is still open.
+    q.conn
+        .execute_batch("PRAGMA cache_size=1;BEGIN IMMEDIATE;")
+        .unwrap();
+    q.conn
+        .execute(
+            "UPDATE jobs SET state='failed',request=hex(randomblob(9000))",
+            [],
+        )
+        .unwrap();
+    q.conn.execute("UPDATE meta SET cursor=99", []).unwrap();
+    q.conn.cache_flush().unwrap();
+    let journal = "outbox.sqlite3-journal";
+    let written = fs::read(d.path().join(DB)).unwrap();
+    assert_ne!(written, committed);
+    let page = 4096;
+    // Cut after any number of changed pages, the next one torn in the middle.
+    let changed: Vec<usize> = (0..written.len().div_ceil(page))
+        .filter(|n| {
+            let at = n * page;
+            committed.get(at..at + page) != written.get(at..at + page)
+        })
+        .collect();
+    assert!(changed.len() > 2);
+    for cut in 0..=changed.len() {
+        let image = directory();
+        copy_private(d.path(), image.path(), DB);
+        copy_private(d.path(), image.path(), journal);
+        let mut bytes = committed.clone();
+        bytes.resize(written.len(), 0);
+        for (i, n) in changed.iter().enumerate().take(cut + 1) {
+            let end = if i < cut { page } else { page / 2 };
+            let at = n * page;
+            bytes[at..at + end].copy_from_slice(&written[at..at + end]);
+        }
+        fs::write(image.path().join(DB), bytes).unwrap();
+        let mut restored = Queue::open(image.path(), binding()).unwrap();
+        assert_eq!(restored.event_cursor().unwrap().seq, "9");
+        let status = restored.status().unwrap();
+        assert_eq!((status.queued, status.failed), (4, 0), "cut {cut}");
+        assert!(!image.path().join(journal).exists());
+        assert!(restored
+            .claim(&binding(), 1, LineEpoch(2))
+            .unwrap()
+            .is_some());
+    }
+    q.conn.execute_batch("ROLLBACK").unwrap();
+}
+#[test]
+fn damaged_queue_is_refused_and_left_untouched() {
+    let (d, mut q) = enabled();
+    q.ingest(&binding(), 1, head(6), Some(&message())).unwrap();
+    drop(q);
+    let path = d.path().join("outbox.sqlite3");
+    let good = fs::read(&path).unwrap();
+    let mut torn = good.clone();
+    for page in torn.chunks_mut(4096).skip(1) {
+        page[..64].fill(0xff);
+    }
+    for bytes in [torn, good[..good.len() / 2].to_vec(), good[..100].to_vec()] {
+        fs::write(&path, &bytes).unwrap();
+        assert!(Queue::open(d.path(), binding()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    fs::write(&path, &good).unwrap();
+    assert_eq!(
+        Queue::open(d.path(), binding())
+            .unwrap()
+            .status()
+            .unwrap()
+            .queued,
+        1
+    );
+}
 #[test]
 fn sim_change_cancels_unsent_jobs_and_empty_or_stale_line_does_not_send() {
     let (_d, mut q) = enabled();
@@ -1626,4 +1720,56 @@ fn notice_keys_remain_private_and_do_not_hide_sms_with_the_same_rule_id() {
         1
     );
     assert_eq!(enqueue(&mut q, daily).id, first.id);
+}
+
+#[test]
+fn issues_are_grouped_by_line_and_leave_out_tests_and_settled_work() {
+    let (_dir, queue) = enabled();
+    assert!(queue.issues().unwrap().is_empty());
+    let add = |line: i64, state: &str, purpose: &str, reason: Option<&str>| {
+        let job = id();
+        queue
+            .conn
+            .execute(
+                "INSERT INTO jobs(id,message_id,target_id,rule_id,generation,line,state,purpose)
+                 VALUES(?1,?1,?2,?2,1,?3,'queued',?4)",
+                params![job, TARGET, line, purpose],
+            )
+            .unwrap();
+        let seq = queue.conn.last_insert_rowid();
+        queue
+            .conn
+            .execute("UPDATE jobs SET state=? WHERE seq=?", params![state, seq])
+            .unwrap();
+        if let Some(reason) = reason {
+            queue
+                .conn
+                .execute(
+                    "INSERT OR REPLACE INTO receipt_failure(seq,reason) VALUES(?,?)",
+                    params![seq, reason],
+                )
+                .unwrap();
+        }
+        seq
+    };
+    add(1, "failed", "sms", None);
+    add(1, "confirmed", "sms", None);
+    let first = add(1, "failed", "sms", Some("connect"));
+    add(2, "failed", "test", None);
+    add(2, "cancelled", "sms", None);
+    let second = add(2, "unknown", "sms", None);
+    let issues = queue.issues().unwrap();
+    let rows: Vec<_> = issues
+        .iter()
+        .map(|i| (i.line, i.state, i.count, i.latest_seq.clone()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            (2, State::Unknown, 1, second.to_string()),
+            (1, State::Failed, 2, first.to_string())
+        ]
+    );
+    assert_eq!(issues[1].reason, Some(crate::Failure::Connect));
+    assert!(issues.iter().all(|i| i.latest_at.is_some()));
 }

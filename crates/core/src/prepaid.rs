@@ -616,7 +616,14 @@ pub fn due_daily_reminder(
     }
     let deadline = view.effective_deadline?;
     let today = local_date(now_unix, cfg.timezone_offset_minutes);
-    if cfg.last_daily_reminder_date.as_deref() == Some(today.format().as_str()) {
+    // A move to a western timezone, or a clock restored from before a power cut,
+    // can put "today" one day behind the reminder that was already sent.
+    let sent = cfg
+        .last_daily_reminder_date
+        .as_deref()
+        .and_then(CivilDate::parse)
+        .map(CivilDate::to_days);
+    if sent.is_some_and(|sent| (0..=1).contains(&(sent - today.to_days()))) {
         return None;
     }
     let notice = build_daily_notice(sim_id, cfg, today, deadline, remaining)?;
@@ -696,7 +703,37 @@ fn save_file(path: &Path, store: &StoreFile) -> Result<()> {
     Ok(())
 }
 
+/// A confirmed activity whose wall-clock time is not known yet.
+#[derive(Clone)]
+struct Undated {
+    fingerprint: [u8; 32],
+    line: LineEpoch,
+    event_id: String,
+    reason: String,
+    uptime: i64,
+}
+const MAX_UNDATED: usize = 32;
+
+/// The board has no battery-backed clock. Until time sync finishes after a cold
+/// boot, `now` can be years early. Dating an activity then would move the
+/// deadline back, or drop the activity as older than the previous one.
+fn clock_plausible(cfg: &SimConfig, now: i64) -> bool {
+    let recorded = cfg
+        .last_activity_at
+        .max(cfg.last_notice.as_ref().map(|notice| notice.at));
+    now >= crate::opensource_notice::MIN_VALID_UNIX_SECS && recorded.is_none_or(|at| now >= at)
+}
+
+fn uptime_seconds() -> Option<i64> {
+    let text = fs::read_to_string("/proc/uptime").ok()?;
+    text.split('.').next()?.parse().ok()
+}
+
 struct Runtime {
+    // Memory only. After another power cut the earlier deadline still stands,
+    // which reminds too soon rather than too late.
+    undated: Vec<Undated>,
+    swept: Option<(String, CivilDate)>,
     path: PathBuf,
     store: Option<StoreFile>,
     forwarding: Option<crate::forwarding::Controller>,
@@ -716,6 +753,37 @@ impl Runtime {
         save_file(&self.path, &next)?;
         self.store = Some(next);
         Ok(())
+    }
+    /// Returns true if the activity must wait for a usable clock.
+    fn hold_undated(&mut self, event: Undated, now: i64) -> Result<bool> {
+        let sim_id = sim_id_hex(&event.fingerprint);
+        let waiting = self.store()?.sims.get(&sim_id).is_some_and(|cfg| {
+            cfg.enabled
+                && !matches!(cfg.mode, Mode::PlanExpiry)
+                && !cfg.seen_events.contains(&event.event_id)
+                && !clock_plausible(cfg, now)
+        });
+        if waiting && !self.undated.iter().any(|e| e.event_id == event.event_id) {
+            if self.undated.len() == MAX_UNDATED {
+                self.undated.remove(0);
+            }
+            self.undated.push(event);
+        }
+        Ok(waiting)
+    }
+    /// Take the held activities that can be dated now, with their real times.
+    fn dated(&mut self, now: i64, uptime: i64) -> Vec<(Undated, i64)> {
+        let mut ready = vec![];
+        for event in std::mem::take(&mut self.undated) {
+            let at = now.saturating_sub(uptime.saturating_sub(event.uptime).max(0));
+            let sim_id = sim_id_hex(&event.fingerprint);
+            match self.store().map(|store| store.sims.get(&sim_id).cloned()) {
+                Ok(Some(cfg)) if clock_plausible(&cfg, at) => ready.push((event, at)),
+                Ok(None) => {}
+                _ => self.undated.push(event),
+            }
+        }
+        ready
     }
     fn edit_sim(&mut self, sim_id: &str, change: impl FnOnce(&mut SimConfig)) -> Result<()> {
         let mut next = self.store()?.clone();
@@ -819,6 +887,8 @@ fn runtime() -> &'static Mutex<Runtime> {
     RUNTIME.get_or_init(|| {
         let path = PathBuf::from(STATE_FILE);
         Mutex::new(Runtime {
+            undated: vec![],
+            swept: None,
             path,
             store: None,
             forwarding: None,
@@ -957,8 +1027,30 @@ fn active_card(auth: &Auth, line: LineEpoch, fingerprint: [u8; 32]) -> bool {
 }
 
 fn record_outbound(fingerprint: [u8; 32], line: LineEpoch, event_id: &str, reason: &str) {
-    let sim_id = sim_id_hex(&fingerprint);
     let now = now_unix();
+    if let (Some(uptime), Ok(mut rt)) = (uptime_seconds(), runtime().lock()) {
+        let event = Undated {
+            fingerprint,
+            line,
+            event_id: event_id.to_owned(),
+            reason: reason.to_owned(),
+            uptime,
+        };
+        if rt.hold_undated(event, now) == Ok(true) {
+            return;
+        }
+    }
+    record_outbound_at(fingerprint, line, event_id, reason, now);
+}
+
+fn record_outbound_at(
+    fingerprint: [u8; 32],
+    line: LineEpoch,
+    event_id: &str,
+    reason: &str,
+    now: i64,
+) {
+    let sim_id = sim_id_hex(&fingerprint);
     let (notice, fw, auth_arc) = {
         let Ok(mut rt) = runtime().lock() else {
             return;
@@ -1441,6 +1533,29 @@ fn process_tick(
     auth: &Mutex<Auth>,
     forwarding: Option<&crate::forwarding::Controller>,
 ) {
+    let held = match (uptime_seconds(), runtime().lock()) {
+        (Some(uptime), Ok(mut rt)) if !rt.undated.is_empty() => rt.dated(now_unix(), uptime),
+        _ => vec![],
+    };
+    for (event, at) in held {
+        record_outbound_at(
+            event.fingerprint,
+            event.line,
+            &event.event_id,
+            &event.reason,
+            at,
+        );
+    }
+    remind_at(runtime(), store, auth, forwarding, now_unix());
+}
+
+fn remind_at(
+    runtime: &Mutex<Runtime>,
+    store: &rustsimhub_storage::Handle,
+    auth: &Mutex<Auth>,
+    forwarding: Option<&crate::forwarding::Controller>,
+    now: i64,
+) {
     let Ok((line, status, Some(fp))) = store.current_sim_fingerprint() else {
         return;
     };
@@ -1448,13 +1563,12 @@ fn process_tick(
         return;
     }
     let sim_id = sim_id_hex(&fp);
-    let now = now_unix();
     // The queue write uses the same lock order as an owner edit. Never send
     // a snapshot taken before a disable, target change or SIM replacement.
     let Ok(guard) = auth.try_lock() else {
         return;
     };
-    let Ok(mut rt) = runtime().lock() else {
+    let Ok(mut rt) = runtime.lock() else {
         return;
     };
     let Ok(snapshot) = rt.store() else {
@@ -1463,9 +1577,34 @@ fn process_tick(
     let Some(cfg) = snapshot.sims.get(&sim_id) else {
         return;
     };
-    if !cfg.enabled
-        || (cfg.pending_notices.is_empty() && due_daily_reminder(snapshot, &sim_id, now).is_none())
-    {
+    if !cfg.enabled {
+        return;
+    }
+    // Reminders that waited in the queue through an outage are stale once the
+    // day changes. Withdraw them before queueing today's, and after expiry.
+    let today = local_date(now, cfg.timezone_offset_minutes);
+    let sweep = cfg.last_daily_reminder_date.is_some()
+        && cfg.last_daily_reminder_date.as_deref() != Some(today.format().as_str())
+        && rt.swept.as_ref() != Some(&(sim_id.clone(), today));
+    if sweep {
+        if !active_card(&guard, line, fp) {
+            return;
+        }
+        if let Some(f) = forwarding {
+            let prefix = daily_prefix(&sim_id);
+            if f.cancel_prepaid_config_notices(&guard, &prefix, None) == Err(Error::Busy) {
+                return; // Retry on the next tick, before today's reminder.
+            }
+        }
+        rt.swept = Some((sim_id.clone(), today));
+    }
+    let Ok(snapshot) = rt.store() else {
+        return;
+    };
+    let Some(cfg) = snapshot.sims.get(&sim_id) else {
+        return;
+    };
+    if cfg.pending_notices.is_empty() && due_daily_reminder(snapshot, &sim_id, now).is_none() {
         return;
     }
     if !active_card(&guard, line, fp) {
@@ -1486,6 +1625,36 @@ fn process_tick(
         .is_err()
     {
         eprintln!("prepaid reminder status could not be persisted");
+    }
+}
+
+/// Run the scheduler at chosen times against a real queue.
+#[cfg(test)]
+pub(crate) struct TestScheduler(Mutex<Runtime>);
+#[cfg(test)]
+impl TestScheduler {
+    pub(crate) fn new(path: &Path, sim_id: &str, cfg: SimConfig) -> Self {
+        let mut rt = Runtime {
+            undated: vec![],
+            swept: None,
+            path: path.to_owned(),
+            store: None,
+            auth: None,
+            forwarding: None,
+        };
+        let mut store = StoreFile::default();
+        store.sims.insert(sim_id.into(), cfg);
+        rt.commit(store).unwrap();
+        Self(Mutex::new(rt))
+    }
+    pub(crate) fn tick(
+        &self,
+        store: &rustsimhub_storage::Handle,
+        auth: &Mutex<Auth>,
+        forwarding: &crate::forwarding::Controller,
+        now: i64,
+    ) {
+        remind_at(&self.0, store, auth, Some(forwarding), now);
     }
 }
 
@@ -1866,6 +2035,8 @@ mod tests {
 
     fn isolated(path: &Path) -> Runtime {
         Runtime {
+            undated: vec![],
+            swept: None,
             path: path.to_owned(),
             store: None,
             auth: None,
@@ -2138,5 +2309,99 @@ mod tests {
         disabled.enabled = false;
         let got = configure_notice_cancellation(Some(&prev), &disabled, now);
         assert_eq!(got, (true, true, true));
+    }
+
+    #[test]
+    fn activity_before_time_sync_keeps_its_real_date_and_is_not_lost() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = isolated(&dir.path().join("prepaid.json"));
+        let fingerprint = [3u8; 32];
+        let sim = sim_id_hex(&fingerprint);
+        let last = ts(2026, 6, 1, 4);
+        let mut store = StoreFile::default();
+        let mut cfg = enabled_sim(180, "2026-06-01", 480);
+        cfg.last_activity_at = Some(last);
+        store.sims.insert(sim.clone(), cfg);
+        rt.commit(store).unwrap();
+        let event = |id: &str| Undated {
+            fingerprint,
+            line: LineEpoch(1),
+            event_id: id.into(),
+            reason: "outbound_call".into(),
+            uptime: 100,
+        };
+        // 1970, and a clock restored from before the last activity.
+        assert!(rt.hold_undated(event("call:1"), 100).unwrap());
+        assert!(rt.hold_undated(event("call:1"), last - 5).unwrap());
+        assert_eq!(rt.undated.len(), 1);
+        assert!(rt.dated(last - 5, 200).is_empty());
+        let synced = ts(2026, 9, 1, 4);
+        let ready = rt.dated(synced, 700);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].1, synced - 600);
+        assert!(rt.undated.is_empty());
+        rt.record_activity(&sim, "call:1", "outbound_call", ready[0].1)
+            .unwrap();
+        let cfg = &rt.store().unwrap().sims[&sim];
+        assert_eq!(cfg.last_activity_date.as_deref(), Some("2026-09-01"));
+        // Already recorded, disabled and plan-date cards are never held.
+        assert!(!rt.hold_undated(event("call:1"), 100).unwrap());
+        rt.edit_sim(&sim, |cfg| cfg.mode = Mode::PlanExpiry)
+            .unwrap();
+        assert!(!rt.hold_undated(event("call:2"), 100).unwrap());
+        rt.edit_sim(&sim, |cfg| {
+            cfg.mode = Mode::default();
+            cfg.enabled = false;
+        })
+        .unwrap();
+        assert!(!rt.hold_undated(event("call:2"), 100).unwrap());
+        let mut other = event("call:3");
+        other.fingerprint = [4; 32];
+        assert!(!rt.hold_undated(other, 100).unwrap());
+    }
+
+    #[test]
+    fn held_activity_of_a_removed_card_is_dropped_and_the_backlog_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = isolated(&dir.path().join("prepaid.json"));
+        let sim = sim_id_hex(&[3; 32]);
+        let mut store = StoreFile::default();
+        store
+            .sims
+            .insert(sim.clone(), enabled_sim(180, "2026-06-01", 480));
+        rt.commit(store).unwrap();
+        for n in 0..MAX_UNDATED + 3 {
+            let event = Undated {
+                fingerprint: [3; 32],
+                line: LineEpoch(1),
+                event_id: format!("sms:{n}"),
+                reason: "outbound_sms".into(),
+                uptime: 1,
+            };
+            assert!(rt.hold_undated(event, 10).unwrap());
+        }
+        assert_eq!(rt.undated.len(), MAX_UNDATED);
+        assert_eq!(rt.undated[0].event_id, "sms:3");
+        rt.commit(StoreFile::default()).unwrap();
+        assert!(rt.dated(ts(2026, 9, 1, 4), 700).is_empty());
+        assert!(rt.undated.is_empty());
+    }
+
+    #[test]
+    fn a_timezone_or_clock_step_back_never_repeats_the_reminder() {
+        let sim = "ab".repeat(32);
+        let mut store = StoreFile::default();
+        let mut cfg = enabled_sim(180, "2026-01-01", 480);
+        // Deadline 2026-06-30. It is 2026-06-20 08:00 in Asia, still the 19th in the US.
+        let now = ts(2026, 6, 20, 0);
+        cfg.last_daily_reminder_date = Some("2026-06-20".into());
+        cfg.timezone_offset_minutes = -480;
+        store.sims.insert(sim.clone(), cfg);
+        assert!(due_daily_reminder(&store, &sim, now).is_none());
+        assert!(due_daily_reminder(&store, &sim, now + 9 * 3600).is_none());
+        assert!(due_daily_reminder(&store, &sim, now + 86_400 + 9 * 3600).is_some());
+        // A date far ahead came from a wrong clock and cannot silence reminders.
+        store.sims.get_mut(&sim).unwrap().last_daily_reminder_date = Some("2030-01-01".into());
+        assert!(due_daily_reminder(&store, &sim, now).is_some());
     }
 }

@@ -186,6 +186,10 @@ impl Queue {
     }
     /// The worker MUST call this via its Core IPC before any application write;
     /// a locally cached Binding or boolean cannot stand in for this result.
+    pub fn issues_current(&self, auth: &Auth) -> Result<Vec<crate::queue::Issue>> {
+        self.binding().check_current(auth)?;
+        self.issues()
+    }
     pub fn notice_targets_current(&self, auth: &Auth) -> Result<(bool, Vec<(String, String)>)> {
         self.binding().check_current(auth)?;
         self.notice_targets(self.binding())

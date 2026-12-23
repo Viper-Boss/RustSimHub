@@ -581,6 +581,54 @@ fn call_notifications_require_known_progress_and_terminal_state() {
 }
 
 #[test]
+fn a_waiting_second_caller_is_missed_or_answered_like_any_other() {
+    let (_d, s, _, b) = fixture();
+    let h = s.handle();
+    let from = h.call_notification_head().unwrap();
+    h.observe_call(b.clone(), incoming("current", 3), || true)
+        .unwrap();
+    h.observe_call(b.clone(), incoming("current", 4), || true)
+        .unwrap();
+    for (source, states) in [
+        ("gave-up", &[6, 7][..]),
+        ("rang-then-waited", &[3, 6, 7]),
+        ("switched-to", &[6, 4, 7]),
+    ] {
+        for &state in states {
+            h.observe_call(b.clone(), incoming(source, state), || true)
+                .unwrap();
+        }
+    }
+    h.observe_call(b.clone(), incoming("current", 7), || true)
+        .unwrap();
+    let kinds: Vec<_> = h
+        .call_notifications_after(from, 32)
+        .unwrap()
+        .into_iter()
+        .map(|n| n.kind)
+        .collect();
+    use CallNotificationKind::*;
+    assert_eq!(kinds, [Missed, Missed, Answered, Answered]);
+    // The light, the NAS list and the notices agree on the missed calls.
+    let missed: Vec<_> = h
+        .nas_missed(b.line.0, 0, 0)
+        .unwrap()
+        .0
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    let mut lit: Vec<_> = h
+        .indicator_snapshot()
+        .unwrap()
+        .calls
+        .into_iter()
+        .map(|row| row.0)
+        .collect();
+    lit.reverse();
+    assert_eq!(lit, missed);
+}
+
+#[test]
 fn call_notifications_require_positive_rejection_before_or_after_end() {
     let (_d, s, p, b) = fixture();
     let h = s.handle();

@@ -6,6 +6,8 @@ on:
       - 'crates/edge/src/linux.rs'
       - 'tools/test-web-*.mjs'
       - 'tools/test-web-console-browser.py'
+      - 'tools/test-web-call-recorder.py'
+      - 'tools/web_mobile_audit.py'
       - '.github/workflows/console-browser.yml'
   workflow_dispatch:
 
@@ -42,4 +44,5 @@ jobs:
           node tools/test-web-console-fencing.mjs
           node tools/test-web-airsim-status.mjs
           node tools/test-web-usage-stats.mjs
+          python tools/test-web-call-recorder.py
           node tools/test-web-console-browser.mjs

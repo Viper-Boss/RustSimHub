@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Production health module with synthetic replies. No device and no network.
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {deviceHealth} from './fixtures/device-health.mjs';
+
+const web = new URL('../crates/edge/src/web/',import.meta.url);
+const forwarding = await readFile(new URL('forwarding.js',web),'utf8');
+const hints = /export const failureHints=\{[\s\S]*?\n\};/.exec(forwarding)[0];
+const source = (await readFile(new URL('workspace/device-health.js',web),'utf8')).replace(/^import .*;$/m,hints.replace('export ',''));
+const {checkedHealth,allNotices,diagnose,healthReport,trendPath,CHARTS} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+
+const reply = change => { const value = deviceHealth(60); change?.(value); return value; };
+const area = (health,name) => diagnose(health).find(row => row.area === name);
+
+// Every reason the device can send has wording, and nothing is left undefined.
+const core = await readFile(new URL('../crates/core/src/device_health.rs',import.meta.url),'utf8');
+const pairs = [...core.matchAll(/(?:network|delivery)\(\s*"(\w+)",\s*"(critical|warning|info)",\s*"(\w+)"\s*\)/g)].map(m => [m[1],m[2],m[3]]);
+assert.ok(pairs.length >= 17);
+for (const [id,level,reason] of pairs) {
+  const [row] = checkedHealth(reply(v => { v.checks = [{id,area:id === 'forwarding' ? 'delivery' : 'network',level,reason,value:3}]; })).checks;
+  assert.equal(row.reason,reason,id+'.'+reason);
+  assert.ok(row.text && row.advice && !/undefined|null|NaN/.test(row.text+row.advice));
+}
+
+// Unknown, missing and malformed values never become "normal".
+for (const value of [null,{},{schema:2},{schema:1,checks:[],notices:[]},{schema:1,checks:[{id:'<b>'}],notices:[]}]) assert.equal(checkedHealth(value),null);
+{
+  const health = checkedHealth(reply(v => { v.checks = [{id:'memory',area:'device',level:'warning',reason:'constructor',value:'<img>'},{id:'cpu',area:'device',level:'ok',reason:'ok'}]; v.notices=[]; }));
+  assert.equal(health.checks[0].reason,'unread');
+  assert.equal(area(health,'network').state,'unknown');
+  assert.equal(area(health,'delivery').state,'unknown');
+}
+{
+  const health = checkedHealth(reply(v => { v.checks = [{id:'forwarding',area:'delivery',level:'ok',reason:'ok'}]; v.notices=[]; v.notices_unavailable=['delivery']; }));
+  assert.equal(area(health,'delivery').state,'unknown');
+}
+
+// Device, network and delivery faults stay apart, including the recorded cause.
+{
+  const health = checkedHealth(reply());
+  assert.equal(area(health,'device').state,'critical');
+  assert.equal(area(health,'network').state,'ok');
+  assert.equal(area(health,'delivery').state,'warning');
+  assert.match(area(health,'delivery').conclusion,/网络连接/);
+  const channel = checkedHealth(reply(v => { v.notices = [{...v.notices[0],failure:'dingtalk_token'}]; }));
+  assert.match(area(channel,'delivery').conclusion,/通道配置/);
+  const none = checkedHealth(reply(v => { v.notices = [{...v.notices[0],failure:'surprise'}]; }));
+  assert.match(area(none,'delivery').conclusion,/没有记录原因/);
+}
+
+// Notices keep their line, and one deadline stays one notice.
+{
+  const rows = allNotices(checkedHealth(reply()));
+  assert.deepEqual(rows.filter(row => row.kind !== 'device').map(row => [row.kind,row.line]),[['delivery',7],['delivery',4],['missed_call',7],['prepaid',7]]);
+  assert.equal(new Set(rows.map(row => row.key)).size,rows.length);
+  const key = (days,at) => allNotices(checkedHealth(reply(v => { v.notices = [{...v.notices[3],value:days,at}]; }))).at(-1).key;
+  assert.equal(key(9,1),key(8,2));
+  const failed = seq => allNotices(checkedHealth(reply(v => { v.notices = [{...v.notices[0],reference:seq}]; }))).at(-1).key;
+  assert.notEqual(failed('41'),failed('42'));
+}
+
+// The report holds codes and counts only, whatever a reply contains.
+{
+  const secret = '13800138000 HomeWifi 460001234567890';
+  const health = checkedHealth(reply(v => {
+    v.secret = v.firmware_epoch = secret;
+    v.checks[2].note = secret; v.checks.push({id:'sim',area:'network',level:'warning',reason:secret,value:secret});
+    v.notices[0].failure = secret; v.notices[0].number = secret; v.notices[1].reference = secret;
+    v.notices.push({kind:secret,reason:secret,line:1,value:1},{kind:'prepaid',reason:secret,line:7,value:1});
+    v.notices_unavailable = [secret];
+  }));
+  const report = healthReport(health,new Date(0)), text = JSON.stringify(report);
+  for (const part of secret.split(' ')) assert.ok(!text.includes(part));
+  assert.deepEqual(report.notices.map(row => row.line),['current','earlier','current','current']);
+  assert.ok(report.manual_actions.length > 0);
+  assert.equal(report.created_at,'1970-01-01T00:00:00.000Z');
+}
+
+// Lines break at missing readings and unmeasured time; zero is drawn, null is not.
+{
+  const trend = {span:600,gaps:[[400,200]],points:[[600,0],[500,50],[400,50],[200,100],[100,null],[0,10]].map(([age,v]) => ({age,values:[v]}))};
+  assert.equal(trendPath(trend,0,100),'M0.0 120.0L0.0 120.0L100.0 60.0L200.0 60.0M400.0 0.0L400.0 0.0M600.0 108.0L600.0 108.0');
+  const health = checkedHealth(reply());
+  assert.equal(trendPath(health.trend,7,100),'');
+  assert.equal((trendPath(health.trend,0,100).match(/M/g) ?? []).length,2);
+  const bad = checkedHealth(reply(v => { v.trend.points = [[-1,1],[99999,1],'x',[30,'5']]; v.trend.gaps = [[1,2],['a',0]]; })).trend;
+  assert.deepEqual(bad.points,[{age:30,values:Array(9).fill(null)}]);
+  assert.deepEqual(bad.gaps,[]);
+  assert.equal(CHARTS.flatMap(chart => chart.series).length,9);
+}
+console.log('device health web checks passed');

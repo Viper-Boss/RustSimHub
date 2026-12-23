@@ -24,6 +24,8 @@ mod usb_share;
 #[cfg(target_os = "linux")]
 use rustsimhub_core::coordination;
 #[cfg(target_os = "linux")]
+mod device_health;
+#[cfg(target_os = "linux")]
 mod forwarding;
 #[cfg(target_os = "linux")]
 mod history_api;
@@ -51,7 +53,6 @@ pub mod nkn_transport;
 mod nkn_uid_tests;
 #[cfg(all(target_os = "linux", feature = "product-providers-candidate"))]
 mod recovery_listener;
-#[cfg(target_os = "linux")]
 mod system_status;
 #[cfg(target_os = "linux")]
 use rustsimhub_core::network_trial;

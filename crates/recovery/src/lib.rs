@@ -10,6 +10,8 @@ use std::{
     path::Path,
 };
 use zeroize::Zeroizing;
+#[cfg(target_os = "linux")]
+pub mod device;
 const MAGIC: &[u8; 8] = b"RSHIBK01";
 const PLAINTEXT: usize = 112;
 const MAX_ENCRYPTED: usize = 8192;
@@ -39,6 +41,38 @@ fn private_key(path: &Path) -> Result<age::x25519::Identity> {
         .parse()
         .map_err(|_| Error::InvalidInput)
 }
+fn encrypt(to: &age::x25519::Recipient, plain: &[u8]) -> Result<Vec<u8>> {
+    let encryptor = age::Encryptor::with_recipients(std::iter::once(to as &dyn age::Recipient))
+        .map_err(|_| Error::InvalidInput)?;
+    let mut writer = encryptor.wrap_output(Vec::new()).map_err(|_| Error::Io)?;
+    writer.write_all(plain).map_err(|_| Error::Io)?;
+    writer.finish().map_err(|_| Error::Io)
+}
+/// Returns only fully authenticated content, never more than `limit` bytes.
+fn decrypt(
+    key: &age::x25519::Identity,
+    encrypted: &[u8],
+    limit: usize,
+) -> Result<Zeroizing<Vec<u8>>> {
+    let decryptor = age::Decryptor::new_buffered(encrypted).map_err(|_| Error::InvalidInput)?;
+    if decryptor.is_scrypt() {
+        return Err(Error::Forbidden);
+    }
+    let mut reader = decryptor
+        .decrypt(std::iter::once(key as &dyn age::Identity))
+        .map_err(|_| Error::Forbidden)?;
+    // Growing a Vec would leave copies of the secret behind.
+    let mut plain = Zeroizing::new(Vec::with_capacity(limit.min(encrypted.len()) + 1));
+    reader
+        .by_ref()
+        .take(limit as u64 + 1)
+        .read_to_end(&mut plain)
+        .map_err(|_| Error::Forbidden)?;
+    if plain.len() > limit {
+        return Err(Error::Forbidden);
+    }
+    Ok(plain)
+}
 fn pin_from_seed(seed: &[u8]) -> Result<[u8; 32]> {
     if seed.len() != 72
         || &seed[..8] != b"RSHKEY01"
@@ -62,11 +96,7 @@ pub fn backup(identity: &Path, public: &Path, output: &Path) -> Result<()> {
     plain.extend_from_slice(MAGIC);
     plain.extend_from_slice(&pin);
     plain.extend_from_slice(&seed);
-    let encryptor = age::Encryptor::with_recipients(std::iter::once(&to as &dyn age::Recipient))
-        .map_err(|_| Error::InvalidInput)?;
-    let mut writer = encryptor.wrap_output(Vec::new()).map_err(|_| Error::Io)?;
-    writer.write_all(&plain).map_err(|_| Error::Io)?;
-    let encrypted = writer.finish().map_err(|_| Error::Io)?;
+    let encrypted = encrypt(&to, &plain)?;
     if encrypted.len() > MAX_ENCRYPTED {
         return Err(Error::InvalidInput);
     }
@@ -96,20 +126,7 @@ pub fn restore(key: &Path, backup: &Path, expected: [u8; 32], destination: &Path
     }
     let key = private_key(key)?;
     let encrypted = read_private(backup, MAX_ENCRYPTED)?;
-    let decryptor =
-        age::Decryptor::new_buffered(encrypted.as_slice()).map_err(|_| Error::InvalidInput)?;
-    if decryptor.is_scrypt() {
-        return Err(Error::Forbidden);
-    }
-    let mut reader = decryptor
-        .decrypt(std::iter::once(&key as &dyn age::Identity))
-        .map_err(|_| Error::Forbidden)?;
-    let mut plain = Zeroizing::new(Vec::with_capacity(PLAINTEXT + 1));
-    reader
-        .by_ref()
-        .take((PLAINTEXT + 1) as u64)
-        .read_to_end(&mut plain)
-        .map_err(|_| Error::Forbidden)?;
+    let plain = decrypt(&key, &encrypted, PLAINTEXT)?;
     if plain.len() != PLAINTEXT
         || &plain[..8] != MAGIC
         || plain[8..40] != expected

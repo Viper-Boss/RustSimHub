@@ -239,7 +239,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         }
         LineStatus { token } => serde_json::to_value(auth.line_status(&token)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
-        ProcessList { .. } | GnssStatus { .. } => {
+        ProcessList { .. } | GnssStatus { .. } | DeviceHealth { .. } => {
             return Err(rustsimhub_auth::Error::Forbidden);
         }
         SystemStatus { token } => {
@@ -519,6 +519,7 @@ pub(crate) async fn handle(
         AuthCommand::SystemStatus { .. }
             | AuthCommand::AuthorizeUpdatePreview { .. }
             | AuthCommand::ProcessList { .. }
+            | AuthCommand::DeviceHealth { .. }
             | AuthCommand::GnssStatus { .. }
             | AuthCommand::NknStatus { .. }
             | AuthCommand::LineStatus { .. }
@@ -634,6 +635,13 @@ pub(crate) async fn handle(
         .await?
     } else if let AuthCommand::GnssStatus { token } = request.command {
         crate::observer::gnss::authorized(auth.clone(), token, metrics.as_ref()).await
+    } else if let AuthCommand::DeviceHealth {
+        token,
+        window_minutes,
+    } = request.command
+    {
+        crate::device_health::authorized(auth.clone(), forwarding.clone(), token, window_minutes)
+            .await
     } else if let AuthCommand::ProcessList { token } = request.command {
         tokio::task::spawn_blocking(move || {
             let owner = auth
@@ -1548,6 +1556,7 @@ async fn serve_inner_media(
         auth.clone(),
         forwarding.clone(),
     ));
+    let mut health_sampler = Box::pin(crate::device_health::run());
     let mut opensource_notice_scheduler = Box::pin(crate::opensource_notice::run(
         forwarding_state.clone(),
         store.handle(),
@@ -1575,6 +1584,7 @@ async fn serve_inner_media(
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
             _=&mut prepaid_scheduler=>break Err("prepaid scheduler stopped".into()),
+            _=&mut health_sampler=>break Err("device health sampler stopped".into()),
             _=&mut opensource_notice_scheduler=>break Err("opensource notice scheduler stopped".into()),
             _=&mut upload_cleanup=>break Err("update upload cleanup stopped".into()),
             _=&mut observer=>break Err("observer stopped".into()),

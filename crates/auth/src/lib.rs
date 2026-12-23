@@ -286,6 +286,15 @@ impl Auth {
         self.authorize(token, Scope::SmsRead)?;
         Ok(self.store.inbox(after, limit)?)
     }
+    pub fn card_inbox(
+        &mut self,
+        token: &str,
+        after: rustsimhub_storage::InboxCursor,
+        limit: usize,
+    ) -> Result<Option<([u8; 32], rustsimhub_storage::CardInbox)>> {
+        self.authorize(token, Scope::SmsRead)?;
+        Ok(self.store.card_inbox(after, limit)?)
+    }
     pub fn inbox_recent(
         &mut self,
         token: &str,

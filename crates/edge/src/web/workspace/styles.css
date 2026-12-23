@@ -528,15 +528,17 @@ svg {
   height: 18px;
 }
 
-.notification-button>i {
+.notification-count {
   position: absolute;
-  right: 8px;
-  top: 7px;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--lime);
-  border: 1px solid var(--bg);
+  right: 2px;
+  top: 2px;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: var(--red);
+  color: var(--bg);
+  font-size: 11px;
+  line-height: 17px;
 }
 
 .owner-button {

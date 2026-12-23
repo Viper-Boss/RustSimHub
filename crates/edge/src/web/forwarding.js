@@ -19,7 +19,7 @@ const chatKinds={dingtalk:{key:'access_token（或粘贴完整 Webhook 地址）
 const tokenText=s=>typeof s==='string'&&/^[A-Za-z0-9._-]{1,128}$/.test(s);
 export function chatToken(kind,value){const s=String(value??'').trim(),m=/^https:\/\//.test(s)?chatKinds[kind]?.from?.exec(s):null;return m?m[1]:s;}
 const states={queued:'排队中',in_flight:'递送中',confirmed:'已确认',failed:'失败',unknown:'结果不确定，不会自动重发',cancelled:'已取消'};
-const failureHints={
+export const failureHints={
  connect:'未能连接投递目标，请在设备上核对网络、DNS 和目标地址。',
  tls:'未能建立安全连接，请核对目标地址、服务证书和设备时间。',
  invalid_request:'投递请求无效，请核对通道配置和消息格式。',
@@ -146,6 +146,17 @@ export function processText(s){
  if(s?.enabled===true)return '开关意图为开启，服务尚未确认';
  return '尚未读取转发状态';
 }
+// Attempts and waiting time come from the device clock. This never triggers one.
+export function recoveryText(s){
+ const r=s?.recovery;
+ if(!r||s.enabled!==true||!generation(r.attempts))return '';
+ const tried=r.attempts>0?'已尝试自动恢复 '+r.attempts+' 次':'';
+ if(r.observing===true)return tried&&tried+'，正在观察服务是否稳定';
+ const wait=r.next_attempt_seconds;
+ if(!generation(wait))return tried;
+ const next=wait===0?'有待发消息且线路就绪时自动恢复':wait<60?'约 '+wait+' 秒后自动恢复':'约 '+Math.ceil(wait/60)+' 分钟后自动恢复';
+ return tried?tried+'，'+next:next;
+}
 function viewInput(v,s){
  requireValue(v&&v.generation===s.generation&&v.enabled===s.enabled&&Array.isArray(v.targets)&&v.targets.length<=8&&Array.isArray(v.rules)&&v.rules.length<=32,'配置已变化或响应无效，请重新读取');
  const ids=new Set();
@@ -260,6 +271,9 @@ export class ForwardingPanel {
   const policyEl=this.$('fw-policy-state'),serviceEl=this.$('fw-service-state'),queueEl=this.$('fw-queue-state'),failureEl=this.$('fw-last-failure');
   if(policyEl)policyEl.textContent=!this.sample?'未读取':this.sample.enabled?'已开启':'已关闭';
   if(serviceEl)serviceEl.textContent=processText(this.sample);
+  const recoveryEl=this.$('fw-recovery-state');
+  if(recoveryEl)recoveryEl.textContent=!this.sample?'未读取':[
+   this.sampledAt?'核对于 '+this.sampledAt.toLocaleTimeString('zh-CN',{hour12:false}):'',recoveryText(this.sample)].filter(Boolean).join(' · ')||'—';
   if(queueEl){
    if(!this.sample)queueEl.textContent='—';
    else queueEl.textContent=['queued','in_flight','unknown','failed'].map((key,i)=>{
@@ -325,7 +339,7 @@ export class ForwardingPanel {
    }
   }finally{if(g===this.epoch){this.busy=false;this.update();}}
  }
- status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));return s;}
+ status(s){requireValue(s&&s.available===true&&s.configuration_api===true&&generation(s.generation)&&typeof s.enabled==='boolean'&&typeof s.process_state_verified==='boolean'&&(s.owner_session_management===undefined||typeof s.owner_session_management==='boolean'));this.sampledAt=s.process_state_verified?new Date():null;return s;}
  manageable(s){return (s.service_management_api===true||s.enabled===false)&&s.retained_credentials_api===true&&s.request_receipt_api===true;}
  async observe(g,command){
   this.current(g);

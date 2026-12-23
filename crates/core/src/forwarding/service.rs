@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Finite Owner-requested PID1 jobs; no shell, arbitrary units or background loop.
+//! Finite PID1 jobs, requested by the Owner or by rate-limited recovery of an
+//! enabled policy with pending work; no shell or arbitrary units.
 use super::*;
 use futures_lite::StreamExt;
 use serde::Deserialize;
@@ -15,8 +16,12 @@ const RECONCILE: &str = "rustsimhub-forwarder-reconcile.service";
 const STATUS: &str = "rustsimhub-forwarder-status.service";
 const REPORT: &str = "/run/rustsimhub-forwarding/status.json";
 const BUDGET: Duration = Duration::from_secs(8);
-const AUTO_RECOVERY_MAX_ATTEMPTS: u8 = 3;
-const AUTO_RECOVERY_BACKOFF_MS: [u64; 3] = [15_000, 60_000, 180_000];
+// The last delay repeats for as long as work is pending, so an outage longer than
+// the quick attempts still ends without an Owner opening the console.
+const AUTO_RECOVERY_BACKOFF_MS: [u64; 4] = [15_000, 60_000, 180_000, 300_000];
+// Longer than the worker lease: a worker that starts and dies again keeps its
+// lease for up to 30 seconds and must not look recovered.
+const AUTO_RECOVERY_STABLE_MS: u64 = 60_000;
 const AUTO_RECOVERY_POLL_INTERVAL: Duration = Duration::from_secs(5);
 #[derive(Clone, Copy)]
 enum Completion {
@@ -24,20 +29,20 @@ enum Completion {
     Failed,
 }
 
-#[derive(Clone, PartialEq, Eq)]
 struct RecoveryEpisode {
     generation: u64,
     binding: [u8; 32],
     line: u64,
     attempts: u8,
     last_event_ms: u64,
+    healthy_since_ms: Option<u64>,
+    confirmed_at: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RecoveryDecision {
     Wait,
     Attempt(u8),
-    Exhausted,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,29 +52,42 @@ pub(super) enum RecoveryTick {
     Busy,
     Healthy,
     Waiting,
-    Exhausted,
     Recovered(u8),
     Failed(u8),
     Aborted,
 }
 
 struct RecoveryScheduler {
-    backoff_ms: [u64; 3],
+    backoff_ms: [u64; 4],
     episode: Option<RecoveryEpisode>,
 }
 
+fn backoff_delay(steps: &[u64; 4], attempts: u8) -> u64 {
+    steps[usize::from(attempts).min(steps.len() - 1)]
+}
+
 impl RecoveryScheduler {
-    fn new(backoff_ms: [u64; 3]) -> Self {
+    fn new(backoff_ms: [u64; 4]) -> Self {
         Self {
             backoff_ms,
             episode: None,
         }
     }
 
-    fn attempts_for(&self, generation: u64, binding: Option<[u8; 32]>) -> u8 {
-        match (&self.episode, binding) {
-            (Some(ep), Some(b)) if ep.generation == generation && ep.binding == b => ep.attempts,
-            _ => 0,
+    /// Attempts and timing of the current outage, for display only.
+    fn report(&self, now_ms: u64, generation: u64, binding: Option<[u8; 32]>) -> Value {
+        match &self.episode {
+            Some(ep) if ep.generation == generation && Some(ep.binding) == binding => {
+                let elapsed = now_ms.saturating_sub(ep.last_event_ms);
+                json!({
+                    "attempts": ep.attempts,
+                    "observing": ep.healthy_since_ms.is_some(),
+                    "last_attempt_seconds": (ep.attempts > 0).then_some(elapsed / 1000),
+                    "next_attempt_seconds": ep.healthy_since_ms.is_none().then_some(
+                        backoff_delay(&self.backoff_ms, ep.attempts).saturating_sub(elapsed).div_ceil(1000)),
+                })
+            }
+            _ => Value::Null,
         }
     }
 
@@ -79,10 +97,12 @@ impl RecoveryScheduler {
         generation: u64,
         binding: [u8; 32],
         line: u64,
+        confirmed_at: Option<i64>,
     ) -> RecoveryDecision {
         if generation == 0 {
             return RecoveryDecision::Wait;
         }
+        self.record_progress(confirmed_at);
         let ep = match &mut self.episode {
             Some(ep) if ep.generation == generation && ep.binding == binding && ep.line == line => {
                 ep
@@ -94,14 +114,14 @@ impl RecoveryScheduler {
                     line,
                     attempts: 0,
                     last_event_ms: now_ms,
+                    healthy_since_ms: None,
+                    confirmed_at,
                 });
                 return RecoveryDecision::Wait;
             }
         };
-        if ep.attempts >= AUTO_RECOVERY_MAX_ATTEMPTS {
-            return RecoveryDecision::Exhausted;
-        }
-        let delay = self.backoff_ms[usize::from(ep.attempts).min(self.backoff_ms.len() - 1)];
+        ep.healthy_since_ms = None;
+        let delay = backoff_delay(&self.backoff_ms, ep.attempts);
         if now_ms.saturating_sub(ep.last_event_ms) < delay {
             return RecoveryDecision::Wait;
         }
@@ -110,7 +130,31 @@ impl RecoveryScheduler {
         RecoveryDecision::Attempt(ep.attempts)
     }
 
-    fn record_healthy(&mut self) {
+    /// A confirmed delivery since the outage began proves the exit works, so a
+    /// single failing destination does not slow the others down.
+    fn record_progress(&mut self, confirmed_at: Option<i64>) {
+        if self
+            .episode
+            .as_ref()
+            .is_some_and(|ep| confirmed_at > ep.confirmed_at)
+        {
+            self.episode = None;
+        }
+    }
+
+    /// Starting a process is not a recovery. Only an uninterrupted healthy
+    /// period clears the attempts; `poll` restarts that period.
+    fn observe_healthy(&mut self, now_ms: u64, confirmed_at: Option<i64>) {
+        self.record_progress(confirmed_at);
+        if let Some(ep) = &mut self.episode {
+            let since = *ep.healthy_since_ms.get_or_insert(now_ms);
+            if now_ms.saturating_sub(since) >= AUTO_RECOVERY_STABLE_MS {
+                self.episode = None;
+            }
+        }
+    }
+
+    fn reset(&mut self) {
         self.episode = None;
     }
 }
@@ -382,20 +426,16 @@ impl Coordinator {
         .map_err(|_| Error::Forbidden)??;
 
         let digest = before.digest()?;
-        let before_generation = before.generation;
         let running = value["state"] == "running" && value["process_state_verified"] == true;
-        if (running && before.enabled) || !before.enabled {
-            if let Ok(mut sched) = self.recovery.lock() {
-                sched.record_healthy();
+        let now = uptime()?;
+        if let Ok(mut sched) = self.recovery.lock() {
+            if !before.enabled || (running && action == Action::Reconcile) {
+                sched.reset(); // The Owner turned it off, or started it explicitly.
+            } else if running {
+                sched.observe_healthy(now, value["last_confirmed_at"].as_i64());
             }
+            value["recovery"] = sched.report(now, before.generation, digest);
         }
-        let attempts = self
-            .recovery
-            .lock()
-            .map(|sched| sched.attempts_for(before_generation, digest))
-            .unwrap_or(0);
-        value["recovery_attempts"] = attempts.into();
-        value["recovery_max_attempts"] = AUTO_RECOVERY_MAX_ATTEMPTS.into();
         Ok(value)
     }
     pub async fn run_recovery(&self, controller: &Controller, auth: Arc<Mutex<Auth>>) {
@@ -450,7 +490,7 @@ impl Coordinator {
                 .and_then(|w| w.health_binding(&a).ok())
                 .is_some_and(|(gen, _)| gen == status.generation);
             if worker_alive {
-                return Some(Err(RecoveryTick::Healthy));
+                return Some(Ok((None, status.last_confirmed_at)));
             }
             if !matches!(q.has_pending_work(&s.reader), Ok(true)) {
                 return Some(Err(RecoveryTick::Idle));
@@ -466,22 +506,25 @@ impl Coordinator {
                 enabled: true,
                 configured: true,
             };
-            Some(Ok((snap, digest, line.line.0)))
+            Some(Ok((
+                Some((snap, digest, line.line.0)),
+                status.last_confirmed_at,
+            )))
         })
         .await;
-        let (before, digest, line_epoch) = match inspected {
-            Ok(Some(Ok(tuple))) => tuple,
-            Ok(Some(Err(RecoveryTick::Healthy))) => {
+        let ((before, digest, line_epoch), confirmed_at) = match inspected {
+            Ok(Some(Ok((Some(work), confirmed_at)))) => (work, confirmed_at),
+            Ok(Some(Ok((None, confirmed_at)))) => {
                 if let Ok(mut sched) = self.recovery.lock() {
-                    sched.record_healthy();
+                    sched.observe_healthy(now_ms, confirmed_at);
                 }
                 return RecoveryTick::Healthy;
             }
-            // Only an observed disable resets the retry budget. A busy lock,
-            // missing SIM or transient read error must not grant more retries.
+            // A busy lock, missing SIM or transient read error keeps the
+            // current backoff. Only an observed disable clears it here.
             Ok(Some(Err(RecoveryTick::Disabled))) => {
                 if let Ok(mut sched) = self.recovery.lock() {
-                    sched.record_healthy();
+                    sched.reset();
                 }
                 return RecoveryTick::Idle;
             }
@@ -491,11 +534,12 @@ impl Coordinator {
         let decision = self
             .recovery
             .lock()
-            .map(|mut sched| sched.poll(now_ms, before.generation, digest, line_epoch))
+            .map(|mut sched| {
+                sched.poll(now_ms, before.generation, digest, line_epoch, confirmed_at)
+            })
             .unwrap_or(RecoveryDecision::Wait);
         let attempt = match decision {
             RecoveryDecision::Wait => return RecoveryTick::Waiting,
-            RecoveryDecision::Exhausted => return RecoveryTick::Exhausted,
             RecoveryDecision::Attempt(n) => n,
         };
         let Ok(start) = uptime() else {
@@ -522,7 +566,9 @@ impl Coordinator {
         };
         let state = controller.0.clone();
         let before_check = before.clone();
-        let outcome = tokio::task::spawn_blocking(move || -> RecoveryTick {
+        // The attempt stays counted whatever the outcome: later ticks clear it
+        // after a stable period, a confirmed delivery or a changed policy/SIM.
+        tokio::task::spawn_blocking(move || -> RecoveryTick {
             let Ok(a) = auth.lock() else {
                 return RecoveryTick::Failed(attempt);
             };
@@ -569,13 +615,7 @@ impl Coordinator {
             RecoveryTick::Failed(attempt)
         })
         .await
-        .unwrap_or(RecoveryTick::Failed(attempt));
-        if matches!(outcome, RecoveryTick::Recovered(_) | RecoveryTick::Aborted) {
-            if let Ok(mut sched) = self.recovery.lock() {
-                sched.record_healthy();
-            }
-        }
-        outcome
+        .unwrap_or(RecoveryTick::Failed(attempt))
     }
     pub(super) async fn cleanup_probe(
         &self,
@@ -589,8 +629,11 @@ impl Coordinator {
         let state = controller.0.clone();
         let id = id.to_owned();
         let snapshot = tokio::task::spawn_blocking(move || {
-            let a = auth.try_lock().map_err(|_| Error::Busy)?;
-            let s = state.try_lock().map_err(|_| Error::Busy)?;
+            // This runs once per probe. Wait for a page poll to release the locks:
+            // skipping it would leave a completed stop unverified and keep update
+            // health Busy. Both are released again before the Root call.
+            let a = auth.lock().map_err(|_| Error::Io)?;
+            let s = state.lock().map_err(|_| Error::Io)?;
             if s.quick.as_deref() != Some(id.as_str()) {
                 return Err(Error::Forbidden);
             }

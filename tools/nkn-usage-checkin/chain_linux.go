@@ -149,7 +149,7 @@ func (c *rpcChain) call(ctx context.Context, method string, params map[string]st
 		return errors.New("invalid statistics RPC response")
 	}
 	if envelope.Error != nil {
-		return fmt.Errorf("statistics %s rejected by NKN (code %d)", method, envelope.Error.Code)
+		return &rpcError{method: method, code: envelope.Error.Code}
 	}
 	if len(envelope.Result) == 0 || bytes.Equal(envelope.Result, []byte("null")) ||
 		json.Unmarshal(envelope.Result, out) != nil {

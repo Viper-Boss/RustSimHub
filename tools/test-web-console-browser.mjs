@@ -10,6 +10,7 @@ function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture sea
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
 replace("   json(res,{source:'domestic',counts:[1,2,3]});return;",`   if(mode==='count-retry'){res.writeHead(503);res.end();return;}
    json(res,{source:'domestic',counts:[1,2,3]});return;`);
+replace("case 'device_health':return", "case 'device_health':if(mode==='health-denied')return {error:'denied'};return");
 replace("case 'nkn_status':return report();", "case 'nkn_status':return mode.startsWith('nkn-admin-')?{error:'denied'}:report();\n case 'capabilities':assert.equal(mode,'nkn-admin-legacy');return {schema:1,nkn_status_api:false};");
 const assemblyNetwork = fixture.match(/^ case 'set_network_policy':[^\n]*\n case 'network_diagnostics':\{[\s\S]+?^ \}\n(?= case 'network_status':)/m);
 assert.ok(assemblyNetwork, 'base fixture network policy and diagnostics cases');
@@ -204,12 +205,20 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {revoked:airsimData.pairings.length<before};
  }
  case 'update_upload_status':{
+  // Synthetic versions: the next upgrade rotates out the older backup.
+  const updateRetention=next=>{
+   const firmware=[['b',144],['a',143],['c',142],['d',141]].map(([digit,epoch])=>({epoch,manifest_sha256:digit.repeat(64)}));
+   const [current,...backups]=firmware.slice(next?0:1,next?3:4);
+   const slot=(version,bytes=9*1024*1024)=>({version,bytes});
+   return {retention:{format:1,current,backups},cleanup:{format:1,current,rotates_out:slot(backups[1]),reclaimable:[],
+     unlisted:[slot({epoch:138,manifest_sha256:'e'.repeat(64)})],omitted:0}};
+  };
   if(mode==='no-update-provider')return {error:'unsupported'};
   const reserve=16*1024*1024;
   const current=updateReceipt&&mode!=='update-receipt-gap';
   return {available:true,can_submit:true,receipt:mode==='update-receipt-gap'?null:updateReceipt,
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
-    retention:{format:1,current:{epoch:current?144:143,manifest_sha256:(current?'b':'a').repeat(64)},backups:[]}};
+    ...updateRetention(current)};
  }
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};
@@ -246,7 +255,26 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {events,cursor:{db_epoch:fwId(1),seq:events.at(-1)?.seq??seq}};
  }
  case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'a'.repeat(64),last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
- case 'sim_pin_status':return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
+ case 'sim_pin_status':{
+  if(mode!=='sim-card')return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
+  const {pin,puk,unknown,...shown}=consoleData.sim;return {...shown,ticket:'view-'+ ++consoleData.simView,can_save:shown.state==='unlocked'&&shown.protection};
+ }
+ case 'unlock_sim_pin':case 'change_sim_pin':case 'unblock_sim_pin':case 'set_sim_pin_protection':case 'set_sim_pin_auto':{
+  const card=consoleData.sim;assert.equal(mode,'sim-card');
+  if(c.ticket!=='view-'+consoleData.simView)return {error:'sim_state_changed'};
+  consoleData.simView++;
+  if(c.op==='set_sim_pin_auto'){card.auto=c.pin?'on':'off';return {ok:true};}
+  if(card.unknown){card.unknown=false;return {error:'unlock_unconfirmed'};}
+  if(c.op==='unblock_sim_pin'){
+   if(c.puk!==card.puk){card.puk_retries--;return {error:'code_refused'};}
+   Object.assign(card,{pin:c.new_pin,state:'unlocked',retries:3,puk_retries:10});return {ok:true};
+  }
+  if(c.pin!==card.pin){if(--card.retries===0)card.state='puk';return {error:'code_refused'};}
+  card.retries=3;card.state='unlocked';
+  if(c.op==='change_sim_pin')card.pin=c.new_pin;
+  if(c.op==='set_sim_pin_protection')card.protection=c.enabled;
+  return {ok:true};
+ }
  case 'prepare_data_roaming':assert.equal(roamingEnabled,false);return {version:'a'.repeat(64),confirmation:'a'.repeat(32)};
  case 'set_data_roaming':assert.notEqual(c.enabled,roamingEnabled);assert.equal(c.confirmation,c.enabled?'a'.repeat(32):null);roamingEnabled=c.enabled;return {state:'pending',request_id:fwId(++roamingWrites)};
  case 'bluetooth_mode_status':{
@@ -279,7 +307,13 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
     rules:['full_text','missed_call','answered_call','rejected_call','outgoing_call'].map((share,i)=>({id:fwId(i+3),targets:[fwId(2)],sender_equals:null,body_contains:null,line:null,share}))};
   return {enabled:false,generation:1,targets:[{id:fwId(2),kind:mode==='quick-test'?'bark':'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
  case 'setup_ap_status':case 'setup_ap_operation_status':
-  return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true};
+  return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true,
+   scan:{supported:true,available:true,remaining:8,max_per_parent:8,refusal:null},expires_in_seconds:240};
+ case 'setup_ap_scan_begin':case 'setup_ap_scan_status':
+  assert.equal(c.operation_id,fwId(7));
+  return {known:true,operation_id:c.operation_id,scan_id:c.scan_id,state:'ready',authoritative_result:true,ap_return_verified:true,historical:false,execution_started:true,refusal:null,cancel_requested:false,settings_saved:false,credentials_returned:false,cellular_activation:false,
+   scan:{supported:true,available:false,remaining:7,max_per_parent:8,refusal:'cooldown',cooldown_remaining_ms:1500},parent_expires_in_seconds:230,
+   snapshot:{requested_uptime_ms:100,last_scan_uptime_ms:101,completed_uptime_ms:102,omitted:0,truncated:false,networks:[{ssid:'Fixture-LAN',strength:71,frequency_mhz:2412,security:'wpa2_personal'},{ssid:'Open <b>cafe</b>',strength:40,frequency_mhz:2437,security:'open'}]}};
  case 'wifi_trial':
   assert.match(c.idempotency_key,/^[0-9a-f-]{36}$/);
   return {schema:1,wifi_only:true,activation_requested:true,rollback_verified:mode!=='wifi-unknown',cellular_activation:false,hardware_mutations:true};
@@ -288,9 +322,12 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   discardedTrial=apTrial;apTrial=null;
   return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'cancelled',historical:false,cancel_requested:true,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
  case 'setup_ap_wifi_begin':
-  assert.equal(apTrial,null);assert.equal(c.ssid,'Fixture-LAN');assert.equal(c.passphrase,'synthetic-password');apTrial=c.trial_id;
+  assert.equal(apTrial,null);assert.equal(c.ssid,'Fixture-LAN');
+  if(c.passphrase==='wrong-password')failedTrial=c.trial_id;
+  else {assert.equal(c.passphrase,'synthetic-password');apTrial=c.trial_id;}
   // Fall through to the same ready receipt returned by a later read.
  case 'setup_ap_wifi_status':
+  if(c.trial_id===failedTrial)return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'failed',failure_reason:'wrong_password',historical:false,cancel_requested:false,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
   if(c.trial_id===discardedTrial)return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'cancelled',historical:false,cancel_requested:true,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
   assert.equal(c.trial_id,apTrial);assert.equal(c.operation_id,fwId(7));
   return {known:true,operation_id:c.operation_id,trial_id:apTrial,state:'ready',authoritative_result:true,ap_return_verified:true,requires_confirmation:true,settings_saved:false,credentials_returned:false,cellular_activation:false};
@@ -331,7 +368,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let discardedTrial=null,blueWanted=null,policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("async function handle(c){", "let discardedTrial=null,failedTrial=null,blueWanted=null,policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
 replace("if(value.reset){calls=[];", "if(value.reset){blueWanted=null;policyWrite=null;phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));
@@ -356,11 +393,11 @@ replace("storage_total_bytes:null,storage_free_bytes:null,", "storage_total_byte
 replace("temperature_c:null,uptime_seconds:null};", "temperature_c:39,uptime_seconds:3600,wifi:{interface:'wlan0',connected:true,ipv4:'192.168.1.9'}};");
 replace("let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;",`let calls=[],assets=[],failures=[],challenges=new Map(),sequence=0,mode='ready',held=null;
 let monitorTick=0,wifiTick=0;const manualSms=new Map();const manualPhone=new Map();const firstSnapshot=new Set();
-let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[],summaryRead:[]};
+let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hiddenCalls:[],summaryRead:[],simView:0,sim:null};
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
 let mobileData={enabled:false,version:'a'.repeat(64)};
-const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
+const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode==='sync-read'?{read:consoleData.summaryRead.includes(n)}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
 function otpFixtureIds(){return Array.from({length:18},(_,index)=>36-index*2).filter(id=>!consoleData.deleted.includes(id));}
 function inboxPage(c){if(consoleData.denyInbox)return {error:'denied'};const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
 replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");

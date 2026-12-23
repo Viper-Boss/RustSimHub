@@ -2060,6 +2060,7 @@ dependencies = [
  "rustsimhub-policy",
  "rustsimhub-recovery-session",
  "rustsimhub-setup-ap",
+ "rustsimhub-status-led",
  "rustsimhub-storage",
  "rustsimhub-usage-stats",
  "rustsimhub-wire",
@@ -2225,6 +2226,10 @@ dependencies = [
  "ed25519-dalek",
  "rustix",
  "rustsimhub-auth",
+ "rustsimhub-domain",
+ "rustsimhub-forwarder",
+ "rustsimhub-storage",
+ "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2251,6 +2256,7 @@ name = "rustsimhub-setup-ap"
 version = "0.1.0"
 dependencies = [
  "fs2",
+ "futures-lite",
  "getrandom 0.4.3",
  "httparse",
  "rcgen",

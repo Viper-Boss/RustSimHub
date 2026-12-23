@@ -591,6 +591,97 @@ impl Core<'_> {
         Ok((live, ended))
     }
 }
+/// Each card has its own position, so a card that is swapped out and back keeps
+/// the messages the NAS has not saved. The pairing's own entry stays where the
+/// pairing began; a card seen for the first time starts there.
+fn card_key(pairing_id: &str, card: &[u8; 32]) -> String {
+    use sha2::{Digest, Sha256};
+    let tag = Sha256::digest([b"RustSimHub.NasCard.v1\0".as_slice(), card].concat());
+    format!("{pairing_id}:{}", hex(&tag[..16]))
+}
+/// Positions kept per pairing. The oldest card falls back to the pairing start.
+const MAX_CARDS: usize = 32;
+impl Core<'_> {
+    /// The current card's position and the messages after it.
+    fn card_page(
+        &mut self,
+        pairing_id: &str,
+        limit: usize,
+    ) -> Result<Option<(String, rustsimhub_storage::CardInbox)>, BackendError> {
+        // Without a recorded starting point nothing older is ever exposed.
+        let Some(start) = self.baselines.get(pairing_id).cloned() else {
+            return Ok(None);
+        };
+        let token = self.token()?;
+        let mut auth = lock_auth(self.auth)?;
+        let Some((card, _)) = auth.card_inbox(&token, start.clone(), 1).map_err(storage)? else {
+            return Ok(None);
+        };
+        let key = card_key(pairing_id, &card);
+        let after = self.baselines.get(&key).cloned().unwrap_or(start);
+        match auth.card_inbox(&token, after, limit).map_err(storage)? {
+            // The card changed between the two reads: ask again later.
+            Some((now, rows)) if now == card => Ok(Some((key, rows))),
+            _ => Err(BackendError::Unavailable),
+        }
+    }
+    fn card_messages(
+        &mut self,
+        pairing_id: &str,
+        limit: usize,
+    ) -> Result<Vec<Message>, BackendError> {
+        let Some((_, rows)) = self.card_page(pairing_id, limit.clamp(1, 32))? else {
+            return Ok(Vec::new());
+        };
+        let token = self.token()?;
+        let mut auth = lock_auth(self.auth)?;
+        let mut messages = Vec::new();
+        for (id, _) in rows {
+            let detail = auth.sms_detail(&token, id).map_err(storage)?;
+            messages.push(Message {
+                delivery_id: detail.summary.id,
+                sender: detail.sender,
+                content: detail.text,
+                outgoing: false,
+                timestamp_ms: sms_time_ms(&detail.timestamp).unwrap_or_else(now_ms),
+            });
+        }
+        messages.reverse();
+        Ok(messages)
+    }
+    /// Advance only over a contiguous acknowledged prefix. A later ACK must
+    /// never skip an earlier message that the NAS has not saved.
+    fn acknowledge_card(&mut self, pairing_id: &str, ids: &[String]) -> Result<(), BackendError> {
+        for _ in 0..16 {
+            let Some((key, rows)) = self.card_page(pairing_id, 32)? else {
+                return Ok(());
+            };
+            let saved = rows.iter().take_while(|(id, _)| ids.contains(id)).count();
+            if saved == 0 {
+                return Ok(());
+            }
+            if !self.baselines.contains_key(&key) {
+                let prefix = format!("{pairing_id}:");
+                let cards: Vec<_> = self
+                    .baselines
+                    .iter()
+                    .filter(|(name, _)| name.starts_with(&prefix))
+                    .map(|(name, at)| (at.seq.parse::<u64>().unwrap_or(0), name.clone()))
+                    .collect();
+                if cards.len() >= MAX_CARDS {
+                    if let Some((_, oldest)) = cards.into_iter().min() {
+                        self.baselines.remove(&oldest);
+                    }
+                }
+            }
+            self.baselines.insert(key, rows[saved - 1].1.clone());
+            if saved < rows.len() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+}
 impl rustsimhub_airsim::Backend for Core<'_> {
     fn authorize(&mut self, _: &str) -> Result<(), BackendError> {
         self.token().map(|_| ())
@@ -785,7 +876,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         limit: usize,
     ) -> Result<Vec<Message>, BackendError> {
         if self.nas_scope {
-            self.acknowledge(pairing_id, &[])?;
+            return self.card_messages(pairing_id, limit);
         }
         // Without a recorded starting point nothing older is ever exposed.
         let Some(cursor) = self.baselines.get(pairing_id).cloned() else {
@@ -793,17 +884,12 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         };
         let token = self.token()?;
         let mut auth = lock_auth(self.auth)?;
-        let current = if self.nas_scope {
-            Some(auth.line_status(&token).map_err(storage)?.line)
-        } else {
-            None
-        };
         let page = auth
             .inbox(&token, Some(cursor), limit.clamp(1, 32))
             .map_err(storage)?;
         let mut messages = Vec::new();
         for summary in page.messages {
-            if summary.binary || current.is_some_and(|line| summary.line != line) {
+            if summary.binary {
                 continue;
             }
             let detail = auth.sms_detail(&token, summary.id).map_err(storage)?;
@@ -819,16 +905,14 @@ impl rustsimhub_airsim::Backend for Core<'_> {
         Ok(messages)
     }
     fn acknowledge(&mut self, pairing_id: &str, ids: &[String]) -> Result<(), BackendError> {
+        if self.nas_scope {
+            return self.acknowledge_card(pairing_id, ids);
+        }
         let Some(mut cursor) = self.baselines.get(pairing_id).cloned() else {
             return Ok(());
         };
         let token = self.token()?;
         let mut auth = lock_auth(self.auth)?;
-        let current = if self.nas_scope {
-            Some(auth.line_status(&token).map_err(storage)?.line)
-        } else {
-            None
-        };
         // Advance only over a contiguous acknowledged prefix. A later ACK
         // must never skip an earlier message that the NAS has not saved.
         for _ in 0..64 {
@@ -838,10 +922,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
             let Some(summary) = page.messages.first() else {
                 break;
             };
-            if !summary.binary
-                && !current.is_some_and(|line| summary.line != line)
-                && !ids.contains(&summary.id)
-            {
+            if !summary.binary && !ids.contains(&summary.id) {
                 break;
             }
             if page.cursor.seq == cursor.seq {
@@ -1195,7 +1276,10 @@ impl Controller {
                 if self.single_peer && !removed {
                     return Ok(json!({"revoked": false}));
                 }
-                inner.baselines.remove(&pairing_id);
+                let cards = format!("{pairing_id}:");
+                inner
+                    .baselines
+                    .retain(|name, _| *name != pairing_id && !name.starts_with(&cards));
                 inner
                     .polls
                     .retain(|_, (poll, _)| poll.pairing_id != pairing_id);

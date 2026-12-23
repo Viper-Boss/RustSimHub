@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Test a station connection and return to the same protected AP before asking to save.
 //! This module never saves a profile, releases isolation or enables cellular data.
-use crate::{transaction::Gate, Error, Result};
+use crate::{channel::station::Failure, transaction::Gate, Error, Result};
 use std::{future::Future, time::Duration};
 use tokio::{sync::watch, time::timeout};
 use zeroize::Zeroizing;
@@ -43,6 +43,12 @@ pub trait StationNetwork {
         &mut self,
         credentials: &StationCredentials,
     ) -> impl Future<Output = Result<()>> + Send;
+    /// The attempt used its whole window without a definite answer.
+    fn window_elapsed(&mut self) {}
+    /// What the attempt itself proved about its failure. Still readable after `restore_ap`.
+    fn failure(&self) -> Option<Failure> {
+        None
+    }
 }
 pub trait StationProvider {
     fn station_session<'a>(
@@ -96,6 +102,7 @@ pub async fn run<N: StationNetwork, G: TrialGuard, A: Gate>(
         .await
         .map_err(|_| Error::Busy)??;
     // After begin is entered even an error/timeout may have applied a mutation.
+    let mut elapsed = false;
     let usable = {
         let work = async {
             gate.check().await?;
@@ -114,9 +121,15 @@ pub async fn run<N: StationNetwork, G: TrialGuard, A: Gate>(
         tokio::select! {
             biased;
             _ = cancelled(&mut stop) => false,
-            result = timeout(window, work) => matches!(result, Ok(Ok(()))),
+            result = timeout(window, work) => {
+                elapsed = result.is_err();
+                matches!(result, Ok(Ok(())))
+            }
         }
     };
+    if elapsed {
+        network.window_elapsed();
+    }
     // Cleanup remains awaited after cancellation; loss of user authority never stops exact cleanup.
     let restored = timeout(Duration::from_secs(8), async {
         network.restore_ap(credentials).await?;

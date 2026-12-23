@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 mod commit;
+mod failure;
 mod refresh;
+mod restart;
 mod scan;
 use std::sync::{Arc, Mutex};
 const WIFI: &str = "/org/freedesktop/NetworkManager/Devices/1";
@@ -60,6 +62,8 @@ struct Model {
     lost_inner_rollback_reply: bool,
     foreign_checkpoint: bool,
     home_during_refresh: bool,
+    /// The station attempt sits in this NM device state instead of 100.
+    station_state: Option<u32>,
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
@@ -103,6 +107,19 @@ impl Manager {
     #[zbus(property)]
     fn wireless_enabled(&self) -> bool {
         !self.0.lock().unwrap().radio_disabled
+    }
+    #[zbus(property)]
+    fn active_connections(&self) -> Vec<OwnedObjectPath> {
+        let m = self.0.lock().unwrap();
+        [
+            (m.active, ACTIVE),
+            (m.station_active, STATION_ACTIVE),
+            (m.home_active, HOME_ACTIVE),
+        ]
+        .into_iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, p)| p.try_into().unwrap())
+        .collect()
     }
     #[zbus(property)]
     fn checkpoints(&self) -> Vec<OwnedObjectPath> {
@@ -310,7 +327,9 @@ impl Device {
     #[zbus(property)]
     fn state(&self) -> u32 {
         let m = self.0.lock().unwrap();
-        if m.active || m.station_active || m.home_active {
+        if let (true, Some(state)) = (m.station_active, m.station_state) {
+            state
+        } else if m.active || m.station_active || m.home_active {
             100
         } else {
             30

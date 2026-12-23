@@ -22,6 +22,8 @@ impl Journal {
         Ok(entries)
     }
     pub(crate) fn ensure_rescans_closed(&self, binding: &Binding) -> Result<()> {
+        // A scan cannot outlive its boot. Its own result stays Unknown; only the parent closes.
+        let restarted = binding.boot_id != super::super::boot_id()?;
         let prefix = format!("{}-", binding.journal_key()?);
         let entries: Vec<_> = fs::read_dir(&self.dir.path)
             .map_err(|_| Error::Io)?
@@ -45,19 +47,19 @@ impl Journal {
                 {
                     return Err(Error::Changed);
                 }
-                if !self
-                    .rescan_result(&intent)?
-                    .is_some_and(|s| matches!(s.phase, Phase::Ready | Phase::Failed))
+                let result = self.rescan_result(&intent)?;
+                if !restarted
+                    && !result.is_some_and(|s| matches!(s.phase, Phase::Ready | Phase::Failed))
                 {
                     return Err(Error::Denied);
                 }
             }
         }
         if let Some(active) = self.rescan_pending()? {
+            let result = self.rescan_result(&active)?;
             if active.binding != *binding
-                || !self
-                    .rescan_result(&active)?
-                    .is_some_and(|s| matches!(s.phase, Phase::Ready | Phase::Failed))
+                || !restarted
+                    && !result.is_some_and(|s| matches!(s.phase, Phase::Ready | Phase::Failed))
             {
                 return Err(Error::Denied);
             }

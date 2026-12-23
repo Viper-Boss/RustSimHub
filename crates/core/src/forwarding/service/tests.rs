@@ -59,7 +59,11 @@ impl Manager {
         self.calls.fetch_add(1, Ordering::SeqCst);
         // Real re-entrant Core dispatch proves no Auth/Management lock was
         // held across the DBus await. All data is synthetic; not PID1 proof.
-        self.controller
+        // A page poll may hold a lock for an instant, but a lock held across the
+        // call never clears and still fails here.
+        let mut attempts = 0;
+        while let Err(error) = self
+            .controller
             .passive_request(
                 self.auth.clone(),
                 AuthCommand::ForwardingStatus {
@@ -67,7 +71,13 @@ impl Manager {
                 },
             )
             .await
-            .map_err(|_| zbus::fdo::Error::Failed("locked".into()))?;
+        {
+            attempts += 1;
+            if !matches!(error, Error::Busy) || attempts == 100 {
+                return Err(zbus::fdo::Error::Failed("locked".into()));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let snapshot = {
             let mut a = self.auth.lock().unwrap();
             let mut s = self.controller.0.lock().unwrap();
@@ -418,6 +428,30 @@ async fn quick_probe_owns_start_and_cleanup_without_changing_the_saved_policy() 
 }
 
 #[tokio::test]
+async fn probe_cleanup_waits_for_a_page_poll_instead_of_reporting_an_unverified_stop() {
+    let mut f = Fixture::new();
+    let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
+    f.request(f.configure(0, REQUEST, false)).await;
+    f.control.0.lock().unwrap().quick = Some(CHANGE.into());
+    let before = calls.load(Ordering::SeqCst);
+    let auth = f.auth.clone();
+    let (ready, held) = std::sync::mpsc::sync_channel(0);
+    let holder = std::thread::spawn(move || {
+        let _guard = auth.lock().unwrap();
+        ready.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+    });
+    held.recv().unwrap();
+    let service = f.control.1.clone().unwrap();
+    assert!(service
+        .cleanup_probe(&f.control, f.auth.clone(), CHANGE)
+        .await
+        .unwrap());
+    holder.join().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), before + 1);
+}
+
+#[tokio::test]
 async fn failed_quick_start_still_retires_its_probe_and_never_claims_stop_success() {
     for mode in [Mode::Failed, Mode::LostReply] {
         let mut f = Fixture::new();
@@ -543,38 +577,79 @@ fn root_report_metadata_and_all_binding_fields_are_checked() {
 }
 
 #[test]
-fn recovery_scheduler_enforces_all_three_intervals_and_attempt_cap() {
-    let mut sched = RecoveryScheduler::new([15_000, 60_000, 180_000]);
-    let b1 = [1u8; 32];
-    let b2 = [2u8; 32];
-    // First observation starts episode and waits 15s.
-    assert_eq!(sched.poll(1_000, 1, b1, 1), RecoveryDecision::Wait);
-    assert_eq!(sched.attempts_for(1, Some(b1)), 0);
-    assert_eq!(sched.poll(15_999, 1, b1, 1), RecoveryDecision::Wait);
-    // Attempt 1 fires after 15s.
-    assert_eq!(sched.poll(16_000, 1, b1, 1), RecoveryDecision::Attempt(1));
-    assert_eq!(sched.attempts_for(1, Some(b1)), 1);
-    // Attempt 2 fires after 60s.
-    assert_eq!(sched.poll(75_999, 1, b1, 1), RecoveryDecision::Wait);
-    assert_eq!(sched.poll(76_000, 1, b1, 1), RecoveryDecision::Attempt(2));
-    assert_eq!(sched.attempts_for(1, Some(b1)), 2);
-    // Attempt 3 fires after 180s (third backoff interval is actually exercised!).
-    assert_eq!(sched.poll(255_999, 1, b1, 1), RecoveryDecision::Wait);
-    assert_eq!(sched.poll(256_000, 1, b1, 1), RecoveryDecision::Attempt(3));
-    assert_eq!(sched.attempts_for(1, Some(b1)), 3);
-    // Capped at 3 attempts even after long elapsed time.
-    assert_eq!(sched.poll(1_000_000, 1, b1, 1), RecoveryDecision::Exhausted);
-    // Healthy verification resets episode.
-    sched.record_healthy();
-    assert_eq!(sched.attempts_for(1, Some(b1)), 0);
-    assert_eq!(sched.poll(1_000_000, 1, b1, 1), RecoveryDecision::Wait);
+fn recovery_keeps_retrying_slowly_and_ignores_a_worker_that_only_starts() {
+    let mut sched = RecoveryScheduler::new(AUTO_RECOVERY_BACKOFF_MS);
+    let (b1, b2) = ([1u8; 32], [2u8; 32]);
+    assert_eq!(sched.report(0, 1, Some(b1)), Value::Null);
+    assert_eq!(sched.poll(1_000, 1, b1, 1, None), RecoveryDecision::Wait);
     assert_eq!(
-        sched.poll(1_015_000, 1, b1, 1),
-        RecoveryDecision::Attempt(1)
+        sched.report(2_000, 1, Some(b1)),
+        json!({"attempts":0,"observing":false,"last_attempt_seconds":null,"next_attempt_seconds":14})
     );
-    // Binding change or SIM line change resets episode cleanly.
-    assert_eq!(sched.poll(1_015_001, 1, b2, 1), RecoveryDecision::Wait);
-    assert_eq!(sched.poll(1_015_002, 1, b2, 2), RecoveryDecision::Wait);
+    // Three quick attempts, then one every five minutes for as long as needed.
+    let mut now = 1_000;
+    for (n, delay) in [15_000, 60_000, 180_000, 300_000, 300_000, 300_000]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(
+            sched.poll(now + delay - 1, 1, b1, 1, None),
+            RecoveryDecision::Wait
+        );
+        now += delay;
+        assert_eq!(
+            sched.poll(now, 1, b1, 1, None),
+            RecoveryDecision::Attempt(n as u8 + 1)
+        );
+        assert_eq!(sched.poll(now, 1, b1, 1, None), RecoveryDecision::Wait);
+    }
+    // A worker which starts and dies keeps a lease for up to 30 seconds. That
+    // must neither clear the attempts nor count towards a later healthy period.
+    sched.observe_healthy(now, None);
+    sched.observe_healthy(now + 30_000, None);
+    let report = sched.report(now + 30_000, 1, Some(b1));
+    assert_eq!(report["attempts"], 6);
+    assert_eq!(report["observing"], true);
+    assert_eq!(report["next_attempt_seconds"], Value::Null);
+    assert_eq!(
+        sched.poll(now + 35_000, 1, b1, 1, None),
+        RecoveryDecision::Wait
+    );
+    sched.observe_healthy(now + 40_000, None);
+    sched.observe_healthy(now + 99_999, None);
+    assert_eq!(sched.report(now + 99_999, 1, Some(b1))["attempts"], 6);
+    sched.observe_healthy(now + 100_000, None);
+    assert_eq!(sched.report(now + 100_000, 1, Some(b1)), Value::Null);
+
+    // One confirmed delivery restores the quick schedule. A clock correction
+    // that hides or lowers the timestamp does not.
+    let start = |sched: &mut RecoveryScheduler, at| {
+        assert_eq!(sched.poll(at, 1, b1, 1, Some(50)), RecoveryDecision::Wait);
+        assert_eq!(
+            sched.poll(at + 15_000, 1, b1, 1, Some(50)),
+            RecoveryDecision::Attempt(1)
+        );
+    };
+    start(&mut sched, 2_000_000);
+    sched.observe_healthy(2_016_000, None);
+    sched.observe_healthy(2_017_000, Some(49));
+    assert_eq!(sched.report(2_017_000, 1, Some(b1))["attempts"], 1);
+    sched.observe_healthy(2_018_000, Some(51));
+    assert_eq!(sched.report(2_018_000, 1, Some(b1)), Value::Null);
+
+    // A policy, owner or SIM change starts over instead of inheriting attempts.
+    for (generation, binding, line) in [(2, b1, 1), (1, b2, 1), (1, b1, 2)] {
+        sched.reset();
+        start(&mut sched, 3_000_000);
+        assert_eq!(
+            sched.poll(3_100_000, generation, binding, line, Some(50)),
+            RecoveryDecision::Wait
+        );
+        assert_eq!(
+            sched.report(3_100_000, generation, Some(binding))["attempts"],
+            0
+        );
+    }
 }
 
 #[tokio::test]
@@ -738,7 +813,7 @@ async fn recover_and_status_timeout_preserve_in_flight_lease_and_retire_marks_un
 }
 
 #[tokio::test]
-async fn background_recovery_detects_new_sms_with_empty_queue_caps_retries_and_aborts_on_disable() {
+async fn background_recovery_detects_new_sms_outlasts_an_outage_and_aborts_on_disable() {
     let mut f = Fixture::new();
     let (_server, calls, _directory) = managed(&mut f, Mode::Done).await;
     assert_eq!(
@@ -752,7 +827,7 @@ async fn background_recovery_detects_new_sms_with_empty_queue_caps_retries_and_a
     let coordinator = f.control.1.as_ref().unwrap().clone();
     {
         let mut sched = coordinator.recovery.lock().unwrap();
-        *sched = RecoveryScheduler::new([20, 40, 80]);
+        *sched = RecoveryScheduler::new([20, 40, 80, 100]);
     }
     let t0 = uptime().unwrap();
     assert_eq!(
@@ -769,37 +844,62 @@ async fn background_recovery_detects_new_sms_with_empty_queue_caps_retries_and_a
     );
     assert_eq!(calls.load(Ordering::SeqCst), 2);
 
-    // Real scheduled task with persistent failure stops after 3 attempts (20ms, 40ms, 80ms).
+    // The started worker never took a lease: the attempt stays counted.
+    assert_eq!(
+        coordinator
+            .recovery_tick(&f.control, f.auth.clone(), t0 + 30)
+            .await,
+        RecoveryTick::Waiting
+    );
+    let status = f
+        .request(AuthCommand::ForwardingStatus { token: token(&f) })
+        .await;
+    assert_eq!(status["recovery"]["attempts"], 1, "{status}");
+    assert_eq!(status["recovery"]["observing"], true);
+
+    // An outage longer than the quick attempts still recovers by itself, with
+    // the same message queued and no browser request in between.
     let (_fail_server, fail_calls, _fail_dir) = managed(&mut f, Mode::Failed).await;
     let fail_coord = f.control.1.as_ref().unwrap().clone();
-    {
-        let mut sched = fail_coord.recovery.lock().unwrap();
-        *sched = RecoveryScheduler::new([20, 40, 80]);
+    *fail_coord.recovery.lock().unwrap() = RecoveryScheduler::new([20, 40, 80, 100]);
+    let t = uptime().unwrap();
+    for (at, expected) in [
+        (0, RecoveryTick::Waiting),
+        (20, RecoveryTick::Failed(1)),
+        (60, RecoveryTick::Failed(2)),
+        (140, RecoveryTick::Failed(3)),
+        (239, RecoveryTick::Waiting),
+        (240, RecoveryTick::Failed(4)),
+        (340, RecoveryTick::Failed(5)),
+    ] {
+        assert_eq!(
+            fail_coord
+                .recovery_tick(&f.control, f.auth.clone(), t + at)
+                .await,
+            expected
+        );
     }
-    let control_clone = f.control.clone();
-    let auth_clone = f.auth.clone();
-    let runner = tokio::spawn(async move {
-        let mut t = uptime().unwrap();
-        for _ in 0..30 {
-            let tick = fail_coord
-                .recovery_tick(&control_clone, auth_clone.clone(), t)
-                .await;
-            if tick == RecoveryTick::Exhausted {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            t += 20;
-        }
-    });
-    runner.await.unwrap();
-    assert_eq!(fail_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(fail_calls.load(Ordering::SeqCst), 5);
+    let scheduler = std::mem::replace(
+        &mut *fail_coord.recovery.lock().unwrap(),
+        RecoveryScheduler::new([20, 40, 80, 100]),
+    );
+    let (_back_server, back_calls, _back_dir) = managed(&mut f, Mode::Done).await;
+    let back = f.control.1.as_ref().unwrap().clone();
+    *back.recovery.lock().unwrap() = scheduler;
+    assert_eq!(
+        back.recovery_tick(&f.control, f.auth.clone(), t + 440)
+            .await,
+        RecoveryTick::Recovered(6)
+    );
+    assert_eq!(back_calls.load(Ordering::SeqCst), 1);
 
-    // Concurrent disable during recovery aborts cleanly and resets episode.
+    // Concurrent disable during recovery aborts cleanly.
     let (_race_server, _race_calls, _race_dir) = managed(&mut f, Mode::ChangePolicy).await;
     let race_coord = f.control.1.as_ref().unwrap().clone();
     {
         let mut sched = race_coord.recovery.lock().unwrap();
-        *sched = RecoveryScheduler::new([10, 20, 40]);
+        *sched = RecoveryScheduler::new([10, 20, 40, 40]);
     }
     let t1 = uptime().unwrap();
     assert_eq!(

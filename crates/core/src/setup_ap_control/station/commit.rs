@@ -203,9 +203,13 @@ fn view(r: &Record, root: Option<&CommitStatus>, live: bool) -> Value {
             CommitPhase::Unknown => "unknown",
         }
     });
-    json!({"known":true,"operation_id":r.intent.trial.binding.request_id,"trial_id":r.intent.trial.trial_id,"commit_id":r.intent.commit_id,
+    let mut shown = json!({"known":true,"operation_id":r.intent.trial.binding.request_id,"trial_id":r.intent.trial.trial_id,"commit_id":r.intent.commit_id,
         "state":phase,"settings_saved":root.is_some_and(|s|s.phase==CommitPhase::Saved),"authoritative_result":root.is_some_and(|s|s.phase!=CommitPhase::Saving),"acknowledged":root.is_some(),
-        "historical":!live,"credentials_returned":false,"cellular_activation":false,"not_resubmitted":true})
+        "historical":!live,"credentials_returned":false,"cellular_activation":false,"not_resubmitted":true});
+    if let Some(reason) = root.and_then(|s| s.failure) {
+        shown["failure_reason"] = json!(reason);
+    }
+    shown
 }
 impl Runtime {
     pub(in crate::setup_ap_control) fn commit_recover(&self, s: &Session) -> Result<()> {
@@ -295,6 +299,18 @@ impl Runtime {
             s.token = None;
             self.publish_cancel(s)?;
             query(&self.input, &r)?;
+        }
+        Ok(())
+    }
+    /// Only for a session of an earlier boot that Root has closed. A result it published
+    /// meanwhile was stored by commit_tick; otherwise the confirmation stays queryable.
+    pub(in crate::setup_ap_control) fn commit_abandoned(&self, s: &Session) -> Result<()> {
+        if let Some(r) = pending(&self.journal)? {
+            if !parent_matches(&r, &s.record) {
+                return Err(Error::Forbidden);
+            }
+            clear_payload(&self.input, &r)?;
+            remove_pending(&self.journal, &r)?;
         }
         Ok(())
     }

@@ -243,7 +243,7 @@ fn checked_rejects_wrong_mode_owner_links_and_nonregular_files() {
 }
 
 #[test]
-fn restart_recovers_only_an_identical_private_meter_checkpoint() {
+fn restart_drops_an_identical_checkpoint_and_refuses_unsafe_leftovers() {
     let dir = tempfile::tempdir().unwrap();
     let base = dir.path().to_str().unwrap();
     let path = dir.path().join("meter.json");
@@ -258,16 +258,83 @@ fn restart_recovers_only_an_identical_private_meter_checkpoint() {
     fs::copy(&path, &pending).unwrap();
     fs::set_permissions(&pending, fs::Permissions::from_mode(0o644)).unwrap();
     assert!(publish(base, "meter.json", &state, 0o600).is_err());
-    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
-    state.uncertain = true;
-    let different = serde_json::to_vec(&state).unwrap();
-    fs::write(&pending, &different).unwrap();
-    assert!(publish(base, "meter.json", &state, 0o600).is_err());
-    assert_eq!(fs::read(&pending).unwrap(), different);
-    assert!(!read_state(&path).unwrap().uncertain);
     fs::remove_file(&pending).unwrap();
     fs::hard_link(&path, &pending).unwrap();
     assert!(publish(base, "meter.json", &state, 0o600).is_err());
+}
+
+#[test]
+fn every_interrupted_write_is_kept_aside_and_never_blocks_or_replaces_the_ledger() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let path = dir.path().join("meter.json");
+    let pending = dir.path().join(".meter.json.pending");
+    let kept = |n: usize| dir.path().join(format!(".meter.json.interrupted-{n}"));
+    let mut state = State::new("a".repeat(64));
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    let mut newer: State = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    newer.policy.enabled = true;
+    let full = serde_json::to_vec(&newer).unwrap();
+    // Any prefix, a zero-filled block and a complete but uncommitted ledger.
+    let mut cuts: Vec<Vec<u8>> = [1, full.len() / 2, full.len() - 1, full.len()]
+        .into_iter()
+        .map(|n| full[..n].to_vec())
+        .collect();
+    cuts.insert(0, vec![0; full.len()]);
+    for (i, bytes) in cuts.iter().enumerate() {
+        fs::write(&pending, bytes).unwrap();
+        // The cut can also precede chmod.
+        fs::set_permissions(&pending, fs::Permissions::from_mode([0o600, 0o400][i % 2])).unwrap();
+        state.was_running = i % 2 == 0;
+        publish(base, "meter.json", &state, 0o600).unwrap();
+        let saved = read_state(&path).unwrap();
+        assert_eq!(saved.was_running, state.was_running);
+        assert!(!saved.policy.enabled, "uncommitted ledger was promoted");
+        assert_eq!(&fs::read(kept(1)).unwrap(), bytes);
+        assert!(!pending.exists());
+    }
+    // Bounded: the four newest remain, in order.
+    for n in 1..=4 {
+        assert_eq!(fs::read(kept(n)).unwrap(), cuts[cuts.len() - n]);
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 5);
+    // An empty file has nothing to inspect.
+    fs::write(&pending, b"").unwrap();
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    assert_eq!(fs::read(kept(1)).unwrap(), full);
+}
+
+#[test]
+fn a_killed_runtime_report_does_not_stop_later_samples_or_accumulate() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let pending = dir.path().join(".status.json.pending");
+    fs::write(&pending, b"{\"schema\":").unwrap();
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+    publish(base, "status.json", &json!({"schema":1}), 0o640).unwrap();
+    let path = dir.path().join("status.json");
+    assert_eq!(fs::read(&path).unwrap(), b"{\"schema\":1}");
+    assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o640);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+}
+
+#[test]
+fn a_first_write_interrupted_before_any_commit_can_start_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let pending = dir.path().join(".roaming-permit.json.pending");
+    fs::write(&pending, b"{").unwrap();
+    fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+    publish(base, "roaming-permit.json", &json!({}), 0o600).unwrap();
+    assert_eq!(
+        fs::read(dir.path().join("roaming-permit.json")).unwrap(),
+        b"{}"
+    );
+    assert_eq!(
+        fs::read(dir.path().join(".roaming-permit.json.interrupted-1")).unwrap(),
+        b"{"
+    );
 }
 
 #[test]
@@ -279,11 +346,6 @@ fn failed_publish_retains_old_ledger_and_unexpected_pending_evidence() {
     let state = State::new("a".repeat(64));
     publish(base, "meter.json", &state, 0o600).unwrap();
     let original = fs::read(&path).unwrap();
-    fs::write(&pending, b"interrupted checkpoint").unwrap();
-    assert!(publish(base, "meter.json", &state, 0o600).is_err());
-    assert_eq!(fs::read(&path).unwrap(), original);
-    assert_eq!(fs::read(&pending).unwrap(), b"interrupted checkpoint");
-    fs::remove_file(&pending).unwrap();
     symlink(&path, &pending).unwrap();
     assert!(publish(base, "meter.json", &state, 0o600).is_err());
     assert_eq!(fs::read(&path).unwrap(), original);
@@ -317,4 +379,44 @@ fn signal_quality_recent_parses_mmcli_strings_and_booleans() {
     assert_eq!(signal_quality_recent(&bool_true), Some(true));
     assert_eq!(signal_quality_recent(&bool_false), Some(false));
     assert_eq!(signal_quality_recent(&missing), None);
+}
+
+#[test]
+fn waiting_for_the_clock_is_not_a_gap_unless_the_sim_changed() {
+    const NOW: i64 = 1_793_000_000;
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let mut state = State::new("c".repeat(64));
+    account(&mut state, "one", &a, NOW, 10, 10);
+    account(&mut state, "two", &a, 60, 5, 5);
+    assert!(!state.uncertain);
+    assert!(undated_bytes(&state, "two", 5, 5));
+    assert!(!undated_bytes(&state, "two", 0, 0));
+    assert!(!undated_bytes(&state, "one", 10, 10));
+    account(&mut state, "two", "", 60, 5, 5);
+    assert!(!state.uncertain);
+    account(&mut state, "two", &b, 60, 5, 5);
+    assert!(state.uncertain);
+    // A counter that shrinks at a valid time is still a gap.
+    let mut state = State::new("c".repeat(64));
+    account(&mut state, "one", &a, NOW, 10, 10);
+    account(&mut state, "one", &a, NOW, 9, 10);
+    assert!(state.uncertain);
+}
+
+#[test]
+fn every_roaming_registration_is_recognised_and_home_is_not() {
+    for (value, expected) in [
+        ("roaming", true),
+        ("roaming-csfb-not-preferred", true),
+        ("roaming-sms-only", true),
+        ("home", false),
+        ("searching", false),
+        ("", false),
+    ] {
+        assert_eq!(
+            roaming_registration(&json!({"registration":value})),
+            expected
+        );
+    }
+    assert!(!roaming_registration(&json!({"available":false})));
 }

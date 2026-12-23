@@ -23,6 +23,7 @@ pub(crate) const BASE: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/network"
 const OUTPUT: &str = "/run/rustsimhub-network";
 pub(crate) const INPUT: &str = "/run/rustsimhub-network-input";
 const LIMIT: usize = rustsimhub_network_agent::MAX_STATE_BYTES;
+const INTERRUPTED_KEPT: usize = 4;
 
 pub(crate) fn checked(p: &Path, uid: u32, mode: u32) -> Result<Vec<u8>> {
     let f = OpenOptions::new()
@@ -52,6 +53,42 @@ fn directory(p: &str, mode: u32) -> Result<()> {
     }
     Ok(())
 }
+/// A power cut or kill can leave any prefix of an uncommitted file behind. It is
+/// never promoted, and must not stop the next write: this agent also feeds the
+/// route check of SMS forwarding. Divergent private data is kept for inspection.
+fn retire_interrupted(dir: &Path, name: &str, tmp: &Path, mode: u32) -> Result<()> {
+    let m = fs::symlink_metadata(tmp)?;
+    // A cut between creation and chmod leaves fewer bits than the target mode.
+    if !m.is_file()
+        || m.uid() != rustix::process::geteuid().as_raw()
+        || m.nlink() != 1
+        || m.mode() & 0o7777 & !mode != 0
+        || m.len() > LIMIT as u64
+    {
+        return Err("unsafe interrupted network file; retained".into());
+    }
+    // Runtime reports are regenerated every sample. A torn or absent committed
+    // file is not touched here; its own reader decides.
+    let redundant = mode != 0o600
+        || m.len() == 0
+        || fs::read(dir.join(name)).is_ok_and(|saved| fs::read(tmp).is_ok_and(|b| b == saved));
+    if redundant {
+        fs::remove_file(tmp)?;
+    } else {
+        // Newest first. Repeated power cuts cannot fill the data partition.
+        let slot = |n: usize| dir.join(format!(".{name}.interrupted-{n}"));
+        for n in (1..INTERRUPTED_KEPT).rev() {
+            match fs::rename(slot(n), slot(n + 1)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                _ => {}
+            }
+        }
+        fs::rename(tmp, slot(1))?;
+        eprintln!("rustsimhub-network-agent: kept an interrupted write of {name} for inspection");
+    }
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
 pub(crate) fn publish(
     dir: &str,
     name: &str,
@@ -63,7 +100,7 @@ pub(crate) fn publish(
         return Err("network report too large".into());
     }
     let tmp = Path::new(dir).join(format!(".{name}.pending"));
-    // The only directory writers are this singleton and Root. Retain unexpected pending data.
+    // The only directory writers are this singleton and Root.
     let create = || {
         OpenOptions::new()
             .write(true)
@@ -73,24 +110,8 @@ pub(crate) fn publish(
     };
     let mut f = match create() {
         Ok(f) => f,
-        Err(e)
-            if e.kind() == std::io::ErrorKind::AlreadyExists
-                && name == "meter.json"
-                && mode == 0o600 =>
-        {
-            // Power loss between fsync and rename can leave the previous
-            // checkpoint twice. Never promote a pending ledger or discard
-            // divergent data. The singleton owns this private directory.
-            let uid = rustix::process::geteuid().as_raw();
-            let committed = checked(&Path::new(dir).join(name), uid, mode)?;
-            if checked(&tmp, uid, mode)? != committed {
-                return Err(e.into());
-            }
-            let ledger: State = serde_json::from_slice(&committed)?;
-            if !ledger.valid() {
-                return Err(e.into());
-            }
-            fs::remove_file(&tmp)?;
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            retire_interrupted(Path::new(dir), name, &tmp, mode)?;
             create()?
         }
         Err(e) => return Err(e.into()),
@@ -215,6 +236,31 @@ fn quota_exhausted() -> Result<bool> {
     }
     Err("missing quota".into())
 }
+/// Record the counters, or decide whether the reason they could not be recorded
+/// is a gap. Waiting for the clock is not one unless the SIM changed meanwhile:
+/// the held bytes could then belong to either card.
+fn account(state: &mut State, boot: &str, sim: &str, now: i64, rx: u64, tx: u64) {
+    if state.sample(boot, sim, now, rx, tx).is_ok() {
+        return;
+    }
+    let swapped = !sim.is_empty() && !state.active_sim.is_empty() && sim != state.active_sim;
+    if !state.clock_pending(now) || swapped {
+        state.uncertain = true;
+    }
+}
+/// Bytes that a stopping agent could not date and the next boot cannot recover.
+fn undated_bytes(state: &State, boot: &str, rx: u64, tx: u64) -> bool {
+    if state.counter_boot == boot {
+        (rx, tx) != (state.last_rx, state.last_tx)
+    } else {
+        (rx, tx) != (0, 0)
+    }
+}
+fn roaming_registration(radio: &Value) -> bool {
+    radio["registration"]
+        .as_str()
+        .is_some_and(|value| value.starts_with("roaming"))
+}
 fn lifecycle(stop: bool) -> Result<()> {
     directory(BASE, 0o700)?;
     // Gate ordinary data before reading any ledger. Corrupt state must not take USB/NM down.
@@ -267,7 +313,7 @@ fn lifecycle(stop: bool) -> Result<()> {
                 .trim()
                 .to_owned();
             let sim = s.active_sim.clone();
-            if s.sample(&boot, &sim, now()?, rx, tx).is_err() {
+            if s.sample(&boot, &sim, now()?, rx, tx).is_err() && undated_bytes(s, &boot, rx, tx) {
                 s.uncertain = true;
             }
             s.was_running = false;
@@ -658,7 +704,7 @@ fn input(state: &mut State, boot: &str) -> Result<()> {
         return Ok(());
     }
     if r.acknowledge_meter_gap {
-        state.uncertain = false;
+        state.acknowledge(self::now()?);
     }
     state.policy = r.policy;
     state.last_request = r.request_id;
@@ -926,10 +972,7 @@ pub fn run() -> Result<()> {
             }
         };
         let (rx, tx) = counters()?;
-        let sample_ok = state.sample(&boot, &sim, timestamp, rx, tx).is_ok();
-        if !sample_ok {
-            state.uncertain = true;
-        }
+        account(&mut state, &boot, &sim, timestamp, rx, tx);
         let old = state.policy.clone();
         let request_before = state.last_request.clone();
         let _ = input(&mut state, &boot);
@@ -938,39 +981,40 @@ pub fn run() -> Result<()> {
             publish(BASE, "meter.json", &state, 0o600)?;
             last_save = tick;
         }
-        let mut usage = state.usage(timestamp)?;
-        if state.policy.enabled
-            && !changed
-            && applied.is_some()
-            && quota_exhausted().unwrap_or(true)
-        {
-            usage.limit_reached = true;
-        }
+        let mut usage = state.report(timestamp)?;
         // A quota is replenished only by a new calendar, explicit policy, SIM, or interface.
         let quota_key = format!(
-            "{}:{}:{}:{}:{}",
+            "{}:{}:{}:{}:{}:{}",
             usage.period_start,
+            usage.clock_pending,
             state.last_request,
             state.active_sim,
             state.uncertain,
             sim.is_empty()
         );
+        // The kernel quota speaks only for the period and SIM it was set for.
+        if state.policy.enabled
+            && applied.as_ref().is_some_and(|(_, _, k)| k == &quota_key)
+            && quota_exhausted().unwrap_or(true)
+        {
+            usage.limit_reached = true;
+        }
         let should_apply = applied
             .as_ref()
             .is_none_or(|(i, _, k)| i != &ifaces || k != &quota_key);
-        let remaining = state
-            .policy
-            .enabled
-            .then_some(if state.uncertain || sim.is_empty() {
+        let remaining = state.policy.enabled.then_some(
+            if state.uncertain || usage.clock_pending || sim.is_empty() {
                 0
             } else {
                 usage.remaining_bytes
-            });
+            },
+        );
         if should_apply {
             nft(&rules(&ifaces, remaining, false)?)?;
             applied = Some((ifaces.clone(), remaining, quota_key));
         }
-        if state.policy.enabled && (usage.limit_reached || sim.is_empty()) {
+        let limit_reached = usage.limit_reached && !usage.clock_pending;
+        if state.policy.enabled && (limit_reached || sim.is_empty()) {
             // Disconnect only the NM ordinary-data profiles observed this tick. Never radio/IMS.
             for uuid in &active {
                 let _ = command(
@@ -996,9 +1040,20 @@ pub fn run() -> Result<()> {
             },
             || mobile_data_radio(&state.salt),
         );
+        // Data was allowed at home. Crossing a border must not carry it along
+        // unless this SIM's owner turned data roaming on.
+        if roaming_registration(&radio) {
+            if let Some(uuid) = mobile.home_only_active() {
+                let _ = command(
+                    "/usr/bin/nmcli",
+                    &["-w", "3", "connection", "down", "uuid", uuid],
+                    None,
+                );
+            }
+        }
         ims.update(&mut radio, &sim, timestamp);
         let sms_storage = sms_storage::current(&boot, &sim);
-        let mut status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        let mut status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，开机校时前的流量在校时后计入，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
         if let Some(h) = history.as_mut() {
             dirty |= h.observe(&sim, &radio, timestamp);
             if dirty {

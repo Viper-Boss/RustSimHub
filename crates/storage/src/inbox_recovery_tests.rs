@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! D-02: multi-page replay and real SQLite failures, with synthetic data only.
 use super::*;
+use std::io::Write;
 fn cursor_key(c: InboxCursor) -> (String, String) {
     (c.db_epoch, c.seq)
 }
@@ -222,4 +223,84 @@ fn malformed_or_foreign_cursors_never_skip_history_and_restore_rotates_realm() {
         Err(Error::ResyncRequired)
     ));
     assert_eq!(visible(&recovered_h, 32), visible(&h, 32));
+}
+
+#[test]
+fn power_cut_at_any_wal_length_keeps_a_complete_prefix_of_received_sms() {
+    let d = super::tests::directory();
+    let store = Store::open(d.path()).unwrap();
+    let h = store.handle();
+    let line = ready(&h);
+    let ids: Vec<_> = (0..6)
+        .map(|n| h.receive_sms(message(line, n)).unwrap().id)
+        .collect();
+    let db = fs::read(d.path().join("store.sqlite3")).unwrap();
+    let wal = fs::read(d.path().join("store.sqlite3-wal")).unwrap();
+    // 32-byte WAL header, then frames of a 24-byte header and one page.
+    let frame = 24 + 4096;
+    let frames = (wal.len() - 32) / frame;
+    assert!(frames > ids.len());
+    let image = |wal: &[u8]| {
+        let copy = super::tests::directory();
+        for (name, bytes) in [("store.sqlite3", &db[..]), ("store.sqlite3-wal", wal)] {
+            private_file(&copy.path().join(name), true)
+                .unwrap()
+                .write_all(bytes)
+                .unwrap();
+        }
+        let store = Store::open(copy.path()).unwrap();
+        let received = visible(&store.handle(), 32);
+        // The reopened store accepts the next message.
+        let h = store.handle();
+        let line = ready(&h);
+        h.receive_sms(message(line, 99)).unwrap();
+        received
+    };
+    let mut seen = 0;
+    for n in 0..=frames {
+        for end in [32 + n * frame, 32 + n * frame + frame / 2] {
+            let received = image(&wal[..end.min(wal.len())]);
+            assert!(received.len() >= seen, "a longer log lost a message");
+            assert_eq!(received, ids[..received.len()]);
+            seen = received.len();
+        }
+    }
+    // Every acknowledged message is already in the log.
+    assert_eq!(seen, ids.len());
+    // Zeroed or damaged last frame: only the unfinished transaction is dropped.
+    for fill in [0, 0xff] {
+        let mut damaged = wal.clone();
+        let last = damaged.len() - frame;
+        damaged[last..].fill(fill);
+        let received = image(&damaged);
+        assert_eq!(received, ids[..received.len()]);
+        assert!(received.len() >= ids.len() - 1);
+    }
+}
+
+#[test]
+fn damaged_store_is_refused_and_left_untouched() {
+    let d = super::tests::directory();
+    let store = Store::open(d.path()).unwrap();
+    let h = store.handle();
+    let line = ready(&h);
+    h.receive_sms(message(line, 0)).unwrap();
+    drop(h);
+    drop(store);
+    let path = d.path().join("store.sqlite3");
+    let good = fs::read(&path).unwrap();
+    let mut torn = good.clone();
+    for page in torn.chunks_mut(4096).skip(1) {
+        page[..64].fill(0xff);
+    }
+    for bytes in [torn, good[..good.len() / 2].to_vec(), good[..100].to_vec()] {
+        fs::write(&path, &bytes).unwrap();
+        assert!(Store::open(d.path()).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+    fs::write(&path, &good).unwrap();
+    assert_eq!(
+        visible(&Store::open(d.path()).unwrap().handle(), 32).len(),
+        1
+    );
 }

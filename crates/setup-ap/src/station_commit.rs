@@ -72,6 +72,7 @@ pub async fn run<N: CommitNetwork, G: TrialGuard + Guard, A: Gate + Sync>(
         .await
         .map_err(|_| Error::Busy)??;
     audit.consume()?;
+    let mut elapsed = false;
     let prepared = {
         let work = async {
             gate.check().await?;
@@ -94,9 +95,15 @@ pub async fn run<N: CommitNetwork, G: TrialGuard + Guard, A: Gate + Sync>(
         tokio::select! {
             biased;
             _=stopped(&mut stop)=>false,
-            result=timeout(window,work)=>matches!(result,Ok(Ok(()))),
+            result=timeout(window,work)=>{
+                elapsed = result.is_err();
+                matches!(result,Ok(Ok(())))
+            }
         }
     };
+    if elapsed {
+        network.window_elapsed();
+    }
     if !prepared || *stop.borrow() || stop.has_changed().is_err() {
         return Ok(
             if timeout(Duration::from_secs(8), async {

@@ -453,7 +453,7 @@ fn publish_journal(path: &Path, uid: u32, name: &str, bytes: &[u8]) -> Result<()
     denied_io(File::open(path).and_then(|dir| dir.sync_all()))
 }
 
-fn maintain_backups(journal: &Path, prune_unreferenced: bool) -> Result<()> {
+fn maintain_backups(journal: &Path) -> Result<()> {
     use crate::store::{read_root_release_key, Store};
     use rustsimhub_wire::{UpdateBackupDeletion, UPDATE_DELETE_BACKUP};
     web_upload::checked_spool()?;
@@ -481,31 +481,44 @@ fn maintain_backups(journal: &Path, prune_unreferenced: bool) -> Result<()> {
             .map_err(|_| Error::Invalid)?
             .as_secs();
         if deletion.current == sampled.current
-            && sampled.backups.contains(&deletion.backup)
             && (now..=now.saturating_add(90)).contains(&deletion.expires_unix_secs)
         {
-            store.remove_retained_application(
-                runtime,
-                versions,
-                deletion.backup.epoch,
-                &deletion.backup.manifest_sha256,
-            )?;
+            if sampled.backups.contains(&deletion.backup) {
+                store.remove_retained_application(
+                    runtime,
+                    versions,
+                    deletion.backup.epoch,
+                    &deletion.backup.manifest_sha256,
+                )?;
+            } else {
+                store.remove_unlisted_application(runtime, versions, &deletion.backup)?;
+            }
         }
     }
-    if prune_unreferenced || !sampled.backups.is_empty() {
-        store.prune_unreferenced_applications(runtime, versions)?;
-    }
+    store.prune_unreferenced_applications(runtime, versions)?;
     let current = store.retention_status(runtime, versions)?;
     if !current.valid() {
         return Err(Error::Integrity);
     }
-    let bytes = serde_json::to_vec(&current).map_err(|_| Error::Invalid)?;
-    // Idle timers should not keep rewriting an unchanged public snapshot.
-    let path = journal.join("backups.json");
+    let cleanup = store.cleanup_status(runtime, versions)?;
+    if !cleanup.valid() {
+        return Err(Error::Integrity);
+    }
+    publish_snapshot(journal, "cleanup", &cleanup)?;
+    publish_snapshot(journal, "backups", &current)
+}
+
+/// Idle timers should not keep rewriting an unchanged public snapshot.
+fn publish_snapshot(journal: &Path, name: &str, value: &impl Serialize) -> Result<()> {
+    let bytes = serde_json::to_vec(value).map_err(|_| Error::Invalid)?;
+    if bytes.len() > UPDATE_RUN_LIMIT {
+        return Err(Error::Invalid);
+    }
+    let path = journal.join(format!("{name}.json"));
     if crate::store::read_checked(&path, UPDATE_RUN_LIMIT).is_ok_and(|previous| previous == bytes) {
         return Ok(());
     }
-    publish_journal(journal, 0, "backups", &bytes)
+    publish_journal(journal, 0, name, &bytes)
 }
 
 fn reconciled_phase(
@@ -572,24 +585,18 @@ pub fn process_web_upload() -> Result<()> {
     let previous = match read_run(journal, uid)? {
         Some(mut run) if run.phase == UpdateRunPhase::Running => {
             run.phase = recover_run(&run)?;
-            return write_completed_run(journal, uid, &run, || maintain_backups(journal, true));
+            return write_completed_run(journal, uid, &run, || maintain_backups(journal));
         }
         previous => previous,
     };
 
     let Some(upload) = web_upload::pending_upload()? else {
-        return maintain_backups(journal, false);
+        return maintain_backups(journal);
     };
     if let Some(run) = previous {
         if run.request_id == upload.request_id {
             return if run.matches(&upload) {
-                maintain_backups(
-                    journal,
-                    matches!(
-                        run.phase,
-                        UpdateRunPhase::Confirmed | UpdateRunPhase::Restored
-                    ),
-                )
+                maintain_backups(journal)
             } else {
                 Err(Error::Denied)
             };
@@ -614,7 +621,7 @@ pub fn process_web_upload() -> Result<()> {
         TrialResult::RejectedAndRestored => UpdateRunPhase::Restored,
         TrialResult::AwaitingHealthConfirmation => return Err(Error::Integrity),
     };
-    write_completed_run(journal, uid, &run, || maintain_backups(journal, true))
+    write_completed_run(journal, uid, &run, || maintain_backups(journal))
 }
 
 #[cfg(test)]

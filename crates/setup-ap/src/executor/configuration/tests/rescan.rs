@@ -282,6 +282,7 @@ fn station_conflicts_require_an_exact_explicit_cancel() {
         phase: station::Phase::Ready,
         sample_uptime_ms: channel::uptime_ms().unwrap(),
         ap_https_verified: true,
+        failure: None,
     };
     assert!(rpc::conflicts(&f.worker, &station.binding, Some(&ready)).unwrap());
     let mut cancel = station;

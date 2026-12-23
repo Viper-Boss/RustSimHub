@@ -42,6 +42,10 @@ pub use recovery_execution::ledger::{
 pub use recovery_grants::{RecoveryChange, RecoveryGrant};
 mod auth;
 #[cfg(target_os = "linux")]
+mod frozen;
+#[cfg(target_os = "linux")]
+pub use frozen::{Counts, Frozen};
+#[cfg(target_os = "linux")]
 pub mod update_health;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
@@ -59,8 +63,8 @@ mod indicator;
 pub use indicator::IndicatorSnapshot;
 mod outgoing;
 pub use inbox::{
-    InboxCursor, InboxEvent, InboxEvents, InboxPage, IncomingSms, LineObservation, LineStatus,
-    LineView, RecentInboxPage, SavedSource, SmsDetail, SmsSummary, SourceSnapshot,
+    CardInbox, InboxCursor, InboxEvent, InboxEvents, InboxPage, IncomingSms, LineObservation,
+    LineStatus, LineView, RecentInboxPage, SavedSource, SmsDetail, SmsSummary, SourceSnapshot,
 };
 pub use outgoing::{SendAttempt, SendContext};
 type Result<T> = std::result::Result<T, Error>;
@@ -841,34 +845,37 @@ impl Database {
         })
     }
     fn backup(&self, directory: &Path) -> Result<()> {
-        private_directory(directory)?;
-        let final_path = directory.join("backup.sqlite3");
-        if final_path.exists() {
-            return Err(Error::BackupExists);
-        }
-        let pending = directory.join("backup.pending");
-        private_file(&pending, true)?;
-        {
-            let mut destination = Connection::open(&pending)?;
-            rusqlite::backup::Backup::new(&self.connection, &mut destination)?.run_to_completion(
-                128,
-                Duration::from_millis(1),
-                None,
-            )?;
-            // The copy inherits WAL mode; a read-only open (restore) would leave -wal/-shm
-            // beside the published backup. Publish a self-contained rollback-journal file.
-            let mode: String =
-                destination.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
-            if mode != "delete" {
-                return Err(Error::Database);
-            }
-        }
-        File::open(&pending)?.sync_all()?;
-        fs::rename(&pending, &final_path)?;
-        #[cfg(unix)]
-        File::open(directory)?.sync_all()?;
-        Ok(())
+        backup(&self.connection, directory)
     }
+}
+fn backup(connection: &Connection, directory: &Path) -> Result<()> {
+    private_directory(directory)?;
+    let final_path = directory.join("backup.sqlite3");
+    if final_path.exists() {
+        return Err(Error::BackupExists);
+    }
+    let pending = directory.join("backup.pending");
+    private_file(&pending, true)?;
+    {
+        let mut destination = Connection::open(&pending)?;
+        rusqlite::backup::Backup::new(connection, &mut destination)?.run_to_completion(
+            128,
+            Duration::from_millis(1),
+            None,
+        )?;
+        // The copy inherits WAL mode; a read-only open (restore) would leave -wal/-shm
+        // beside the published backup. Publish a self-contained rollback-journal file.
+        let mode: String =
+            destination.query_row("PRAGMA journal_mode=DELETE", [], |row| row.get(0))?;
+        if mode != "delete" {
+            return Err(Error::Database);
+        }
+    }
+    File::open(&pending)?.sync_all()?;
+    fs::rename(&pending, &final_path)?;
+    #[cfg(unix)]
+    File::open(directory)?.sync_all()?;
+    Ok(())
 }
 
 #[cfg(test)]

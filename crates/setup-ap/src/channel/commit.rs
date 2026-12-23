@@ -126,6 +126,9 @@ pub struct Status {
     pub checkpoints_cleared: bool,
     pub guard_released: bool,
     pub ap_https_verified: bool,
+    /// Only on a RestoredAp result; receipts written before this field existed still parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<super::station::Failure>,
 }
 impl Status {
     pub fn validate(&self, now: u64, boot: &str) -> Result<()> {
@@ -144,6 +147,7 @@ impl Status {
             || self.checkpoints_cleared != saved
             || self.guard_released != saved
             || self.ap_https_verified != (self.phase == Phase::RestoredAp)
+            || self.failure.is_some() && self.phase != Phase::RestoredAp
             || self.phase == Phase::Saving
                 && (boot != self.intent.trial.binding.boot_id
                     || now >= self.intent.deadline_uptime_ms)

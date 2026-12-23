@@ -79,6 +79,7 @@ getrandom.workspace = true
 zeroize.workspace = true
 
 [dev-dependencies]
+rustsimhub-status-led = { path = "../status-led" }
 rustsimhub-ble = { path = "../ble", features = ["core-channel-candidate", "service"] }
 tempfile.workspace = true
 ed25519-dalek.workspace = true

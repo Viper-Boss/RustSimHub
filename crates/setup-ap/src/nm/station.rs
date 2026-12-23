@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! A nested checkpoint tests STA then restores the same RAM-only AP; no save operation here.
 use super::*;
+use crate::channel::station::Failure;
 use crate::station_commit::{CommitNetwork, CommitProvider};
 use crate::station_trial::{StationCredentials, StationNetwork};
+use futures_lite::{future::poll_once, StreamExt};
 use sha2::{Digest, Sha256};
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    Mutex,
+};
 
 pub(super) struct Trial {
     checkpoint: Option<OwnedObjectPath>,
@@ -13,11 +19,36 @@ pub(super) struct Trial {
     profiles_before: Vec<OwnedObjectPath>,
     persist_attempted: bool,
     committing: bool,
+    /// Device state changes since just before activation. NM leaves FAILED at once and clears
+    /// its StateReason, so polling the property alone would usually miss why it failed.
+    changes: Option<tokio::sync::Mutex<zbus::MessageStream>>,
+}
+/// NM 1.36-1.46 `nm-device-wifi.c`/`nm-device.c`: a rejected key ends in NO_SECRETS because no
+/// secret agent runs here; an unseen name ends in SSID_NOT_FOUND. Anything else stays unnamed.
+fn failure_for(reason: u32) -> Option<Failure> {
+    match reason {
+        7 => Some(Failure::WrongPassword),
+        53 => Some(Failure::NetworkNotFound),
+        5 | 15..=17 => Some(Failure::NoAddress),
+        11 => Some(Failure::TimedOut),
+        _ => None,
+    }
+}
+/// The furthest NM got when the window ran out.
+fn failure_when_elapsed(state: u32) -> Option<Failure> {
+    match state {
+        40 | 50 => Some(Failure::TimedOut),
+        60 => Some(Failure::WrongPassword),
+        70..=100 => Some(Failure::NoAddress),
+        _ => None,
+    }
 }
 pub struct Session<'a> {
     nm: &'a mut NetworkManager,
     ap: &'a Credentials,
     committing: bool,
+    failure: Mutex<Option<Failure>>,
+    state: AtomicU32,
 }
 impl NetworkManager {
     pub fn station_trial<'a>(&'a mut self, ap: &'a Credentials) -> Result<Session<'a>> {
@@ -28,7 +59,23 @@ impl NetworkManager {
             nm: self,
             ap,
             committing: false,
+            failure: Mutex::new(None),
+            state: AtomicU32::new(0),
         })
+    }
+    async fn device_changes(&self) -> Result<zbus::MessageStream> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .path(self.wifi.as_ref().ok_or(Error::Denied)?.as_str())
+            .map_err(|_| Error::Invalid)?
+            .interface(DEVICE)
+            .map_err(|_| Error::Invalid)?
+            .member("StateChanged")
+            .map_err(|_| Error::Invalid)?
+            .build();
+        zbus::MessageStream::for_match_rule(rule, &self.connection, None)
+            .await
+            .map_err(|_| Error::Io)
     }
     async fn checkpoints(&self) -> Result<Vec<OwnedObjectPath>> {
         self.fence().await?;
@@ -86,6 +133,8 @@ impl CommitProvider for NetworkManager {
             nm: self,
             ap,
             committing: true,
+            failure: Mutex::new(None),
+            state: AtomicU32::new(0),
         })
     }
 }
@@ -170,7 +219,7 @@ fn matches(s: &Settings, c: &StationCredentials) -> Result<bool> {
 /// NM may elide connection.autoconnect at its documented TRUE default from
 /// GetSettings. Explicit false remains false; a present value of another type
 /// is still refused. Do not apply this default to unrelated boolean settings.
-fn autoconnect(connection: &Properties) -> Result<bool> {
+pub(super) fn autoconnect(connection: &Properties) -> Result<bool> {
     connection.get("autoconnect").map_or(Ok(true), |value| {
         bool::try_from(value).map_err(|_| Error::Io)
     })
@@ -244,6 +293,8 @@ impl StationNetwork for Session<'_> {
                 return Err(Error::Denied);
             }
         }
+        // Diagnostics only: without it the trial still works, with a less specific result.
+        let changes = nm.device_changes().await.ok().map(tokio::sync::Mutex::new);
         nm.station = Some(Trial {
             checkpoint: None,
             profile: None,
@@ -252,6 +303,7 @@ impl StationNetwork for Session<'_> {
             profiles_before,
             persist_attempted: false,
             committing: self.committing,
+            changes,
         });
         // Only this already-owned AP checkpoint may overlap. Never destroy another checkpoint.
         let cp: OwnedObjectPath = nm
@@ -319,8 +371,46 @@ impl StationNetwork for Session<'_> {
     async fn restore_ap(&mut self, c: &StationCredentials) -> Result<()> {
         self.restore_candidate(c).await
     }
+    fn window_elapsed(&mut self) {
+        let state = self.state.load(Ordering::SeqCst);
+        if let Some(reason) = failure_when_elapsed(state) {
+            self.note(reason);
+        }
+    }
+    fn failure(&self) -> Option<Failure> {
+        self.failure.lock().ok().and_then(|v| *v)
+    }
 }
 impl Session<'_> {
+    fn note(&self, reason: Failure) {
+        if let Ok(mut v) = self.failure.lock() {
+            v.get_or_insert(reason);
+        }
+    }
+    /// True once NM itself declared our activation failed; it never retries this candidate.
+    async fn activation_failed(&self) -> bool {
+        let Some(changes) = self.nm.station.as_ref().and_then(|s| s.changes.as_ref()) else {
+            return false;
+        };
+        let mut changes = changes.lock().await;
+        while let Some(Some(Ok(message))) = poll_once(changes.next()).await {
+            let header = message.header();
+            // Bus messages always carry a sender; accept only the NetworkManager we fenced.
+            if header
+                .sender()
+                .is_some_and(|s| Some(s.as_str()) != self.nm.owner.as_ref().map(|o| o.as_str()))
+            {
+                continue;
+            }
+            if let Ok((120, _, reason)) = message.body().deserialize::<(u32, u32, u32)>() {
+                if let Some(reason) = failure_for(reason) {
+                    self.note(reason);
+                }
+                return true;
+            }
+        }
+        false
+    }
     async fn candidate_usable(&self, c: &StationCredentials, tracked: bool) -> Result<bool> {
         let nm = &self.nm;
         if tracked {
@@ -341,7 +431,12 @@ impl Session<'_> {
         let device = nm
             .properties(nm.wifi.as_ref().ok_or(Error::Denied)?.as_str(), DEVICE)
             .await?;
-        if number(&device, "State")? != 100 {
+        if self.activation_failed().await {
+            return Err(Error::Denied);
+        }
+        let state = number(&device, "State")?;
+        self.state.store(state, Ordering::SeqCst);
+        if state != 100 {
             return Ok(false);
         }
         let active = path(&device, "ActiveConnection")?;
@@ -391,6 +486,7 @@ impl Session<'_> {
                 .map_err(|_| Error::Invalid)?;
             let prefix = number(&row, "prefix")?;
             if prefix == 0 || subnet_conflict(&ip.to_string(), prefix)? {
+                self.note(Failure::SubnetConflict);
                 return Err(Error::Changed);
             }
             usable |= !ip.is_unspecified()

@@ -2,7 +2,7 @@
 //! Real Auth/journal/protected files; Root receipts are explicitly emulated.
 use super::*;
 use crate::setup_ap_control::station::tests::{begin, query, ready, root, ID, PASS, SSID};
-use crate::setup_ap_control::tests::{hint, root_status, Fixture};
+use crate::setup_ap_control::tests::{earlier_status, hint, reboot, root_status, Fixture};
 use std::os::unix::fs::PermissionsExt;
 const COMMIT: &str = "33333333-3333-4333-8333-333333333333";
 const OTHER: &str = "44444444-4444-4444-8444-444444444444";
@@ -91,8 +91,12 @@ async fn busy_call_refuses_before_intent_and_restored_result_allows_only_a_new_e
         .is_err());
     assert!(load(&f.runtime.journal, COMMIT).unwrap().is_none());
     confirm(&f, COMMIT, PASS).await.unwrap();
-    receipt(&f, CommitPhase::RestoredAp, |_| {});
-    assert_eq!(result(&f, COMMIT).await.unwrap()["state"], "restored_ap");
+    receipt(&f, CommitPhase::RestoredAp, |s| {
+        s.failure = Some(rustsimhub_setup_ap::channel::station::Failure::NetworkNotFound)
+    });
+    let restored = result(&f, COMMIT).await.unwrap();
+    assert_eq!(restored["state"], "restored_ap");
+    assert_eq!(restored["failure_reason"], "network_not_found");
     assert!(pending(&f.runtime.journal).unwrap().is_none());
     assert!(f.runtime.coordination.network().is_err());
     assert_eq!(
@@ -173,6 +177,7 @@ fn receipt(f: &Fixture, phase: CommitPhase, mutate: impl FnOnce(&mut CommitStatu
         checkpoints_cleared: saved,
         guard_released: saved,
         ap_https_verified: phase == CommitPhase::RestoredAp,
+        failure: None,
     };
     mutate(&mut status);
     f.runtime
@@ -471,4 +476,40 @@ async fn writing_completion_proof_must_succeed_before_unlocking_network() {
     fs::remove_dir(&path).unwrap();
     assert_eq!(result(&f, COMMIT).await.unwrap()["state"], "saved");
     assert!(f.runtime.coordination.network().is_ok());
+}
+#[tokio::test]
+async fn power_loss_during_a_save_ends_as_saved_or_unknown_and_never_keeps_the_lock() {
+    for phase in [CommitPhase::Saved, CommitPhase::Unknown] {
+        let f = fixture().await;
+        let operation = hint(&f).binding.request_id;
+        confirm(&f, COMMIT, PASS).await.unwrap();
+        let f = reboot(f);
+        f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+        assert!(f.runtime.coordination.network().is_err());
+        assert!(pending(&f.runtime.journal).unwrap().is_some());
+        receipt(&f, phase, |s| {
+            s.execution_uptime_ms = s.intent.requested_uptime_ms;
+        });
+        if phase == CommitPhase::Unknown {
+            earlier_status(&f, State::Closed);
+        }
+        f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+        assert!(f.runtime.coordination.network().is_ok());
+        assert!(pending(&f.runtime.journal).unwrap().is_none());
+        assert!(!f.runtime.journal.join("pending.json").exists());
+        let v = f
+            .runtime
+            .commit_status(
+                f.auth.clone(),
+                f.token.clone(),
+                operation.clone(),
+                COMMIT.into(),
+            )
+            .await
+            .unwrap();
+        let saved = phase == CommitPhase::Saved;
+        assert_eq!(v["state"], if saved { "saved" } else { "unknown" });
+        assert_eq!(v["settings_saved"], saved);
+        no_secrets(&f);
+    }
 }

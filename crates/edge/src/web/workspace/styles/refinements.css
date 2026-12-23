@@ -348,7 +348,7 @@
 .process-table :is(th, td):nth-child(2) { width: 37%; }
 .process-table :is(th, td):nth-child(4) { width: 28%; text-align: right; font-variant-numeric: tabular-nums; }
 .process-pager { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: flex-end; margin-bottom: 10px; }
-[data-session="signed-out"] :is(.online-dot, .notification-button > i, .device-status .status-dot) { opacity: .4; }
+[data-session="signed-out"] :is(.online-dot, .notification-count, .device-status .status-dot) { opacity: .4; }
 [hidden] { display: none !important; }
 
 @media (max-width: 760px) {
@@ -449,8 +449,8 @@
 #fw-queue-state { text-wrap:balance }
 #fw-status-breakdown p > span[data-attention="true"] { color:var(--orange) }
 @container (min-width:760px) {
-  #fw-status-breakdown > div { grid-template-columns:1fr 1.25fr 1fr }
-  #fw-status-breakdown p + p { border-inline-start:1px solid var(--border);padding-inline-start:1rem }
+  #fw-status-breakdown > div { grid-template-columns:1fr 1fr }
+  #fw-status-breakdown p:nth-of-type(even) { border-inline-start:1px solid var(--border);padding-inline-start:1rem }
 }
 @media (max-width:600px) {
   #fw-page-settings .fw-setting > .fw-actions { flex:1 1 100% }
@@ -572,6 +572,11 @@ html { scroll-padding-block: 5rem; }
 .ap-setup-card { max-width: 48rem; padding: clamp(16px, 3vw, 32px); }
 .ap-setup-card fieldset { border: 0; min-width: 0; padding: 0; margin: 16px 0; }
 .ap-setup-card legend { font-weight: 650; }
+.ap-nearby { display: grid; gap: 10px; justify-items: start; margin-top: 16px; }
+.ap-nearby .field-label { width: 100%; }
+.ap-nearby select { width: 100%; }
+.ap-nearby p { margin: 0; overflow-wrap: anywhere; }
+.ap-nearby p:empty { display: none; }
 .ap-steps { display: flex; flex-wrap: wrap; gap: 8px 24px; padding: 0; margin: 0; list-style-position: inside; color: var(--text-2); }
 .ap-steps [aria-current="step"] { color: var(--lime); font-weight: 650; }
 
@@ -770,7 +775,7 @@ html { scroll-padding-block: 5rem; }
 }
 .resource-window button {
   flex:1 1 auto; min-height:36px; padding:.4rem clamp(.45rem,1vw,.9rem); border-radius:9px;
-  font-size:.9rem; font-weight:550; color:var(--text-2); white-space:nowrap;
+  font-size:.9rem; font-weight:550; color:var(--text-2); background:transparent; white-space:nowrap;
 }
 .resource-window button[aria-pressed="true"] { color:var(--bg); background:var(--lime) }
 .resource-window button:hover:not([aria-pressed="true"]) { background:var(--surface); color:var(--text) }
@@ -1562,4 +1567,85 @@ a.performance-tile:hover { border-color:var(--tone) }
   .sim-sec-grid { grid-template-columns:1fr; gap:12px }
   .sim-sec-grid>div+div { border-top:1px solid var(--border); padding-top:12px }
   .sim-security form { padding:12px }
+}
+
+/* Device health, trends, notices and diagnosis */
+.device-health-card, .health-trend-card, .diagnose-card { margin-bottom:18px; padding:clamp(16px,2vw,24px) }
+.health-list { list-style:none; margin:0; padding:0 }
+.health-row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; padding:14px 0; border-bottom:1px solid var(--border-soft) }
+.health-row:last-child { border-bottom:0 }
+.health-row p { margin:4px 0; color:var(--text-2); font-size:var(--font-secondary) }
+.health-row small { color:var(--text-2); font-size:var(--font-caption) }
+.health-row em { margin-left:8px; font-style:normal; color:var(--orange); white-space:nowrap }
+.health-row > a { flex-shrink:0 }
+.health-row[data-fresh] strong::after { content:'新'; margin-left:6px; color:var(--red); font-size:var(--font-caption); font-weight:500 }
+.health-row-head { display:flex; flex-wrap:wrap; align-items:center; gap:8px }
+.health-row-head h4 { margin:0 }
+.health-level { padding:1px 8px; border-radius:8px; background:var(--surface-2); color:var(--text-2); font-size:var(--font-caption); white-space:nowrap }
+[data-level="critical"] > .health-row-head .health-level, .health-row[data-level="critical"] .health-level { color:var(--red); background:rgba(var(--red-rgb),.12) }
+[data-level="warning"] > .health-row-head .health-level, .health-row[data-level="warning"] .health-level { color:var(--orange); background:rgba(var(--orange-rgb),.12) }
+[data-level="ok"] > .health-row-head .health-level { color:var(--teal) }
+.health-charts { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:22px 26px; margin:16px 0 }
+.health-chart { margin:0; min-width:0 }
+.health-chart figcaption { display:flex; flex-wrap:wrap; justify-content:space-between; gap:4px 12px; margin-bottom:8px; font-size:var(--font-secondary) }
+.health-readings { display:flex; flex-wrap:wrap; gap:4px 12px; color:var(--text-2) }
+.health-readings b { color:var(--text); font-variant-numeric:tabular-nums }
+.health-readings i { display:inline-block; width:12px; height:2px; margin-right:5px; vertical-align:middle; background:var(--lime) }
+.health-readings i[data-series="2"] { background:var(--blue) }
+.health-plot { position:relative; touch-action:pan-y }
+.health-plot svg { display:block; width:100%; height:120px; overflow:visible }
+.health-grid { stroke:var(--border-soft); stroke-width:1; vector-effect:non-scaling-stroke }
+.health-line { fill:none; stroke:var(--lime); stroke-width:2; stroke-linecap:round; stroke-linejoin:round; vector-effect:non-scaling-stroke }
+.health-line[data-series="2"] { stroke:var(--blue) }
+.health-guide { stroke:var(--text-3); stroke-width:1; vector-effect:non-scaling-stroke }
+.health-gap { fill:var(--text-3); opacity:.16 }
+.health-empty { position:absolute; inset:0; display:grid; place-items:center; color:var(--text-2); font-size:var(--font-secondary) }
+.health-chart small { display:flex; justify-content:space-between; margin-top:6px; color:var(--text-2); font-size:var(--font-caption) }
+#healthCursor { width:100%; accent-color:var(--lime) }
+.health-gap-note { display:flex; align-items:baseline; gap:8px; color:var(--text-2); font-size:var(--font-secondary) }
+.health-gap-note i { flex-shrink:0; width:14px; height:10px; background:var(--text-3); opacity:.3 }
+.health-table { max-height:320px; overflow:auto }
+.health-table table { width:100%; border-collapse:collapse; font-size:var(--font-caption); font-variant-numeric:tabular-nums }
+.health-table :is(th,td) { padding:6px 8px; text-align:right; white-space:nowrap; border-bottom:1px solid var(--border-soft) }
+.health-table th:first-child { text-align:left }
+.diagnose-area + .diagnose-area { margin-top:18px }
+.diagnose-area > p { margin:6px 0; color:var(--text-2) }
+.notification-scroll { flex:1; min-height:0; overflow:auto }
+.device-notices h3, .notification-heading { margin:16px 0 4px; font-size:var(--font-secondary); color:var(--text-2) }
+
+/* Phones and tablets: every control is at least 44px for a finger, and text
+   entry is at least 16px so that iOS does not zoom the page while typing. */
+@media (max-width:760px), (pointer:coarse) {
+  .app-shell :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])),
+  .app-shell :is(.button, .text-link, .nav-item, .brand, .day-rate, #dayVoice),
+  .login-page :is(button, summary, input:not([type="checkbox"])),
+  dialog :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height:44px; }
+  .app-shell :is(button, .button, .text-link), dialog button { min-width:44px; }
+  :is(.app-shell, .login-page, dialog) :is(input, select, textarea) { font-size:max(1rem, 16px) !important; }
+  .app-shell label:has(> input:is([type="checkbox"], [type="radio"])), dialog label:has(> input:is([type="checkbox"], [type="radio"])) { min-height:44px; align-items:center; }
+  .app-shell label:not([class]):has(> input:is([type="checkbox"], [type="radio"])) { display:inline-flex; gap:8px; }
+  .app-shell input[type="range"] { height:44px; }
+  .app-shell .text-link { justify-content:center; }
+  .app-shell summary { align-content:center; }
+  /* The switch keeps its size. The area around it answers too. */
+  .app-shell button:is(.switch, #topbarDataSwitch, #data-roaming-toggle) { position:relative; min-width:0; min-height:0; }
+  .metric-bottom a { position:relative; }
+  .hero-footer a { min-height:44px; align-items:center; }
+  .app-shell button.switch::before, :is(#topbarDataSwitch, #data-roaming-toggle)::after, .metric-bottom a::after { content:""; position:absolute; width:44px; height:44px; left:50%; top:50%; transform:translate(-50%,-50%); }
+  /* On a short screen the menu scrolls instead of squeezing its entries. */
+  .sidebar { overflow-y:auto; overscroll-behavior:contain; }
+  .sidebar > * { flex-shrink:0; }
+}
+
+/* --keyboard is set while an on-screen keyboard covers the page (app.js). */
+.keyboard-open .modal-backdrop { bottom:var(--keyboard); }
+.keyboard-open .modal { max-height:calc(100dvh - var(--keyboard) - 40px); }
+.keyboard-open .fw-dialog { bottom:var(--keyboard); }
+.keyboard-open .fw-dialog form { max-height:calc(100dvh - var(--keyboard) - 32px); }
+.keyboard-open .toast-container { bottom:calc(var(--keyboard) + 12px); }
+@media (max-width:760px) {
+  /* The way back to a call comes before the minor buttons beside it. */
+  .topbar:has(#phoneActivity:not([hidden])) :is(#safeButton, #themeButton, #refreshButton) { display:none; }
+  .keyboard-open .mobile-nav { display:none; }
+  .keyboard-open .topbar { position:static; }
 }

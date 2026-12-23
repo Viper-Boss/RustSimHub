@@ -1047,3 +1047,35 @@
   .operation-summary .inline-actions { width: 100%; }
   .operation-summary .button { flex: 1 1 auto; }
 }
+
+/* Call recordings */
+.record-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--red);
+}
+#recordToggle[aria-pressed="true"] { border-color: var(--red); }
+#recordState:empty, #recordingHint:empty { display: none; }
+#recordingList { list-style: none; margin: 12px 0 0; padding: 0; }
+#recordingList li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  padding: 12px 0;
+}
+.recording-main {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.recording-main small { color: var(--text-2); }
+.recording-main .pill { white-space: normal; height: auto; }
+.recording-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.recording-now { display: flex; gap: 12px; align-items: center; justify-content: space-between; }
+#recordingPlayer { width: 100%; margin-top: 8px; }

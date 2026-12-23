@@ -322,6 +322,7 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
                 phase: wire_trial::Phase::Failed,
                 sample_uptime_ms: now().unwrap(),
                 ap_https_verified: true,
+                failure: None,
             },
         )
         .unwrap();
@@ -370,6 +371,7 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
                 phase: wire_trial::Phase::Ready,
                 sample_uptime_ms: now().unwrap(),
                 ap_https_verified: true,
+                failure: None,
             },
         )
         .unwrap();
@@ -421,6 +423,7 @@ async fn first_time_setup_adoption_rescan_cooldown_wrong_password_and_save() {
                 checkpoints_cleared: true,
                 guard_released: true,
                 ap_https_verified: false,
+                failure: None,
             },
         )
         .unwrap();

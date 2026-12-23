@@ -102,6 +102,19 @@ pub struct Receipt {
     pub failure_reason: Option<crate::Failure>,
 }
 
+/// Deliveries of one line that need attention, without content or target.
+#[derive(Debug, Serialize)]
+pub struct Issue {
+    pub line: u64,
+    pub state: State,
+    pub count: u64,
+    pub latest_seq: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub latest_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<crate::Failure>,
+}
+
 // Never Debug: contains the immutable destination, credentials and SMS payload.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -315,7 +328,10 @@ impl Queue {
                 b
             }
         };
-        conn.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA synchronous=FULL;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;PRAGMA max_page_count=8192;")?;
+        // DELETE mode commits by unlinking the journal. FULL does not sync that
+        // unlink: after a power cut the journal can return and roll a claimed job
+        // back to queued although its request was already sent. EXTRA syncs it.
+        conn.execute_batch("PRAGMA trusted_schema=OFF;PRAGMA synchronous=EXTRA;PRAGMA foreign_keys=ON;PRAGMA secure_delete=ON;PRAGMA max_page_count=8192;")?;
         let mode: String = conn.query_row("PRAGMA journal_mode=DELETE", [], |r| r.get(0))?;
         if mode != "delete" {
             return Err(Error::Storage);
@@ -1057,6 +1073,42 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         self.read_receipts("WHERE j.seq>? ORDER BY j.seq LIMIT ?", after, limit)
     }
 
+    /// Owner-run tests are left out: their result was shown when they ran.
+    pub fn issues(&self) -> Result<Vec<Issue>> {
+        let mut statement = self.conn.prepare(
+            "SELECT g.line,g.state,g.n,g.seq,d.recorded_at,f.reason FROM
+             (SELECT line,state,count(*) n,max(seq) seq FROM jobs
+              WHERE state IN('failed','unknown') AND purpose!='test' GROUP BY line,state) g
+             LEFT JOIN receipt_display d ON d.seq=g.seq
+             LEFT JOIN receipt_failure f ON f.seq=g.seq ORDER BY g.seq DESC LIMIT 32",
+        )?;
+        let rows = statement.query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, i64>(2)?,
+                r.get::<_, i64>(3)?,
+                r.get::<_, Option<i64>>(4)?,
+                log::parse_failure(r.get(5)?),
+            ))
+        })?;
+        rows.map(|row| {
+            let (line, state, count, seq, latest_at, reason) = row?;
+            Ok(Issue {
+                line: line as u64,
+                state: if state == "failed" {
+                    State::Failed
+                } else {
+                    State::Unknown
+                },
+                count: count as u64,
+                latest_seq: seq.to_string(),
+                latest_at: latest_at.filter(|at| *at > 0),
+                reason,
+            })
+        })
+        .collect()
+    }
     pub fn recent_receipts(&self, before: Option<i64>, limit: usize) -> Result<Vec<Receipt>> {
         if before.is_some_and(|seq| seq <= 0) || !(1..=32).contains(&limit) {
             return Err(Error::Invalid);
@@ -1431,6 +1483,88 @@ impl Queue {
         self.probe = None;
         Ok(true)
     }
+}
+
+/// Targets and rules only, for an offline device backup. Messages, jobs and
+/// receipts stay out, so nothing can be sent a second time from a copy.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Saved {
+    binding: Binding,
+    policy: Policy,
+}
+/// Reads a stopped device. `None` means forwarding was never configured.
+pub fn export_configuration(
+    directory: &Path,
+) -> Result<Option<(Binding, zeroize::Zeroizing<Vec<u8>>)>> {
+    match fs::symlink_metadata(directory) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(m)
+            if m.is_dir()
+                && m.uid() == rustix::process::geteuid().as_raw()
+                && m.mode() & 0o777 == 0o700 => {}
+        _ => return Err(Error::Forbidden),
+    }
+    let path = directory.join("outbox.sqlite3");
+    if !path.try_exists()? {
+        return Ok(None);
+    }
+    let lock = file(&directory.join(".writer.lock"))?;
+    lock.try_lock_exclusive().map_err(|_| Error::Busy)?;
+    let _lock = WriterLock(lock);
+    file(&path)?;
+    let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    let app: i64 = conn.pragma_query_value(None, "application_id", |r| r.get(0))?;
+    if app != APP_ID || !(version == FORMAT || OUTBOX_MIGRATION_FORMATS.contains(&version)) {
+        return Err(Error::Forbidden);
+    }
+    let (binding, policy): (String, String) = conn.query_row(
+        "SELECT binding,policy FROM meta WHERE singleton=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let policy = zeroize::Zeroizing::new(policy);
+    if binding.len() > 4096 || policy.len() > 65536 {
+        return Err(Error::Storage);
+    }
+    let saved = Saved {
+        binding: serde_json::from_str(&binding)?,
+        policy: serde_json::from_str(&policy)?,
+    };
+    saved.binding.validate()?;
+    saved.policy.validate()?;
+    let bytes = zeroize::Zeroizing::new(serde_json::to_vec(&saved)?);
+    Ok(Some((saved.binding, bytes)))
+}
+/// Checks and names the binding an exported configuration was made for.
+pub fn exported_binding(bytes: &[u8]) -> Result<Binding> {
+    let saved: Saved = serde_json::from_slice(bytes)?;
+    saved.binding.validate()?;
+    saved.policy.validate()?;
+    Ok(saved.binding)
+}
+/// Writes an exported configuration for a restored device, always switched off:
+/// the owner looks at the targets and turns it on again.
+pub fn import_configuration(
+    directory: &Path,
+    bytes: &[u8],
+    binding: Binding,
+    head: InboxCursor,
+) -> Result<()> {
+    let saved: Saved = serde_json::from_slice(bytes)?;
+    if saved.binding.device_key != binding.device_key
+        || saved.binding.owner_key != binding.owner_key
+        || directory.join("outbox.sqlite3").try_exists()?
+    {
+        return Err(Error::Forbidden);
+    }
+    let mut policy = saved.policy;
+    policy.enabled = false;
+    let mut queue = Queue::open(directory, binding.clone())?;
+    let request = uuid::Uuid::new_v4().to_string();
+    queue.configure_heads(&binding, 0, &request, policy, (head, None))?;
+    Ok(())
 }
 
 #[cfg(test)]

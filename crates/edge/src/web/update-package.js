@@ -64,6 +64,26 @@ function checkedUploadSpace(value) {
     ? {available,reserve} : null;
 }
 
+function checkedCleanup(value, retention) {
+  const slot = item => validVersion(item?.version) && Number.isSafeInteger(item.bytes) && item.bytes >= 0;
+  if (value?.format !== 1 || !validVersion(value.current) ||
+      value.current.manifest_sha256 !== retention.current.manifest_sha256 ||
+      ![value.reclaimable,value.unlisted].every(list => Array.isArray(list) && list.every(slot)) ||
+      (value.rotates_out !== null && !slot(value.rotates_out)) ||
+      !Number.isSafeInteger(value.omitted) || value.omitted < 0) return null;
+  const kept = [retention.current, ...retention.backups].map(item => item.manifest_sha256);
+  const listed = [...value.reclaimable, ...value.unlisted].map(item => item.version.manifest_sha256);
+  if (new Set([...kept, ...listed]).size !== kept.length + listed.length) return null;
+  const oldest = value.rotates_out?.version.manifest_sha256;
+  // Two backups are full: the next version replaces the older one. Without its
+  // size the forecast would be wrong, so show none.
+  return (retention.backups.length === 2 ? retention.backups[1].manifest_sha256 : undefined) === oldest ? value : null;
+}
+
+function names(versions) {
+  return '固件 ' + versions.map(version => version.epoch).join('、');
+}
+
 function spaceLabel(value) {
   return value < 1024 * 1024 ? Math.ceil(value / 1024) + ' KiB' : (value / (1024 * 1024)).toFixed(2) + ' MiB';
 }
@@ -93,6 +113,12 @@ export class UpdatePackage {
     this.retentionPanel = find('-retention');
     this.retentionState = find('-retention-state');
     this.backupList = find('-backups');
+    this.cleanupLine = find('-cleanup');
+    this.freeLine = find('-free');
+    this.fallbackLine = find('-fallback');
+    this.scopeLine = find('-scope');
+    this.unlistedState = find('-unlisted-state');
+    this.unlistedList = find('-unlisted');
     this.document = document;
     this.token = getToken;
     this.devicePin = getDevicePin;
@@ -121,7 +147,7 @@ export class UpdatePackage {
     this.cancel(this.pollTimer);
     this.pollTimer = null;
     this.action = this.lookup = this.candidate = this.pending = this.receipt = null;
-    this.retention = this.backupDeletion = this.uploadSpace = null;
+    this.retention = this.cleanup = this.backupDeletion = this.uploadSpace = null;
     this.uploadSpaceRejected = false;
     this.file.value = '';
     this.message = '';
@@ -202,6 +228,36 @@ export class UpdatePackage {
       && (!this.retention || this.retention.current.epoch < this.receipt.epoch);
   }
 
+  // What the device will do once this version passes its health check. The
+  // updater decides again at that moment; this never changes what it may remove.
+  forecast() {
+    if (!this.candidate || !this.retention) return null;
+    const keeps = [this.retention.current, ...this.retention.backups.slice(0, 1)];
+    if (!this.cleanup) return {keeps, removes:null, free:null};
+    const removes = [...this.cleanup.reclaimable, ...(this.cleanup.rotates_out ? [this.cleanup.rotates_out] : [])]
+      .sort((left, right) => left.version.epoch - right.version.epoch);
+    const bytes = removes.reduce((sum, slot) => sum + slot.bytes, 0);
+    const available = this.uploadSpace?.available;
+    return {keeps, removes:removes.map(slot => slot.version), bytes,
+      free:available === undefined ? null : Math.max(0, available - this.candidate.file.size + bytes)};
+  }
+
+  renderForecast() {
+    const plan = this.forecast();
+    this.fallbackLine.textContent = plan ? names(plan.keeps) : '设备尚未报告';
+    this.cleanupLine.textContent = !plan?.removes ? '设备尚未报告'
+      : plan.removes.length ? names(plan.removes) + '，约 ' + spaceLabel(plan.bytes) : '无需清理';
+    this.freeLine.textContent = !plan || plan.free === null ? '设备尚未报告' : '约 ' + spaceLabel(plan.free);
+  }
+
+  confirmation(epoch) {
+    const plan = this.forecast();
+    return '安装固件 ' + epoch + '？安装期间网页会短暂断开。' + (!plan ? ''
+      : '\n安装成功后保留' + names(plan.keeps) + '供回退'
+        + (!plan.removes ? '。设备未报告清理范围，较旧的固件可能被清理。'
+          : plan.removes.length ? '，清理' + names(plan.removes) + '。' : '，不清理其他固件。'));
+  }
+
   render() {
     const signedIn = !!this.token();
     const waiting = this.waiting();
@@ -236,6 +292,7 @@ export class UpdatePackage {
       : version ? '固件 ' + version + ' 已验证。安装时设备将核对剩余空间和回退条件。'
       : chosen && !validFile(chosen) ? '请选择有效的 .rshapp 更新包。'
       : '选择更新包后自动检查。');
+    this.renderForecast();
     this.receiptLine.hidden = !signedIn || !this.receipt || !!this.journalError;
     this.receiptLine.textContent = signedIn && this.receipt ? receiptText(this.receipt) : '';
     this.renderRetention();
@@ -248,15 +305,18 @@ export class UpdatePackage {
         && backup.epoch < (index ? retention.backups[index - 1].epoch : retention.current.epoch)
         && backup.manifest_sha256 !== retention.current.manifest_sha256
         && (!index || backup.manifest_sha256 !== retention.backups[index - 1].manifest_sha256))) {
-      this.retention = null;
+      this.retention = this.cleanup = null;
       return;
     }
+    this.cleanup = checkedCleanup(value.cleanup, retention);
     if (this.backupDeletion) {
-      const {epoch, manifest_sha256, expires} = this.backupDeletion;
-      const present = retention.backups.some(backup => backup.manifest_sha256 === manifest_sha256);
+      const {epoch, manifest_sha256, expires, unlisted} = this.backupDeletion;
+      const listed = unlisted ? this.cleanup?.unlisted.map(slot => slot.version) : retention.backups;
+      // A missing cleanup report does not prove that the slot is gone.
+      const present = !listed || listed.some(backup => backup.manifest_sha256 === manifest_sha256);
       if (!present || this.now() >= expires) {
         this.backupDeletion = null;
-        this.message = present ? `固件 ${epoch} 仍在备用列表，请刷新状态。` : `已删除固件 ${epoch}。`;
+        this.message = present ? `尚未确认固件 ${epoch} 已删除，请刷新状态。` : `已删除固件 ${epoch}。`;
       }
     }
     this.retention = {...retention, canDelete: value.can_delete_backup === true};
@@ -273,14 +333,21 @@ export class UpdatePackage {
     this.currentVersion.hidden = this.retentionPanel.hidden = !show;
     if (!show) return;
     const {current, backups, canDelete} = this.retention;
+    const unlisted = this.cleanup?.unlisted ?? [], reclaimable = this.cleanup?.reclaimable ?? [];
     this.currentVersion.textContent = '当前固件 ' + current.epoch;
     const pending = this.backupDeletion;
-    this.retentionState.textContent = pending ? '正在核对备用固件 ' + pending.epoch + ' 的删除结果。'
+    this.retentionState.textContent = pending ? '正在核对固件 ' + pending.epoch + ' 的删除结果。'
       : !backups.length ? '暂无备用固件。'
       : !canDelete ? '请以所有者身份登录后删除备用固件。' : '备用固件';
-    this.backupList.replaceChildren(...backups.map(backup => {
+    this.scopeLine.textContent = !this.cleanup ? '设备未报告自动清理范围。'
+      : (reclaimable.length ? '可自动清理：' + names(reclaimable.map(slot => slot.version)) + '。' : '没有待自动清理的固件。')
+        + (this.cleanup.omitted ? '另有 ' + this.cleanup.omitted + ' 个目录未列出。' : '');
+    this.unlistedState.hidden = this.unlistedList.hidden = !unlisted.length;
+    this.unlistedState.textContent = '以下旧固件不在自动清理范围内，会一直保留。确认不再需要后可逐个删除。';
+    const sizes = new Map(unlisted.map(slot => [slot.version, slot.bytes]));
+    const entry = backup => {
       const row = this.document.createElement('li');
-      row.textContent = '固件 ' + backup.epoch;
+      row.textContent = '固件 ' + backup.epoch + (sizes.has(backup) ? '，约 ' + spaceLabel(sizes.get(backup)) : '');
       const remove = this.document.createElement('button');
       remove.type = 'button';
       remove.className = 'pg-btn danger';
@@ -289,7 +356,9 @@ export class UpdatePackage {
       remove.onclick = () => this.removeBackup(backup);
       row.append(remove);
       return row;
-    }));
+    };
+    this.backupList.replaceChildren(...backups.map(entry));
+    this.unlistedList.replaceChildren(...[...sizes.keys()].map(entry));
   }
 
   begin(message) {
@@ -317,7 +386,7 @@ export class UpdatePackage {
 
   revokeCapabilities(error) {
     this.canSubmit = false;
-    this.retention = this.uploadSpace = null;
+    this.retention = this.cleanup = this.uploadSpace = null;
     if (denied(error)) this.unauthorized = true;
     this.installStatus = statusProblem(error);
   }
@@ -356,7 +425,7 @@ export class UpdatePackage {
   async submit() {
     if (!this.token() || !this.canSubmit || this.submitButton.disabled || this.action || !this.candidate) return;
     const {file, epoch, manifest_sha256: manifest} = this.candidate;
-    if (!this.confirm('安装固件 ' + epoch + '？安装期间网页会短暂断开。')) return;
+    if (!this.confirm(this.confirmation(epoch))) return;
     const id = crypto.randomUUID();
     if (!this.saveSubmission({request_id:id, epoch, manifest_sha256:manifest})) {
       this.render();
@@ -441,7 +510,7 @@ export class UpdatePackage {
       // Keep the original reference even after automatic polling stops.
       if (this.waiting() && !sameUpdate(receipt, this.pending || this.receipt)) {
         this.message = '尚未收到本次更新的匹配回执，请刷新状态核对。';
-        this.retention = null;
+        this.retention = this.cleanup = null;
         return;
       }
       if (terminal(receipt)) this.clearSubmission();
@@ -479,26 +548,28 @@ export class UpdatePackage {
   }
 
   async removeBackup(backup) {
+    const unlisted = !!this.cleanup?.unlisted.some(slot => slot.version === backup);
     if (!this.token() || this.journalError || this.lookup || this.action || this.waiting() || this.syncingRetention() || this.backupDeletion || !this.retention?.canDelete
-      || !this.retention.backups.includes(backup)) return;
-    if (!this.confirm('永久删除备用固件 ' + backup.epoch + '？')) return;
-    const action = this.begin('正在请求删除备用固件…');
-    this.backupDeletion = {...backup, expires: this.now() + 91000};
+      || !(unlisted || this.retention.backups.includes(backup))) return;
+    const label = (unlisted ? '旧固件 ' : '备用固件 ') + backup.epoch;
+    if (!this.confirm('永久删除' + label + '？')) return;
+    const action = this.begin('正在请求删除' + label + '…');
+    this.backupDeletion = {...backup, unlisted, expires: this.now() + 91000};
     this.render();
     try {
       const value = await this.request({op: 'delete_update_backup', backup});
       if (this.action === action && value?.deletion_queued === true && value.epoch === backup.epoch) {
-        this.message = '备用固件 ' + backup.epoch + ' 的删除请求已受理。';
+        this.message = label + ' 的删除请求已受理。';
       }
     } catch (error) {
       if (this.action === action) {
         if (error?.coreCode || denied(error)) {
           this.backupDeletion = null;
           this.revokeCapabilities(error);
-          this.message = denied(error) ? '请以所有者身份登录后删除备用固件。'
+          this.message = denied(error) ? '请以所有者身份登录后删除固件。'
             : '设备未受理删除，请刷新版本列表后再试。';
         } else {
-          this.message = '正在核对备用固件的删除结果。';
+          this.message = '正在核对' + label + '的删除结果。';
         }
       }
     } finally {

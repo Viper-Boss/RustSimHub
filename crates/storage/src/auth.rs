@@ -64,7 +64,7 @@ fn kind_text(kind: Kind) -> &'static str {
         Kind::Nas => "nas",
     }
 }
-fn principal(conn: &Connection, key: &[u8; 32]) -> Result<Option<Principal>> {
+pub(super) fn principal(conn: &Connection, key: &[u8; 32]) -> Result<Option<Principal>> {
     let row = conn
         .query_row(
             "SELECT id,kind,scopes,generation,active FROM principals WHERE public_key=?",

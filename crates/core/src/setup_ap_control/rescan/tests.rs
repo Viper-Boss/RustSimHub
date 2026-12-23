@@ -4,7 +4,7 @@ use super::super::station::tests::{
     begin as station_begin, query as station_query, root as station_root, ID as TRIAL_ID, PASS,
     SSID,
 };
-use super::super::tests::{hint, root_status, Fixture};
+use super::super::tests::{earlier_status, hint, reboot, root_status, Fixture};
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 use std::os::unix::fs::PermissionsExt;
@@ -611,4 +611,34 @@ async fn scan_status_projects_verified_budget_and_never_invents_missing_root_cap
     assert!(missing["scan"]["remaining"].is_null());
     assert_eq!(protocol::MAX_PER_PARENT, 8);
     assert_eq!(protocol::COOLDOWN_MS, 30_000);
+}
+#[tokio::test]
+async fn power_loss_during_a_scan_keeps_its_unknown_result_but_frees_the_network() {
+    for told in [false, true] {
+        let f = fixture().await;
+        let operation = hint(&f).binding.request_id;
+        begin(&f, ID).await.unwrap();
+        let f = reboot(f);
+        if told {
+            root(&f, Phase::Unknown, |s| s.finished_uptime_ms = None);
+        }
+        f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+        assert!(f.runtime.coordination.network().is_err());
+        earlier_status(&f, State::Closed);
+        f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+        assert!(f.runtime.coordination.network().is_ok());
+        assert!(pending(&f.runtime.journal).unwrap().is_none());
+        let v = f
+            .runtime
+            .rescan_status(
+                f.auth.clone(),
+                f.token.clone(),
+                operation.clone(),
+                ID.into(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(v["state"], "unknown");
+        assert_eq!(v["authoritative_result"], false);
+    }
 }

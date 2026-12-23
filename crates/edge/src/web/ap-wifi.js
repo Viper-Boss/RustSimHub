@@ -3,7 +3,9 @@
 // and polling use read-only commands; an uncertain mutation is never replayed.
 const uuid=s=>typeof s==='string'&&/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s);
 const digest=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
-const need=(ok,message='设备返回的配网状态无效，进度已保留，请查询')=>{if(!ok)throw Error(message);};
+// An invalid or changed record is final for this attempt; a lost connection is not.
+class WifiStateError extends Error {}
+const need=(ok,message='设备返回的配网状态无效，进度已保留，请查询')=>{if(!ok)throw new WifiStateError(message);};
 // These failures happen locally before any network submission. Keep an already
 // proven trial usable instead of reporting its result as unknown.
 class WifiInputError extends Error {}
@@ -28,6 +30,9 @@ export function credentialsInput(ssid,passphrase){
 }
 // Root's finite preflight refusals (before any network change) and what the owner can do.
 export const refusals={wifi_disabled:'设备的 Wi-Fi 功能已关闭，未开启配置热点。',checkpoint_exists:'设备正在进行另一项网络操作，请稍后再试。',ap_unsupported:'设备的无线网卡当前不能开启热点。',subnet_conflict:'设备当前网络与配置热点的网段（192.168.100.x）冲突，未开启热点。',station_connected:'设备的 Wi-Fi 正被其他连接占用，未开启热点。',station_saved:'设备保存了多个 Wi-Fi，重新配网要求只保留一个，未开启热点。',gsm_autoconnect:'设备存在会自动连接的蜂窝数据配置，为避免产生流量，未开启热点。'};
+// Root's finite reasons for a verified failed attempt. Anything else keeps the general text.
+export const failures={wrong_password:'密码很可能不对，请核对后重新填写。',network_not_found:'没有找到这个 Wi-Fi，请核对名称（区分大小写），并确认路由器已开启且在附近。',no_address:'已连上这个 Wi-Fi，但没有分到 IP 地址，请检查路由器的 DHCP 或接入数量限制。',subnet_conflict:'这个 Wi-Fi 使用 192.168.100.x 网段，与配置热点冲突，请更换路由器网段或改用 USB 配网。',timed_out:'连接超时，请让设备靠近路由器后再试。'};
+const failureText=v=>typeof v?.failure_reason==='string'&&Object.hasOwn(failures,v.failure_reason)?failures[v.failure_reason]:'';
 function parentInput(v,record=null){
  need(v&&typeof v.state==='string');
  need(v.refusal===undefined||v.refusal===null||v.state==='closed'&&typeof v.refusal==='string'&&Object.hasOwn(refusals,v.refusal));
@@ -90,7 +95,7 @@ export class ApConfigurator {
  render(message=null){
   const state=this.phase,waiting=['starting','testing','saving','closing'].includes(state);
   const reenter=state==='trial_ready'&&!this.secret?'试连成功，尚未保存。请重新填写目标 Wi-Fi 名称和密码，再点击“确认保存并连接”。':null;
-  this.$('ap-wifi-state').textContent=this.storageError?'本机配网记录无法核对，已停止提交。请保留记录并通过维护入口处理。':message||reenter||state==='closed'&&this.refusal&&refusals[this.refusal]||messages[state]||messages.unknown;
+  this.$('ap-wifi-state').textContent=this.storageError?'本机配网记录无法核对，已停止提交。请保留记录并通过维护入口处理。':message||reenter||this.resultText()||messages[state]||messages.unknown;
   this.$('ap-wifi-state').dataset.phase=state;this.$('ap-wifi-progress').setAttribute('aria-busy',String(this.working&&waiting));
   for(const [i,id] of ['ap-wifi-step-input','ap-wifi-step-test','ap-wifi-step-save'].entries()){
    const n=state==='saved'?3:['saving','trial_ready','restored_ap'].includes(state)?2:state==='testing'?1:0;
@@ -130,6 +135,21 @@ export class ApConfigurator {
    }else this.$('ap-wifi-cancel').textContent='结束本次配置';
    this.renderScanFacts();
   }
+ }
+ // What happened and what to do next, from the device's own durable result.
+ resultText(){
+  if(this.phase==='closed'){
+   if(this.refusal)return refusals[this.refusal];
+   if(!this.record||this.record.commits.length)return this.commit?.state==='restored_ap'?'本次配置已结束，Wi-Fi 没有保存。'+failureText(this.commit):this.commit?.state==='unknown'?'本次配置已结束，保存途中中断，不能确定是否已保存。请先查看设备当前的 Wi-Fi，再决定是否重新配置。':null;
+   if(this.trial?.state==='failed')return '本次配置已结束，Wi-Fi 没有保存。上次试连失败：'+(failureText(this.trial)||'未能连接，请核对名称和密码。');
+   if(this.record.cancel_sent)return null;
+   if(this.trial?.state==='ready')return '本次配置已结束。上次试连成功，但没有确认保存，需要重新配置。';
+   if(this.trial?.state==='unknown')return '本次配置已结束。上次试连没有得到确认结果，Wi-Fi 没有保存，需要重新配置。';
+   return null;
+  }
+  const reason=this.phase==='failed'?failureText(this.trial):this.phase==='restored_ap'?failureText(this.commit):'';
+  if(!reason)return null;
+  return this.phase==='failed'?'未能连接，设备已返回热点。'+reason:'保存未完成，设备已返回配置热点。'+reason+'可重新填写相同名称和密码，再明确确认。';
  }
  async action(work){
   if(this.working||!this.opened)return;if(this.blocked()){this.render('请先完成其他测试或通话，再配置 Wi-Fi。');return;}
@@ -198,7 +218,7 @@ export class ApConfigurator {
   if(!await this.prepareParent(g))return;
   if(this.record.trials.length){const v=trialInput(await this.call({op:'setup_ap_wifi_status',operation_id:this.record.operation_id,trial_id:this.record.trials.at(-1)},g),this.record);need(['failed','cancelled'].includes(v.state)&&v.ap_return_verified&&v.authoritative_result,'上次试连仍需核对，不会再次提交');}
   need(this.record.trials.length<16,'本次配置的试连次数已用完，请结束后再配置');
-  this.secret=creds;const id=this.crypto.randomUUID();await this.update({trials:[...this.record.trials,id]},g);
+  this.secret=creds;this.trial=null;const id=this.crypto.randomUUID();await this.update({trials:[...this.record.trials,id]},g);
   this.phase='testing';this.render();const value=await this.call({op:'setup_ap_wifi_begin',operation_id:this.record.operation_id,trial_id:id,...creds},g);this.acceptTrial(trialInput(value,this.record));
   await this.observe('trial',g);
  }
@@ -241,12 +261,19 @@ export class ApConfigurator {
  }
  acceptCommit(v){this.commit=v;this.phase=['submitted','saving'].includes(v.state)?'saving':v.state;if(v.state==='saved'){this.terminal=true;this.wipe();}this.render();}
  async observe(kind,g=this.epoch){
-  let errors=0;const clock=()=>this.env.performance?.now?.()??Date.now(),deadline=clock()+65000;
+  // The single radio leaves the hotspot during a test, so the phone always drops off for a
+  // while. Keep asking (read-only) for the whole window instead of giving up after seconds.
+  const clock=()=>this.env.performance?.now?.()??Date.now(),deadline=clock()+65000;let lost=false;
   for(let i=0;i<60&&clock()<deadline;i++){
    this.check(g);if(this.terminal||!['testing','saving'].includes(this.phase))return;
    await this.pause(1000,g);
-   try{await this.readResult(g);errors=0;}catch(error){this.check(g);if(++errors>=3)throw error;this.render('连接暂时中断，正在只读查询原操作。请重新连接设备，勿重复提交。');}
+   try{await this.readResult(g);lost=false;}
+   catch(error){
+    this.check(g);if(error instanceof WifiStateError||!this.getToken())throw error;
+    lost=true;this.render('手机已从热点断开，设备正在继续。请重新连接配置热点，页面会自动查询结果，勿重复提交。');
+   }
   }
+  if(lost){this.phase='unknown';this.render('还没有查到结果，进度已保留。请重新连接配置热点后点“查询进度”，不会重新试连或保存。');return;}
   if(!this.terminal&&['testing','saving'].includes(this.phase)){this.phase='unknown';this.render();}
  }
  async readResult(g=this.epoch){
@@ -254,7 +281,12 @@ export class ApConfigurator {
   if(c){const v=await this.call({op:'setup_ap_wifi_commit_status',operation_id:r.operation_id,commit_id:c.id},g);if(v?.known===false){need(v.not_found_is_not_proof===true);this.phase='unknown';this.render();return;}this.acceptCommit(commitInput(v,r,c));}
   else if(r.trials.length){const v=await this.call({op:'setup_ap_wifi_status',operation_id:r.operation_id,trial_id:r.trials.at(-1)},g);if(v?.known===false){need(v.not_found_is_not_proof===true);this.phase='unknown';this.render();return;}this.acceptTrial(trialInput(v,r));}
   else {const p=await this.parentStatus(g);if(p?.state==='ready'&&p.station_trial_api===true&&p.station_save_api===true){this.phase='parent_ready';this.render();}}
-  if(!this.terminal&&(r.cancel_sent||this.phase==='unknown'))await this.parentStatus(g);
+  // A stored result outlives its hotspot session; do not offer a retry in a session that ended.
+  const ended=['failed','restored_ap'].includes(this.phase)&&(c?this.commit:this.trial)?.historical===true;
+  if(!this.terminal&&(r.cancel_sent||ended||this.phase==='unknown')){
+   const p=await this.parentStatus(g);
+   if(ended&&!this.terminal){this.phase=p?.state==='closing'?'closing':'unknown';this.render();}
+  }
   if(r.cancel_sent&&!this.terminal){this.phase='closing';this.render();}
  }
  async refresh(){
@@ -324,6 +356,10 @@ export class ApConfigurator {
  }
  async scanBegin(){
   const g=this.epoch;await this.scanCurrent(g);need(!this.scanRecord,'只会查询已有扫描');
+  if(this.scan.requireHotspot&&!this.record){
+   await this.signed(false,g);
+   if(parentInput(await this.call({op:'setup_ap_status'},g)).state!=='ready'){this.scan.note.textContent='配置热点还没有开启。请先点“开启热点”，用手机连接后再刷新附近 Wi-Fi。';return;}
+  }
   if(!this.env.confirm('重新扫描会短暂断开配置热点，并结束尚未保存的试连。请稍后重新连接同一热点，页面会查询本次结果。继续吗？'))return;
   if(!await this.prepareParent(g))return;
   const cap=this.parent?.scan;
@@ -418,6 +454,20 @@ export function scanSnapshotInput(s){
  need(s.requested_uptime_ms<=s.last_scan_uptime_ms&&s.last_scan_uptime_ms<=s.completed_uptime_ms&&s.completed_uptime_ms-s.requested_uptime_ms<=8000&&(!s.truncated||s.networks.length===32));
  for(const n of s.networks)need(n&&typeof n.ssid==='string'&&n.ssid.length>0&&new TextEncoder().encode(n.ssid).length<=32&&!/[\u0000-\u001f\u007f-\u009f]/u.test(n.ssid)&&Number.isInteger(n.strength)&&n.strength>=0&&n.strength<=100&&Number.isInteger(n.frequency_mhz)&&n.frequency_mhz>=2000&&n.frequency_mhz<=8000&&['wpa2_personal','open','unsupported'].includes(n.security));
  return clone(s);
+}
+
+export function apWifiScanJournal({stored, atomicStored}, domain) {
+ const key = () => 'ap-wifi-scan:' + domain();
+ return {
+  domain,
+  load: () => stored(key()),
+  save: (value, expected) => atomicStored(key(), saved => {
+   if (JSON.stringify(scanPendingInput(saved, domain())) !== JSON.stringify(expected)) {
+    throw Error('扫描记录已在另一页面更新');
+   }
+   return value;
+  })
+ };
 }
 
 export function apWifiJournal({stored, atomicStored}) {

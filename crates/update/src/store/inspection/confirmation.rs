@@ -154,7 +154,7 @@ impl Store {
         // is NEVER recovered/renamed by Store::open or a future health attempt.
         let pending = scratch.join("confirmation.next");
         let mut confirmed = self.state.clone();
-        confirmed.confirm_candidate(v);
+        let rotated = confirmed.confirm_candidate(v);
         if !confirmed.valid() {
             return Err(Error::Invalid);
         }
@@ -180,6 +180,7 @@ impl Store {
             .map_err(|_| Error::Io)?;
         sync_dir(&self.root)?;
         self.state = confirmed;
+        self.allow_reclaim(rotated);
         Ok(())
     }
 }

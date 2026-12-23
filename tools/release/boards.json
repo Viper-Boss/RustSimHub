@@ -1,0 +1,270 @@
+[
+  {
+    "id": "ufi003-v02",
+    "pcb": [
+      "UFI003_MB_V02"
+    ],
+    "device_tree": "thwc,ufi003",
+    "storage": [
+      {
+        "gb": 4,
+        "id": "install",
+        "status": "verified",
+        "zh": "两根不同分区排布的棒子已装好并从 A、B 两槽启动。A/B 各 1 GiB，签名固件区 832 或 557 MiB，由实际分区表决定。没有公开整机包。",
+        "en": "Two sticks with different partition layouts were installed and booted from both slots. A and B are 1 GiB each; the application partition is 832 or 557 MiB depending on the actual table. There is no public system package.",
+        "evidence": [
+          "docs/VALIDATION-UFI003-4GB-832-20261202.md"
+        ]
+      },
+      {
+        "gb": 8,
+        "id": "install",
+        "status": "partial",
+        "zh": "一根样机通过两槽启动。带 2 GiB 录音区，实际通话录音未验收。没有公开整机包。",
+        "en": "One sample booted from both slots. It has a 2 GiB recording partition; real call recording is not accepted yet. There is no public system package.",
+        "evidence": [
+          "docs/VALIDATION-UFI003-8GB-RECORDING-20261202.md"
+        ]
+      }
+    ],
+    "functions": [
+      {
+        "id": "upgrade",
+        "status": "verified",
+        "zh": "网页升级应用后逐台核对版本和网页资源。",
+        "en": "Application upgrades were checked stick by stick, including version and console files.",
+        "evidence": [
+          "docs/VALIDATION-APPLICATION-198.md"
+        ]
+      },
+      {
+        "id": "wifi",
+        "status": "verified",
+        "zh": "连接、重启后自动回连和局域网登录通过。只支持 2.4 GHz。",
+        "en": "Connecting, reconnecting after a restart and signing in over the LAN pass. 2.4 GHz only.",
+        "evidence": [
+          "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md",
+          "docs/VALIDATION-USB-WIFI-SHARING-20261209.md"
+        ]
+      },
+      {
+        "id": "messages",
+        "status": "partial",
+        "zh": "一台设备用电信卡在冷启动后收到新短信。",
+        "en": "One stick with a China Telecom SIM received a new message after a cold start.",
+        "evidence": [
+          "docs/deliveries/2026-12-22-telecom-volte.md"
+        ]
+      },
+      {
+        "id": "calls",
+        "status": "partial",
+        "zh": "一台设备用电信卡注册 IMS 并接通来电，双向音质未验收。其他运营商未验收。",
+        "en": "One stick with a China Telecom SIM registered with IMS and answered a call; two-way audio quality is not accepted. Neither are other carriers.",
+        "evidence": [
+          "docs/deliveries/2026-12-22-telecom-volte.md"
+        ]
+      },
+      {
+        "id": "bluetooth",
+        "status": "partial",
+        "zh": "组件已安装，只有一根测试棒完成配对，未区分板型。",
+        "en": "The component is installed. Only one test stick, board not recorded, completed pairing.",
+        "evidence": [
+          "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md"
+        ]
+      },
+      {
+        "id": "hotspot",
+        "status": "unverified",
+        "zh": "手机热点配网尚未用手机验收，首次设置请用 USB。",
+        "en": "Hotspot setup has not been accepted with a phone. Use USB for the first setup.",
+        "evidence": [
+          "docs/deliveries/2026-12-23-hotspot-provisioning.md"
+        ]
+      }
+    ],
+    "recovery": [
+      {
+        "id": "application",
+        "status": "offline",
+        "zh": "升级失败后自动回到原版本。该板型的签名包通过离线演练。",
+        "en": "Automatic return to the previous version after a failed upgrade. Signed packages for this board pass offline drills.",
+        "evidence": [
+          "docs/VALIDATION-APPLICATION-198.md"
+        ]
+      },
+      {
+        "id": "slot",
+        "status": "partial",
+        "zh": "A/B 手动切换已在真机往返。启动失败时的自动回退未做故障注入。",
+        "en": "Manual A/B switching was done both ways on real sticks. Automatic fallback was not tested with an injected boot failure.",
+        "evidence": [
+          "docs/VALIDATION-UFI003-4GB-832-20261202.md",
+          "docs/VALIDATION-UFI003-8GB-RECORDING-20261202.md"
+        ]
+      },
+      {
+        "id": "data",
+        "status": "offline",
+        "zh": "用加密备份找回短信、通话记录和配置，不含 Wi-Fi 密码和配对。隔离测试通过，未在两根真机之间迁移过。",
+        "en": "Bring back messages, call history and settings from an encrypted backup, without Wi-Fi passwords and pairings. Isolated tests pass; no move between two real sticks yet.",
+        "evidence": [
+          "docs/encrypted-identity-recovery.md"
+        ]
+      },
+      {
+        "id": "system",
+        "status": "unverified",
+        "zh": "用同一根棒子的整机备份恢复系统分区。仓库内的专用恢复程序只认一种 4 GB 单槽布局，真机恢复未完成。",
+        "en": "Restore the system partitions from a full backup of the same stick. The dedicated program in this repository knows one 4 GB single-slot layout only, and no real restore was completed.",
+        "evidence": [
+          "docs/VALIDATION-RESTORE-CONFIG-P6R.md"
+        ]
+      },
+      {
+        "id": "factory",
+        "status": "unsupported",
+        "zh": "没有恢复原厂系统的步骤。安装会改变分区表，原厂备份不能直接写回。",
+        "en": "There are no steps back to factory firmware. Installing changes the partition table, so a factory backup cannot simply be written back.",
+        "evidence": []
+      }
+    ]
+  },
+  {
+    "id": "ufi001c",
+    "pcb": [
+      "UFI001C_MB_V01"
+    ],
+    "device_tree": "thwc,ufi001c",
+    "storage": [
+      {
+        "gb": 4,
+        "id": "install",
+        "status": "partial",
+        "zh": "三根棒子已装好并从 A、B 两槽启动。A/B 各 1 GiB，签名固件区 637 或 685 MiB。公开的 131 预览包沿用较早的布局，从原厂到首启的完整流程未验证。",
+        "en": "Three sticks were installed and booted from both slots. A and B are 1 GiB each; the application partition is 637 or 685 MiB. The public 131 preview uses an earlier layout, and the full path from factory to first boot is unverified.",
+        "evidence": [
+          "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+        ]
+      },
+      {
+        "gb": 8,
+        "id": "install",
+        "status": "unverified",
+        "zh": "没有样机，不提供安装文件。",
+        "en": "No sample was available, so no install files are provided.",
+        "evidence": []
+      }
+    ],
+    "functions": [
+      {
+        "id": "upgrade",
+        "status": "verified",
+        "zh": "网页升级应用后逐台核对版本和网页资源。必须使用 UFI001C 专用包，UFI003 的包会被拒绝。",
+        "en": "Application upgrades were checked stick by stick. Only UFI001C packages work; UFI003 packages are refused.",
+        "evidence": [
+          "docs/VALIDATION-APPLICATION-198.md",
+          "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+        ]
+      },
+      {
+        "id": "wifi",
+        "status": "verified",
+        "zh": "连接、重启后自动回连和局域网登录通过。",
+        "en": "Connecting, reconnecting after a restart and signing in over the LAN pass.",
+        "evidence": [
+          "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md",
+          "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+        ]
+      },
+      {
+        "id": "messages",
+        "status": "verified",
+        "zh": "真实短信自动转发，设备回执和收件端均已核对。",
+        "en": "A real message was forwarded automatically; the stick receipt and the recipient were both checked.",
+        "evidence": [
+          "docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md"
+        ]
+      },
+      {
+        "id": "calls",
+        "status": "unverified",
+        "zh": "真机拨出未观察到接通，不能视为支持通话。",
+        "en": "Real outgoing calls were not seen to connect. Do not count on calls.",
+        "evidence": [
+          "docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md",
+          "docs/VALIDATION-DAILY-PHONE-183-20261213.md"
+        ]
+      },
+      {
+        "id": "bluetooth",
+        "status": "partial",
+        "zh": "组件已安装，只有一根测试棒完成配对，未区分板型。",
+        "en": "The component is installed. Only one test stick, board not recorded, completed pairing.",
+        "evidence": [
+          "docs/VALIDATION-WIFI-N1-BLUETOOTH-20261203.md"
+        ]
+      },
+      {
+        "id": "hotspot",
+        "status": "unverified",
+        "zh": "热点组件的维护打包工具目前只生成 UFI003 的包，首次设置请用 USB。",
+        "en": "The maintenance packager for the hotspot component builds UFI003 packages only. Use USB for the first setup.",
+        "evidence": []
+      }
+    ],
+    "recovery": [
+      {
+        "id": "application",
+        "status": "verified",
+        "zh": "真机试装失败后自动退回原版本，防降级下限保持不变。",
+        "en": "After a failed trial on a real stick, the previous version returned automatically and the anti-rollback floor was kept.",
+        "evidence": [
+          "docs/VALIDATION-SMS-AND-FORWARDING-181-20261213.md"
+        ]
+      },
+      {
+        "id": "slot",
+        "status": "partial",
+        "zh": "A/B 手动切换已在真机往返。启动失败时的自动回退未做故障注入。",
+        "en": "Manual A/B switching was done both ways on real sticks. Automatic fallback was not tested with an injected boot failure.",
+        "evidence": [
+          "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
+        ]
+      },
+      {
+        "id": "data",
+        "status": "offline",
+        "zh": "用加密备份找回短信、通话记录和配置，不含 Wi-Fi 密码和配对。隔离测试通过，未在两根真机之间迁移过。",
+        "en": "Bring back messages, call history and settings from an encrypted backup, without Wi-Fi passwords and pairings. Isolated tests pass; no move between two real sticks yet.",
+        "evidence": [
+          "docs/encrypted-identity-recovery.md"
+        ]
+      },
+      {
+        "id": "system",
+        "status": "unverified",
+        "zh": "用同一根棒子的整机备份恢复系统分区，未在真机完成。仓库内的专用恢复程序不支持该板型。",
+        "en": "Restore the system partitions from a full backup of the same stick. Not completed on a real stick, and the dedicated program in this repository does not support this board.",
+        "evidence": []
+      },
+      {
+        "id": "boot",
+        "status": "offline",
+        "zh": "原厂引导链为 32 位，安装时可能需要迁移。迁移的回退只在同容量磁盘副本上演练过。",
+        "en": "The factory boot chain is 32-bit and may need migration during installation. Undoing it was rehearsed only on a disk copy of the same size.",
+        "evidence": [
+          "docs/VALIDATION-UFI001C-USB-BOOT-20261126.md"
+        ]
+      },
+      {
+        "id": "factory",
+        "status": "unsupported",
+        "zh": "没有恢复原厂系统的步骤。安装会改变分区表，原厂备份不能直接写回。",
+        "en": "There are no steps back to factory firmware. Installing changes the partition table, so a factory backup cannot simply be written back.",
+        "evidence": []
+      }
+    ]
+  }
+]

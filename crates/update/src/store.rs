@@ -14,6 +14,7 @@ use std::{
 };
 pub mod inspection;
 mod retention;
+mod scope;
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Version {
@@ -567,6 +568,7 @@ impl Store {
             self.state.candidate = None;
             self.state.attempted = false;
             self.persist()?;
+            self.allow_reclaim([v]);
         }
         let v = self.state.confirmed.as_ref().ok_or(Error::Denied)?;
         match self.verify_version(v) {
@@ -605,9 +607,10 @@ impl Store {
         }
         self.verify_version(confirmed)?;
         verify_stopped()?;
-        self.state.candidate = None;
+        let rejected = self.state.candidate.take();
         self.state.attempted = false;
         self.persist()?;
+        self.allow_reclaim(rejected);
         Ok(true)
     }
 
@@ -618,8 +621,10 @@ impl Store {
             return Err(Error::Denied);
         }
         self.verify_version(&v)?;
-        self.state.confirm_candidate(v);
-        self.persist()
+        let rotated = self.state.confirm_candidate(v);
+        self.persist()?;
+        self.allow_reclaim(rotated);
+        Ok(())
     }
     pub fn status(&self) -> serde_json::Value {
         serde_json::json!({"format":1,"floor_epoch":self.state.floor,"confirmed":self.state.confirmed.as_ref().map(|v|&v.hash),"candidate":self.state.candidate.as_ref().map(|v|&v.hash),"candidate_attempted":self.state.attempted,"system_ota_supported":false})
@@ -757,6 +762,110 @@ mod tests {
         assert!(foreign.join("notes").is_file());
         assert_eq!(store.floor(), 5);
         assert_eq!(store.retained_applications().len(), 2);
+    }
+
+    fn upgraded(root: &Path, runtime: &Path, last: u64) -> (Store, Vec<PathBuf>) {
+        let versions = root.join("versions");
+        let mut store = Store::open(root, key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(1);
+        let mut slots = vec![store
+            .install_factory(&manifest, &signature, &payloads)
+            .unwrap()];
+        for epoch in 2..=last {
+            let (manifest, signature, payloads) = package(epoch);
+            let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+            store.select_runtime(runtime, &versions).unwrap();
+            store.confirm(&candidate).unwrap();
+            slots.push(versions.join(candidate));
+        }
+        (store, slots)
+    }
+
+    #[test]
+    fn cold_boot_never_reclaims_outside_the_persistent_scope() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let (store, slots) = upgraded(root.path(), &runtime, 5);
+        let status = store.cleanup_status(&runtime, &versions).unwrap();
+        assert!(status.valid());
+        let epochs = |list: &[rustsimhub_wire::UpdateSlot]| {
+            list.iter()
+                .map(|slot| slot.version.epoch)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(epochs(&status.reclaimable), [1, 2]);
+        assert!(status.unlisted.is_empty());
+        let oldest = status.rotates_out.unwrap();
+        assert_eq!(oldest.version.epoch, 3);
+        assert!(oldest.bytes > 0);
+        drop(store);
+
+        // An older updater left no list, then a damaged one: nothing goes, even
+        // on a device that never reaches the space target.
+        let scope = root.path().join("reclaim.json");
+        fs::remove_file(&scope).unwrap();
+        for damaged in [false, true] {
+            if damaged {
+                write_new(&scope, b"{", false).unwrap();
+            }
+            let mut store = Store::open(root.path(), key(), 5).unwrap();
+            store.select_runtime(&runtime, &versions).unwrap();
+            assert_eq!(
+                store.prune_applications_until(&runtime, &versions, || Ok(false)),
+                Ok(0)
+            );
+            assert!(slots.iter().all(|slot| slot.is_dir()));
+        }
+
+        // The next upgrade approves only the backup it rotates out.
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (manifest, signature, payloads) = package(6);
+        let candidate = store.stage(&manifest, &signature, &payloads).unwrap();
+        store.select_runtime(&runtime, &versions).unwrap();
+        store.confirm(&candidate).unwrap();
+        drop(store);
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        store.select_runtime(&runtime, &versions).unwrap();
+        let status = store.cleanup_status(&runtime, &versions).unwrap();
+        assert_eq!(epochs(&status.reclaimable), [3]);
+        assert_eq!(epochs(&status.unlisted), [1, 2]);
+        assert_eq!(
+            store.prune_applications_until(&runtime, &versions, || Ok(false)),
+            Ok(1)
+        );
+        assert_eq!(
+            slots.iter().map(|slot| slot.is_dir()).collect::<Vec<_>>(),
+            [true, true, false, true, true]
+        );
+    }
+
+    #[test]
+    fn owner_removes_one_unlisted_slot_and_never_a_referenced_one() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let (store, slots) = upgraded(root.path(), &runtime, 4);
+        fs::remove_file(root.path().join("reclaim.json")).unwrap();
+        let status = store.cleanup_status(&runtime, &versions).unwrap();
+        let target = status.unlisted[0].version.clone();
+        assert_eq!(target.epoch, 1);
+        let remove = |target: &rustsimhub_wire::UpdateBackup| {
+            store.remove_unlisted_application(&runtime, &versions, target)
+        };
+        for referenced in [status.current, status.rotates_out.unwrap().version] {
+            assert_eq!(remove(&referenced), Ok(false));
+        }
+        let mut wrong = target.clone();
+        wrong.epoch = 2;
+        assert_eq!(remove(&wrong), Err(Error::Integrity));
+        assert!(slots.iter().all(|slot| slot.is_dir()));
+        assert_eq!(remove(&target), Ok(true));
+        assert_eq!(remove(&target), Ok(false));
+        assert!(!slots[0].exists());
+        assert!(slots[1..].iter().all(|slot| slot.is_dir()));
     }
 
     #[test]

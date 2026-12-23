@@ -82,6 +82,38 @@ impl State {
             && self.last_request.len() <= 64
             && self.counter_boot.len() <= 36
     }
+    /// After a cold boot the clock can be years early, or hours behind the last
+    /// sample, until time sync finishes. The kernel counters keep every byte
+    /// meanwhile, so this is a wait, not a gap. An enabled limit stays closed.
+    pub fn clock_pending(&self, now: i64) -> bool {
+        local_date(now).map_or(true, |date| date.to_julian_day() < self.last_day)
+    }
+    /// The owner confirmed a gap. If a wrong future date was recorded earlier,
+    /// count those bytes today instead of waiting for that date to arrive.
+    pub fn acknowledge(&mut self, now: i64) {
+        self.uncertain = false;
+        let Ok(date) = local_date(now) else { return };
+        let today = date.to_julian_day();
+        if self.last_day <= today {
+            return;
+        }
+        let (future, mut days): (Vec<_>, Vec<_>) =
+            self.days.drain(..).partition(|row| row.day > today);
+        for row in future {
+            match days
+                .iter_mut()
+                .find(|d: &&mut Day| d.sim == row.sim && d.day == today)
+            {
+                Some(day) => {
+                    day.rx = day.rx.saturating_add(row.rx);
+                    day.tx = day.tx.saturating_add(row.tx);
+                }
+                None => days.push(Day { day: today, ..row }),
+            }
+        }
+        self.days = days;
+        self.last_day = today;
+    }
     // New boots / replaced tables must not subtract counters or grant a fresh quota.
     pub fn sample(
         &mut self,
@@ -94,7 +126,6 @@ impl State {
         let date = local_date(now)?;
         let day = date.to_julian_day();
         if self.last_day > day {
-            self.uncertain = true;
             return Err("clock moved backwards");
         }
         let same = self.counter_boot == boot;
@@ -140,7 +171,11 @@ impl State {
                 });
             }
         }
-        self.days.retain(|d| d.day >= day - 399);
+        // A clock that jumps ahead must not erase the ledger. Expired rows go
+        // once the date has been confirmed by a second sample.
+        if self.last_day == day || self.days.len() > 3200 {
+            self.days.retain(|d| d.day >= day - 399);
+        }
         if self.days.len() > 3200 {
             self.uncertain = true;
             return Err("accounting catalogue full");
@@ -154,8 +189,7 @@ impl State {
         }
         Ok(())
     }
-    pub fn usage(&self, now: i64) -> Result<Usage, &'static str> {
-        let (start, end) = period(now, self.policy.reset_day)?;
+    fn total(&self, start: Date, end: Date) -> Result<(u64, u64), &'static str> {
         let mut rx = 0u64;
         let mut tx = 0u64;
         for d in self.days.iter().filter(|d| {
@@ -166,6 +200,46 @@ impl State {
             rx = rx.checked_add(d.rx).ok_or("usage overflow")?;
             tx = tx.checked_add(d.tx).ok_or("usage overflow")?;
         }
+        rx.checked_add(tx).ok_or("usage overflow")?;
+        Ok((rx, tx))
+    }
+    /// Usage to show and enforce. While the clock is pending, the last recorded
+    /// day selects the period and an enabled limit counts as reached.
+    pub fn report(&self, now: i64) -> Result<Usage, &'static str> {
+        if !self.clock_pending(now) {
+            return self.usage(now);
+        }
+        let day = Date::from_julian_day(self.last_day)
+            .ok()
+            .filter(|date| date.year() >= 2024)
+            .unwrap_or_else(|| boundary(2024, Month::January, 1));
+        let mut usage = self.usage(day.midnight().assume_utc().unix_timestamp())?;
+        usage.clock_pending = true;
+        usage.limit_reached = self.policy.enabled;
+        Ok(usage)
+    }
+    pub fn usage(&self, now: i64) -> Result<Usage, &'static str> {
+        let (start, end) = period(now, self.policy.reset_day)?;
+        let (rx, tx) = self.total(start, end)?;
+        // The settled month, for comparison with the operator's bill.
+        let before = start.midnight().assume_utc().unix_timestamp() - 86_400;
+        let previous = period(before, self.policy.reset_day)
+            .ok()
+            .map(|(start, end)| {
+                self.total(start, end).map(|(rx, tx)| Settled {
+                    period_start: start.to_string(),
+                    period_end: end.to_string(),
+                    rx_bytes: rx,
+                    tx_bytes: tx,
+                    total_bytes: rx + tx,
+                    recorded: self.days.iter().any(|d| {
+                        d.sim == self.active_sim
+                            && d.day < end.to_julian_day()
+                            && d.day >= start.to_julian_day()
+                    }),
+                })
+            })
+            .transpose()?;
         let total = rx.checked_add(tx).ok_or("usage overflow")?;
         Ok(Usage {
             period_start: start.to_string(),
@@ -178,6 +252,8 @@ impl State {
             limit_reached: self.policy.enabled
                 && (total >= self.policy.limit_bytes || self.uncertain),
             uncertain: self.uncertain,
+            clock_pending: false,
+            previous,
         })
     }
 }
@@ -192,6 +268,19 @@ pub struct Usage {
     pub remaining_bytes: u64,
     pub limit_reached: bool,
     pub uncertain: bool,
+    pub clock_pending: bool,
+    pub previous: Option<Settled>,
+}
+/// Totals of the period before the current one. `recorded` is false if this
+/// device counted nothing then, which is not the same as zero usage.
+#[derive(Clone, Debug, Serialize)]
+pub struct Settled {
+    pub period_start: String,
+    pub period_end: String,
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+    pub total_bytes: u64,
+    pub recorded: bool,
 }
 fn local_date(now: i64) -> Result<Date, &'static str> {
     let date = OffsetDateTime::from_unix_timestamp(now)

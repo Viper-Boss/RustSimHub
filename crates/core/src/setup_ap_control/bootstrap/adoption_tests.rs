@@ -205,6 +205,7 @@ async fn device_claim_to_trial_confirmation_and_saved_proof_keeps_one_original_p
         phase: wire_trial::Phase::Ready,
         sample_uptime_ms: now().unwrap(),
         ap_https_verified: true,
+        failure: None,
     };
     f.runtime
         .output
@@ -258,6 +259,7 @@ async fn device_claim_to_trial_confirmation_and_saved_proof_keeps_one_original_p
         checkpoints_cleared: true,
         guard_released: true,
         ap_https_verified: false,
+        failure: None,
     };
     f.runtime
         .output

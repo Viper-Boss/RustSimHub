@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// No recording, new media negotiation or automatic dialing on network loss.
+// No recording here (see workspace/call-recorder.js), and no new media
+// negotiation or automatic dialing on network loss.
 const MEDIA_STAGES={
  connect:'声音预连接',prepare:'通话声音协商',poll:'核对声音连接',
  activate:'启用通话声音',stop:'关闭声音',
@@ -162,6 +163,8 @@ export class AudioLink {
   catch(error){if(g===this.generation){void this.stop();this.say('closed',`声音连接失去确认${Number.isInteger(error.status)?`（HTTP ${error.status}）`:''}，麦克风已关闭`);}}
  }
  stop(){
+  // While the tracks still run, so a recorder can take the last sound.
+  if(this.state==='active')this.onstop?.();
   if(this.interrupted){this.env.clearTimeout(this.interrupted.timer);this.interrupted=null;}
   const context=this.context,session=this.session;++this.generation;this.context=null;this.session=null;this.prepared=null;
   for(const controller of this.controllers)controller.abort();this.controllers.clear();for(const cancel of [...this.waiters])cancel();this.waiters.clear();

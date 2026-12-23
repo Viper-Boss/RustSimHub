@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Health checks, notices, trends and the diagnostic report. The device sends
+// fixed codes and numbers; every sentence shown here comes from this file.
+import { failureHints } from '/forwarding.js';
+
+const LEVELS = ['critical','warning','unknown','info','ok'];
+const LEVEL_NAMES = {critical:'故障',warning:'需留意',unknown:'未读到',info:'提示',ok:'正常'};
+export const AREAS = {device:'设备',network:'网络',delivery:'投递'};
+const SERVICES = {
+  network_manager:'网络管理服务',modem_manager:'调制解调器服务',network_agent:'流量与网络监测服务',
+  web:'网页服务',status_light:'指示灯服务'
+};
+const integer = value => Number.isSafeInteger(value) ? value : null;
+const number = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
+const minutes = seconds => seconds < 60 ? '不到 1 分钟' : seconds < 7200 ? Math.round(seconds/60)+' 分钟' : Math.round(seconds/3600)+' 小时';
+
+// text: what is wrong. advice: what the owner can do. manual: the step changes
+// something, so it is only ever described and never run from here.
+const step = (text,advice,href,manual=false) => ({text,advice,href,manual});
+const RULES = {
+  cpu:{name:'处理器',high:v=>step(`最近 10 分钟平均占用 ${v}%`,'到进程管理查看占用高的程序。持续不降时可重启设备。','processes',true)},
+  memory:{name:'运行内存',high:v=>step(`已用 ${v}%`,'到进程管理查看内存占用。持续不降时可重启设备。','processes',true)},
+  temperature:{name:'设备温度',high:v=>step(`当前 ${v} °C`,'把设备移到通风处，避开热源和密闭空间。','hardware',true)},
+  system_storage:{name:'系统盘',high:v=>step(`已用 ${v}%`,'系统盘由固件管理，请不要手动删除系统文件。更新前先导出诊断报告。','settings')},
+  data_storage:{name:'数据分区',high:v=>step(`已用 ${v}%`,'删除不再需要的短信和通话记录。旧安装包由更新程序清理。','messages',true)},
+  clock:{name:'设备时间',unsynced:()=>step('尚未完成校时','连接可上网的网络并等待几分钟。校时前不会发送保号提醒。','network')},
+  sampling:{name:'性能采样',stale:v=>step(`最近一次采样在 ${minutes(v)}前`,'刷新后仍未恢复时，可重启设备。','hardware',true),
+    starting:()=>step('刚启动，还没有采样','等待一分钟后刷新。','hardware')},
+  service:{name:'服务进程',stopped:()=>step('进程没有运行','系统会尝试自动拉起。几分钟后仍未恢复时，可重启设备。','processes',true),
+    restarting:v=>step(`最近一小时重启了 ${v} 次`,'导出诊断报告留存，再决定是否重启设备。','processes',true)},
+  sim:{name:'SIM 卡',absent:()=>step('没有识别到 SIM 卡','断电后重新插好 SIM 卡。','sim',true),
+    locked:()=>step('SIM 卡需要 PIN','到 SIM 页面输入 PIN。剩余次数不多时先向运营商核对。','sim',true),
+    observing:()=>step('正在确认 SIM 卡','等待几秒后刷新。','sim'),
+    unavailable:()=>step('读不到 SIM 状态','等待调制解调器就绪。持续几分钟时可重启设备。','sim',true)},
+  wifi:{name:'Wi-Fi',disconnected:()=>step('没有连接 Wi-Fi','只用 USB 时可以忽略。需要远程接入或转发时，请连接网络。','network',true)},
+  network_monitor:{name:'网络监测',stale:()=>step('监测数据已过期或服务未启动','此时流量计量和驻网状态不可信。几分钟后仍未恢复时，可重启设备。','network',true)},
+  registration:{name:'驻网',searching:()=>step('正在搜索网络','检查信号和天线位置。','sim'),
+    denied:()=>step('运营商拒绝注册','核对 SIM 是否停机、欠费或已注销。','sim',true),
+    unregistered:()=>step('没有注册到网络','检查信号和套餐状态。','sim',true),
+    sms_only:()=>step('网络只提供短信','此时不能通话。请向运营商核对套餐或 VoLTE。','sim',true),
+    roaming:()=>step('正在漫游','漫游数据默认关闭，通话和短信按运营商资费计算。','sim')},
+  metering:{name:'流量计量',clock_pending:()=>step('等待设备校时','校时后会自动补记。已开启限额时，普通移动数据先保持阻断。','network'),
+    uncertain:()=>step('计量曾中断，统计可能偏少','核对运营商账单后，在流量设置中确认。确认前，已开启的限额会保持阻断。','network',true),
+    limit_reached:()=>step('本周期已到限额，普通移动数据已阻断','等待下个周期，或在流量设置中调整限额。','network',true)},
+  forwarding:{name:'转发服务',unconfigured:()=>step('还没有配置转发','需要时到短信转发页添加通道。','forwarding',true),
+    off:()=>step('转发已关闭','需要时到短信转发页开启。','forwarding',true),
+    stopped:()=>step('已开启但没有运行','到短信转发页核对状态，再手动恢复。','forwarding',true),
+    recovering:v=>step(`没有运行，已自动恢复 ${v} 次`,'等待自动恢复，或到短信转发页手动恢复。','forwarding',true)},
+  backlog:{name:'待发队列',waiting:v=>step(`最早一条已等待 ${minutes(v)}`,'先核对设备网络，再核对通道配置。','forwarding')}
+};
+const UNREAD = step('没有读到这项数据','刷新后重试。没有读数不代表正常。',null);
+
+function checkedRow(row) {
+  if (!row || typeof row !== 'object' || !Object.hasOwn(AREAS,row.area) || !LEVELS.includes(row.level) || !Object.hasOwn(RULES,row.id)) return null;
+  const rule = RULES[row.id], reason = typeof row.reason === 'string' ? row.reason : '';
+  const service = Object.hasOwn(SERVICES,row.service) ? row.service : null;
+  if (row.id === 'service' && !service) return null;
+  const value = number(row.value);
+  const known = reason !== 'name' && Object.hasOwn(rule,reason);
+  const detail = row.level === 'ok' ? {text:'正常',advice:'',href:null,manual:false}
+    : known && (value !== null || rule[reason].length === 0) ? rule[reason](value) : UNREAD;
+  return {id:row.id,area:row.area,level:row.level,reason:known || row.level==='ok' ? reason : 'unread',value,service,
+    name:service ? SERVICES[service] : rule.name,...detail};
+}
+
+const NOTICE_KINDS = ['delivery','missed_call','prepaid'];
+const NETWORK_FAILURES = ['connect','tls','deadline'];
+function checkedNotice(row) {
+  const line = integer(row?.line), value = integer(row?.value);
+  if (!NOTICE_KINDS.includes(row?.kind) || line === null || typeof row.reason !== 'string') return null;
+  const base = {kind:row.kind,line,value,reason:row.reason,at:integer(row.at),
+    key:[row.kind,line,row.reason,typeof row.reference === 'string' ? row.reference.slice(0,32) : '',integer(row.at) ?? value ?? ''].join(':')};
+  if (row.kind === 'delivery') {
+    if (!['failed','unknown'].includes(row.reason) || !(value > 0)) return null;
+    const failure = typeof row.failure === 'string' && Object.hasOwn(failureHints,row.failure) ? row.failure : null;
+    const hint = failure ? failureHints[failure] : '到转发记录查看，并核对接收端。';
+    return {...base,area:'delivery',level:'warning',failure,href:'forwarding',manual:true,
+      title:row.reason === 'failed' ? `${value} 条转发失败` : `${value} 条转发结果不确定`,
+      advice:row.reason === 'failed' ? hint : hint+' 接收端可能已收到，不会自动重发。',
+      cause:failure ? (NETWORK_FAILURES.includes(failure) ? 'network' : 'channel') : 'unknown'};
+  }
+  if (row.kind === 'missed_call') return value > 0 ?
+    {...base,area:null,level:'info',href:'phone',manual:false,title:`${value} 个未接来电`,advice:'到电话页查看后，指示灯会随之更新。'} : null;
+  const prepaid = {
+    expired:['保号期限已到','请尽快发起一次计费的通话或短信，或核对套餐。'],
+    due:[`保号还剩 ${value} 天`,'请在到期前完成一次计费的通话或短信。'],
+    reminder_failed:['保号提醒没有送达','请核对提醒使用的转发通道。'],
+    confirm_billing:['有一次活动等待确认计费','到系统设置确认后，才会重新计算期限。']
+  };
+  if (!Object.hasOwn(prepaid,row.reason) || (row.reason === 'due' && value === null)) return null;
+  // The reminder time changes every day; one deadline is one notice.
+  return {...base,key:['prepaid',line,row.reason,String(row.reference ?? '').slice(0,10)].join(':'),
+    area:null,level:row.reason === 'due' ? 'info' : 'warning',href:'settings',manual:true,title:prepaid[row.reason][0],advice:prepaid[row.reason][1]};
+}
+
+const order = (a,b) => LEVELS.indexOf(a.level)-LEVELS.indexOf(b.level);
+const SOURCES = {delivery:'投递记录',missed_call:'未接来电',prepaid:'保号状态'};
+
+export function checkedHealth(value) {
+  if (value?.schema !== 1 || !Array.isArray(value.checks) || !Array.isArray(value.notices)) return null;
+  const checks = value.checks.slice(0,64).map(checkedRow).filter(Boolean).sort(order);
+  if (!checks.length) return null;
+  return {
+    sampledAt:value.clock_valid === true ? integer(value.sampled_at) : null,
+    uptime:integer(value.uptime_seconds),line:integer(value.line),release:integer(value.firmware_epoch),
+    sampleAge:integer(value.last_sample_age_seconds),checks,
+    notices:value.notices.slice(0,64).map(checkedNotice).filter(Boolean),
+    unavailable:Array.isArray(value.notices_unavailable) ? value.notices_unavailable.filter(id=>Object.hasOwn(SOURCES,id)) : [],
+    trend:checkedTrend(value.trend)
+  };
+}
+
+/** One list for the bell: device faults, then everything tied to a line. */
+export function allNotices(health) {
+  const faults = health.checks.filter(row => ['critical','warning'].includes(row.level)).map(row => ({
+    key:['check',row.id,row.service ?? '',row.reason].join(':'),kind:'device',area:row.area,line:null,level:row.level,at:null,
+    title:`${row.name}：${row.text}`,advice:row.advice,href:row.href,manual:row.manual
+  }));
+  return [...faults,...health.notices];
+}
+
+export function diagnose(health) {
+  return Object.keys(AREAS).map(area => {
+    const rows = health.checks.filter(row => row.area === area);
+    const deliveries = health.notices.filter(row => row.area === area);
+    const issues = [...rows.filter(row => row.level !== 'ok'),...deliveries].sort(order);
+    const faults = issues.filter(row => ['critical','warning'].includes(row.level));
+    const unread = !rows.length || rows.some(row => row.level === 'unknown') || (area === 'delivery' && health.unavailable.includes('delivery'));
+    const state = faults.some(row => row.level === 'critical') ? 'critical' : faults.length ? 'warning' : unread ? 'unknown' : 'ok';
+    let conclusion = {critical:'发现故障',warning:'有需要留意的情况',unknown:'部分数据没有读到，不能确认正常',ok:'未发现问题'}[state];
+    if (area === 'delivery' && deliveries.length) {
+      const causes = new Set(deliveries.map(row => row.cause));
+      conclusion = causes.has('network') ? '投递失败，记录的原因指向网络连接'
+        : causes.has('channel') ? '投递失败，记录的原因指向通道配置或接收端' : '有投递未成功，设备没有记录原因';
+      if (rows.some(row => row.id === 'forwarding' && row.level === 'critical')) conclusion = '转发服务没有运行，且有投递未成功';
+    }
+    return {area,state,conclusion,issues,unread};
+  });
+}
+
+/** Codes, counts and times only. Nothing typed by a person or a network can enter. */
+export function healthReport(health, now = new Date()) {
+  return {
+    format:'rustsimhub-diagnosis',version:1,created_at:now.toISOString(),
+    device_time:health.sampledAt === null ? null : new Date(health.sampledAt*1000).toISOString(),
+    uptime_seconds:health.uptime,firmware_epoch:health.release,
+    areas:diagnose(health).map(({area,state,conclusion,unread}) => ({area,state,conclusion,incomplete:unread})),
+    checks:health.checks.map(({area,id,service,level,reason,value}) => ({area,id,...(service ? {service} : {}),level,reason,...(value === null ? {} : {value})})),
+    notices:health.notices.map(({kind,reason,value,line,failure}) => ({kind,reason,count_or_days:value,
+      line:line === health.line ? 'current' : 'earlier',...(failure ? {failure} : {})})),
+    unavailable:health.unavailable,
+    manual_actions:[...new Set([...health.checks.filter(row=>row.level !== 'ok'),...health.notices].filter(row=>row.manual).map(row=>row.advice))],
+    redaction:'不含号码、短信正文、SIM 与硬件标识、地址、网络名称和凭据'
+  };
+}
+
+const FIELDS = ['cpu_percent','memory_percent','temperature_c','system_storage_percent','data_storage_percent',
+  'wifi_rx_bytes_per_second','wifi_tx_bytes_per_second','mobile_rx_bytes_per_second','mobile_tx_bytes_per_second'];
+export function checkedTrend(value) {
+  const span = integer(value?.window_seconds);
+  if (!(span > 0) || !Array.isArray(value.points) || !Array.isArray(value.gaps) || !Array.isArray(value.fields)) return null;
+  const columns = FIELDS.map(name => value.fields.indexOf(name));
+  const points = value.points.slice(0,400).map(row => {
+    const age = Array.isArray(row) ? integer(row[0]) : null;
+    if (age === null || age < 0 || age > span) return null;
+    return {age,values:columns.map(at => {
+      const reading = at < 0 ? null : number(row[at+1]);
+      return reading === null || reading < -40 ? null : reading;
+    })};
+  }).filter(Boolean).sort((a,b) => b.age-a.age);
+  const gaps = value.gaps.filter(row => Array.isArray(row) && integer(row[0]) !== null && integer(row[1]) !== null && row[0] > row[1] && row[1] >= 0)
+    .slice(0,64).map(([from,to]) => [Math.min(from,span),to]);
+  return {span,points,gaps,point:integer(value.point_seconds) ?? 60,samples:integer(value.samples) ?? points.length,
+    peaks:columns.map(at => at < 0 || !Array.isArray(value.peaks) ? null : number(value.peaks[at]))};
+}
+
+const rate = value => value === null ? '—' : value < 1000 ? Math.round(value)+' B/s' : value < 1e6 ? (value/1e3).toFixed(1)+' KB/s' : (value/1e6).toFixed(1)+' MB/s';
+const percent = value => value === null ? '—' : value.toFixed(value < 10 ? 1 : 0)+'%';
+const degrees = value => value === null ? '—' : value.toFixed(1)+' °C';
+export const CHARTS = [
+  {title:'处理器占用',series:[[0,'']],format:percent,max:100},
+  {title:'内存占用',series:[[1,'']],format:percent,max:100},
+  {title:'设备温度',series:[[2,'']],format:degrees,max:100},
+  {title:'存储占用',series:[[3,'系统盘'],[4,'数据分区']],format:percent,max:100},
+  {title:'Wi-Fi 流量',series:[[5,'接收'],[6,'发送']],format:rate},
+  {title:'移动数据流量',series:[[7,'接收'],[8,'发送']],format:rate}
+];
+
+/** SVG path of one series. It breaks at missing values and unmeasured time. */
+export function trendPath(trend, column, max, width = 600, height = 120) {
+  let path = '', previous = null;
+  for (const point of trend.points) {
+    const value = point.values[column];
+    if (value === null) { previous = null; continue; }
+    const x = ((1-point.age/trend.span)*width).toFixed(1);
+    const y = (height-Math.min(Math.max(value/max,0),1)*height).toFixed(1);
+    const split = previous === null || trend.gaps.some(([from,to]) => from <= previous && to >= point.age);
+    // A lone reading is drawn as a dot by the round line cap.
+    path += split ? `M${x} ${y}L${x} ${y}` : `L${x} ${y}`;
+    previous = point.age;
+  }
+  return path;
+}
+
+export class DeviceHealth {
+  constructor({document,read,current,copy,download,toast,active,storage}) {
+    Object.assign(this,{document,read,current,copy,download,toast,active,storage});
+    this.window = 60; this.at = 0; this.epoch = 0; this.health = null; this.job = null; this.cursor = null;
+    const $ = this.$ = id => document.getElementById(id);
+    for (const button of $('healthWindows').querySelectorAll('button')) {
+      button.addEventListener('click',() => { this.window = Number(button.dataset.healthWindow); this.cursor = null; void this.refresh(true); });
+    }
+    $('healthCursor').addEventListener('input',event => this.move(Number(event.target.value)));
+    $('healthTableBox').addEventListener('toggle',() => this.renderTable());
+    $('diagnoseRun').addEventListener('click',() => void this.diagnose());
+    $('diagnoseCopy').addEventListener('click',() => void this.copy(this.report(),'诊断报告已复制'));
+    $('diagnoseDownload').addEventListener('click',() => this.download(this.report(),'rustsimhub-diagnosis.json'));
+    $('markRead').addEventListener('click',() => { this.see(this.notices()); this.renderNotices(); });
+    this.reset();
+  }
+  node(tag, className, text) {
+    const node = this.document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  reset() {
+    this.epoch++; this.health = null; this.job = null; this.at = 0; this.cursor = null; this.failure = '';
+    this.diagnosis = null;
+    this.render();
+    this.renderDiagnosis();
+  }
+  /** Called with every status round; it decides itself whether a read is due. */
+  poll() {
+    const wait = this.active() === 'hardware' ? 60000 : 300000;
+    if (!this.job && Date.now()-this.at >= wait) void this.refresh();
+  }
+  async refresh(force = false) {
+    if (this.job && !force) return this.job;
+    const epoch = ++this.epoch;
+    const trend = this.active() === 'hardware';
+    const live = () => epoch === this.epoch && this.current();
+    const job = (async () => {
+      try {
+        const value = await this.read({op:'device_health',...(trend ? {window_minutes:this.window} : {})},live);
+        if (!live()) return false;
+        const health = checkedHealth(value);
+        if (!health) throw Error('设备返回的检查结果无法识别');
+        if (!health.trend && this.health?.trend) health.trend = this.health.trend;
+        this.health = health; this.failure = '';
+        return true;
+      } catch (error) {
+        if (!live()) return false;
+        // Old readings must not pass for current ones.
+        this.health = null;
+        this.failure = error?.coreCode === 'denied' || error?.httpStatus === 403 ? '需要所有者账户才能查看'
+          : error?.coreCode === 'invalid_request' ? '设备软件版本暂不支持，请更新后重试' : '没有读到检查结果，请刷新重试';
+        return false;
+      } finally {
+        if (epoch === this.epoch) { this.at = Date.now(); this.job = null; if (this.current()) this.render(); }
+      }
+    })();
+    this.job = job;
+    return job;
+  }
+  clock(age) {
+    if (this.health?.sampledAt == null) return minutes(age)+'前';
+    const day = this.window > 360;
+    return new Date((this.health.sampledAt-age)*1000).toLocaleString('zh-CN',{...(day ? {month:'numeric',day:'numeric'} : {}),hour:'2-digit',minute:'2-digit',hour12:false});
+  }
+  render() { this.renderHealth(); this.renderTrend(); this.renderNotices(); }
+  issue(row, title = row.name) {
+    const node = this.node('li','health-row');
+    node.dataset.level = row.level;
+    const body = this.node('div'), head = this.node('div','health-row-head');
+    head.append(this.node('strong','',title),this.node('span','health-level',LEVEL_NAMES[row.level]));
+    body.append(head);
+    if (row.text) body.append(this.node('p','',row.text));
+    if (row.advice) {
+      const advice = this.node('small','',row.advice);
+      if (row.manual) advice.append(this.node('em','','需手动操作'));
+      body.append(advice);
+    }
+    node.append(body);
+    if (row.href) { const link = this.node('a','text-link','查看'); link.href = '#'+row.href; link.setAttribute('aria-label','查看'+title); node.append(link); }
+    return node;
+  }
+  renderHealth() {
+    const {$,health} = this;
+    const rows = health?.checks ?? [], bad = rows.filter(row => row.level !== 'ok'), good = rows.filter(row => row.level === 'ok');
+    const faults = bad.filter(row => ['critical','warning'].includes(row.level)).length;
+    const pill = $('deviceHealthState');
+    pill.textContent = !health ? '待读取' : faults ? `${faults} 项需处理` : bad.some(row => row.level === 'unknown') ? '部分未读到' : '正常';
+    pill.classList.toggle('success',!!health && !bad.some(row => row.level !== 'info'));
+    pill.classList.toggle('neutral',!health || bad.some(row => row.level !== 'info'));
+    $('deviceHealthTime').textContent = !health ? this.failure || '登录后读取'
+      : health.sampledAt === null ? '设备尚未校时' : '检查于 '+new Date(health.sampledAt*1000).toLocaleString('zh-CN',{hour12:false});
+    $('deviceHealthRows').replaceChildren(...bad.map(row => this.issue(row)));
+    $('deviceHealthOk').textContent = good.length ? '正常：'+good.map(row => row.name).join('、') : '';
+  }
+  renderTrend() {
+    const {$} = this, trend = this.health?.trend ?? null;
+    for (const button of $('healthWindows').querySelectorAll('button')) button.setAttribute('aria-pressed',String(Number(button.dataset.healthWindow) === this.window));
+    const cursor = $('healthCursor');
+    cursor.disabled = !trend?.points.length;
+    cursor.max = String(Math.max((trend?.points.length ?? 1)-1,0));
+    this.lines = [];
+    if (!trend) {
+      $('healthCharts').replaceChildren();
+      $('healthTrendState').textContent = this.failure || (this.health ? '正在读取趋势' : '打开本页后读取');
+      $('healthGaps').textContent = '';
+      this.renderTable();
+      return;
+    }
+    if (this.cursor === null || this.cursor >= trend.points.length) this.cursor = trend.points.length-1;
+    cursor.value = String(this.cursor);
+    $('healthCharts').replaceChildren(...CHARTS.map(chart => this.chart(chart,trend)));
+    const listed = trend.gaps.slice(-6).map(([from,to]) => this.clock(from)+' 至 '+(to ? this.clock(to) : '现在'));
+    $('healthGaps').textContent = trend.gaps.length ? `缺测 ${trend.gaps.length} 段${trend.gaps.length > 6 ? '，最近 6 段' : ''}：${listed.join('；')}` : '所选范围内没有缺测';
+    this.move(this.cursor);
+    this.renderTable();
+  }
+  chart(chart, trend) {
+    const svg = name => this.document.createElementNS('http://www.w3.org/2000/svg',name);
+    const figure = this.node('figure','health-chart'), head = this.node('figcaption');
+    const top = chart.max ?? Math.max(1000,...chart.series.map(([column]) => trend.peaks[column] ?? 0));
+    const readings = this.node('span','health-readings');
+    const values = chart.series.map(([column,label],index) => {
+      const item = this.node('span'), value = this.node('b');
+      if (label) { const key = this.node('i'); key.dataset.series = String(index+1); item.append(key,label+' '); }
+      item.append(value); readings.append(item);
+      return {column,value};
+    });
+    head.append(this.node('strong','',chart.title),readings);
+    const empty = chart.series.every(([column]) => trend.points.every(point => point.values[column] === null));
+    const plot = this.node('div','health-plot'), graph = svg('svg');
+    graph.setAttribute('viewBox','0 0 600 120'); graph.setAttribute('preserveAspectRatio','none'); graph.setAttribute('role','img');
+    graph.setAttribute('aria-label',empty ? `${chart.title}，没有读数` : `${chart.title}，最高 `+chart.series.map(([column,label]) => label+chart.format(trend.peaks[column])).join('，'));
+    for (const y of [0,60,120]) { const line = svg('path'); line.setAttribute('class','health-grid'); line.setAttribute('d',`M0 ${y}H600`); graph.append(line); }
+    for (const [from,to] of trend.gaps) {
+      const area = svg('rect');
+      area.setAttribute('class','health-gap'); area.setAttribute('x',((1-from/trend.span)*600).toFixed(1)); area.setAttribute('y','0');
+      area.setAttribute('width',((from-to)/trend.span*600).toFixed(1)); area.setAttribute('height','120'); graph.append(area);
+    }
+    chart.series.forEach(([column],index) => {
+      const line = svg('path'); line.setAttribute('class','health-line'); line.dataset.series = String(index+1);
+      line.setAttribute('d',trendPath(trend,column,top)); graph.append(line);
+    });
+    const guide = svg('path'); guide.setAttribute('class','health-guide');
+    if (!empty) graph.append(guide);
+    plot.append(graph);
+    if (empty) plot.append(this.node('span','health-empty','没有读数'));
+    const point = event => {
+      const box = graph.getBoundingClientRect();
+      if (!box.width || !trend.points.length) return;
+      const age = (1-Math.min(Math.max((event.clientX-box.left)/box.width,0),1))*trend.span;
+      let best = 0;
+      trend.points.forEach((row,index) => { if (Math.abs(row.age-age) < Math.abs(trend.points[best].age-age)) best = index; });
+      this.move(best);
+    };
+    plot.addEventListener('pointermove',point); plot.addEventListener('pointerdown',point);
+    const foot = this.node('small'); foot.append(this.node('span','',this.clock(trend.span)),this.node('span','',empty ? '' : `上限 ${chart.format(top)}`),this.node('span','','现在'));
+    figure.append(head,plot,foot);
+    this.lines.push({values,guide,format:chart.format});
+    return figure;
+  }
+  move(index) {
+    const trend = this.health?.trend, point = trend?.points[index];
+    if (!point) { if (trend) this.$('healthTrendState').textContent = '所选范围内还没有采样'; return; }
+    this.cursor = index;
+    this.$('healthCursor').value = String(index);
+    const x = ((1-point.age/trend.span)*600).toFixed(1);
+    for (const {values,guide,format} of this.lines) {
+      guide.setAttribute('d',`M${x} 0V120`);
+      for (const {column,value} of values) value.textContent = format(point.values[column]);
+    }
+    const label = `${index === trend.points.length-1 ? '最近采样' : '采样时间'} ${this.clock(point.age)}`;
+    this.$('healthTrendState').textContent = label+(trend.point > 60 ? `（${trend.point/60} 分钟平均）` : '');
+    this.$('healthCursor').setAttribute('aria-valuetext',label);
+  }
+  renderTable() {
+    const body = this.$('healthTable'), trend = this.health?.trend;
+    if (!this.$('healthTableBox').open || !trend) { body.replaceChildren(); return; }
+    body.replaceChildren(...[...trend.points].reverse().map(point => {
+      const row = this.node('tr');
+      row.append(this.node('th','',this.clock(point.age)),...CHARTS.flatMap(chart => chart.series.map(([column]) => this.node('td','',chart.format(point.values[column])))));
+      return row;
+    }));
+  }
+  seen() {
+    try { const saved = JSON.parse(this.storage?.getItem('rustsimhub-notices-seen') ?? '[]'); return new Set(Array.isArray(saved) ? saved.filter(key => typeof key === 'string') : []); }
+    catch { return new Set(); }
+  }
+  notices() { return this.health ? allNotices(this.health) : []; }
+  see(rows) {
+    const seen = this.seen();
+    for (const row of rows) { seen.delete(row.key); seen.add(row.key); }
+    try { this.storage?.setItem('rustsimhub-notices-seen',JSON.stringify([...seen].slice(-128))); } catch {}
+  }
+  renderNotices() {
+    const {$,health} = this, rows = this.notices(), seen = this.seen();
+    if (health) {
+      // A fault that went away must be announced again when it comes back.
+      const present = new Set(rows.map(row => row.key)), kept = [...seen].filter(key => !key.startsWith('check:') || present.has(key));
+      if (kept.length !== seen.size) try { this.storage?.setItem('rustsimhub-notices-seen',JSON.stringify(kept)); } catch {}
+    }
+    const fresh = rows.filter(row => !seen.has(row.key)).length;
+    const badge = $('notificationCount');
+    badge.hidden = !fresh;
+    badge.textContent = fresh > 9 ? '9+' : String(fresh);
+    $('notificationButton').setAttribute('aria-label',fresh ? `通知，${fresh} 条未查看` : '通知');
+    $('markRead').hidden = !fresh;
+    const groups = new Map();
+    for (const row of rows) {
+      const name = row.line === null ? '设备' : row.line === health.line ? `线路 ${row.line} · 当前 SIM` : `线路 ${row.line} · 以前的 SIM`;
+      if (!groups.has(name)) groups.set(name,[]);
+      groups.get(name).push(row);
+    }
+    const blocks = [...groups].map(([name,items]) => {
+      const section = this.node('section'), list = this.node('ul','health-list');
+      list.append(...items.sort(order).map(row => {
+        const item = this.issue({...row,text:row.at ? new Date(row.at*1000).toLocaleString('zh-CN',{hour12:false}) : ''},row.title);
+        if (!seen.has(row.key)) item.dataset.fresh = 'true';
+        return item;
+      }));
+      section.append(this.node('h3','',name),list);
+      return section;
+    });
+    const missing = health?.unavailable.map(id => SOURCES[id]) ?? [];
+    if (!health || missing.length) blocks.push(this.node('p','empty-note',health ? missing.join('、')+'没有读到，以上可能不完整。' : this.failure || '登录后读取设备通知。'));
+    else if (!rows.length) blocks.push(this.node('p','empty-note','设备没有需要处理的通知。'));
+    $('deviceNotices').replaceChildren(...blocks);
+  }
+  async diagnose() {
+    const button = this.$('diagnoseRun');
+    button.disabled = true;
+    this.$('diagnoseState').textContent = '正在读取设备、网络和投递状态…';
+    try {
+      const done = await this.refresh(true);
+      if (!this.current()) return;
+      this.diagnosis = done ? this.health : null;
+      this.renderDiagnosis();
+      if (!done) this.$('diagnoseState').textContent = this.failure || '读取已被新的操作取代，请重试';
+    } finally { button.disabled = false; }
+  }
+  report() {
+    if (!this.diagnosis) throw Error('请先运行诊断');
+    return JSON.stringify(healthReport(this.diagnosis),null,2);
+  }
+  renderDiagnosis() {
+    const {$} = this, health = this.diagnosis;
+    $('diagnoseActions').hidden = !health;
+    if (!health) { $('diagnoseResult').replaceChildren(); $('diagnoseState').textContent = '尚未诊断'; return; }
+    $('diagnoseState').textContent = '诊断完成。只读取状态，没有修改设置、拨号、发短信或重发通知。';
+    $('diagnoseResult').replaceChildren(...diagnose(health).map(({area,state,conclusion,issues}) => {
+      const section = this.node('section','diagnose-area'), head = this.node('div','health-row-head');
+      section.dataset.level = state;
+      head.append(this.node('h4','',AREAS[area]),this.node('span','health-level',LEVEL_NAMES[state]));
+      const list = this.node('ul','health-list');
+      list.append(...issues.map(row => this.issue(row,row.title ?? row.name)));
+      section.append(head,this.node('p','',conclusion),...(issues.length ? [list] : []));
+      return section;
+    }));
+  }
+}

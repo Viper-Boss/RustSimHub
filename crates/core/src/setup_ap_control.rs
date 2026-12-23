@@ -173,6 +173,11 @@ pub(crate) struct Runtime {
     running: AtomicBool,
     coordination: Arc<crate::coordination::Coordination>,
 }
+/// The session's boot is over. Root closes such a session only after proving that nothing of it
+/// is left, so its unfinished children keep their Unknown results but hold no lock any more.
+fn restarted(binding: &Binding) -> bool {
+    boot().is_ok_and(|b| b != binding.boot_id)
+}
 impl Runtime {
     fn new(input: Directory, output: Directory, journal: PathBuf) -> Result<Self> {
         Self::with_coordination(input, output, journal, crate::coordination::global())
@@ -641,6 +646,9 @@ impl Runtime {
                     return Err(Error::Busy);
                 }
                 if status.state == State::Closed {
+                    if restarted(&s.record.binding) {
+                        self.commit_abandoned(s)?;
+                    }
                     if station::commit::pending(&self.journal)?.is_some() {
                         s.cancelled = true;
                         s.token = None;

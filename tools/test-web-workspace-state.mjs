@@ -84,6 +84,7 @@ function fixture(hold, Clock=Date, globals={}) {
   const resettable = {reset:noop};
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
+    olderPages:{sms:[],call:[]},
     viewEpoch:0, real:true, activePage:'overview',
     api:{pin:'fixture',loadOperation:key => key === 'active-call' ? Promise.resolve(null) : phase('operation')},
     nknPanel:resettable, firmware:resettable, clientsPanel:resettable, bluetoothPanel:resettable,
@@ -778,7 +779,7 @@ console.log('PASS inbox refresh exits mobile detail when a selected or loading m
   get('messagesWorkspace').classList.remove=()=>{};
   for (const name of ['messageList','recentMessages','smsOtpList']) get(name).prepend=()=>{};
   Object.assign(ui,inboxView.runInNewContext(view),{
-    activePage:'messages',messageDetailGeneration:0,listGeneration:0,listNotice:{sms:''},smsRead:new Set(),
+    activePage:'messages',messageDetailGeneration:0,listGeneration:0,listNotice:{sms:''},smsRead:new Set(),olderPages:{sms:[],call:[]},
     smsManager:{otpFolderApi:true,permissions:async()=>true,select(v){this.selected=v;}},
     getMessages:()=>messages,mapMessage:m=>m,renderRecordActions:()=>ui.renderMessages(),
     applyCalls(){},renderServiceHealth(){}
@@ -1635,7 +1636,7 @@ console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, igno
       clearSimPin: noop,
       resetWifiEntry: noop,
       usbShare: {reset: noop},
-      smsRead: new Set(),
+      smsRead: new Set(), olderPages: {sms:[],call:[]},
       traffic: {},
       renderDeviceAddress: noop,
       stopPolling: noop,

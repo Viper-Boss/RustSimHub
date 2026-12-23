@@ -154,7 +154,9 @@ impl Journal {
                     .and_then(|d| d.sync_all())
                     .map_err(|_| Error::Io)?;
             }
-        } else if s.phase == Phase::RestoredAp {
+        } else if s.phase == Phase::RestoredAp
+            || s.intent.trial.binding.boot_id != crate::channel::boot_id()?
+        {
             self.remove_commit_active(&s.intent)?;
         }
         Ok(())

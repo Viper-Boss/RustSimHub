@@ -101,7 +101,7 @@ RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。把
 
 想控制用量，可以在 **网络** 页设置月度流量限额和重置日。总览里的 CPU、内存和温度卡片可以点开看趋势，升级前还可检查应用区剩余空间。[网络诊断](docs/network-diagnostics.md) · [硬件监测](docs/VALIDATION-FIRMWARE-HEALTH.md)
 
-**还在用原厂系统** 的设备，请先核对板号、整机备份和恢复入口。同一芯片的不同板型可能使用不同分区和语音配置。请使用与本机匹配的材料。[硬件基线](docs/HARDWARE-BASELINE.md) · [安装包说明](docs/generic-flash-pack.md) · [初装与维护](docs/release/web5-local-operations.md)
+**还在用原厂系统** 的设备，请先核对板号、整机备份和恢复入口。同一芯片的不同板型可能使用不同分区和语音配置。请使用与本机匹配的材料。[硬件基线](docs/HARDWARE-BASELINE.md) · [兼容性与恢复方式](docs/release/compatibility.md) · [安装、升级与恢复](docs/release/install-and-recover.md) · [已知限制](docs/release/known-limitations.md) · [安装包说明](docs/generic-flash-pack.md)
 
 ## 接入 NasSimHub
 

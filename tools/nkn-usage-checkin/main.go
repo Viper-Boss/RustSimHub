@@ -15,16 +15,19 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"time"
 
 	nkn "github.com/nknorg/nkn-sdk-go"
 	"github.com/nknorg/nkn/v2/transaction"
 )
 
-var windows = [...]struct {
+type window struct {
 	topic  string
 	blocks uint32
-}{
+}
+
+var windows = [...]window{
 	{"rustsimhub-usage-v1-24h", 8640},
 	{"rustsimhub-usage-v1-30d", 133920},
 	{"rustsimhub-usage-v1-90d", 393120},
@@ -32,20 +35,50 @@ var windows = [...]struct {
 
 const blocksPerDay = 4320
 
+// Blocks to wait before giving up on a transaction whose nonce is spent but
+// which the node cannot show, about ten minutes. Nodes behind one address can
+// differ by a few blocks.
+const missingBlocks = 30
+
+// The four results a maintainer can tell apart in state.json and the journal.
+const (
+	unavailable = "node_unavailable" // no usable answer; says nothing about the chain
+	submitted   = "submitted"        // held by the node, not yet in a block
+	confirmed   = "confirmed"        // in a block, or every window is current
+	unknown     = "unknown"          // may or may not have reached the chain
+)
+
 type pending struct {
 	Window int    `json:"window"`
 	Nonce  uint64 `json:"nonce"`
+	Hash   string `json:"hash,omitempty"`
+	// Missing is the height at which the nonce was first seen spent without the
+	// transaction being visible.
+	Missing uint32 `json:"missing,omitempty"`
 }
 
+// The file must stay readable by the previous release, which allows 512 bytes.
 type reportState struct {
 	Pending   *pending  `json:"pending,omitempty"`
 	CheckedAt time.Time `json:"checked_at,omitempty"`
+	Result    string    `json:"result,omitempty"`
+	Since     time.Time `json:"since,omitempty"`
 }
 
 type nonceStatus struct {
 	Confirmed *uint64 `json:"nonce"`
 	Queued    *uint64 `json:"nonceInTxPool"`
 	Height    uint32  `json:"currentHeight"`
+}
+
+// rpcError is an explicit refusal by the node, unlike a missing or broken reply.
+type rpcError struct {
+	method string
+	code   int
+}
+
+func (e *rpcError) Error() string {
+	return fmt.Sprintf("statistics %s rejected by NKN (code %d)", e.method, e.code)
 }
 
 type chainReader interface {
@@ -106,66 +139,174 @@ func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) 
 	if err != nil {
 		return errors.New("unable to initialize statistics signer")
 	}
+
+	before := state
+	if state.Pending != nil {
+		saved := *state.Pending
+		before.Pending = &saved
+	}
+	result, runErr := renew(ctx, chain, wallet, account, &state, now, func() error {
+		return saveState(statePath, state)
+	})
+	if result == "" {
+		return runErr
+	}
+	if state.Result != result {
+		state.Result, state.Since = result, now
+		log.Printf("statistics result is now %s", result)
+	}
+	// An outage repeats every minute; write only what changed.
+	if !reflect.DeepEqual(state, before) {
+		if err := saveState(statePath, state); err != nil {
+			return err
+		}
+	}
+	return runErr
+}
+
+// renew advances the renewal by at most one transaction. An empty result means
+// a local failure that says nothing about the node or the chain.
+func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *nkn.Account,
+	state *reportState, now time.Time, save func() error) (string, error) {
 	var nonce nonceStatus
 	if err := chain.call(ctx, "getnoncebyaddr", map[string]string{"address": account.WalletAddress()}, &nonce); err != nil {
-		return err
+		return unavailable, err
 	}
 	if nonce.Confirmed == nil || nonce.Queued == nil || nonce.Height == 0 || *nonce.Queued < *nonce.Confirmed {
-		return errors.New("invalid statistics nonce response")
+		return unavailable, errors.New("invalid statistics nonce response")
 	}
-	if state.Pending != nil && *nonce.Confirmed < state.Pending.Nonce {
-		return errors.New("statistics node is behind the saved nonce")
+	subscriber := hex.EncodeToString(account.PubKey())
+
+	if p := state.Pending; p != nil {
+		if p.Hash == "" { // Written by the previous release.
+			_, hash, err := sign(wallet, account.PubKey(), *p)
+			if err != nil {
+				return "", err
+			}
+			p.Hash = hash
+		}
+		// Always look for the original transaction before doing anything else.
+		found, err := included(ctx, chain, *p)
+		if err != nil {
+			return unavailable, err
+		}
+		spent := *nonce.Confirmed > p.Nonce
+		switch {
+		case found && !spent:
+			// The nonce answer is older than the transaction answer.
+			return confirmed, nil
+		case found:
+		case *nonce.Confirmed < p.Nonce:
+			return unavailable, errors.New("statistics node is behind the saved nonce")
+		case spent:
+			// The original can no longer enter a block. Accept its effect, or
+			// wait for other nodes before renewing with a new transaction.
+			current, err := subscribed(ctx, chain, windows[p.Window], subscriber, nonce.Height)
+			if err != nil {
+				return unavailable, err
+			}
+			if !current {
+				if p.Missing == 0 || nonce.Height < p.Missing {
+					p.Missing = nonce.Height
+				}
+				if nonce.Height-p.Missing < missingBlocks {
+					return unknown, nil
+				}
+				log.Printf("statistics subscription for %s never took effect; renewing", windows[p.Window].topic)
+			}
+		case *nonce.Queued > p.Nonce:
+			return submitted, nil
+		}
+		if spent {
+			state.Pending = nil
+		}
 	}
 	if *nonce.Queued != *nonce.Confirmed {
-		return nil
-	}
-
-	if state.Pending != nil && *nonce.Confirmed > state.Pending.Nonce {
-		state.Pending = nil
+		// This identity has a queued transaction that was not recorded here.
+		return unknown, nil
 	}
 
 	if state.Pending == nil {
-		subscriber := hex.EncodeToString(account.PubKey())
 		for i, window := range windows {
-			var result struct {
-				ExpiresAt *uint32 `json:"expiresAt"`
+			current, err := subscribed(ctx, chain, window, subscriber, nonce.Height)
+			if err != nil {
+				return unavailable, err
 			}
-			if err := chain.call(ctx, "getsubscription", map[string]string{
-				"topic": window.topic, "subscriber": subscriber,
-			}, &result); err != nil {
-				return err
-			}
-			if result.ExpiresAt == nil {
-				return errors.New("invalid statistics subscription response")
-			}
-			if uint64(*result.ExpiresAt) < uint64(nonce.Height)+uint64(window.blocks-blocksPerDay) {
+			if !current {
 				state.Pending = &pending{Window: i, Nonce: *nonce.Confirmed}
 				break
 			}
 		}
 		if state.Pending == nil {
 			state.CheckedAt = now
-			return saveState(statePath, state)
-		}
-		if err := saveState(statePath, state); err != nil {
-			return err
+			return confirmed, nil
 		}
 	}
 
-	window := windows[state.Pending.Window]
-	raw, hash, err := sign(wallet, account.PubKey(), *state.Pending)
+	p := state.Pending
+	raw, hash, err := sign(wallet, account.PubKey(), *p)
 	if err != nil {
-		return err
+		return "", err
+	}
+	if p.Hash != "" && p.Hash != hash {
+		return unknown, errors.New("saved statistics transaction cannot be reproduced; not submitting another")
+	}
+	if p.Hash == "" {
+		p.Hash = hash
+		// Until a node answers, a crash or lost reply leaves the outcome open.
+		state.Result, state.Since = unknown, now
+		if err := save(); err != nil {
+			return "", err
+		}
 	}
 	var accepted string
 	if err := chain.call(ctx, "sendrawtransaction", map[string]string{"tx": hex.EncodeToString(raw)}, &accepted); err != nil {
-		return err
+		return unknown, err
 	}
 	if accepted != hash {
-		return errors.New("statistics transaction hash was not acknowledged")
+		return unknown, errors.New("statistics transaction hash was not acknowledged")
 	}
-	log.Printf("statistics subscription submitted for %s", window.topic)
-	return nil
+	log.Printf("statistics subscription submitted for %s", windows[p.Window].topic)
+	return submitted, nil
+}
+
+// included reports whether the node shows this exact transaction in a block.
+// NKN serves gettransaction from the ledger only, never from its pool.
+func included(ctx context.Context, chain chainReader, p pending) (bool, error) {
+	var tx struct {
+		Hash  string  `json:"hash"`
+		Nonce *uint64 `json:"nonce"`
+	}
+	err := chain.call(ctx, "gettransaction", map[string]string{"hash": p.Hash}, &tx)
+	var rejected *rpcError
+	if errors.As(err, &rejected) {
+		// Usually "unknown transaction". No code needs special trust: the caller
+		// then repeats the identical transaction or waits after its nonce is spent.
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if tx.Hash != p.Hash || tx.Nonce == nil || *tx.Nonce != p.Nonce {
+		return false, errors.New("statistics node returned a different transaction")
+	}
+	return true, nil
+}
+
+// subscribed reports whether a window was renewed within the last day of blocks.
+func subscribed(ctx context.Context, chain chainReader, w window, subscriber string, height uint32) (bool, error) {
+	var result struct {
+		ExpiresAt *uint32 `json:"expiresAt"`
+	}
+	if err := chain.call(ctx, "getsubscription", map[string]string{
+		"topic": w.topic, "subscriber": subscriber,
+	}, &result); err != nil {
+		return false, err
+	}
+	if result.ExpiresAt == nil {
+		return false, errors.New("invalid statistics subscription response")
+	}
+	return uint64(*result.ExpiresAt) >= uint64(height)+uint64(w.blocks-blocksPerDay), nil
 }
 
 func sign(wallet *nkn.Wallet, key []byte, p pending) ([]byte, string, error) {

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-22T14:57:04.113851+00:00",
+  "updated_at": "2026-12-23T11:41:11.555050+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6535,6 +6535,198 @@
       ],
       "evidence": [
         "https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-22-telecom-volte.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T07:13:17.779489+00:00",
+      "type": "state",
+      "title": "UPD-06 · 状态更新：迁移/写满/掉电边界矩阵",
+      "detail": "空间不足时只清理持久名单内的固件，名单缺失或损坏时保留全部旧版。安装前网页列出回退与清理版本。源码与隔离测试通过，实机写满和掉电仍待验收，状态不变。",
+      "task_ids": [
+        "UPD-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-cleanup-scope.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T07:27:18.731386+00:00",
+      "type": "state",
+      "title": "FWD-14 · 状态更新：断网与固定出口恢复",
+      "detail": "转发服务长时间中断后每 5 分钟继续自动恢复，进程稳定 60 秒才清零次数。隔离测试通过，Wi-Fi、USB、DNS 中断仍待实机验收，状态不变。",
+      "task_ids": [
+        "FWD-14"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-forwarding-recovery.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:03:27.289282+00:00",
+      "type": "state",
+      "title": "UPD-06 · 状态更新：迁移/写满/掉电边界矩阵",
+      "detail": "修复断电后可能重复转发，以及半截计量文件导致转发停止。短信库、发件队列、计量与配置的写入中断测试通过，真实断电待实机验收，状态不变。",
+      "task_ids": [
+        "UPD-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-power-loss.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:39:28.427508+00:00",
+      "type": "state",
+      "title": "STAT-03 · 状态更新：链上订阅与确认实现",
+      "detail": "独立签到程序区分节点不可用、已提交、已确认和结果未知，恢复后先查原交易。隔离测试通过，真实节点与实机待验收，状态不变。",
+      "task_ids": [
+        "STAT-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-nkn-reliability.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:58:47.886739+00:00",
+      "type": "state",
+      "title": "LED-05 · 状态更新：短信/未接电话两组跑马灯",
+      "detail": "修复重启后无法一键确认未接来电，以及刷新灯态时偶发拒绝已读同步。短信与未接来电叠加、分别清除的测试通过，灯色待实机观察，状态不变。",
+      "task_ids": [
+        "LED-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-status-light.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T09:45:30.680193+00:00",
+      "type": "state",
+      "title": "NET-05 · 状态更新：真实速率/流量/切换和掉电",
+      "detail": "修复开机校时前的计量中断、未来时钟与漫游断开，增加上期用量；隔离测试通过，待换卡后实机验收",
+      "task_ids": [
+        "NET-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-reliability-9-14-16.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T09:45:30.830092+00:00",
+      "type": "state",
+      "title": "REMOTE-07 · 状态更新：远程一键诊断与支持说明",
+      "detail": "一键诊断、设备健康、性能趋势与统一通知的源码和隔离测试完成，待实机验收",
+      "task_ids": [
+        "REMOTE-07"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-device-health.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T10:42:03.385142+00:00",
+      "type": "state",
+      "title": "SMS-02 · 状态更新：旧游标、离线追赶与乱序",
+      "detail": "NAS 按 SIM 卡续传的隔离测试已通过，待实机验收",
+      "task_ids": [
+        "SMS-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-recording-sim-sync-backup-mobile.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T10:42:03.498301+00:00",
+      "type": "state",
+      "title": "REC-04 · 状态更新：业务备份与回执恢复矩阵",
+      "detail": "整机备份导出、导入与损坏拒绝的隔离测试已通过，待实机验收",
+      "task_ids": [
+        "REC-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-recording-sim-sync-backup-mobile.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T10:42:03.642105+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "窄屏、触控、深色与键盘的浏览器测试已通过，待真实手机验收",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-recording-sim-sync-backup-mobile.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:22:00.074560+00:00",
+      "type": "state",
+      "title": "AP-04 · 状态更新：错误密码与回退矩阵",
+      "detail": "失败原因、断线续查与返回热点的源码和隔离测试完成，待真实手机与路由器验证",
+      "task_ids": [
+        "AP-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-hotspot-provisioning.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:22:00.212068+00:00",
+      "type": "state",
+      "title": "AP-11 · 状态更新：配置后冷启动和失败恢复",
+      "detail": "热点、扫描、保存途中断电后的重启核对与解锁完成隔离测试，待设备断电验证",
+      "task_ids": [
+        "AP-11"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-hotspot-provisioning.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:22:00.341250+00:00",
+      "type": "state",
+      "title": "AP-03 · 状态更新：实现最终保存与回执",
+      "detail": "保存途中断电按操作编号区分已保存与未知，待设备验证",
+      "task_ids": [
+        "AP-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-hotspot-provisioning.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:31:01.100656+00:00",
+      "type": "state",
+      "title": "UPD-10 · 状态更新：整机升级支持声明与发布门槛",
+      "detail": "统一检查入口与说明完成，明确不提供在线整机升级；待实机",
+      "task_ids": [
+        "UPD-10"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-release-tool.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:31:01.216608+00:00",
+      "type": "state",
+      "title": "REL-05 · 状态更新：用户/维护/升级手册与发行包",
+      "detail": "发行签名清单、中英文说明与已知限制完成；公钥未公布，待实机",
+      "task_ids": [
+        "REL-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-release-tool.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T11:41:11.555050+00:00",
+      "type": "state",
+      "title": "REL-01 · 状态更新：冻结支持矩阵与发行候选",
+      "detail": "已按板号、容量和硬件版本整理有证据的支持与恢复清单；运营商、SIM 与固定候选 SHA 仍待完成",
+      "task_ids": [
+        "REL-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-board-compatibility.md"
       ]
     }
   ],

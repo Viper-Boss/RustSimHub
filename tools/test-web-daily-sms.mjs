@@ -234,7 +234,7 @@ console.log('PASS workspace SMS capability, draft preservation, receipts, stale 
  Object.defineProperty(panel,'innerHTML',{writable:true,value:''});
  panel.querySelector=selector=>parts[selector]??null;
  ui.copyText=value=>{copied=value;};
- Object.assign(ui,{activePage:'messages',messageDetailGeneration:0,smsRead:new Set(),
+ Object.assign(ui,{activePage:'messages',messageDetailGeneration:0,smsRead:new Set(),olderPages:{sms:[],call:[]},
   smsManager:{select(){}},renderMessages(){},api:{auth:async command=>{
    requests.push(command.op);
    return command.op==='sms_detail'?detail:{ok:true};
@@ -286,7 +286,7 @@ console.log('PASS binary SMS previews and byte counts in workspace details and t
  const view=vm.createContext({document,messages,activeMessageId:null,messageFilter:'unread',summaryFilter:'sms'});
  const Controller=vm.runInContext(workspaceSource.replace(/^import .*;$/gm,'').replace(/^export /gm,'')+'\nDeviceIntegration;',view);
  const ui=Object.assign(Object.create(Controller.prototype),{
-  getMessages:()=>messages,getCalls:()=>[],renderCalls(){},listNotice:{},smsRead:new Set(),
+  getMessages:()=>messages,getCalls:()=>[],renderCalls(){},listNotice:{},smsRead:new Set(),olderPages:{sms:[],call:[]},
   smsManager:{uncertain:false},mapMessage:row=>row
  });
  view.integration=ui;

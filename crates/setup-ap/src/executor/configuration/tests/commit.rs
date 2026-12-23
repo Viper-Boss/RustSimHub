@@ -147,6 +147,7 @@ async fn failed_save_or_stop_restores_ap_before_normal_parent_cleanup() {
         let m = Arc::new(StdMutex::new(Model {
             commit_fail_persist: !stop,
             commit_blocked: stop,
+            failure: Some(crate::channel::station::Failure::NoAddress),
             ..Default::default()
         }));
         let (mut n, mut g, r) = setup(m.clone());
@@ -186,6 +187,9 @@ async fn failed_save_or_stop_restores_ap_before_normal_parent_cleanup() {
         );
         assert!(result.unwrap().unwrap().unwrap().state == State::Closed);
         assert!(done(&f).phase == SavePhase::RestoredAp);
+        // A stopped save proves nothing about the network, so it carries no reason.
+        let reason = (!stop).then_some(crate::channel::station::Failure::NoAddress);
+        assert_eq!(done(&f).failure, reason);
         let events = m.lock().unwrap().events.clone();
         let restored = events.iter().position(|e| *e == "commit-restore").unwrap();
         let closed = events.iter().position(|e| *e == "ap-rollback").unwrap();

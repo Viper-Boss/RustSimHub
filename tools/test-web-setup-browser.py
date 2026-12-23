@@ -180,7 +180,11 @@ with sync_playwright() as p:
     page.fill('#ap-wifi-passphrase', 'wrong-password')
     page.click('#ap-wifi-begin')
     page.wait_for_function("document.querySelector('#ap-wifi-state').dataset.phase === 'failed'")
-    assert '检查密码' in page.locator('#ap-wifi-state').inner_text()
+    assert '密码很可能不对' in page.locator('#ap-wifi-state').inner_text()
+    # The phone drops off, reopens the page and signs in again: same result, nothing resubmitted.
+    login(page)
+    page.wait_for_function("document.querySelector('#ap-wifi-state').textContent.includes('密码很可能不对')")
+    assert count('setup_ap_wifi_begin') == 1
     assert not page.locator('#ap-wifi-confirm').is_visible()
     assert count('setup_ap_wifi_confirm') == 0
     checks += 1

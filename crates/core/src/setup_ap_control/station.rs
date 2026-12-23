@@ -263,6 +263,10 @@ fn view(r: &Record, phase: Phase, authoritative: bool, cancelled: bool, live: bo
         "requires_confirmation":live&&authoritative&&phase==Phase::Ready&&!cancelled,
         "wifi_only":true,"cellular_activation":false,"credentials_returned":false,"settings_saved":false})
 }
+/// Only a plain verified failure has a reason: after a cancel the attempt proves nothing.
+fn failure(root: Option<&TrialStatus>, cancelled: bool) -> Option<channel::station::Failure> {
+    root.filter(|_| !cancelled).and_then(|r| r.failure)
+}
 pub(super) fn rescan_trial_may_end(s: &Session) -> bool {
     s.trial
         .as_ref()
@@ -300,13 +304,12 @@ impl Runtime {
         let cancelled = cancel_mark(&self.journal, r)?;
         if let Some(v) = saved(&self.journal, r)? {
             let phase = v.root.as_ref().map_or(Phase::Unknown, |v| v.phase);
-            return Ok(view(
-                r,
-                phase,
-                v.root.is_some(),
-                cancelled || v.cancelled,
-                live,
-            ));
+            let cancelled = cancelled || v.cancelled;
+            let mut shown = view(r, phase, v.root.is_some(), cancelled, live);
+            if let Some(reason) = failure(v.root.as_ref(), cancelled) {
+                shown["failure_reason"] = json!(reason);
+            }
+            return Ok(shown);
         }
         let current = s.and_then(|s| s.trial.as_ref()).filter(|t| t.record == *r);
         Ok(view(

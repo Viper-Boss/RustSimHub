@@ -1227,6 +1227,127 @@ async fn prepaid_bot_notices_keep_the_advertised_keyword_for_both_reminder_types
 }
 
 #[tokio::test]
+async fn an_outage_leaves_only_todays_prepaid_reminder_and_none_after_expiry() {
+    use crate::prepaid::{sim_id_hex, CivilDate, Mode, SimConfig, TestScheduler};
+    use rustsimhub_forwarder::State;
+    let f = Fixture::new();
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    let h = f.store.handle();
+    let (_, _, card) = h.current_sim_fingerprint().unwrap();
+    let scheduler = TestScheduler::new(
+        &f.state.path().join("prepaid.json"),
+        &sim_id_hex(&card.unwrap()),
+        SimConfig {
+            enabled: true,
+            mode: Mode::Days { days: 30 },
+            last_activity_date: Some("2026-06-01".into()),
+            target_id: Some(TARGET.into()),
+            ..SimConfig::default()
+        },
+    );
+    let noon = |date: &str| CivilDate::parse(date).unwrap().to_days() * 86_400 + 4 * 3600;
+    let states = || {
+        let guard = f.control.0.lock().unwrap();
+        let q = guard.queue.as_ref().unwrap();
+        q.receipts(0, 32)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.state)
+            .collect::<Vec<_>>()
+    };
+    // Deadline 2026-07-01. The queue cannot deliver anything for three days.
+    for day in ["2026-06-20", "2026-06-21", "2026-06-22"] {
+        for minute in 0..3 {
+            scheduler.tick(&h, &f.auth, &f.control, noon(day) + minute * 60);
+        }
+    }
+    assert_eq!(
+        states(),
+        [State::Cancelled, State::Cancelled, State::Queued]
+    );
+    // Offline until the deadline passes: nothing may still say "days left".
+    scheduler.tick(&h, &f.auth, &f.control, noon("2026-07-01"));
+    assert_eq!(states(), [State::Cancelled; 3]);
+}
+
+#[tokio::test]
+async fn device_health_locates_faults_by_line_without_leaking_content() {
+    let f = Fixture::new();
+    let health = |window_minutes| AuthCommand::DeviceHealth {
+        token: f.token.clone(),
+        window_minutes,
+    };
+    let empty = f.request(health(None)).await;
+    assert_eq!(empty["schema"], 1);
+    assert_eq!(empty["trend"], Value::Null);
+    assert_eq!(empty["line"], f.line.0);
+    assert!(empty["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|n| n["kind"] != "delivery"));
+    assert_eq!(
+        f.request(f.configure(0, REQUEST, true)).await["generation"],
+        1
+    );
+    {
+        let auth = f.auth.lock().unwrap();
+        for (day, result) in [
+            (1, rustsimhub_forwarder::State::Failed),
+            (2, rustsimhub_forwarder::State::Failed),
+            (3, rustsimhub_forwarder::State::Unknown),
+        ] {
+            f.control
+                .enqueue_prepaid_notice(
+                    &auth,
+                    TARGET,
+                    &format!("prepaid-daily:x:{day}"),
+                    f.line,
+                    "private title",
+                    "private text",
+                    "prepaid_activation_daily_reminder",
+                )
+                .unwrap();
+            let mut state = f.control.0.lock().unwrap();
+            let q = state.queue.as_mut().unwrap();
+            let claim = q
+                .claim_current(&auth, &f.store.handle(), 1)
+                .unwrap()
+                .unwrap();
+            q.finish(&q.current_binding(&auth).unwrap(), &claim, result)
+                .unwrap();
+        }
+    }
+    let value = f.request(health(Some(1440))).await;
+    let rows: Vec<_> = value["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|n| n["kind"] == "delivery")
+        .map(|n| (n["reason"].clone(), n["line"].clone(), n["value"].clone()))
+        .collect();
+    let line = json!(f.line.0);
+    assert_eq!(
+        rows,
+        [
+            (json!("unknown"), line.clone(), json!(1)),
+            (json!("failed"), line, json!(2))
+        ]
+    );
+    assert_eq!(value["trend"]["window_seconds"], 86_400);
+    let text = value.to_string();
+    for private in ["private", TARGET, RULE, "example_token"] {
+        assert!(!text.contains(private), "{private}");
+    }
+    for wrong in [0, 61, u16::MAX] {
+        assert_eq!(f.request(health(Some(wrong))).await["error"], "denied");
+    }
+}
+
+#[tokio::test]
 async fn prepaid_receipt_is_scoped_to_the_notice_card_and_channel() {
     use rustsimhub_forwarder::State;
     let f = Fixture::new();
