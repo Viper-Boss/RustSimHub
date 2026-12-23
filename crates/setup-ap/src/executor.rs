@@ -24,6 +24,7 @@ use tokio::{
 mod configuration;
 mod material;
 mod provision;
+mod restart;
 use material::Material;
 
 struct LeaseGate<'a, R> {
@@ -299,6 +300,11 @@ impl Worker {
             return Ok(false);
         }
         if let Some(intent) = self.journal.commit_pending(&binding)? {
+            // After a reboot the save can still be proven either way; claim nothing before that.
+            if binding.boot_id != self.boot {
+                publish(&self.output, &receipt(&binding, State::Unknown, 1)?)?;
+                return Ok(true);
+            }
             let done = match self.journal.commit_result(&intent)? {
                 Some(s) => s,
                 None => configuration::commit::status(intent, channel::commit::Phase::Unknown)?,
@@ -474,6 +480,7 @@ async fn serve(
     configurable: bool,
 ) -> Result<()> {
     let mut next_probe = Instant::now();
+    let mut next_settle = Instant::now();
     loop {
         if *stopped.borrow() || stopped.has_changed().is_err() {
             worker.availability(false, configurable)?;
@@ -481,6 +488,13 @@ async fn serve(
         }
         worker.query_completed_commit()?;
         worker.query_completed_rescan()?;
+        if Instant::now() >= next_settle && worker.interrupted_by_restart()?.is_some() {
+            // NetworkManager may still be starting; without proof nothing is released.
+            let _ = worker
+                .settle_restart(&mut restart::System(&material.credentials))
+                .await;
+            next_settle = Instant::now() + Duration::from_secs(3);
+        }
         if worker.recover()? {
             worker.availability(false, configurable)?;
         } else {

@@ -451,3 +451,107 @@ async fn recovered_core_cancels_old_start_and_keeps_lock_until_exact_root_close(
     f.runtime.tick(f.auth.clone(), &idle()).await.unwrap();
     assert!(f.runtime.coordination.network().is_ok());
 }
+/// What the next boot finds: the durable journal of the earlier one and empty runtime slots.
+pub(super) fn reboot(f: Fixture) -> Fixture {
+    let Fixture {
+        runtime,
+        auth,
+        token,
+        dirs,
+        _store,
+    } = f;
+    let (input, output) = (runtime.input.clone(), runtime.output.clone());
+    drop(runtime);
+    for d in [&dirs[2], &dirs[3]] {
+        for e in fs::read_dir(d.path()).unwrap() {
+            fs::remove_file(e.unwrap().path()).unwrap();
+        }
+    }
+    let (now, old) = (boot().unwrap(), "77777777-7777-4777-8777-777777777777");
+    for e in fs::read_dir(dirs[4].path()).unwrap() {
+        let p = e.unwrap().path();
+        let text = fs::read_to_string(&p).unwrap();
+        fs::write(&p, text.replace(&now, old)).unwrap();
+    }
+    let runtime = Runtime::with_coordination(
+        input,
+        output,
+        dirs[4].path().into(),
+        Arc::new(crate::coordination::Coordination::default()),
+    )
+    .unwrap();
+    Fixture {
+        runtime,
+        auth,
+        token,
+        dirs,
+        _store,
+    }
+}
+/// Root's status for the session of the earlier boot; no hint exists to copy it from.
+pub(super) fn earlier_status(f: &Fixture, state: State) {
+    let binding = f
+        .runtime
+        .session
+        .lock()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .record
+        .binding
+        .clone();
+    let closed = state == State::Closed;
+    let s = Status {
+        format: 1,
+        binding,
+        state,
+        sequence: 1,
+        sample_uptime_ms: now().unwrap(),
+        rollback_verified: closed,
+        guard_released: closed,
+        refusal: None,
+    };
+    f.runtime.output.publish(Slot::Status, &s).unwrap();
+}
+#[tokio::test]
+async fn power_loss_holds_the_network_only_until_root_proves_the_session_is_gone() {
+    let f = fixture();
+    let old = f
+        .runtime
+        .start(f.auth.clone(), f.token.clone(), "before".into(), &idle())
+        .await
+        .unwrap();
+    let f = reboot(f);
+    // Nothing of the earlier boot is replayed or cancelled into the new one.
+    assert!(f.runtime.input.read(Slot::Hint).unwrap().is_none());
+    earlier_status(&f, State::Unknown);
+    f.runtime.tick(f.auth.clone(), &idle()).await.unwrap();
+    assert!(f.runtime.coordination.network().is_err());
+    earlier_status(&f, State::Closed);
+    f.runtime.tick(f.auth.clone(), &idle()).await.unwrap();
+    assert!(f.runtime.coordination.network().is_ok());
+    assert!(!f.dirs[4].path().join("pending.json").exists());
+    let (realm, key) = {
+        let auth = f.auth.lock().unwrap();
+        (auth.durable_realm().unwrap(), hash(&auth.public_key()))
+    };
+    let a = Availability {
+        format: 1,
+        boot_id: boot().unwrap(),
+        realm,
+        device_key_sha256: key,
+        material_sha256: "d".repeat(64),
+        sample_uptime_ms: now().unwrap(),
+        tls_origin_ready: true,
+        gate_ready: true,
+        station_trial_supported: false,
+        station_save_supported: false,
+    };
+    f.runtime.output.publish(Slot::Availability, &a).unwrap();
+    let next = f
+        .runtime
+        .start(f.auth.clone(), f.token.clone(), "after".into(), &idle())
+        .await
+        .unwrap();
+    assert_ne!(next["operation_id"], old["operation_id"]);
+}

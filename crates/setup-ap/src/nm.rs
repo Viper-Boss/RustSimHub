@@ -712,6 +712,7 @@ impl Network for NetworkManager {
 }
 
 mod refresh;
+mod restart;
 pub mod scan;
 mod station;
 

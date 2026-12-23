@@ -948,6 +948,9 @@
       <div class="page-heading"><div><a href="#bluetooth">返回蓝牙与配网</a><h1>Wi-Fi 热点配网</h1><p>通过配置热点试连目标网络，连接成功后再确认保存。</p></div></div>
       <article class="card access-panel ap-setup-card">
         <ol class="ap-steps" aria-label="配置进度"><li id="ap-wifi-step-input">填写网络</li><li id="ap-wifi-step-test">自动试连</li><li id="ap-wifi-step-save">确认保存</li></ol>
+        <div class="ap-nearby"><label class="field-label">附近的 Wi-Fi<select id="ap-wifi-networks"><option value="">手动输入名称</option></select></label>
+          <button class="button secondary" id="ap-wifi-rescan" aria-describedby="ap-wifi-scan-facts" disabled>刷新附近 Wi-Fi</button>
+          <p id="ap-wifi-scan-note" role="status" aria-live="polite"></p><p class="muted-copy" id="ap-wifi-scan-facts"></p></div>
         <fieldset id="ap-wifi-fields"><legend>目标 Wi-Fi</legend>
           <label class="field-label">Wi-Fi 名称<input id="ap-wifi-ssid" maxlength="32" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
           <label class="field-label">Wi-Fi 密码<input id="ap-wifi-passphrase" type="password" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false"></label>

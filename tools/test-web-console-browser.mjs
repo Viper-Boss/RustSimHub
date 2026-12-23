@@ -307,7 +307,13 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
     rules:['full_text','missed_call','answered_call','rejected_call','outgoing_call'].map((share,i)=>({id:fwId(i+3),targets:[fwId(2)],sender_equals:null,body_contains:null,line:null,share}))};
   return {enabled:false,generation:1,targets:[{id:fwId(2),kind:mode==='quick-test'?'bark':'webhook',credentials_redacted:true}],rules:[{id:fwId(3),targets:[fwId(2)],sender_equals:'Fixture',body_contains:null,line:null,share:'notice'}]};
  case 'setup_ap_status':case 'setup_ap_operation_status':
-  return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true};
+  return {known:true,available:true,request_key_sha256:'a'.repeat(64),operation_id:fwId(7),state:'ready',credentials_returned:false,cellular_activation:false,station_trial_api:true,station_save_api:true,
+   scan:{supported:true,available:true,remaining:8,max_per_parent:8,refusal:null},expires_in_seconds:240};
+ case 'setup_ap_scan_begin':case 'setup_ap_scan_status':
+  assert.equal(c.operation_id,fwId(7));
+  return {known:true,operation_id:c.operation_id,scan_id:c.scan_id,state:'ready',authoritative_result:true,ap_return_verified:true,historical:false,execution_started:true,refusal:null,cancel_requested:false,settings_saved:false,credentials_returned:false,cellular_activation:false,
+   scan:{supported:true,available:false,remaining:7,max_per_parent:8,refusal:'cooldown',cooldown_remaining_ms:1500},parent_expires_in_seconds:230,
+   snapshot:{requested_uptime_ms:100,last_scan_uptime_ms:101,completed_uptime_ms:102,omitted:0,truncated:false,networks:[{ssid:'Fixture-LAN',strength:71,frequency_mhz:2412,security:'wpa2_personal'},{ssid:'Open <b>cafe</b>',strength:40,frequency_mhz:2437,security:'open'}]}};
  case 'wifi_trial':
   assert.match(c.idempotency_key,/^[0-9a-f-]{36}$/);
   return {schema:1,wifi_only:true,activation_requested:true,rollback_verified:mode!=='wifi-unknown',cellular_activation:false,hardware_mutations:true};
@@ -316,9 +322,12 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   discardedTrial=apTrial;apTrial=null;
   return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'cancelled',historical:false,cancel_requested:true,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
  case 'setup_ap_wifi_begin':
-  assert.equal(apTrial,null);assert.equal(c.ssid,'Fixture-LAN');assert.equal(c.passphrase,'synthetic-password');apTrial=c.trial_id;
+  assert.equal(apTrial,null);assert.equal(c.ssid,'Fixture-LAN');
+  if(c.passphrase==='wrong-password')failedTrial=c.trial_id;
+  else {assert.equal(c.passphrase,'synthetic-password');apTrial=c.trial_id;}
   // Fall through to the same ready receipt returned by a later read.
  case 'setup_ap_wifi_status':
+  if(c.trial_id===failedTrial)return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'failed',failure_reason:'wrong_password',historical:false,cancel_requested:false,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
   if(c.trial_id===discardedTrial)return {known:true,operation_id:c.operation_id,trial_id:c.trial_id,state:'cancelled',historical:false,cancel_requested:true,authoritative_result:true,ap_return_verified:true,requires_confirmation:false,settings_saved:false,credentials_returned:false,cellular_activation:false};
   assert.equal(c.trial_id,apTrial);assert.equal(c.operation_id,fwId(7));
   return {known:true,operation_id:c.operation_id,trial_id:apTrial,state:'ready',authoritative_result:true,ap_return_verified:true,requires_confirmation:true,settings_saved:false,credentials_returned:false,cellular_activation:false};
@@ -359,7 +368,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   assert.equal(nasBinding,null);assert.deepEqual(c.expected_binding,{state:'absent'});assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);
   nasBinding={core_id:c.core_id,public_key:c.public_key,generation:c.expected_generation,scopes:11,binding_epoch:'a'.repeat(64)};return nasBinding;
  case 'revoke_legacy_checked':assert.equal(nasBinding.binding_epoch,c.expected_binding_epoch);nasBinding=null;return {ok:true};`);
-replace("async function handle(c){", "let discardedTrial=null,blueWanted=null,policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
+replace("async function handle(c){", "let discardedTrial=null,failedTrial=null,blueWanted=null,policyWrite=null,phoneRejected=false,eventReadOnce=false,roamingEnabled=false,roamingWrites=0,updateReceipt=null,historyPlan=null,apTrial=null,apCommit=null,nasBinding=null,pairingRead=false,clientState='pending';const pairingKey=Array(32).fill(2);const fwId=n=>'00000000-0000-4000-8000-'+String(n).padStart(12,'0');async function handle(c){");
 replace("if(value.reset){calls=[];", "if(value.reset){blueWanted=null;policyWrite=null;phoneRejected=false;eventReadOnce=false;roamingEnabled=false;roamingWrites=0;apTrial=null;apCommit=null;clientState='pending';updateReceipt=null;calls=[];");
 replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path==='/api/update/v1/submit'){
    assert(req.headers.authorization?.startsWith('Bearer '));

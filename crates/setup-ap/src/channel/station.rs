@@ -145,6 +145,22 @@ pub enum Phase {
     Failed,
     Unknown,
 }
+/// Why a station test (or the reconnect during a save) did not work. Finite on purpose:
+/// no NetworkManager text, SSID or password is relayed. Absent means "not known", never a guess.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Failure {
+    /// The network was found but refused the key (NM asked for new secrets).
+    WrongPassword,
+    /// The network name was never seen during the attempt.
+    NetworkNotFound,
+    /// Joined, but no IPv4 address was obtained.
+    NoAddress,
+    /// The network uses the setup hotspot's own subnet.
+    SubnetConflict,
+    /// The network did not complete the connection in time.
+    TimedOut,
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Status {
@@ -153,6 +169,9 @@ pub struct Status {
     pub phase: Phase,
     pub sample_uptime_ms: u64,
     pub ap_https_verified: bool,
+    /// Only on a Failed result; receipts written before this field existed still parse.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure: Option<Failure>,
 }
 impl Status {
     pub fn validate(&self, now: u64) -> Result<()> {
@@ -162,6 +181,7 @@ impl Status {
             || self.sample_uptime_ms > now
             || now.saturating_sub(self.sample_uptime_ms) > HEARTBEAT_MS
             || self.ap_https_verified != matches!(self.phase, Phase::Ready | Phase::Failed)
+            || self.failure.is_some() && self.phase != Phase::Failed
             || self.phase != Phase::Unknown && now >= self.intent.binding.deadline_uptime_ms
         {
             return Err(Error::Denied);

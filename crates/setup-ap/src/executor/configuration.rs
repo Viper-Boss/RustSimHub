@@ -4,7 +4,7 @@ use super::*;
 use crate::{
     channel::station::{self, Intent, Operation, Request},
     station_commit::CommitProvider,
-    station_trial::{self, StationProvider, TrialGuard, TrialOutcome},
+    station_trial::{self, StationNetwork, StationProvider, TrialGuard, TrialOutcome},
 };
 use zeroize::Zeroizing;
 pub(super) mod commit;
@@ -35,6 +35,7 @@ fn status(intent: Intent, phase: station::Phase) -> Result<station::Status> {
         phase,
         sample_uptime_ms: channel::uptime_ms()?,
         ap_https_verified: matches!(phase, station::Phase::Ready | station::Phase::Failed),
+        failure: None,
     };
     s.validate(s.sample_uptime_ms)?;
     Ok(s)
@@ -67,32 +68,41 @@ async fn trial<N: Network + StationProvider, G: Guard + TrialGuard, R: Ready + S
     );
     let (cancel, rx) = watch::channel(false);
     let mut session = network.station_session(ap)?;
-    let work = station_trial::run(&mut session, guard, gate, &credentials, window, rx);
-    tokio::pin!(work);
-    let mut poll = tokio::time::interval(Duration::from_millis(500));
-    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut publication_failed = false;
-    let outcome = loop {
-        tokio::select! {
-            biased;
-            result=&mut work=>break result,
-            _=poll.tick()=>{
-                if *stopped.borrow() || stopped.has_changed().is_err()
-                    || !timeout(Duration::from_secs(4),gate.check()).await.is_ok_and(|v|v.is_ok())
-                { cancel.send_replace(true); }
-                match request(worker,&intent.binding) {
-                    Ok(Some(r)) if r.cancels(&intent)=>{ cancel.send_replace(true); }
-                    Err(_)=>{ publication_failed=true;cancel.send_replace(true); }
-                    _=>{}
-                }
-                if !publication_failed {
-                    let a=status(intent.clone(),station::Phase::Testing).and_then(|s|publish_trial(worker,&s));
-                    let b=receipt(&intent.binding,State::Starting,gate.sequence.load(Ordering::SeqCst)).and_then(|s|publish(&worker.output,&s));
-                    if a.is_err() || b.is_err() { publication_failed=true;cancel.send_replace(true); }
+    let outcome = {
+        let work = station_trial::run(&mut session, guard, gate, &credentials, window, rx);
+        tokio::pin!(work);
+        let mut poll = tokio::time::interval(Duration::from_millis(500));
+        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                biased;
+                result=&mut work=>break result,
+                _=poll.tick()=>{
+                    if *stopped.borrow() || stopped.has_changed().is_err()
+                        || !timeout(Duration::from_secs(4),gate.check()).await.is_ok_and(|v|v.is_ok())
+                    { cancel.send_replace(true); }
+                    match request(worker,&intent.binding) {
+                        Ok(Some(r)) if r.cancels(&intent)=>{ cancel.send_replace(true); }
+                        Err(_)=>{ publication_failed=true;cancel.send_replace(true); }
+                        _=>{}
+                    }
+                    if !publication_failed {
+                        let a=status(intent.clone(),station::Phase::Testing).and_then(|s|publish_trial(worker,&s));
+                        let b=receipt(&intent.binding,State::Starting,gate.sequence.load(Ordering::SeqCst)).and_then(|s|publish(&worker.output,&s));
+                        if a.is_err() || b.is_err() { publication_failed=true;cancel.send_replace(true); }
+                    }
                 }
             }
         }
     };
+    // A cancelled attempt proves nothing about the network or the password.
+    let failure = if *cancel.borrow() {
+        None
+    } else {
+        session.failure()
+    };
+    drop(session);
     // Do not drop the trial on shutdown, lost lease, failed publication or cancellation.
     // station_trial::run has now completed its bounded exact AP restoration attempt.
     let valid = !publication_failed
@@ -125,7 +135,10 @@ async fn trial<N: Network + StationProvider, G: Guard + TrialGuard, R: Ready + S
     } else {
         station::Phase::Failed
     };
-    let done = status(intent, phase)?;
+    let mut done = status(intent, phase)?;
+    if phase == station::Phase::Failed {
+        done.failure = failure;
+    }
     worker.journal.finish_trial(&done)?;
     publish_trial(worker, &done)?;
     Ok(done)

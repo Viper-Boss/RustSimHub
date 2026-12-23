@@ -125,6 +125,23 @@ async fn command(args: &[&str], input: Option<&str>) -> Result<Vec<u8>> {
         }
     }
 }
+/// Read-only: no setup table of an earlier boot. Used only before closing such a session.
+pub(crate) async fn absent() -> Result<()> {
+    if has_table(&command(&["-j", "list", "tables"], None).await?)? {
+        return Err(Error::Changed);
+    }
+    Ok(())
+}
+fn has_table(raw: &[u8]) -> Result<bool> {
+    let v: Value = serde_json::from_slice(raw).map_err(|_| Error::Invalid)?;
+    let rows = v
+        .get("nftables")
+        .and_then(Value::as_array)
+        .ok_or(Error::Invalid)?;
+    Ok(rows
+        .iter()
+        .any(|r| r.pointer("/table/name").and_then(Value::as_str) == Some("rustsimhub_setup")))
+}
 #[derive(Default)]
 pub struct NftGuard {
     baseline: Option<[u8; 32]>,
@@ -211,6 +228,17 @@ impl crate::station_trial::TrialGuard for NftGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_leftover_setup_table_is_found_and_unreadable_output_is_not_absence() {
+        let list = |name: &str| {
+            format!(
+                r#"{{"nftables":[{{"metainfo":{{"version":"1.0.6"}}}},{{"table":{{"family":"inet","name":"{name}","handle":3}}}}]}}"#
+            )
+        };
+        assert_eq!(has_table(list("rustsimhub_setup").as_bytes()), Ok(true));
+        assert_eq!(has_table(list("rustsimhub_quota").as_bytes()), Ok(false));
+        assert!(has_table(b"").is_err() && has_table(b"{}").is_err());
+    }
     #[test]
     fn only_the_open_first_setup_guard_opens_dns_and_the_setup_page() {
         for g in [NftGuard::new(), NftGuard::for_station_trial()] {

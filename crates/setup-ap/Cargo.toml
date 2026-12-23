@@ -12,6 +12,7 @@ getrandom.workspace = true
 zeroize.workspace = true
 sha2.workspace = true
 fs2.workspace = true
+futures-lite = "2"
 
 [dev-dependencies]
 tempfile.workspace = true

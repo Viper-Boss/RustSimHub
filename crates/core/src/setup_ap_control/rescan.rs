@@ -405,6 +405,14 @@ impl Runtime {
     }
     pub(super) fn rescan_parent_closed(&self, s: &mut Session) -> Result<bool> {
         self.rescan_tick(s, now()?)?;
+        if restarted(&s.record.binding) {
+            if let Some(t) = s.rescan.as_mut() {
+                clear(&self.input, &t.record)?;
+                remove_pending(&self.journal, &t.record)?;
+                t.finished = true;
+            }
+            return Ok(true);
+        }
         if self.rescan_blocks(s)? {
             if let Some(t) = s.rescan.as_ref() {
                 query(&self.input, &self.journal, &t.record)?;

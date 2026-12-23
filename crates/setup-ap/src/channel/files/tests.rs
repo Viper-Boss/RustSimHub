@@ -146,6 +146,7 @@ fn station_terminal_receipt_cannot_be_overwritten_or_forge_https_verification() 
         phase: crate::channel::station::Phase::Ready,
         sample_uptime_ms: t,
         ap_https_verified: false,
+        failure: None,
     };
     assert!(j.finish_trial(&status).is_err());
     status.ap_https_verified = true;

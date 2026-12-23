@@ -15,7 +15,7 @@ let mode='ready',owner=null,challenges=new Map(),parentHash=null,trial=null,comm
 const assets=new Map(['/setup.html','/setup.js','/ap-wifi.js','/password.js','/style.css'].map(p=>[p,new URL('../crates/edge/src/web'+p,import.meta.url)]));
 const cap=()=>mode==='unsupported'?{supported:false,available:false}:mode==='cooldown'?{supported:true,available:false,remaining:7,max_per_parent:8,refusal:'cooldown',cooldown_remaining_ms:2000}:{supported:true,available:true,remaining:8-scans.size,max_per_parent:8,refusal:null};
 const parent=()=>({known:true,available:true,state:'ready',operation_id:OP,request_key_sha256:parentHash,station_trial_api:true,station_save_api:true,credentials_returned:false,cellular_activation:false,expires_in_seconds:120,scan:cap()});
-const trialView=()=>({known:true,operation_id:OP,trial_id:trial.id,state:trial.ok?'ready':'failed',authoritative_result:true,ap_return_verified:true,requires_confirmation:trial.ok,settings_saved:false,credentials_returned:false,cellular_activation:false});
+const trialView=()=>({known:true,operation_id:OP,trial_id:trial.id,state:trial.ok?'ready':'failed',historical:false,...(trial.ok?{}:{failure_reason:'wrong_password'}),authoritative_result:true,ap_return_verified:true,requires_confirmation:trial.ok,settings_saved:false,credentials_returned:false,cellular_activation:false});
 const commitView=()=>({known:true,operation_id:OP,trial_id:trial.id,commit_id:commit,state:'saved',authoritative_result:true,settings_saved:true,credentials_returned:false,cellular_activation:false,not_resubmitted:true});
 function scanView(id){
  const cancelled=scans.get(id)?.cancelled;

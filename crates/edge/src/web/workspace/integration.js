@@ -14,7 +14,7 @@ import { CallTest } from '/call-test.js';
 import { airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
-import { ApConfigurator, apWifiJournal } from '/ap-wifi.js';
+import { ApConfigurator, apWifiJournal, apWifiScanJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
 import { NknProductPanel, nknJournal } from '/nkn-product.js';
@@ -558,8 +558,22 @@ export class DeviceIntegration {
     this.apWifi = new ApConfigurator({
       ...common, discardButton:$('ap-wifi-discard'), ...apWifiJournal(storage), login:() => this.api.loginApproved(),
       blocked:() => !this.real || this.testRunning || this.phoneBusy() || this.wifiBusy || !!this.wifiReceipt() ||
-        (!!this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
+        (!!this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state)),
+      scan:{
+        ...apWifiScanJournal(storage,() => this.api.pin), requireHotspot:true,
+        button:$('ap-wifi-rescan'), note:$('ap-wifi-scan-note'), facts:$('ap-wifi-scan-facts'),
+        snapshot:value => this.showApWifiNetworks(value.networks.map(n => ({...n,selectable:n.security === 'wpa2_personal'})),true)
+      }
     });
+    $('ap-wifi-networks').onchange = event => {
+      if (!event.target.value) return;
+      $('ap-wifi-ssid').value = event.target.value;
+      $('ap-wifi-passphrase').focus();
+    };
+    // Read-only: a phone that rejoins the hotspot sees the original result without a click.
+    const resumeApWifi = () => { if (!document.hidden) void this.apWifi.reconnectQuery(); };
+    window.addEventListener('online', resumeApWifi);
+    document.addEventListener('visibilitychange', resumeApWifi);
     window.addEventListener('pagehide', () => this.apWifi.suspend());
     const getDevicePin = () => this.real && this.api.token ? this.api.pin : null;
     this.clientsPanel = new ClientsPanel({
@@ -2139,7 +2153,7 @@ export class DeviceIntegration {
       void this.readTestCapabilities();
       void this.phone.refresh();
     }
-    if (page === 'wifi-setup') void this.apWifi.open().catch(error => this.toast(error.message, 'info'));
+    if (page === 'wifi-setup') void this.openApWifi().catch(error => this.toast(error.message, 'info'));
     if (page === 'bluetooth') void this.bluetoothPanel.read();
     else this.bluetoothPanel.reset();
     if (page === 'security') void this.loadSecurityPage();
@@ -4188,6 +4202,34 @@ export class DeviceIntegration {
     } finally {
       this.wifiScanBusy=button.disabled=false;
     }
+  }
+  showApWifiNetworks(networks, fresh = false) {
+    const list = $('ap-wifi-networks'), chosen = list.value, names = new Set();
+    const manual = list.options[0];
+    list.replaceChildren(manual);
+    for (const network of networks) {
+      if (!network.selectable || names.has(network.ssid) || names.size === 64) continue;
+      names.add(network.ssid);
+      const option = document.createElement('option');
+      option.value = network.ssid;
+      option.textContent = network.ssid + '（信号 ' + network.strength + '%）';
+      list.append(option);
+    }
+    list.value = names.has(chosen) ? chosen : '';
+    if (fresh) this.apWifiFresh = true;
+  }
+  async openApWifi() {
+    this.apWifiFresh = false;
+    this.showApWifiNetworks([]);
+    $('ap-wifi-scan-note').textContent = '';
+    const epoch = this.viewEpoch;
+    await this.apWifi.open();
+    const usable = () => this.current(epoch) && this.activePage === 'wifi-setup' && !this.apWifiFresh && !this.apWifi.scanRecord;
+    if (!this.real || !this.api.token || !usable()) return;
+    try {
+      const result = checkedWifiCatalogue(await this.api.auth({op:'wifi_networks'}),false);
+      if (usable()) this.showApWifiNetworks(result.networks);
+    } catch { /* The name can always be typed; a missing cache is not an error here. */ }
   }
   wifiReceipt() {
     try {

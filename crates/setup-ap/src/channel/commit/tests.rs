@@ -68,6 +68,7 @@ pub(crate) fn status(intent: Intent, phase: Phase) -> Status {
         checkpoints_cleared: saved,
         guard_released: saved,
         ap_https_verified: phase == Phase::RestoredAp,
+        failure: None,
     }
 }
 #[test]

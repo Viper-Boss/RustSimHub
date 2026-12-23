@@ -2059,6 +2059,21 @@ def verify_workspace(browser):
                 page.wait_for_url('**/#wifi-setup')
                 page.locator('#ap-wifi-begin').click()
                 page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('尚未提交')")
+                if width==390:
+                    # A phone on the hotspot: one confirmed rescan, pick a name, wrong password, reason.
+                    page.once('dialog',lambda dialog:dialog.accept())
+                    page.locator('#ap-wifi-rescan').click()
+                    page.wait_for_function("() => document.querySelector('#ap-wifi-scan-note').textContent.includes('扫描完成')")
+                    assert page.locator('#ap-wifi-networks option').all_inner_texts()==['手动输入名称','Fixture-LAN（信号 71%）']
+                    assert sum(c['op']=='setup_ap_scan_begin' for c in fixture()['calls'])==1
+                    page.locator('#ap-wifi-networks').select_option('Fixture-LAN')
+                    assert page.locator('#ap-wifi-ssid').input_value()=='Fixture-LAN'
+                    page.locator('#ap-wifi-passphrase').fill('wrong-password')
+                    page.locator('#ap-wifi-begin').click()
+                    page.wait_for_function("() => document.querySelector('#ap-wifi-state').textContent.includes('密码很可能不对')")
+                    assert page.locator('#ap-wifi-confirm').is_hidden()
+                    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+                    if os.getenv('RSH_AP_SHOT'): page.screenshot(path=os.environ['RSH_AP_SHOT'],full_page=True)
                 page.locator('#ap-wifi-ssid').fill('Fixture-LAN')
                 page.locator('#ap-wifi-passphrase').fill('synthetic-password')
                 page.locator('#ap-wifi-show').check()

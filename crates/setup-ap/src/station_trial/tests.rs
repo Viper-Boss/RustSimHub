@@ -11,6 +11,7 @@ struct Model {
     ready: bool,
     fail_restore: bool,
     revoke_on_restore: Option<Arc<AtomicBool>>,
+    elapsed: u32,
 }
 struct Network(Arc<Mutex<Model>>);
 impl StationNetwork for Network {
@@ -37,6 +38,9 @@ impl StationNetwork for Network {
         } else {
             Ok(())
         }
+    }
+    fn window_elapsed(&mut self) {
+        self.0.lock().unwrap().elapsed += 1;
     }
 }
 struct Guard(AtomicBool);
@@ -94,6 +98,9 @@ async fn successful_or_failed_test_returns_to_ap_and_never_saves_or_releases_iso
         .unwrap();
         assert_eq!(result, expected);
         assert_eq!(m.lock().unwrap().events, ["begin", "restore"]);
+        // Only a window used up without an answer counts as elapsed.
+        let elapsed = u32::from(!ready && !fail_begin);
+        assert_eq!(m.lock().unwrap().elapsed, elapsed);
     }
 }
 #[tokio::test]

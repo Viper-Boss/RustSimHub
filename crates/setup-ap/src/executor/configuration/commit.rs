@@ -30,6 +30,7 @@ pub(crate) fn status(intent: Intent, phase: Phase) -> Result<Status> {
         checkpoints_cleared: saved,
         guard_released: saved,
         ap_https_verified: phase == Phase::RestoredAp,
+        failure: None,
     };
     s.validate(time, &boot)?;
     Ok(s)
@@ -82,44 +83,53 @@ pub(super) async fn execute<N: Network + CommitProvider, G: Guard + TrialGuard, 
         .checked_sub(channel::uptime_ms()?)
         .ok_or(Error::Denied)?;
     let (cancel, rx) = watch::channel(false);
-    let outcome = {
+    let (outcome, failure) = {
         let mut session = network.commit_session(ap)?;
         let audit = Audit {
             worker,
             intent: intent.clone(),
         };
-        let work = station_commit::run(
-            &mut session,
-            guard,
-            gate,
-            &audit,
-            &credentials,
-            Duration::from_millis(remaining),
-            rx,
-        );
-        tokio::pin!(work);
-        let mut poll = tokio::time::interval(Duration::from_millis(500));
-        poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-        loop {
-            tokio::select! {
-                biased;
-                result=&mut work=>break result,
-                _=poll.tick()=>{
-                    if *stopped.borrow() || stopped.has_changed().is_err()
-                        || !timeout(Duration::from_secs(4),gate.check()).await.is_ok_and(|v|v.is_ok()) {cancel.send_replace(true);}
-                    if let Ok(Some(r))=super::request(worker,&intent.trial.binding) {
-                        if r.cancels(&intent.trial) {cancel.send_replace(true);}
-                    }
-                    // Actual run checks the live Root lease as well. Output failure
-                    // requests cancellation but never drops cleanup responsibility.
-                    if worker.journal.commit_consumed(&intent).unwrap_or(false) {
-                        let publication=status(intent.clone(),Phase::Saving).and_then(|s|worker.output.publish(Slot::StationCommitStatus,&s));
-                        let parent=receipt(&intent.trial.binding,State::Starting,gate.sequence.load(Ordering::SeqCst)).and_then(|s|publish(&worker.output,&s));
-                        if publication.is_err() || parent.is_err() {cancel.send_replace(true);}
+        let outcome = {
+            let work = station_commit::run(
+                &mut session,
+                guard,
+                gate,
+                &audit,
+                &credentials,
+                Duration::from_millis(remaining),
+                rx,
+            );
+            tokio::pin!(work);
+            let mut poll = tokio::time::interval(Duration::from_millis(500));
+            poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                tokio::select! {
+                    biased;
+                    result=&mut work=>break result,
+                    _=poll.tick()=>{
+                        if *stopped.borrow() || stopped.has_changed().is_err()
+                            || !timeout(Duration::from_secs(4),gate.check()).await.is_ok_and(|v|v.is_ok()) {cancel.send_replace(true);}
+                        if let Ok(Some(r))=super::request(worker,&intent.trial.binding) {
+                            if r.cancels(&intent.trial) {cancel.send_replace(true);}
+                        }
+                        // Actual run checks the live Root lease as well. Output failure
+                        // requests cancellation but never drops cleanup responsibility.
+                        if worker.journal.commit_consumed(&intent).unwrap_or(false) {
+                            let publication=status(intent.clone(),Phase::Saving).and_then(|s|worker.output.publish(Slot::StationCommitStatus,&s));
+                            let parent=receipt(&intent.trial.binding,State::Starting,gate.sequence.load(Ordering::SeqCst)).and_then(|s|publish(&worker.output,&s));
+                            if publication.is_err() || parent.is_err() {cancel.send_replace(true);}
+                        }
                     }
                 }
             }
-        }
+        };
+        // A cancelled save proves nothing about the network or the password.
+        let failure = if *cancel.borrow() {
+            None
+        } else {
+            session.failure()
+        };
+        (outcome, failure)
     };
     // Err is possible only before mutation; do not turn a failed admission into
     // a confirmed save. Any consumed intent without proof stays Unknown.
@@ -144,7 +154,12 @@ pub(super) async fn execute<N: Network + CommitProvider, G: Guard + TrialGuard, 
         _ => Phase::Unknown,
     };
     let done = match status(intent.clone(), phase) {
-        Ok(s) => s,
+        Ok(mut s) => {
+            if phase == Phase::RestoredAp {
+                s.failure = failure;
+            }
+            s
+        }
         Err(_) => return Ok(Completion::Unknown),
     };
     // After the engine may have committed, every write failure must retain the

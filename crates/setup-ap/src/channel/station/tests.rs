@@ -76,6 +76,7 @@ fn station_success_requires_https_and_fresh_active_ap_receipt() {
         phase: Phase::Ready,
         sample_uptime_ms: 3000,
         ap_https_verified: true,
+        failure: None,
     };
     assert!(s.validate(3000).is_ok());
     s.sample_uptime_ms = 1999;
@@ -91,4 +92,38 @@ fn station_success_requires_https_and_fresh_active_ap_receipt() {
     assert!(s.validate(18001).is_err());
     s.sample_uptime_ms = 301000;
     assert!(s.validate(301000).is_err());
+}
+#[test]
+fn a_failure_reason_is_finite_only_on_failed_and_old_receipts_still_parse() {
+    let mut s = Status {
+        format: 1,
+        intent: request().intent().unwrap(),
+        phase: Phase::Failed,
+        sample_uptime_ms: 3000,
+        ap_https_verified: true,
+        failure: Some(Failure::WrongPassword),
+    };
+    assert!(s.validate(3000).is_ok());
+    let text = serde_json::to_string(&s).unwrap();
+    assert!(text.contains("\"failure\":\"wrong_password\""));
+    let free = text.replace("wrong_password", "Secrets were required, but not provided");
+    assert!(serde_json::from_str::<Status>(&free).is_err());
+    for (phase, https) in [
+        (Phase::Ready, true),
+        (Phase::Testing, false),
+        (Phase::Unknown, false),
+    ] {
+        s.phase = phase;
+        s.ap_https_verified = https;
+        assert!(s.validate(3000).is_err());
+    }
+    s.phase = Phase::Failed;
+    s.ap_https_verified = true;
+    s.failure = None;
+    let old = serde_json::to_string(&s).unwrap();
+    assert!(!old.contains("failure"));
+    assert!(serde_json::from_str::<Status>(&old)
+        .unwrap()
+        .failure
+        .is_none());
 }

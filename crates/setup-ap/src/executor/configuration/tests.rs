@@ -90,6 +90,8 @@ struct Model {
     commit_unknown: bool,
     commit_blocked: bool,
     commit_uuid: Option<String>,
+    failure: Option<station::Failure>,
+    refuse_station: bool,
 }
 type Shared = Arc<StdMutex<Model>>;
 struct Wifi(Shared);
@@ -136,7 +138,13 @@ impl StationNetwork for Session {
         Ok(())
     }
     async fn usable(&self, _: &StationCredentials) -> Result<bool> {
+        if self.0.lock().unwrap().refuse_station {
+            return Err(Error::Denied);
+        }
         Ok(true)
+    }
+    fn failure(&self) -> Option<station::Failure> {
+        self.0.lock().unwrap().failure
     }
     async fn restore_ap(&mut self, _: &StationCredentials) -> Result<()> {
         let mut m = self.0.lock().unwrap();
@@ -174,6 +182,9 @@ impl crate::station_trial::StationNetwork for CommitSession {
     }
     async fn usable(&self, _: &StationCredentials) -> Result<bool> {
         Ok(true)
+    }
+    fn failure(&self) -> Option<station::Failure> {
+        self.0.lock().unwrap().failure
     }
     async fn restore_ap(&mut self, _: &StationCredentials) -> Result<()> {
         let mut m = self.0.lock().unwrap();
@@ -515,4 +526,54 @@ async fn authority_change_during_return_https_probe_cannot_publish_ready() {
     assert!(s.state == State::Closed);
     let result = f.worker.journal.trial_result(&intent).unwrap().unwrap();
     assert!(result.phase == station::Phase::Unknown && !result.ap_https_verified);
+}
+
+#[tokio::test]
+async fn failure_reason_is_durable_but_never_attached_to_success_cancel_or_unknown() {
+    let reason = Some(station::Failure::WrongPassword);
+    for case in ["failed", "ready", "cancelled", "unknown"] {
+        let f = Fixture::new(15000);
+        let mut req = f.request();
+        let intent = req.intent().unwrap();
+        f.worker.input.publish(Slot::StationRequest, &req).unwrap();
+        let m = Arc::new(StdMutex::new(Model {
+            failure: reason,
+            refuse_station: case != "ready",
+            blocked: case == "cancelled",
+            https_lost_after_restore: case == "unknown",
+            ..Default::default()
+        }));
+        let (mut n, mut g, r) = setup(m.clone());
+        let (tx, rx) = watch::channel(false);
+        let ap = Credentials::generate().unwrap();
+        let monitor = async {
+            wait(&m, "station-begin").await;
+            if case == "cancelled" {
+                req.operation = Operation::Cancel;
+                f.worker.input.publish(Slot::StationRequest, &req).unwrap();
+            }
+            wait(&m, "station-restore").await;
+            tokio::time::sleep(Duration::from_millis(1100)).await;
+            let _ = tx.send(true);
+        };
+        let (result, _) = tokio::join!(
+            timeout(
+                Duration::from_secs(8),
+                execute(&f.worker, &mut n, &mut g, &r, &ap, f.hint.clone(), rx)
+            ),
+            monitor
+        );
+        result.unwrap().unwrap();
+        let done = f.worker.journal.trial_result(&intent).unwrap().unwrap();
+        assert!(
+            done.phase
+                == match case {
+                    "ready" => station::Phase::Ready,
+                    "unknown" => station::Phase::Unknown,
+                    _ => station::Phase::Failed,
+                },
+            "{case}"
+        );
+        assert_eq!(done.failure, reason.filter(|_| case == "failed"), "{case}");
+    }
 }

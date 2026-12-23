@@ -23,6 +23,7 @@ fn ready(j: &Journal, r: &commit::Request) {
         phase: crate::channel::station::Phase::Ready,
         sample_uptime_ms: crate::channel::uptime_ms().unwrap(),
         ap_https_verified: true,
+        failure: None,
     })
     .unwrap();
 }

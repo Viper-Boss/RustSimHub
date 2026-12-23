@@ -161,6 +161,8 @@ async function start(){
 }
 const onOnline=()=>{if(!closed)void wifi.reconnectQuery();};
 globalThis.addEventListener?.('online',onOnline);
+// Phones keep "online" through cellular, so returning to the page is the reliable cue.
+document.addEventListener?.('visibilitychange',()=>{if(!document.hidden)onOnline();});
 globalThis.addEventListener?.('pagehide',()=>{closed=true;pageEpoch++;globalThis.removeEventListener?.('online',onOnline);wifi.suspend();seed=null;token=null;$('setup-password').value='';$('setup-confirm').value='';$('setup-account-go').disabled=true;});
 globalThis.addEventListener?.('pageshow',event=>{if(event.persisted)globalThis.location.reload();});
 void start();

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 const bytes=await readFile(new URL('../crates/edge/src/web/ap-wifi.js',import.meta.url));
-const {ApConfigurator,pendingInput,credentialsInput,refusals,scanPendingInput}=await import('data:text/javascript;base64,'+bytes.toString('base64'));
+const {ApConfigurator,pendingInput,credentialsInput,refusals,failures,scanPendingInput,apWifiScanJournal}=await import('data:text/javascript;base64,'+bytes.toString('base64'));
 const html=await readFile(new URL('../crates/edge/src/web/index.html',import.meta.url),'utf8');
 const app=await readFile(new URL('../crates/edge/src/web/app.js',import.meta.url),'utf8');
 const routes=await readFile(new URL('../crates/edge/src/linux.rs',import.meta.url),'utf8');
@@ -24,7 +24,7 @@ class Element{
  setAttribute(k,v){this.attributes[k]=v;}
  set innerHTML(_){throw Error('Never parse untrusted content as HTML');}
 }
-async function fixture({record=null,hook=null,loginHook=null,storageError=false,blocked=false,created=false,bootstrap=false,archiveError=false,scanning=false,retainedScan=null,scanCapability=null,scanWriteError=false,approveScan=true}={}){
+async function fixture({record=null,hook=null,loginHook=null,storageError=false,blocked=false,created=false,bootstrap=false,archiveError=false,scanning=false,retainedScan=null,scanCapability=null,scanWriteError=false,approveScan=true,requireHotspot=false}={}){
  fixtureCount++;let domain=HASH;
  const elements=new Map(ids.map(id=>[id,new Element()])),calls=[],archives=[];let storage=clone(record),authenticated=false,now=0,phase='ready',failWrite=false;
  let scanStore=clone(retainedScan);const snapshots=[],scanButton=new Element(),scanNote=new Element(),scanFacts=new Element();
@@ -55,7 +55,7 @@ async function fixture({record=null,hook=null,loginHook=null,storageError=false,
   loadPending:async()=>{if(storageError)throw Error('storage unavailable');return clone(storage);},
   savePending:async(next,expected)=>{if(failWrite)throw Error('storage failed');assert.equal(storage?.id??null,expected?.id??null);assert.equal(storage?.revision??null,expected?.revision??null);pendingInput(next);assert(!JSON.stringify(next).includes(PASS)&&!JSON.stringify(next).includes(SSID));storage=clone(next);},
   archivePending:async value=>{if(archiveError)throw Error("archive unavailable");archives.push(clone(value));},blocked:()=>blocked,
-  scan:scanning?{domain:()=>domain,button:scanButton,note:scanNote,facts:scanFacts,load:async()=>clone(scanStore),save:async(v,expected)=>{if(scanWriteError)throw Error('scan storage unavailable');assert.deepEqual(scanPendingInput(scanStore,HASH),expected);scanStore=clone(v);},snapshot:v=>snapshots.push(clone(v))}:null});
+  scan:scanning?{requireHotspot,domain:()=>domain,button:scanButton,note:scanNote,facts:scanFacts,load:async()=>clone(scanStore),save:async(v,expected)=>{if(scanWriteError)throw Error('scan storage unavailable');assert.deepEqual(scanPendingInput(scanStore,HASH),expected);scanStore=clone(v);},snapshot:v=>snapshots.push(clone(v))}:null});
  await panel.initialize();await panel.open();
  return {panel,calls,archives,snapshots,scanButton,scanNote,scanFacts,changeDevice:()=>{domain='b'.repeat(64);},replaceScan:v=>{scanStore=clone(v);},scanStore:()=>clone(scanStore),scanReply,$:id=>elements.get(id),storage:()=>clone(storage),replace:v=>{storage=clone(v);},failWrites:()=>{failWrite=true;},defaults,parent,trial,commit,
   fill:()=>{elements.get('ap-wifi-ssid').value=SSID;elements.get('ap-wifi-passphrase').value=PASS;},click:id=>elements.get('ap-wifi-'+id).onclick(),reopen:async()=>{panel.suspend();await panel.open();}};
@@ -441,3 +441,100 @@ console.log(`WEB3-AP: ${fixtureCount} actual-controller fixtures completed; stal
  assert.equal(f.scanStore(),null);
 }
 console.log('WEB3-AP extended checks: transient retry, 6-error cap, orphaned not_found close recovery, and reconnectQuery guards passed.');
+
+// A verified failure names its cause and next step; unknown text is never relayed.
+for(const [reason,text] of Object.entries(failures)){
+ const f=await fixture({hook:async(c,x)=>c.op==='setup_ap_wifi_status'?x.trial(c,'failed',{failure_reason:reason,historical:false}):x.defaults(c)});
+ f.fill();await f.click('begin');assert.equal(f.panel.phase,'failed');
+ assert.equal(f.$('ap-wifi-state').textContent,'未能连接，设备已返回热点。'+text);
+ assert(!f.$('ap-wifi-begin').hidden&&!f.$('ap-wifi-begin').disabled);assert.equal(f.$('ap-wifi-ssid').value,SSID);
+ // The same result is still there after the page was closed and reopened.
+ await f.reopen();assert.equal(f.$('ap-wifi-state').textContent,'未能连接，设备已返回热点。'+text);
+ assert.equal(f.calls.filter(c=>c.op==='setup_ap_wifi_begin').length,1);
+}
+for(const reason of [undefined,null,7,'__proto__','org.freedesktop.NetworkManager secrets']){
+ const f=await fixture({hook:async(c,x)=>c.op==='setup_ap_wifi_status'?x.trial(c,'failed',{failure_reason:reason,historical:false}):x.defaults(c)});
+ f.fill();await f.click('begin');assert.equal(f.panel.phase,'failed');
+ assert.equal(f.$('ap-wifi-state').textContent,'未能连接，设备已返回热点。请检查密码后重新试连。');
+}
+// A retry after a failure does not carry the old reason.
+{
+ let first=null;const f=await fixture({hook:async(c,x)=>{if(c.op==='setup_ap_wifi_status'){first??=c.trial_id;return c.trial_id===first?x.trial(c,'failed',{failure_reason:'wrong_password',historical:false}):x.trial(c,'failed',{historical:false});}return x.defaults(c);}});
+ f.fill();await f.click('begin');assert.match(f.$('ap-wifi-state').textContent,/密码很可能不对/);
+ f.fill();await f.click('begin');assert.doesNotMatch(f.$('ap-wifi-state').textContent,/密码很可能不对/);
+}
+{
+ const f=await fixture({hook:async(c,x)=>c.op==='setup_ap_wifi_commit_status'?x.commit(c,'restored_ap',{failure_reason:'network_not_found',historical:false}):x.defaults(c)});
+ f.fill();await f.click('begin');await f.click('confirm');assert.equal(f.panel.phase,'restored_ap');
+ assert(f.$('ap-wifi-state').textContent.startsWith('保存未完成，设备已返回配置热点。'+failures.network_not_found));assert(!f.$('ap-wifi-confirm').hidden);
+}
+// The radio leaves the hotspot for the test: the phone loses the device for 30 s, then the
+// same operation is read once it is back. Nothing is submitted twice.
+{
+ let n=0;const f=await fixture({hook:async(c,x)=>{if(c.op==='setup_ap_wifi_status'){if(++n<=30)throw Error('network down');return x.trial(c,'failed',{failure_reason:'wrong_password',historical:false});}return x.defaults(c);}});
+ f.fill();await f.click('begin');assert.equal(n,31);assert.equal(f.panel.phase,'failed');assert.match(f.$('ap-wifi-state').textContent,/密码很可能不对/);
+ assert.equal(f.calls.filter(c=>c.op==='setup_ap_wifi_begin').length,1);
+}
+// Never back within the window: bounded, honest, and the reconnect cue reads the result.
+{
+ let down=true,n=0;const f=await fixture({hook:async(c,x)=>{if(c.op==='setup_ap_wifi_status'){n++;if(down)throw Error('network down');return x.trial(c,'ready');}return x.defaults(c);}});
+ f.fill();await f.click('begin');assert.equal(n,60);assert.equal(f.panel.phase,'unknown');assert.match(f.$('ap-wifi-state').textContent,/还没有查到结果/);
+ assert(!f.$('ap-wifi-query').hidden);down=false;await f.panel.reconnectQuery();assert.equal(f.panel.phase,'trial_ready');
+ assert.equal(f.calls.filter(c=>c.op==='setup_ap_wifi_begin').length,1);
+}
+// A wrong record is not a lost connection: stop at once.
+{
+ let n=0;const f=await fixture({hook:async(c,x)=>{if(c.op==='setup_ap_wifi_status'){n++;return x.trial(c,'ready',{cellular_activation:true});}return x.defaults(c);}});
+ f.fill();await f.click('begin');assert.equal(n,1);assert.equal(f.panel.phase,'unknown');
+}
+// Power loss or expiry ended the session: the stored result stays readable, with no dead retry.
+for(const [state,extra,text] of [
+ ['failed',{failure_reason:'wrong_password'},/没有保存。上次试连失败：密码很可能不对/],
+ ['failed',{},/上次试连失败：未能连接/],
+ ['ready',{requires_confirmation:false},/试连成功，但没有确认保存/],
+ ['unknown',{},/没有得到确认结果，Wi-Fi 没有保存/],
+]){
+ let ended=false;const f=await fixture({hook:async(c,x)=>{
+  if(c.op==='setup_ap_wifi_status')return ended?x.trial(c,state,{...extra,historical:true}):x.trial(c,'testing');
+  if(c.op==='setup_ap_operation_status'&&ended)return {...x.parent(),state:'closed',historical:true,station_trial_api:false,station_save_api:false};
+  return x.defaults(c);
+ }});f.fill();await f.click('begin');ended=true;await f.reopen();
+ assert.equal(f.panel.phase,'closed',state);assert.match(f.$('ap-wifi-state').textContent,text);
+ assert(f.$('ap-wifi-begin').hidden&&f.$('ap-wifi-confirm').hidden&&!f.$('ap-wifi-finish').hidden);
+ await f.click('finish');assert.equal(f.storage(),null);assert.equal(f.archives.length,1);
+}
+{
+ let ended=false;const f=await fixture({hook:async(c,x)=>{
+  if(c.op==='setup_ap_wifi_status')return x.trial(c,ended?'failed':'testing',{historical:ended});
+  if(c.op==='setup_ap_operation_status'&&ended)return {...x.parent(),state:'closing',station_trial_api:false,station_save_api:false};
+  return x.defaults(c);
+ }});f.fill();await f.click('begin');ended=true;await f.reopen();
+ assert.equal(f.panel.phase,'closing');assert(f.$('ap-wifi-begin').hidden);
+}
+// Power lost during a save: the session is over, and an unknown save is never called saved or not saved.
+{
+ let ended=false;const f=await fixture({hook:async(c,x)=>{
+  if(c.op==='setup_ap_wifi_commit_status')return x.commit(c,ended?'unknown':'saving',{historical:ended});
+  if(c.op==='setup_ap_operation_status'&&ended)return {...x.parent(),state:'closed',historical:true,station_trial_api:false,station_save_api:false};
+  return x.defaults(c);
+ }});f.fill();await f.click('begin');f.fill();await f.click('confirm');ended=true;await f.reopen();
+ assert.equal(f.panel.phase,'closed');assert.match(f.$('ap-wifi-state').textContent,/不能确定是否已保存.*先查看设备当前的 Wi-Fi/);
+ assert(f.$('ap-wifi-begin').hidden&&f.$('ap-wifi-confirm').hidden);
+}
+// Console page: refresh never opens a hotspot by itself, and works for a phone that joined one.
+{
+ const f=await fixture({scanning:true,requireHotspot:true,created:true});await f.scanButton.onclick();
+ assert.deepEqual(f.calls.map(c=>c.op),['setup_ap_status']);assert.match(f.scanNote.textContent,/还没有开启/);assert.equal(f.storage(),null);
+ const g=await fixture({scanning:true,requireHotspot:true});await g.scanButton.onclick();
+ assert.equal(g.calls.filter(c=>c.op==='setup_ap_scan_begin').length,1);assert.equal(g.calls.filter(c=>c.op==='setup_ap_start').length,0);
+ assert.equal(g.storage().source,'existing');assert.match(g.scanNote.textContent,/扫描完成/);
+}
+{
+ const rows=new Map(),journal=apWifiScanJournal({stored:async k=>rows.get(k),atomicStored:async(k,change)=>{rows.set(k,change(rows.get(k)));}},()=>HASH);
+ const r=scanPendingInput({format:2,cancel_sent:false,device_key:HASH,operation_id:OP,request_key_sha256:HASH,scan_id:webcrypto.randomUUID()},HASH);
+ assert.equal(await journal.load(),undefined);await journal.save(r,null);assert.deepEqual(await journal.load(),r);
+ await assert.rejects(journal.save(null,null),/另一页面/);await assert.rejects(journal.save(null,{...r,cancel_sent:true}),/另一页面/);
+ await journal.save(null,r);assert.equal(await journal.load(),null);assert.deepEqual([...rows.keys()],['ap-wifi-scan:'+HASH]);
+}
+assert(integration.includes("visibilitychange', resumeApWifi")&&integration.includes("addEventListener('online', resumeApWifi)"));
+console.log('AP Wi-Fi failure reasons, long disconnects, ended sessions and console rescan passed.');

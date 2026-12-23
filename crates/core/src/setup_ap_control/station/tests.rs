@@ -84,6 +84,7 @@ pub(in crate::setup_ap_control) fn root(
         phase,
         sample_uptime_ms: now().unwrap(),
         ap_https_verified: matches!(phase, Phase::Ready | Phase::Failed),
+        failure: None,
     };
     change(&mut s);
     f.runtime.output.publish(Slot::StationStatus, &s).unwrap();
@@ -469,4 +470,69 @@ async fn publication_failure_consumes_intent_and_does_not_persist_password() {
         .read(Slot::StationRequest)
         .unwrap()
         .is_none());
+}
+#[tokio::test]
+async fn failure_reason_survives_phone_loss_parent_close_and_core_restart() {
+    use rustsimhub_setup_ap::channel::station::Failure;
+    let f = ready(true).await;
+    let operation = hint(&f).binding.request_id;
+    begin(&f, ID, PASS).await.unwrap();
+    // Nobody is asking: the phone dropped off the hotspot while the radio was away.
+    root(&f, Phase::Failed, |s| {
+        s.failure = Some(Failure::WrongPassword)
+    });
+    f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+    let result = query(&f, ID).await.unwrap();
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["failure_reason"], "wrong_password");
+    assert_eq!(result["historical"], false);
+    root_status(&f, State::Closed, |_| {});
+    f.runtime.tick(f.auth.clone(), &Quiet).await.unwrap();
+    // As after a power loss: a new Core has only the durable journal.
+    let runtime = Runtime::with_coordination(
+        f.runtime.input.clone(),
+        f.runtime.output.clone(),
+        f.runtime.journal.clone(),
+        Arc::new(crate::coordination::Coordination::default()),
+    )
+    .unwrap();
+    let result = runtime
+        .station_status(f.auth.clone(), f.token.clone(), operation, ID.into())
+        .await
+        .unwrap();
+    assert_eq!(result["state"], "failed");
+    assert_eq!(result["failure_reason"], "wrong_password");
+    assert_eq!(result["historical"], true);
+    assert_eq!(result["settings_saved"], false);
+    assert!(runtime.coordination.network().is_ok());
+    assert_no_secrets(&f);
+}
+#[tokio::test]
+async fn cancelled_or_unnamed_failures_never_show_a_reason() {
+    use rustsimhub_setup_ap::channel::station::Failure;
+    let f = ready(true).await;
+    begin(&f, ID, PASS).await.unwrap();
+    f.runtime
+        .station_cancel(
+            f.auth.clone(),
+            f.token.clone(),
+            hint(&f).binding.request_id,
+            ID.into(),
+        )
+        .await
+        .unwrap();
+    root(&f, Phase::Failed, |s| {
+        s.failure = Some(Failure::WrongPassword)
+    });
+    let result = query(&f, ID).await.unwrap();
+    assert_eq!(result["state"], "cancelled");
+    assert!(result.get("failure_reason").is_none());
+    begin(&f, OTHER, PASS).await.unwrap();
+    // A reason on anything but a verified failure is not a valid Root receipt.
+    root(&f, Phase::Ready, |s| s.failure = Some(Failure::NoAddress));
+    assert_eq!(query(&f, OTHER).await.unwrap()["state"], "testing");
+    root(&f, Phase::Failed, |_| {});
+    let result = query(&f, OTHER).await.unwrap();
+    assert_eq!(result["state"], "failed");
+    assert!(result.get("failure_reason").is_none());
 }
