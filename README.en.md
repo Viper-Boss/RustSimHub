@@ -101,7 +101,7 @@ If the stick **already runs RustSimHub**, start with USB.
 
 Use **Network** to set a monthly data allowance and reset day. On the dashboard, select CPU, memory or temperature to see trends. Check free space on the application partition before an update. [Network diagnostics](docs/network-diagnostics.md) · [Device monitoring](docs/VALIDATION-FIRMWARE-HEALTH.md)
 
-If the stick **still runs factory firmware**, identify the board, verify a full backup and confirm the recovery procedure first. Boards with the same chipset can have different partition layouts and voice profiles. Use files that match your board. [Hardware baseline](docs/HARDWARE-BASELINE.md) · [Installation package](docs/generic-flash-pack.md) · [Setup and maintenance](docs/release/web5-local-operations.md)
+If the stick **still runs factory firmware**, identify the board, verify a full backup and confirm the recovery procedure first. Boards with the same chipset can have different partition layouts and voice profiles. Use files that match your board. [Hardware baseline](docs/HARDWARE-BASELINE.md) · [Install, upgrade and recover](docs/release/install-and-recover.en.md) · [Known limitations](docs/release/known-limitations.md) · [Installation package](docs/generic-flash-pack.md)
 
 ## Pair with NasSimHub
 
