@@ -10,6 +10,9 @@ fn pcm_relay_messages_are_bounded_and_reject_identity_or_authority_fields() {
     };
     let open = json!({"op":"airsim_pcm_open","preface":"AIRSIMVWL1 1 nonce signature\n","peer":"192.168.1.2"});
     assert!(parse_auth_request(&request(open.clone())).is_ok());
+    let mut bound = open.clone();
+    bound["preface"] = json!("AIRSIMVWL2 1 nonce signature YWdlbnQKYmFja2VuZAphbmRyb2lk+/=\n");
+    assert!(parse_auth_request(&request(bound)).is_ok());
     for (field, value) in [
         ("preface", json!("x".repeat(1025))),
         ("preface", json!("AIRSIMVWL1 1 nonce signature\r\n")),

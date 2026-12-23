@@ -1449,7 +1449,7 @@ async fn serve_inner_media(
         sender.clone(),
         gateway_calls.clone(),
     ) {
-        Ok(controller) => Some(controller),
+        Ok(controller) => Some(controller.with_metrics(metrics.clone())),
         Err(_) => {
             eprintln!("airsim gateway unavailable: private state could not be loaded");
             None
@@ -1458,7 +1458,7 @@ async fn serve_inner_media(
     let nas_bluetooth =
         match crate::airsim::Controller::open_nas(&forwarding_state, sender.clone(), gateway_calls)
         {
-            Ok(controller) => Some(controller.with_nas_metrics(metrics.clone())),
+            Ok(controller) => Some(controller.with_metrics(metrics.clone())),
             Err(_) => {
                 eprintln!("NasSimHub Bluetooth unavailable: private state could not be loaded");
                 None

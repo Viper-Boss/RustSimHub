@@ -5,6 +5,9 @@ use super::*;
 use std::time::Instant;
 
 const LIFETIME: Duration = Duration::from_secs(2);
+/// How long a reconnecting phone waits for its own broken link to release the
+/// one media session. That link notices within one 250 ms pulse.
+const HANDOVER: Duration = Duration::from_secs(3);
 
 /// Fixed local diagnostics only; no phone/lease/key/preface content is logged.
 fn denied(stage: &'static str) -> Error {
@@ -20,11 +23,19 @@ pub(super) struct State {
     session: String,
     issued: bool,
     activate_until: Instant,
+    /// Set for a call-bound link: until then a busy media session is awaited.
+    handover_until: Option<Instant>,
 }
 #[cfg(test)]
 impl State {
     pub(super) fn expire_for_test(&mut self) {
         self.until = Instant::now() - Duration::from_millis(1);
+    }
+    pub(super) fn expire_handover_for_test(&mut self) {
+        self.handover_until = Some(Instant::now() - Duration::from_millis(1));
+    }
+    pub(super) fn set_pairing_for_test(&mut self, owner: &str) -> String {
+        std::mem::replace(&mut self.pairing, owner.into())
     }
     pub(super) fn expire_activation_for_test(&mut self) {
         self.activate_until = Instant::now() - Duration::from_millis(1);
@@ -41,6 +52,7 @@ fn context<'a>(
         expected_line: None,
         observed_sim: None,
         nas_scope: false,
+        metrics: None,
         auth,
         seed: inner.seed.as_ref(),
         session: &mut inner.session,
@@ -68,23 +80,44 @@ pub(super) fn process(
     }
     match command {
         AuthCommand::AirsimPcmOpen { preface, peer } => {
-            if inner.pcm.is_some() {
+            let occupied = || {
                 eprintln!("airsim_pcm_denied stage=occupied");
-                return Err(Error::Busy);
+                Error::Busy
+            };
+            let bound = preface.starts_with(rustsimhub_airsim::PCM_CALL_MAGIC);
+            if inner.pcm.is_some() && !bound {
+                return Err(occupied());
             }
-            let pairing = inner
-                .gateway
-                .authenticate_pcm(
-                    &preface,
-                    peer.parse().map_err(|_| Error::InvalidInput)?,
-                    now_ms().div_euclid(1000),
-                )
-                .ok_or_else(|| denied("authentication"))?;
+            let peer = peer.parse().map_err(|_| Error::InvalidInput)?;
+            let now = now_ms().div_euclid(1000);
+            let (pairing, wanted) = if bound {
+                inner
+                    .gateway
+                    .authenticate_pcm_call(&preface, peer, now)
+                    .map(|(pairing, call)| (pairing, Some(call)))
+            } else {
+                inner
+                    .gateway
+                    .authenticate_pcm(&preface, peer, now)
+                    .map(|pairing| (pairing, None))
+            }
+            .ok_or_else(|| denied("authentication"))?;
             let Some((owner, lease, _)) = inner.call_book.lease.clone() else {
                 return Err(denied("no_owned_call"));
             };
             if owner != pairing {
                 return Err(denied("foreign_owner"));
+            }
+            if wanted.is_some_and(|call| call != lease.call_id) {
+                return Err(denied("other_call"));
+            }
+            // Only the phone and call the occupied slot belongs to may take it over.
+            if inner
+                .pcm
+                .as_ref()
+                .is_some_and(|s| s.pairing != pairing || s.call != lease.call_id)
+            {
+                return Err(occupied());
             }
             let mut core = context(controller, inner, auth, runtime);
             let token = core.token().map_err(|_| denied("gateway_authority"))?;
@@ -93,6 +126,16 @@ pub(super) fn process(
             let ticket = hex(&random::<16>()?);
             let session = hex(&random::<16>()?);
             let rate = inner.pcm_rate;
+            // Reconnecting while it still rings does not restart that deadline.
+            let activate_until = inner
+                .pcm
+                .as_ref()
+                .filter(|s| !s.issued)
+                .map_or(Instant::now() + Duration::from_secs(90), |s| {
+                    s.activate_until
+                });
+            // Replacing the slot retires the old ticket: the old link's next
+            // pulse fails, which closes it and its media session.
             inner.pcm = Some(State {
                 ticket: ticket.clone(),
                 pairing,
@@ -101,7 +144,8 @@ pub(super) fn process(
                 until: Instant::now() + LIFETIME,
                 session: session.clone(),
                 issued: false,
-                activate_until: Instant::now() + Duration::from_secs(90),
+                activate_until,
+                handover_until: bound.then(|| Instant::now() + HANDOVER),
             });
             Ok(json!({"ticket": ticket, "session": session, "pcm_rate": rate, "waiting": true}))
         }
@@ -119,6 +163,7 @@ pub(super) fn process(
             let call = state.call.clone();
             let issued = state.issued;
             let activate_until = state.activate_until;
+            let handover = state.handover_until.is_some_and(|t| Instant::now() < t);
             if !issued && Instant::now() >= activate_until {
                 inner.pcm = None;
                 return Err(denied("activation_deadline"));
@@ -172,13 +217,18 @@ pub(super) fn process(
             }
             let credentials = if !issued {
                 let peer_key = random::<32>()?;
-                let value = core
-                    .call(AuthCommand::IssueMedia {
-                        token: token.to_string(),
-                        lease,
-                        peer_key,
-                    })
-                    .map_err(|_| denied("media_grant"))?;
+                let issued = core.call(AuthCommand::IssueMedia {
+                    token: token.to_string(),
+                    lease,
+                    peer_key,
+                });
+                // The lease was just checked, so a refusal here means that the
+                // replaced link has not released the media session yet.
+                if issued.is_err() && handover {
+                    inner.pcm.as_mut().ok_or(Error::Forbidden)?.until = Instant::now() + LIFETIME;
+                    return Ok(json!({"active": false, "waiting": true}));
+                }
+                let value = issued.map_err(|_| denied("media_grant"))?;
                 let credentials: rustsimhub_media::protocol::Credentials =
                     serde_json::from_value(value).map_err(|_| denied("credentials_shape"))?;
                 if credentials.peer_key != peer_key {

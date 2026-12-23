@@ -13,11 +13,11 @@
 //! goes away the lease expires and Core's own cleanup ends the call.
 //! PCM credentials use the same active-call/media checks as browser audio.
 use rustsimhub_airsim::{
-    BackendError, Call, CallAction, Gateway, Line, Message, Outcome, Phase, Poll, Request, State,
-    EVENT_POLL_PERIOD_MS,
+    BackendError, Call, CallAction, Gateway, Line, Message, Outcome, Phase, Poll, Request, Signal,
+    State, EVENT_POLL_PERIOD_MS,
 };
 use rustsimhub_auth::{Auth, Error};
-use rustsimhub_domain::{CallLease, InboxCursor};
+use rustsimhub_domain::{CallLease, CallLeases, InboxCursor};
 use rustsimhub_policy::{Kind, Scope};
 use rustsimhub_storage::LineStatus;
 use rustsimhub_wire::AuthCommand;
@@ -100,6 +100,7 @@ struct Seen {
     phase: Phase,
     created_ms: i64,
     updated_ms: i64,
+    connected_ms: Option<i64>,
     ended_ms: Option<i64>,
     answered: bool,
 }
@@ -130,7 +131,26 @@ pub(crate) struct Controller {
     sender: Option<crate::sender::Controller>,
     calls: Option<Arc<dyn CallPort>>,
     single_peer: bool,
-    nas_metrics: Option<crate::observer::Metrics>,
+    metrics: Option<crate::observer::Metrics>,
+}
+
+/// Bars for the paired phone, on the console's scale, from a live reading of
+/// this exact line only.
+fn line_signal(metrics: Option<&crate::observer::Metrics>, line: u64) -> Option<Signal> {
+    let stats = metrics?.lock().ok()?;
+    let (radio, age) = stats.radio_with_age(rustsimhub_domain::LineEpoch(line))?;
+    let level = match (radio.signal_rsrp(), radio.signal_percent()) {
+        (Some(rsrp), _) => [-115, -105, -95, -85]
+            .iter()
+            .filter(|s| rsrp >= **s)
+            .count(),
+        (None, Some(percent)) => [1, 25, 50, 75].iter().filter(|s| percent >= **s).count(),
+        (None, None) => return None,
+    };
+    Some(Signal {
+        level: level as u8,
+        observed_ms: now_ms() - age.as_millis() as i64,
+    })
 }
 
 // Export only live, line-bound radio facts. An LTE radio is not evidence
@@ -279,6 +299,7 @@ struct Core<'a> {
     expected_line: Option<u64>,
     observed_sim: Option<(u64, LineStatus)>,
     nas_scope: bool,
+    metrics: Option<&'a crate::observer::Metrics>,
     auth: &'a Arc<Mutex<Auth>>,
     seed: Option<&'a Zeroizing<[u8; 32]>>,
     session: &'a mut Option<Zeroizing<String>>,
@@ -481,6 +502,9 @@ impl Core<'_> {
                         }
                     }
                     if seen.phase != phase {
+                        if phase == Phase::Active {
+                            seen.connected_ms.get_or_insert(now);
+                        }
                         seen.phase = phase;
                         seen.updated_ms = now;
                     }
@@ -503,6 +527,8 @@ impl Core<'_> {
                         phase,
                         created_ms: now,
                         updated_ms: now,
+                        // Already active when first seen: answered earlier, unknown when.
+                        connected_ms: None,
                         ended_ms: None,
                         answered: phase == Phase::Active,
                     });
@@ -542,6 +568,7 @@ impl Core<'_> {
             number: c.number.clone(),
             created_ms: c.created_ms,
             updated_ms: c.updated_ms,
+            connected_ms: c.connected_ms,
             ended_ms: c.ended_ms,
             missed: c.incoming && c.ended_ms.is_some() && !c.answered,
         };
@@ -621,6 +648,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
             manufacturer: "RustSimHub".into(),
             model: text("model"),
             firmware: text("firmware_version"),
+            signal: line_signal(self.metrics, view.line.0),
             registered: view.status == LineStatus::Ready,
             searching: view.status == LineStatus::Observing,
             line_epoch: view.line.0,
@@ -683,6 +711,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
                 phase: Phase::Dialing,
                 created_ms: now,
                 updated_ms: now,
+                connected_ms: None,
                 ended_ms: None,
                 answered: false,
             });
@@ -694,6 +723,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
             number,
             created_ms: now,
             updated_ms: now,
+            connected_ms: None,
             ended_ms: None,
             missed: false,
         })
@@ -883,8 +913,8 @@ impl Controller {
         Self::open_gateway(state.join(FILE), sender, calls, false)
     }
 
-    pub(crate) fn with_nas_metrics(mut self, metrics: crate::observer::Metrics) -> Self {
-        self.nas_metrics = Some(metrics);
+    pub(crate) fn with_metrics(mut self, metrics: crate::observer::Metrics) -> Self {
+        self.metrics = Some(metrics);
         self
     }
 
@@ -960,7 +990,7 @@ impl Controller {
             sender,
             calls,
             single_peer,
-            nas_metrics: None,
+            metrics: None,
         })
     }
 
@@ -1179,9 +1209,21 @@ impl Controller {
                 peer,
             } => {
                 let peer: IpAddr = peer.parse().map_err(|_| Error::InvalidInput)?;
-                let known: Vec<String> =
-                    inner.gateway.pairings().into_iter().map(|p| p.id).collect();
-                let response = inner.gateway.pairing(
+                let known: Vec<(String, i64)> = inner
+                    .gateway
+                    .pairings()
+                    .into_iter()
+                    .map(|p| (p.id, p.created_ms))
+                    .collect();
+                // A phone that went quiet stops renewing its lease; it may then
+                // pair again even though it never ended the call.
+                let controlling = inner
+                    .call_book
+                    .lease
+                    .as_ref()
+                    .filter(|(_, _, renewed)| now_ms() - renewed < CallLeases::TTL_MS as i64)
+                    .map(|(owner, _, _)| owner.clone());
+                let response = inner.gateway.pairing_during(
                     &Request {
                         method: &method,
                         target: &target,
@@ -1193,21 +1235,27 @@ impl Controller {
                         peer,
                     },
                     now_ms(),
+                    controlling.as_deref(),
                 );
+                // Pairing an installation again keeps its ID, not its history.
                 let added: Vec<String> = inner
                     .gateway
                     .pairings()
                     .into_iter()
-                    .map(|p| p.id)
-                    .filter(|id| !known.contains(id))
+                    .map(|p| (p.id, p.created_ms))
+                    .filter(|pairing| !known.contains(pairing))
+                    .map(|(id, _)| id)
                     .collect();
                 for id in added {
+                    inner.baselines.remove(&id);
+                    inner.polls.retain(|_, (poll, _)| poll.pairing_id != id);
                     // Messages that arrived before pairing are never shown to the phone.
                     // Without a starting point the pairing shows none at all.
                     let mut core = Core {
                         expected_line: None,
                         observed_sim: None,
                         nas_scope: self.single_peer,
+                        metrics: None,
                         auth,
                         seed: inner.seed.as_ref(),
                         session: &mut inner.session,
@@ -1264,6 +1312,7 @@ impl Controller {
                     expected_line: None,
                     observed_sim: None,
                     nas_scope: self.single_peer,
+                    metrics: self.metrics.as_ref(),
                     auth,
                     seed: seed.as_ref(),
                     session,
@@ -1292,7 +1341,7 @@ impl Controller {
                         if self.single_peer && target == "/api/status" && response.status == 200 {
                             response.body["pcm_rate"] = json!(pcm_rate);
                             nas_sim(&mut response.body, core.observed_sim);
-                            nas_radio(&mut response.body, self.nas_metrics.as_ref());
+                            nas_radio(&mut response.body, self.metrics.as_ref());
                             response.body["read_sync"] = json!(1);
                             if let Some((epoch, LineStatus::Ready)) = core.observed_sim {
                                 if response.body["phone_number"]
@@ -1368,6 +1417,7 @@ impl Controller {
                     expected_line: None,
                     observed_sim: None,
                     nas_scope: self.single_peer,
+                    metrics: None,
                     auth,
                     seed: seed.as_ref(),
                     session,

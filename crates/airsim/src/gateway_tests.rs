@@ -34,6 +34,7 @@ fn call(id: &str, incoming: bool, phase: Phase) -> Call {
         number: "10010".into(),
         created_ms: NOW_MS - 5000,
         updated_ms: NOW_MS,
+        connected_ms: None,
         ended_ms: None,
         missed: false,
     }
@@ -53,6 +54,10 @@ impl Backend for Fake {
             operator: "synthetic-operator".into(),
             registered: true,
             signal_dbm: Some(-90),
+            signal: Some(Signal {
+                level: 3,
+                observed_ms: NOW_MS - 1000,
+            }),
             iccid: "synthetic-iccid".into(),
             line_epoch: 3,
             ..Line::default()
@@ -233,13 +238,26 @@ fn gateway() -> Gateway {
 
 /// Runs the app's manual pairing against an open window.
 fn pair_with(g: &mut Gateway, code: &str, secret: [u8; 32]) -> Response {
+    pair_as(g, code, secret, None, None)
+}
+/// The same for an app that names its installation, maybe during a call.
+fn pair_as(
+    g: &mut Gateway,
+    code: &str,
+    secret: [u8; 32],
+    client_id: Option<&str>,
+    controlling: Option<&str>,
+) -> Response {
     let info = g.pairing(&plain("GET", "/pair/v1/info", b"", PEER), NOW_MS);
     assert_eq!(info.status, 200, "{info:?}");
     let session = info.body["session_id"].as_str().unwrap().to_owned();
     let server = decode_base64url(info.body["server_public_key"].as_str().unwrap()).unwrap();
     let client = StaticSecret::from([5u8; 32]);
-    let registration = json!({"vowlan_secret": base64url(&secret), "device_id": "synthetic-device-AB12",
+    let mut registration = json!({"vowlan_secret": base64url(&secret), "device_id": "synthetic-device-AB12",
         "apns_token": "must-not-be-kept"});
+    if let Some(client_id) = client_id {
+        registration["pairing_client_id"] = client_id.into();
+    }
     let sealed = seal_registration(
         &client,
         &server,
@@ -253,7 +271,7 @@ fn pair_with(g: &mut Gateway, code: &str, secret: [u8; 32]) -> Response {
         "client_public_key": base64url(PublicKey::from(&client).as_bytes()),
         "sealed_registration": base64url(&sealed), "want_direct_route": true})
     .to_string();
-    let response = g.pairing(
+    let response = g.pairing_during(
         &Request {
             method: "POST",
             target: "/pair/v1/claim",
@@ -265,6 +283,7 @@ fn pair_with(g: &mut Gateway, code: &str, secret: [u8; 32]) -> Response {
             peer: PEER,
         },
         NOW_MS,
+        controlling,
     );
     if response.status == 200 {
         assert_eq!(
@@ -965,4 +984,267 @@ fn helpers_follow_the_reference_behaviour() {
         airsim_state(&call("c", false, Phase::Connecting)),
         "alerting"
     );
+}
+
+const CLIENT: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
+
+#[test]
+fn pairing_an_installation_again_replaces_only_its_own_pairing() {
+    let mut g = gateway();
+    let pair = |g: &mut Gateway, secret, client: Option<&str>, controlling: Option<&str>| {
+        let (code, _) = g.open_window(NOW).unwrap();
+        pair_as(g, &code, secret, client, controlling)
+    };
+    g.open_window(NOW).unwrap();
+    assert_eq!(
+        g.pairing(&plain("GET", "/pair/v1/info", b"", PEER), NOW_MS)
+            .body["capabilities"]["pairing_client_id"],
+        1
+    );
+    assert_eq!(pair(&mut g, [1; 32], None, None).status, 200);
+    assert_eq!(pair(&mut g, [2; 32], Some(CLIENT), None).status, 200);
+    let id = g.pairings()[1].id.clone();
+    let mut b = Fake::default();
+    let mut old = App {
+        secret: [2; 32],
+        counter: 0,
+    };
+    old.ok(
+        &mut g,
+        &mut b,
+        "POST",
+        "/api/sms/ack",
+        r#"{"ids":["seen"]}"#,
+    );
+
+    // It controls a call: refused, and the pairing in use stays.
+    let busy = pair(&mut g, [3; 32], Some(CLIENT), Some(&id));
+    assert_eq!(
+        (busy.status, &busy.body["error"]),
+        (409, &json!("call_in_progress"))
+    );
+    old.ok(&mut g, &mut b, "GET", "/api/health", "");
+
+    // Another phone's call is no obstacle. The UUID's case does not matter.
+    let upper = CLIENT.to_uppercase();
+    assert_eq!(
+        pair(&mut g, [3; 32], Some(&upper), Some("other")).status,
+        200
+    );
+    assert_eq!(g.pairings().len(), 2, "replaced, not added");
+    assert_eq!(
+        old.status(&mut g, &mut b, "GET", "/api/health", "").0,
+        401,
+        "the earlier secret is dead"
+    );
+    let mut new = App {
+        secret: [3; 32],
+        counter: 100,
+    };
+    new.ok(&mut g, &mut b, "GET", "/api/health", "");
+    let mut first = App {
+        secret: [1; 32],
+        counter: 200,
+    };
+    first.ok(&mut g, &mut b, "GET", "/api/health", "");
+
+    // Not an installation ID: an ordinary additional pairing.
+    for odd in [
+        "",
+        "not-a-uuid",
+        "0f8fad5bxd9cb-469f-a165-70867728950e",
+        "0f8fad5b-d9cb-469f-a165-70867728950g",
+    ] {
+        let before = g.pairings().len();
+        assert_eq!(pair(&mut g, [4; 32], Some(odd), None).status, 200);
+        assert_eq!(g.pairings().len(), before + 1, "{odd:?}");
+    }
+    // A full list still lets a known phone back in, but nobody new.
+    while g.pairings().len() < MAX_PAIRINGS {
+        assert_eq!(pair(&mut g, [5; 32], None, None).status, 200);
+    }
+    assert_eq!(pair(&mut g, [6; 32], None, None).status, 409);
+    assert_eq!(pair(&mut g, [6; 32], Some(CLIENT), None).status, 200);
+
+    // The stored state has no field an older build would refuse.
+    let stored = serde_json::to_value(g.take_dirty().unwrap()).unwrap();
+    assert_eq!(stored["pairings"][0].as_object().unwrap().len(), 7);
+    assert!(!stored.to_string().contains(CLIENT));
+}
+
+#[test]
+fn the_single_nas_peer_cannot_be_replaced_by_a_claim() {
+    let mut g = gateway();
+    g.require_single_pairing().unwrap();
+    let (code, _) = g.open_window(NOW).unwrap();
+    let info = g.pairing(&plain("GET", "/pair/v1/info", b"", PEER), NOW_MS);
+    assert!(info.body.get("capabilities").is_none());
+    assert_eq!(
+        pair_as(&mut g, &code, [1; 32], Some(CLIENT), None).status,
+        200
+    );
+    assert_ne!(
+        Some(g.pairings()[0].id.clone()),
+        installation_id(g.agent_id(), CLIENT)
+    );
+    assert!(g.open_window(NOW).is_err());
+}
+
+#[test]
+fn a_lost_dial_answer_can_be_looked_up_by_the_phone_that_dialled() {
+    let (mut g, mut app) = paired();
+    let mut b = Fake::default();
+    let route = "/api/calls/operation?operation_id=op-1";
+    assert_eq!(app.status(&mut g, &mut b, "GET", route, "").0, 404);
+    let dial = r#"{"number":"10010","operation_id":"op-1"}"#;
+
+    // Refused before it reached the modem: the app shows that reason instead.
+    b.fail = Some(BackendError::Message(409, "busy".into()));
+    assert_eq!(
+        app.status(&mut g, &mut b, "POST", "/api/calls/dial", dial)
+            .0,
+        409
+    );
+    b.fail = None;
+    assert_eq!(app.status(&mut g, &mut b, "GET", route, "").0, 404);
+
+    // Unconfirmed: never reported as failed, never given a call.
+    b.fail = Some(BackendError::Message(502, "unknown".into()));
+    app.status(&mut g, &mut b, "POST", "/api/calls/dial", dial);
+    // The line is busy, perhaps with the very call the first attempt made.
+    b.fail = Some(BackendError::Message(409, "busy".into()));
+    app.status(&mut g, &mut b, "POST", "/api/calls/dial", dial);
+    b.fail = None;
+    let unknown = app.ok(&mut g, &mut b, "GET", route, "");
+    assert_eq!(unknown["status"], "unknown");
+    assert!(unknown.get("backend_id").is_none() && unknown.get("operation_proof").is_none());
+
+    app.ok(&mut g, &mut b, "POST", "/api/calls/dial", dial);
+    let check = |app: &App, found: &Value, state: &str, ended: &str| {
+        let nonce = format!("nonce-{:06}", app.counter);
+        assert_eq!(found["version"], 1);
+        assert_eq!(found["status"], "confirmed");
+        assert_eq!(found["call_state"], state);
+        assert_eq!(found["backend_id"], "call-new");
+        assert_eq!(found["android_id"], "call-new");
+        assert_eq!(
+            found["operation_proof"],
+            dial_proof(&app.secret, &nonce, "op-1", "call-new", "call-new")
+        );
+        let agent = found["agent_id"].as_str().unwrap();
+        let text = format!("AIRSIM-OPERATION1\n{nonce}\n{agent}\nop-1\nconfirmed\ncall-new\ncall-new\n{state}\n{ended}");
+        assert_eq!(found["status_proof"], sign(&app.secret, &text));
+    };
+    let found = app.ok(&mut g, &mut b, "GET", route, "");
+    check(&app, &found, "dialing", "");
+    // A failed repeat does not erase what is known.
+    b.fail = Some(BackendError::Conflict);
+    app.status(&mut g, &mut b, "POST", "/api/calls/dial", dial);
+    assert_eq!(app.status(&mut g, &mut b, "GET", route, "").0, 409);
+    b.fail = None;
+    let mut ended = b.live.remove(0);
+    ended.phase = Phase::Ended;
+    ended.ended_ms = Some(NOW_MS);
+    b.history = vec![ended];
+    let found = app.ok(&mut g, &mut b, "GET", route, "");
+    assert_eq!(found["ended_at"], iso(NOW_MS));
+    check(&app, &found, "ended", &iso(NOW_MS));
+
+    // Another paired phone learns nothing about it.
+    let (code, _) = g.open_window(NOW).unwrap();
+    assert_eq!(pair_with(&mut g, &code, [9; 32]).status, 200);
+    let mut other = App {
+        secret: [9; 32],
+        counter: 500,
+    };
+    assert_eq!(other.status(&mut g, &mut b, "GET", route, "").0, 404);
+    for n in 0..2 * MAX_OPERATIONS {
+        let body = json!({"number":"10010","operation_id":format!("bulk-{n}")}).to_string();
+        other.ok(&mut g, &mut b, "POST", "/api/calls/dial", &body);
+    }
+    assert_eq!(g.operations.len(), MAX_OPERATIONS, "bounded");
+}
+
+#[test]
+fn health_calls_and_messages_carry_what_app_0_9_12_reads() {
+    let (mut g, mut app) = paired();
+    let mut active = call("c1", true, Phase::Active);
+    active.connected_ms = Some(NOW_MS - 2000);
+    let mut b = Fake {
+        live: vec![active],
+        messages: vec![Message {
+            delivery_id: "m1".into(),
+            sender: "10010".into(),
+            content: "synthetic".into(),
+            outgoing: false,
+            timestamp_ms: NOW_MS,
+        }],
+        ..Fake::default()
+    };
+    let health = app.ok(&mut g, &mut b, "GET", "/v1/health", "");
+    assert_eq!(health["call_scoped_pcm_version"], 2);
+    assert_eq!(
+        health["sim_slots"][0]["signal"],
+        json!({"level": 3, "observed_at_ms": NOW_MS - 1000})
+    );
+    let status = app.ok(&mut g, &mut b, "GET", "/api/calls/status", "");
+    assert_eq!(status["active"]["connected_at"], iso(NOW_MS - 2000));
+    assert_eq!(status["active"]["slot_index"], 0);
+    assert_eq!(status["active"]["slot_id"], health["sim_slots"][0]["id"]);
+    let sms = app.ok(&mut g, &mut b, "GET", "/api/sms", "");
+    assert_eq!(sms[0]["sim_slot"], "SIM 1");
+    assert!(record(&call("c2", true, Phase::Active), 1)
+        .get("connected_at")
+        .is_none());
+}
+
+#[test]
+fn call_bound_prefaces_name_this_gateway_and_one_call() {
+    let (mut g, app) = paired();
+    let id = g.pairings()[0].id.clone();
+    let agent = g.agent_id().to_owned();
+    let line = |secret: &[u8], at, nonce: &str, ids: [&str; 3]| {
+        crate::tests::call_line(secret, at, nonce, ids)
+    };
+    let good = line(
+        &app.secret,
+        NOW,
+        "nonce-pcm-1",
+        [&agent, "call-1", "call-1"],
+    );
+    assert_eq!(g.authenticate_pcm_call(&good, PUBLIC, NOW), None);
+    for (secret, at, nonce, ids) in [
+        (
+            [9; 32],
+            NOW,
+            "nonce-pcm-2",
+            [agent.as_str(), "call-1", "call-1"],
+        ),
+        (
+            app.secret,
+            NOW - 31,
+            "nonce-pcm-3",
+            [&agent, "call-1", "call-1"],
+        ),
+        (
+            app.secret,
+            NOW,
+            "nonce-pcm-4",
+            ["other-agent", "call-1", "call-1"],
+        ),
+        (app.secret, NOW, "nonce-pcm-5", [&agent, "call-1", "call-2"]),
+    ] {
+        let bad = line(&secret, at, nonce, ids);
+        assert_eq!(g.authenticate_pcm_call(&bad, PEER, NOW), None, "{nonce}");
+    }
+    assert_eq!(
+        g.authenticate_pcm(&good, PEER, NOW),
+        None,
+        "not a version 1 line"
+    );
+    assert_eq!(
+        g.authenticate_pcm_call(&good, PEER, NOW),
+        Some((id, "call-1".into()))
+    );
+    assert_eq!(g.authenticate_pcm_call(&good, PEER, NOW), None, "no replay");
 }
