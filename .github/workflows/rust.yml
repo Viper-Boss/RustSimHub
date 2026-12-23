@@ -168,7 +168,7 @@ jobs:
           sudo -n unshare --net setpriv --bounding-set=-kill --no-new-privs python3 tools/test-metadata-process.py --cargo-artifacts /tmp/rustsimhub-update-test-artifacts.json --missing-kill
           sudo -n unshare --net python3 tools/test-maintenance-observation.py --updater target/debug/rustsimhub-update
           sudo -n unshare --net python3 tools/test-signed-application-formats.py --updater target/debug/rustsimhub-update
-          RSH_TEST_UPDATER="$PWD/target/debug/rustsimhub-update" python3 tools/release/test_release.py
+          sudo -n unshare --net env RSH_TEST_UPDATER="$PWD/target/debug/rustsimhub-update" python3 -B tools/release/test_release.py
           python3 tools/test-development-application-packager.py
       - name: Optional updater indicator under actual thread exhaustion
         run: |
