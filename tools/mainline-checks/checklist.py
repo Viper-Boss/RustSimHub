@@ -46,7 +46,11 @@ add('offline-delivery', 'ordinary', ['python3', '-m', 'unittest', 'tools.offline
 add('kernel-artifact-audit', 'ordinary', ['python3', '-m', 'unittest', 'discover', '-s', 'tools/kernel-artifact-audit', '-p', 'test*.py'], kind='unittest', files=('tools/kernel-artifact-audit',))
 add('source-privacy-audit', 'ordinary', ['python3', 'tools/audit-source.py', '--revision', 'HEAD'], files=('tools/audit-source.py',))
 
-# Only these two reviewed stages receive fixed environment overrides. This is
+add('release-fixtures', 'ordinary', ['python3', 'tools/release/test_release.py',
+    'SignatureTests', 'ReleaseTests', 'BackupTests', 'ContentTests'],
+    files=('tools/release/test_release.py',), requires=('openssl',), kind='unittest')
+
+# Only these reviewed Go stages receive fixed environment overrides. This is
 # not a generic environment field, CLI assignment, or external command manifest.
 NAS_PACKAGES = ('./control', './cmd/control')
 NAS_COMMANDS = {
@@ -56,11 +60,24 @@ NAS_COMMANDS = {
 NAS_ENV = (('GO111MODULE', 'on'), ('GOWORK', 'off'), ('GOTOOLCHAIN', 'local'), ('GOPROXY', 'off'), ('GOSUMDB', 'off'))
 
 
+NKN_ENGINE_PACKAGES = ('./usagetx', './managed', './rootguard', './protocol', './bridge')
+NKN_COMMANDS = {
+    'nkn-engine-policy-test': ('go', '-C', 'tools/nkn-engine', 'test',
+                               '-race', '-count=1', '-timeout=60s', '-v', *NKN_ENGINE_PACKAGES),
+    'nkn-engine-policy-vet': ('go', '-C', 'tools/nkn-engine', 'vet', *NKN_ENGINE_PACKAGES),
+    'nkn-checkin-vet': ('go', '-C', 'tools/nkn-usage-checkin', 'vet', '-mod=readonly', './...'),
+    'nkn-checkin-test': ('go', '-C', 'tools/nkn-usage-checkin', 'test',
+                         '-mod=readonly', '-race', '-count=1', '-timeout=60s', '-v', './...'),
+}
+OFFLINE_GO_COMMANDS = {**NAS_COMMANDS, **NKN_COMMANDS}
+
+
 def fixed_environment(check):
-    if check.name not in NAS_COMMANDS:
+    argv = OFFLINE_GO_COMMANDS.get(check.name)
+    if argv is None:
         return {}
-    if check.argv != NAS_COMMANDS[check.name] or check.cwd != '.':
-        raise ValueError('fixed NAS environment requires its exact reviewed command')
+    if check.argv != argv or check.cwd != '.':
+        raise ValueError('fixed Go environment requires its exact reviewed command')
     return dict(NAS_ENV)
 
 
@@ -68,6 +85,12 @@ for name, argv in NAS_COMMANDS.items():
     add(name, 'ordinary', argv, kind='go-json' if name.endswith('test') else 'command',
         requires=('go', 'go-race') if name.endswith('test') else ('go',),
         files=('tools/nas-adapter/control', 'tools/nas-adapter/cmd/control'), timeout=240)
+for name, argv in NKN_COMMANDS.items():
+    test = name.endswith('test')
+    add(name, 'ordinary', argv, kind='go' if test else 'command',
+        requires=('go', 'go-race') if test else ('go',),
+        files=(argv[2] + '/go.mod',), timeout=240)
+
 for name, script, kind in [
     ('arm-manifest', 'tools/test-arm-build-manifest.py', 'unittest'),
     ('pon-review', 'tools/test-pon-dump-review.py', 'command'),
@@ -141,6 +164,11 @@ for name, script, args, deps in [
     if name.startswith('metadata'):
         prefix += ['setpriv'] + (['--bounding-set=-kill'] if name == 'metadata-no-kill' else []) + ['--no-new-privs']
     add(name, 'root-netns', [*prefix, 'python3', 'tools/' + script, *args], requires=('root', 'netns'), depends=tuple(deps))
+add('release-updater-fixtures', 'root-netns', ['sudo', '-n', 'unshare', '--net',
+    'env', 'RSH_TEST_UPDATER=target/debug/rustsimhub-update',
+    'python3', '-B', 'tools/release/test_release.py'],
+    files=('tools/release/test_release.py',), requires=('root', 'netns', 'openssl'),
+    kind='unittest', depends=('update-build',))
 add('ipc-core-build', 'root-netns', ['cargo', 'build', '-p', 'rustsimhub-core', '--features', 'dev-fixtures', '--locked'], requires=('root', 'netns'), timeout=1800)
 add('worker-build', 'root-netns', ['cargo', 'build', '-p', 'rustsimhub-forwarder', '--locked'], requires=('root', 'netns'), timeout=1800)
 WORKER = ('--core', 'target/debug/rustsimhub-core', '--worker', 'target/debug/rustsimhub-forwarder')

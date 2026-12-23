@@ -4,6 +4,7 @@ from dataclasses import replace
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -122,11 +123,17 @@ else:
         self.assertTrue(value['not_general_ci_or_release_approval'])
         for name in ('offline-delivery','kernel-artifact-audit','nas-control-test','nas-control-vet','native-test-relay','native-clippy-relay'):
             self.assertIn(name,{c.name for c in CHECKS})
-        # Every manually named step must actually exist in this exact version.
-        contract=json.loads(Path(coverage.__file__).with_name('workflow-inventory.json').read_text())
-        raw=(run.ROOT/coverage.WORKFLOW).read_text()
-        for row in contract['workflow_steps']:
-            self.assertEqual(raw.count('      - name: '+row['step']+'\n'),1)
+        # Compare the named steps in each job, including names that recur across jobs.
+        contract = json.loads(Path(coverage.__file__).with_name('workflow-inventory.json').read_text())
+        jobs = (run.ROOT / coverage.WORKFLOW).read_text().split('\njobs:\n', 1)[1]
+        actual = []
+        job = None
+        for line in jobs.splitlines():
+            if match := re.fullmatch(r'  ([a-z-]+):', line):
+                job = match[1]
+            elif line.startswith('      - name: '):
+                actual.append((job, line.removeprefix('      - name: ')))
+        self.assertEqual(actual, [(row['job'], row['step']) for row in contract['workflow_steps']])
 
     def test_workflow_edit_unknown_syntax_and_identity_add_delete_or_arg_drift_rejected(self):
         target=self.root/coverage.WORKFLOW;target.parent.mkdir(parents=True)

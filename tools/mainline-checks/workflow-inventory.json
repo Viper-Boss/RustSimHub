@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "workflow": ".github/workflows/rust.yml",
-  "workflow_sha256": "a509c12817cf596d11886232818fb082d10048d478d18169ceeee7916f16a09c",
+  "workflow_sha256": "7d7787c80aa4236afe7ddd79ef8b027c7a3f1ce5340fae9b9b9f51dbed84d225",
   "adaptations": [
     "Reviewed shell multi-command steps split into existing fixed argv stages; cargo JSON stdout saved without a shell.",
     "Normal NAS go test adds -json solely for actual test/subtest/skip counts; selection/race/count/timeout remain the workflow settings.",
@@ -67,6 +67,15 @@
     },
     {
       "job": "scripts-and-web",
+      "step": "Release signing, install and recovery checks",
+      "checks": [
+        "release-fixtures"
+      ],
+      "disposition": "checks",
+      "reason": "Runs the ordinary release fixture classes. The real updater class runs in the privileged updater step."
+    },
+    {
+      "job": "scripts-and-web",
       "step": "Separate normal NAS control candidate",
       "checks": [
         "nas-control-test",
@@ -74,6 +83,26 @@
       ],
       "disposition": "checks",
       "reason": ""
+    },
+    {
+      "job": "scripts-and-web",
+      "step": "NKN engine usage transaction and guard policy tests",
+      "checks": [
+        "nkn-engine-policy-test",
+        "nkn-engine-policy-vet"
+      ],
+      "disposition": "checks",
+      "reason": "The fixed copy adds -v for executed test counts and preserves the workflow package selection and offline environment."
+    },
+    {
+      "job": "scripts-and-web",
+      "step": "NKN usage check-in tests",
+      "checks": [
+        "nkn-checkin-vet",
+        "nkn-checkin-test"
+      ],
+      "disposition": "checks",
+      "reason": "Uses prepared offline Go dependencies. The race test adds -v for executed test counts."
     },
     {
       "job": "scripts-and-web",
@@ -377,6 +406,7 @@
         "metadata-no-kill",
         "maintenance",
         "signed-formats",
+        "release-updater-fixtures",
         "development-packager"
       ],
       "disposition": "checks",
@@ -872,6 +902,31 @@
       "fixed_environment": {}
     },
     {
+      "name": "release-fixtures",
+      "group": "ordinary",
+      "argv": [
+        "python3",
+        "tools/release/test_release.py",
+        "SignatureTests",
+        "ReleaseTests",
+        "BackupTests",
+        "ContentTests"
+      ],
+      "timeout": 180,
+      "requires": [
+        "openssl"
+      ],
+      "files": [
+        "tools/release/test_release.py"
+      ],
+      "kind": "unittest",
+      "cwd": ".",
+      "depends": [],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {}
+    },
+    {
       "name": "nas-control-test",
       "group": "ordinary",
       "argv": [
@@ -928,6 +983,146 @@
         "tools/nas-adapter/cmd/control"
       ],
       "kind": "command",
+      "cwd": ".",
+      "depends": [],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {
+        "GO111MODULE": "on",
+        "GOWORK": "off",
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off"
+      }
+    },
+    {
+      "name": "nkn-engine-policy-test",
+      "group": "ordinary",
+      "argv": [
+        "go",
+        "-C",
+        "tools/nkn-engine",
+        "test",
+        "-race",
+        "-count=1",
+        "-timeout=60s",
+        "-v",
+        "./usagetx",
+        "./managed",
+        "./rootguard",
+        "./protocol",
+        "./bridge"
+      ],
+      "timeout": 240,
+      "requires": [
+        "go",
+        "go-race"
+      ],
+      "files": [
+        "tools/nkn-engine/go.mod"
+      ],
+      "kind": "go",
+      "cwd": ".",
+      "depends": [],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {
+        "GO111MODULE": "on",
+        "GOWORK": "off",
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off"
+      }
+    },
+    {
+      "name": "nkn-engine-policy-vet",
+      "group": "ordinary",
+      "argv": [
+        "go",
+        "-C",
+        "tools/nkn-engine",
+        "vet",
+        "./usagetx",
+        "./managed",
+        "./rootguard",
+        "./protocol",
+        "./bridge"
+      ],
+      "timeout": 240,
+      "requires": [
+        "go"
+      ],
+      "files": [
+        "tools/nkn-engine/go.mod"
+      ],
+      "kind": "command",
+      "cwd": ".",
+      "depends": [],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {
+        "GO111MODULE": "on",
+        "GOWORK": "off",
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off"
+      }
+    },
+    {
+      "name": "nkn-checkin-vet",
+      "group": "ordinary",
+      "argv": [
+        "go",
+        "-C",
+        "tools/nkn-usage-checkin",
+        "vet",
+        "-mod=readonly",
+        "./..."
+      ],
+      "timeout": 240,
+      "requires": [
+        "go"
+      ],
+      "files": [
+        "tools/nkn-usage-checkin/go.mod"
+      ],
+      "kind": "command",
+      "cwd": ".",
+      "depends": [],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {
+        "GO111MODULE": "on",
+        "GOWORK": "off",
+        "GOTOOLCHAIN": "local",
+        "GOPROXY": "off",
+        "GOSUMDB": "off"
+      }
+    },
+    {
+      "name": "nkn-checkin-test",
+      "group": "ordinary",
+      "argv": [
+        "go",
+        "-C",
+        "tools/nkn-usage-checkin",
+        "test",
+        "-mod=readonly",
+        "-race",
+        "-count=1",
+        "-timeout=60s",
+        "-v",
+        "./..."
+      ],
+      "timeout": 240,
+      "requires": [
+        "go",
+        "go-race"
+      ],
+      "files": [
+        "tools/nkn-usage-checkin/go.mod"
+      ],
+      "kind": "go",
       "cwd": ".",
       "depends": [],
       "artifact": "",
@@ -2383,6 +2578,38 @@
       ],
       "files": [],
       "kind": "command",
+      "cwd": ".",
+      "depends": [
+        "update-build"
+      ],
+      "artifact": "",
+      "committed_source": false,
+      "fixed_environment": {}
+    },
+    {
+      "name": "release-updater-fixtures",
+      "group": "root-netns",
+      "argv": [
+        "sudo",
+        "-n",
+        "unshare",
+        "--net",
+        "env",
+        "RSH_TEST_UPDATER=target/debug/rustsimhub-update",
+        "python3",
+        "-B",
+        "tools/release/test_release.py"
+      ],
+      "timeout": 180,
+      "requires": [
+        "root",
+        "netns",
+        "openssl"
+      ],
+      "files": [
+        "tools/release/test_release.py"
+      ],
+      "kind": "unittest",
       "cwd": ".",
       "depends": [
         "update-build"
