@@ -619,20 +619,20 @@ export class DailyPhone {
   }
   catch(error){if(g===this.generation&&a===this.action)void this.closeMedia();throw error;}
  }
- // Clears the missed-call indicator: every ended incoming call on the current SIM
- // is marked seen. Answered ones are harmless; Core already counts them as connected.
+ // Clears the missed-call indicator. Core decides which calls are missed and still
+ // unread, including those from before a restart, exactly as it does for the light.
  async acknowledgeMissed(){
   const g=this.generation,a=this.action;
   const line=await this.requestCurrent({op:'line_status'},g,a);
   if(line.status!=='ready'||!Number.isSafeInteger(line.line)||line.line<=0)throw Error('SIM 尚未就绪');
-  const ids=[];let after=null;
+  const ids=[];let before=null;
   for(let page=0;;page++){
    if(page===64)throw Error('通话记录过多，请在“手动调试与设备管理”中逐条确认');
-   const result=await this.requestCurrent({op:'calls',after,limit:16},g,a);
+   const result=await this.requestCurrent({op:'calls_recent',before,limit:16},g,a);
    if(!Array.isArray(result?.calls)||result.calls.length>16||result.calls.some(call=>!uuid(call?.id)))throw Error('通话列表已变化，请稍后再试');
-   for(const call of result.calls)if(call.line===line.line&&call.direction===1&&call.modem_state===7&&call.availability==='observed')ids.push(call.id);
+   for(const call of result.calls)if(call.line===line.line&&call.missed===true&&call.read!==true)ids.push(call.id);
    if(result.calls.length<16)break;
-   after=result.cursor;
+   before=result.cursor;
   }
   for(const id of ids)await this.requestCurrent({op:'notification_read',entity:'calls',record_id:id},g,a);
   this.say(ids.length?`已确认 ${ids.length} 通来电，未接提示会停止`:'没有需要确认的未接来电');

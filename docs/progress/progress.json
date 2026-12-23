@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-23T08:39:28.427508+00:00",
+  "updated_at": "2026-12-23T08:58:47.886739+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6583,6 +6583,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-23-nkn-reliability.md"
+      ]
+    },
+    {
+      "at": "2026-12-23T08:58:47.886739+00:00",
+      "type": "state",
+      "title": "LED-05 · 状态更新：短信/未接电话两组跑马灯",
+      "detail": "修复重启后无法一键确认未接来电，以及刷新灯态时偶发拒绝已读同步。短信与未接来电叠加、分别清除的测试通过，灯色待实机观察，状态不变。",
+      "task_ids": [
+        "LED-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-23-status-light.md"
       ]
     }
   ],

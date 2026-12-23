@@ -9,12 +9,15 @@ use std::{
     io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 const INPUT: &str = "/run/rustsimhub-led-input";
 const ACTIVE_SERVICE: &str = "/run/rustsimhub-status-led/active.json";
 const LEDGER: &str = "/var/lib/rustsimhub-core/state/indicator-read.json";
+#[cfg(test)]
+#[path = "status_led_flow_tests.rs"]
+mod flow_tests;
 #[cfg(test)]
 #[path = "status_led_input_tests.rs"]
 mod input_boundary_tests;
@@ -36,7 +39,7 @@ struct State {
     sms_agent: String,
     sms_index: HashMap<String, String>,
     dirty: bool,
-    snapshot: Option<rustsimhub_storage::IndicatorSnapshot>,
+    snapshot: Option<Arc<rustsimhub_storage::IndicatorSnapshot>>,
     version: Option<(i64, i64, i64, i64)>,
 }
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -154,14 +157,18 @@ fn validate(ledger: &Ledger) -> Result<()> {
     }
     Ok(())
 }
-fn load(s: &mut State, snapshot: &rustsimhub_storage::IndicatorSnapshot) -> Result<()> {
+fn load(
+    s: &mut State,
+    snapshot: &rustsimhub_storage::IndicatorSnapshot,
+    path: &Path,
+) -> Result<()> {
     if s.ledger.is_some() {
         return Ok(());
     }
-    let ledger = match fs::symlink_metadata(LEDGER) {
+    let ledger = match fs::symlink_metadata(path) {
         Ok(_) => {
-            let value: Ledger = serde_json::from_slice(&checked_read(Path::new(LEDGER))?)
-                .map_err(|_| Error::InvalidInput)?;
+            let value: Ledger =
+                serde_json::from_slice(&checked_read(path)?).map_err(|_| Error::InvalidInput)?;
             validate(&value)?;
             value
         }
@@ -179,12 +186,12 @@ fn load(s: &mut State, snapshot: &rustsimhub_storage::IndicatorSnapshot) -> Resu
     s.ledger = Some(ledger);
     Ok(())
 }
-fn flush(s: &mut State) -> Result<()> {
+fn flush(s: &mut State, path: &Path) -> Result<()> {
     if s.dirty {
         let ledger = s.ledger.as_ref().ok_or(Error::Io)?;
         validate(ledger)?;
         let bytes = serde_json::to_vec(ledger).map_err(|_| Error::Io)?;
-        atomic(Path::new(LEDGER), &bytes, true)?;
+        atomic(path, &bytes, true)?;
         s.dirty = false;
     }
     Ok(())
@@ -295,7 +302,7 @@ pub fn read(id: &str, sms: bool) -> Result<()> {
         set.insert(id.to_owned())
     };
     s.dirty |= added;
-    if let Err(error) = flush(&mut s) {
+    if let Err(error) = flush(&mut s, Path::new(LEDGER)) {
         if added {
             let ledger = s.ledger.as_mut().ok_or(Error::Busy)?;
             (if sms {
@@ -321,7 +328,7 @@ pub fn connected(id: &str) {
         if ledger.connected.len() < 32768 && ledger.connected.insert(id.to_owned()) {
             s.dirty = true;
         }
-        let _ = flush(&mut s);
+        let _ = flush(&mut s, Path::new(LEDGER));
     }
 }
 /// Record an actively rejected incoming call so it is never flagged as missed.
@@ -336,7 +343,7 @@ pub fn dismissed(id: &str) {
         if ledger.calls.len() < 32768 && ledger.calls.insert(id.to_owned()) {
             s.dirty = true;
         }
-        let _ = flush(&mut s);
+        let _ = flush(&mut s, Path::new(LEDGER));
     }
 }
 fn indicators(
@@ -438,7 +445,7 @@ pub(crate) fn sync_read(
 ) -> Result<serde_json::Value> {
     let mut s = state().lock().map_err(|_| Error::Busy)?;
     let result = read_batch(&mut s, agent, epoch, body)?;
-    flush(&mut s)?;
+    flush(&mut s, Path::new(LEDGER))?;
     Ok(result)
 }
 
@@ -547,21 +554,41 @@ fn reconcile_sms(
     s.waiting = next;
     Ok(alert)
 }
+#[derive(Serialize)]
+struct Hint {
+    expires_ms: u64,
+    configuring: bool,
+    unread_sms: bool,
+    missed_calls: bool,
+    ringing: bool,
+}
 fn publish(
     store: &rustsimhub_storage::Handle,
     forward: Option<&crate::forwarding::Controller>,
 ) -> Result<()> {
+    let receipts = |ids: &[String]| forward.map(|f| f.sms_receipts(ids)).unwrap_or_default();
+    let mut hint = observe(state(), Path::new(LEDGER), store, receipts, Instant::now())?;
+    hint.expires_ms = uptime_ms()? + 10_000;
+    let bytes = serde_json::to_vec(&hint).map_err(|_| Error::Io)?;
+    atomic(&Path::new(INPUT).join("state.json"), &bytes, false)
+}
+fn observe(
+    state: &Mutex<State>,
+    ledger_path: &Path,
+    store: &rustsimhub_storage::Handle,
+    receipts: impl Fn(&[String]) -> Vec<(String, bool, bool)>,
+    now: Instant,
+) -> Result<Hint> {
     let version = store.indicator_version().map_err(|_| Error::Io)?;
-    let mut s = state().lock().map_err(|_| Error::Busy)?;
-    let snapshot = if s.version == Some(version) && s.snapshot.is_some() {
-        s.snapshot.take().ok_or(Error::Io)?
-    } else {
-        s.sms_index.clear();
-        store.indicator_snapshot().map_err(|_| Error::Io)?
+    let mut s = state.lock().map_err(|_| Error::Busy)?;
+    // The previous snapshot stays in place until the new one is complete, so a
+    // read from a browser or NAS is never refused while receipts are queried.
+    let snapshot = match &s.snapshot {
+        Some(current) if s.version == Some(version) => current.clone(),
+        _ => Arc::new(store.indicator_snapshot().map_err(|_| Error::Io)?),
     };
-    load(&mut s, &snapshot)?;
+    load(&mut s, &snapshot, ledger_path)?;
     inherit_prior_reads(&mut s, &snapshot.prior_sms_copies)?;
-    let now = Instant::now();
     s.views.retain(|_, end| *end > now);
     let configuring = !s.views.is_empty();
     let ledger = s.ledger.as_ref().ok_or(Error::Io)?;
@@ -576,22 +603,25 @@ fn publish(
     s.receipt_offset = if until == unread.len() { 0 } else { until };
     // Never nest the indicator and forwarding locks. This publisher is single-writer.
     drop(s);
-    let receipts = forward
-        .map(|f| f.sms_receipts(&unread[from..until]))
-        .unwrap_or_default();
-    let mut s = state().lock().map_err(|_| Error::Busy)?;
+    let receipts = receipts(&unread[from..until]);
+    let mut s = state.lock().map_err(|_| Error::Busy)?;
     let sms = reconcile_sms(&mut s, &unread, &snapshot.sms_copies, receipts, now)?;
     let (_, calls, changed) = indicators(s.ledger.as_mut().ok_or(Error::Io)?, &snapshot);
     let ringing = ringing(&snapshot);
     s.dirty |= changed;
-    flush(&mut s)?;
+    flush(&mut s, ledger_path)?;
+    if s.version != Some(version) {
+        s.sms_index.clear();
+    }
     s.snapshot = Some(snapshot);
     s.version = Some(version);
-    let ms = uptime_ms()?;
-    let bytes = serde_json::to_vec(&serde_json::json!({"expires_ms":ms+10_000,
-        "configuring":configuring,"unread_sms":sms,"missed_calls":calls,"ringing":ringing}))
-    .map_err(|_| Error::Io)?;
-    atomic(&Path::new(INPUT).join("state.json"), &bytes, false)
+    Ok(Hint {
+        expires_ms: 0,
+        configuring,
+        unread_sms: sms,
+        missed_calls: calls,
+        ringing,
+    })
 }
 pub async fn run(
     store: rustsimhub_storage::Handle,
@@ -757,12 +787,12 @@ mod tests {
         let late = "44444444-4444-4444-8444-444444444444";
         let mut s = State {
             ledger: Some(Ledger::default()),
-            snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
+            snapshot: Some(Arc::new(rustsimhub_storage::IndicatorSnapshot {
                 sms: vec![SMS.into(), CALL.into(), other.into()],
                 sms_copies: vec![(SMS.into(), CALL.into())],
                 prior_sms_copies: vec![],
                 calls: vec![(CALL.into(), 1, 7)],
-            }),
+            })),
             version: Some((4, 3, 1, 0)),
             ..Default::default()
         };
@@ -771,7 +801,7 @@ mod tests {
         q["sms"][&key] = true.into();
         read_batch(&mut s, "nas", 4, &q).unwrap();
         let now = Instant::now();
-        let mut snap = s.snapshot.take().unwrap();
+        let mut snap = Arc::into_inner(s.snapshot.take().unwrap()).unwrap();
         assert!(!reconcile_sms(&mut s, &snap.sms, &snap.sms_copies, vec![], now).unwrap());
         snap.sms.push(late.into());
         snap.sms_copies.push((CALL.into(), late.into()));
@@ -792,11 +822,11 @@ mod tests {
     fn read_batch_requires_matching_device_line_and_missed_record() {
         let mut s = State {
             ledger: Some(Ledger::default()),
-            snapshot: Some(rustsimhub_storage::IndicatorSnapshot {
+            snapshot: Some(Arc::new(rustsimhub_storage::IndicatorSnapshot {
                 sms: vec![SMS.into()],
                 calls: vec![(CALL.into(), 1, 3)],
                 ..Default::default()
-            }),
+            })),
             version: Some((4, 1, 1, 0)),
             ..Default::default()
         };
@@ -809,7 +839,7 @@ mod tests {
         let result = read_batch(&mut s, "a", 4, &q).unwrap();
         assert_eq!(result["sms"][&key], true);
         assert!(result["calls"][CALL].is_null());
-        s.snapshot.as_mut().unwrap().calls[0].2 = 7;
+        Arc::get_mut(s.snapshot.as_mut().unwrap()).unwrap().calls[0].2 = 7;
         assert_eq!(read_batch(&mut s, "a", 4, &q).unwrap()["calls"][CALL], true);
         q["calls"][CALL] = false.into();
         assert_eq!(read_batch(&mut s, "a", 4, &q).unwrap()["calls"][CALL], true);

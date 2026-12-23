@@ -513,30 +513,31 @@ for(const change of ['lost','boot','generation','expired','uncertain']){
  context.fixture.logout();assert.equal(context.fixture.phone().enabled,false);assert.equal(f.audio.state,'closed');assert(saved.get('pending').submit_started);
 }
 {
- // Missed-call confirmation: only ended incoming calls on the current line, paged, sequential.
- const ended=(n,extra={})=>({id:uuid(n),line,direction:1,state:'ended',modem_state:7,availability:'observed',...extra});
- const history=[ended(201),ended(202,{direction:2}),ended(203,{line:line-1}),ended(204,{state:'ringing_in',modem_state:3}),ended(205,{availability:'reconciling'}),...Array.from({length:14},(_,i)=>ended(300+i))];
+ // Missed-call confirmation: exactly the unread calls Core reports as missed, paged, sequential.
+ const ended=(n,extra={})=>({id:uuid(n),line,direction:1,state:'ended',modem_state:7,availability:'observed',missed:true,read:false,...extra}),plain={missed:undefined,read:undefined};
+ // After a restart every earlier call is "reconciling" while the light still reports it.
+ const history=[ended(201),ended(202,{direction:2,...plain}),ended(203,{line:line-1}),ended(204,{state:'ringing_in',modem_state:3,...plain}),ended(205,{availability:'reconciling'}),ended(206,plain),ended(207,{read:true}),...Array.from({length:14},(_,i)=>ended(300+i,{availability:'reconciling'}))];
  const read=[];const f=fixture({respond:async c=>{
-  if(c.op==='calls'){const start=c.after===null?0:Number(c.after);return {calls:history.slice(start,start+c.limit).map(x=>({...x})),cursor:String(start+c.limit)};}
+  if(c.op==='calls_recent'){const start=c.before===null?0:Number(c.before);return {calls:history.slice(start,start+c.limit).map(x=>({...x})),cursor:String(start+c.limit)};}
   if(c.op==='notification_read'){assert.equal(c.entity,'calls');read.push(c.record_id);return {ok:true};}
  }});
  assert.equal(f.$('phone-missed-ack').disabled,false);await f.$('phone-missed-ack').onclick();
- assert.deepEqual(f.sent.filter(c=>c.op==='calls').map(c=>c.after),[null,'16']);
- assert.deepEqual(read,[uuid(201),...Array.from({length:14},(_,i)=>uuid(300+i))]);
- assert.match(f.$('phone-state').textContent,/已确认 15 通/);assert.equal(f.sent.filter(c=>c.op==='prepare_call').length,0,'Confirming never touches a call');
+ assert.deepEqual(f.sent.filter(c=>c.op==='calls_recent').map(c=>c.before),[null,'16']);
+ assert.deepEqual(read,[uuid(201),uuid(205),...Array.from({length:14},(_,i)=>uuid(300+i))]);
+ assert.match(f.$('phone-state').textContent,/已确认 16 通/);assert.equal(f.sent.filter(c=>c.op==='prepare_call').length,0,'Confirming never touches a call');
 }
 {
- const f=fixture({respond:async c=>{if(c.op==='calls')return {calls:[{id:'not-a-uuid'}],cursor:'1'};if(c.op==='notification_read')throw Error('must not confirm');}});
+ const f=fixture({respond:async c=>{if(c.op==='calls_recent')return {calls:[{id:'not-a-uuid'}],cursor:'1'};if(c.op==='notification_read')throw Error('must not confirm');}});
  await f.$('phone-missed-ack').onclick();assert.match(f.$('phone-state').textContent,/通话列表已变化/);assert.equal(f.sent.filter(c=>c.op==='notification_read').length,0);
 }
 {
- const calls=[1,2].map(n=>({id:uuid(400+n),line,direction:1,state:'ended',modem_state:7,availability:'observed'}));
- const f=fixture({respond:async c=>{if(c.op==='calls')return {calls,cursor:'2'};if(c.op==='notification_read')throw Error('指示灯状态暂不可写');}});
+ const calls=[1,2].map(n=>({id:uuid(400+n),line,direction:1,state:'ended',modem_state:7,availability:'observed',missed:true,read:false}));
+ const f=fixture({respond:async c=>{if(c.op==='calls_recent')return {calls,cursor:'2'};if(c.op==='notification_read')throw Error('指示灯状态暂不可写');}});
  await f.$('phone-missed-ack').onclick();assert.equal(f.sent.filter(c=>c.op==='notification_read').length,1,'Stops at the first failed confirmation');
  assert.match(f.$('phone-state').textContent,/指示灯状态暂不可写/);
 }
 {
- const f=fixture({respond:async c=>{if(c.op==='calls')return {calls:[],cursor:'0'};}});
+ const f=fixture({respond:async c=>{if(c.op==='calls_recent')return {calls:[],cursor:'0'};}});
  f.phone.enabled=false;f.phone.render();assert(f.$('phone-missed-ack').disabled);await f.$('phone-missed-ack').onclick();assert.equal(f.sent.length,0);
  f.phone.enabled=true;await f.$('phone-missed-ack').onclick();assert.match(f.$('phone-state').textContent,/没有需要确认/);
 }

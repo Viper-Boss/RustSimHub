@@ -1,0 +1,275 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Follow synthetic records from the business store to the resulting colours.
+use super::*;
+use rustsimhub_domain::LineEpoch;
+use rustsimhub_status_led::{BusinessInput, Color, Inputs, Policy};
+use rustsimhub_storage::{
+    CallObservation, IncomingSms, LineObservation, LineStatus, SendContext, Store,
+};
+
+const FINGERPRINT: [u8; 32] = [7; 32];
+const SMS_ONLY: &[Color] = &[Color::Yellow, Color::Purple];
+const CALL_ONLY: &[Color] = &[Color::Red, Color::Purple];
+const BOTH: &[Color] = &[Color::Red, Color::Yellow, Color::Purple];
+
+struct Device {
+    dir: tempfile::TempDir,
+    store: Option<Store>,
+    state: Mutex<State>,
+    receipts: Vec<(String, bool, bool)>,
+    policy: Policy,
+    now: Instant,
+    clock: u64,
+}
+impl Device {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut device = Self {
+            store: Some(Store::open(dir.path()).unwrap()),
+            dir,
+            state: Mutex::default(),
+            receipts: vec![],
+            policy: Policy::default(),
+            now: Instant::now(),
+            clock: 0,
+        };
+        device.line();
+        // Adopt an empty baseline, as the first start does.
+        assert_eq!(device.after(0), &[Color::Blue]);
+        device
+    }
+    fn handle(&self) -> rustsimhub_storage::Handle {
+        self.store.as_ref().unwrap().handle()
+    }
+    fn line(&self) -> LineEpoch {
+        self.handle()
+            .observe_line(LineObservation {
+                backend: "synthetic".into(),
+                fingerprint: Some(FINGERPRINT),
+                status: LineStatus::Ready,
+            })
+            .unwrap()
+            .line
+    }
+    fn sms(&self, n: usize) -> String {
+        self.handle()
+            .receive_sms(IncomingSms {
+                line: self.line(),
+                source: format!("/org/freedesktop/ModemManager1/SMS/{n}#{n}"),
+                sender: "synthetic".into(),
+                timestamp: format!("synthetic-{n}"),
+                text: format!("message {n}"),
+                data: vec![],
+            })
+            .unwrap()
+            .id
+    }
+    fn call(&self, source: &str, state: i32) -> String {
+        let context = SendContext {
+            line: self.line(),
+            backend: "synthetic".into(),
+            owner: ":1.1".into(),
+            modem: "/org/freedesktop/ModemManager1/Modem/0".into(),
+            fingerprint: FINGERPRINT,
+        };
+        let observation = CallObservation {
+            source: source.into(),
+            number: "synthetic".into(),
+            direction: 1,
+            state,
+            reason: 0,
+        };
+        self.handle()
+            .observe_call(context, observation, || true)
+            .unwrap()
+            .id
+    }
+    fn missed(&self, source: &str) -> String {
+        self.call(source, 3);
+        self.call(source, 7)
+    }
+    fn ledger(&self) -> std::path::PathBuf {
+        self.dir.path().join("indicator-read.json")
+    }
+    fn mark(&self, sms: bool, id: &str) {
+        let mut s = self.state.lock().unwrap();
+        let ledger = s.ledger.as_mut().unwrap();
+        (if sms {
+            &mut ledger.sms
+        } else {
+            &mut ledger.calls
+        })
+        .insert(id.into());
+        s.dirty = true;
+    }
+    /// A read made on the NAS, over the same path as the paired client.
+    fn nas_read(&self, sms: &str) {
+        let mut s = self.state.lock().unwrap();
+        let epoch = s.version.unwrap().0 as u64;
+        let key = endpoint("nas", sms);
+        let body = serde_json::json!({"sms":{key.as_str():true},"calls":{}});
+        assert_eq!(
+            read_batch(&mut s, "nas", epoch, &body).unwrap()["sms"][&key],
+            true
+        );
+    }
+    /// The two processes restart. Only files survive.
+    fn restart(&mut self) {
+        self.store = None;
+        self.store = Some(Store::open(self.dir.path()).unwrap());
+        self.state = Mutex::default();
+        self.policy = Policy::default();
+        self.line();
+    }
+    /// Colours of one full notification period, without repeats or gaps.
+    fn after(&mut self, seconds: u64) -> Vec<Color> {
+        self.now += Duration::from_secs(seconds);
+        self.clock += seconds * 1000;
+        let mut hint = observe(
+            &self.state,
+            &self.ledger(),
+            &self.handle(),
+            |ids| {
+                self.receipts
+                    .iter()
+                    .filter(|r| ids.contains(&r.0))
+                    .cloned()
+                    .collect()
+            },
+            self.now,
+        )
+        .unwrap();
+        hint.expires_ms = self.clock + 10_000;
+        // Read it exactly as the indicator process does.
+        let hint: BusinessInput =
+            serde_json::from_slice(&serde_json::to_vec(&hint).unwrap()).unwrap();
+        let hint = hint.fresh(self.clock).unwrap();
+        let input = Inputs {
+            unread_sms: hint.unread_sms,
+            missed_calls: hint.missed_calls,
+            ringing: hint.ringing,
+            wifi_connected: true,
+            wifi_internet: true,
+            internet: true,
+            ..Inputs::default()
+        };
+        let mut seen = vec![];
+        for _ in 0..1500 {
+            let color = self.policy.frame(input, self.clock, None);
+            if color != Color::Off && !seen.contains(&color) {
+                seen.push(color);
+            }
+            self.clock += 20;
+        }
+        self.now += Duration::from_secs(30);
+        seen
+    }
+}
+fn with_base(notice: &[Color]) -> Vec<Color> {
+    notice.iter().copied().chain([Color::Blue]).collect()
+}
+
+#[test]
+fn forwarded_sms_never_alerts_and_does_not_silence_a_missed_call() {
+    let mut d = Device::new();
+    let sms = d.sms(1);
+    d.missed("one");
+    d.receipts = vec![(sms, true, false)];
+    assert_eq!(d.after(0), with_base(CALL_ONLY));
+    assert_eq!(d.after(60), with_base(CALL_ONLY));
+    d.restart();
+    assert_eq!(d.after(0), with_base(CALL_ONLY));
+}
+
+#[test]
+fn failed_sms_and_missed_call_clear_independently_in_either_order() {
+    for sms_first in [true, false] {
+        let mut d = Device::new();
+        let sms = d.sms(1);
+        let call = d.missed("one");
+        d.receipts = vec![(sms.clone(), false, false)];
+        d.after(0);
+        assert_eq!(d.after(0), with_base(BOTH));
+        // Both survive a restart, which leaves the ended call "reconciling".
+        d.restart();
+        d.after(0);
+        assert_eq!(d.after(0), with_base(BOTH));
+        if sms_first {
+            d.nas_read(&sms);
+            assert_eq!(d.after(0), with_base(CALL_ONLY));
+            d.mark(false, &call);
+        } else {
+            d.mark(false, &call);
+            assert_eq!(d.after(0), with_base(SMS_ONLY));
+            d.nas_read(&sms);
+        }
+        assert_eq!(d.after(0), [Color::Blue]);
+        d.restart();
+        d.after(0);
+        assert_eq!(d.after(0), [Color::Blue]);
+    }
+}
+
+#[test]
+fn clearing_one_message_or_call_keeps_the_others_of_its_kind() {
+    let mut d = Device::new();
+    let (first, second) = (d.sms(1), d.sms(2));
+    let (one, two) = (d.missed("one"), d.missed("two"));
+    d.after(0);
+    d.mark(true, &first);
+    d.mark(false, &one);
+    assert_eq!(d.after(0), with_base(BOTH));
+    d.nas_read(&second);
+    assert_eq!(d.after(0), with_base(CALL_ONLY));
+    d.mark(false, &two);
+    assert_eq!(d.after(0), [Color::Blue]);
+}
+
+#[test]
+fn answered_calls_never_count_as_missed_and_ringing_wins_while_active() {
+    let mut d = Device::new();
+    d.sms(1);
+    d.call("one", 3);
+    d.after(0);
+    assert_eq!(d.after(0), [Color::White]);
+    d.call("one", 4);
+    assert_eq!(d.after(0), with_base(SMS_ONLY));
+    d.call("one", 7);
+    assert_eq!(d.after(0), with_base(SMS_ONLY));
+    d.restart();
+    d.after(0);
+    assert_eq!(d.after(0), with_base(SMS_ONLY));
+}
+
+#[test]
+fn reads_are_accepted_while_receipts_are_being_queried() {
+    let mut d = Device::new();
+    let sms = d.sms(1);
+    let call = d.missed("one");
+    d.after(0);
+    let accepted = std::cell::Cell::new(false);
+    observe(
+        &d.state,
+        &d.ledger(),
+        &d.handle(),
+        |_| {
+            d.nas_read(&sms);
+            let s = d.state.lock().unwrap();
+            assert!(s
+                .snapshot
+                .as_ref()
+                .unwrap()
+                .calls
+                .iter()
+                .any(|c| c.0 == call));
+            accepted.set(true);
+            vec![]
+        },
+        d.now,
+    )
+    .unwrap();
+    assert!(accepted.get());
+    // The read made in between is kept, not overwritten by the older view.
+    assert_eq!(d.after(0), with_base(CALL_ONLY));
+}

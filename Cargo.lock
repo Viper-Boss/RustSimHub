@@ -2060,6 +2060,7 @@ dependencies = [
  "rustsimhub-policy",
  "rustsimhub-recovery-session",
  "rustsimhub-setup-ap",
+ "rustsimhub-status-led",
  "rustsimhub-storage",
  "rustsimhub-usage-stats",
  "rustsimhub-wire",
