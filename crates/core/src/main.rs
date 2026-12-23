@@ -14,6 +14,7 @@ mod calls;
 #[cfg(target_os = "linux")]
 mod compat_api;
 #[cfg(target_os = "linux")]
+mod update_preferences;
 mod update_upload;
 #[cfg(target_os = "linux")]
 mod usb_nas;

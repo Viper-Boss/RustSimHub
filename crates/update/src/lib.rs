@@ -16,6 +16,7 @@ pub const MAX_PAYLOAD: u64 = 24 * 1024 * 1024;
 pub const BOARD: &str = "ufi003-v02";
 #[cfg(feature = "ufi001c-release")]
 pub const BOARD: &str = "ufi001c";
+pub const BOARDS: [&str; 2] = ["ufi003-v02", "ufi001c"];
 // Existing UFI001C A/B factory images contain this signed 130 manifest. Keep
 // only this factory rollback accepted while new releases use the UFI001C tag.
 const UFI001C_FACTORY_MANIFEST: &str =
@@ -84,9 +85,9 @@ fn hash_hex(bytes: &[u8]) -> String {
         .map(|b| format!("{b:02x}"))
         .collect()
 }
-fn compatible_board(board: &str, manifest: &[u8]) -> bool {
-    board == BOARD
-        || (cfg!(feature = "ufi001c-release")
+fn compatible_board(target: &str, board: &str, manifest: &[u8]) -> bool {
+    board == target
+        || (target == "ufi001c"
             && board == "ufi003-v02"
             && hash_hex(manifest) == UFI001C_FACTORY_MANIFEST)
 }
@@ -121,7 +122,33 @@ pub fn verify(
     Ok(m)
 }
 
+/// The signed manifest of the running application, whichever board it is for.
+/// Edge is one program shared by all boards, so it learns its board from here.
+/// The updater never uses this: it accepts only its own compiled board.
+pub fn verify_selected(
+    manifest: &[u8],
+    signature: &[u8],
+    public_key: &[u8; 32],
+) -> Result<(Manifest, &'static str), Error> {
+    for board in BOARDS {
+        match verify_manifest_for(board, manifest, signature, public_key) {
+            Err(Error::Board) => {}
+            result => return result.map(|manifest| (manifest, board)),
+        }
+    }
+    Err(Error::Board)
+}
+
 fn verify_manifest(
+    manifest: &[u8],
+    signature: &[u8],
+    public_key: &[u8; 32],
+) -> Result<Manifest, Error> {
+    verify_manifest_for(BOARD, manifest, signature, public_key)
+}
+
+fn verify_manifest_for(
+    target: &str,
     manifest: &[u8],
     signature: &[u8],
     public_key: &[u8; 32],
@@ -141,7 +168,7 @@ fn verify_manifest(
     {
         return Err(Error::Invalid);
     }
-    if !compatible_board(&m.board, manifest) {
+    if !compatible_board(target, &m.board, manifest) {
         return Err(Error::Board);
     }
     if m.schema_min > m.schema_max {

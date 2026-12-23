@@ -9,6 +9,7 @@ const messages = {
   401: '请以所有者身份登录。',
   403: '请以所有者身份登录。',
   408: '传输超时，请重试。',
+  410: '下载好的更新包已失效，请重新检查更新。',
   413: '更新包超过大小限制。',
   422: '更新包验证失败，请核对文件和设备型号。',
   429: '设备正在处理另一个请求，请稍后重试。',
@@ -422,10 +423,23 @@ export class UpdatePackage {
     }
   }
 
+  /** Install the package this device downloaded and verified by itself. */
+  async installDownloaded(candidate) {
+    if (!this.token() || !validVersion(candidate) || this.action || this.waiting()) return;
+    await this.query();
+    if (!this.canSubmit || this.action || this.lookup || this.waiting() || this.backupDeletion || this.journalError) return;
+    const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
+    if (candidate.epoch > floor) await this.send(candidate);
+  }
+
   async submit() {
     if (!this.token() || !this.canSubmit || this.submitButton.disabled || this.action || !this.candidate) return;
-    const {file, epoch, manifest_sha256: manifest} = this.candidate;
-    if (!this.confirm(this.confirmation(epoch))) return;
+    await this.send(this.candidate);
+  }
+
+  async send({file, epoch, manifest_sha256: manifest}) {
+    // The update button names one verified version, so its click is the confirmation.
+    if (file && !this.confirm(this.confirmation(epoch))) return;
     const id = crypto.randomUUID();
     if (!this.saveSubmission({request_id:id, epoch, manifest_sha256:manifest})) {
       this.render();
@@ -434,9 +448,10 @@ export class UpdatePackage {
     const action = this.begin('正在提交固件 ' + epoch + '…');
     this.reconnected = false;
     try {
-      const response = await this.upload('submit', action, file, {
+      const response = file ? await this.upload('submit', action, file, {
         'X-RustSimHub-Update-Request': id, 'X-RustSimHub-Update-Manifest': manifest
-      });
+      }) : await this.upload('auto', action, JSON.stringify({action: 'install', request_id: id, manifest_sha256: manifest}),
+        {'Content-Type': 'application/json'});
       if (this.action !== action) return;
       if (response.status === 202) {
         const receipt = await response.json();

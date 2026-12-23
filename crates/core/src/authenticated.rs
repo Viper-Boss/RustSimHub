@@ -19,6 +19,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         SubmitUpdateUpload { .. }
         | UpdateUploadStatus { .. }
         | DiscardUpdateUpload { .. }
+        | UpdatePreferences { .. }
         | DeleteUpdateBackup { .. } => {
             return Err(rustsimhub_auth::Error::Forbidden);
         }
@@ -377,6 +378,7 @@ pub(crate) struct Providers {
     pub airsim: Option<crate::airsim::Controller>,
     pub nas_bluetooth: Option<crate::airsim::Controller>,
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
+    pub update_preferences: Option<std::path::PathBuf>,
     pub sim_pin: bool,
     pub number_file: Option<std::path::PathBuf>,
 }
@@ -445,6 +447,7 @@ pub(crate) async fn handle(
         airsim,
         nas_bluetooth,
         update_upload,
+        update_preferences,
         sim_pin,
         number_file,
     } = providers;
@@ -464,6 +467,19 @@ pub(crate) async fn handle(
             | AuthCommand::DeleteUpdateBackup { .. }
     ) {
         return crate::update_upload::handle(stream, auth, update_upload, request).await;
+    }
+    if let AuthCommand::UpdatePreferences { token, set } = request.command {
+        let result = tokio::task::spawn_blocking(move || {
+            crate::update_preferences::handle(update_preferences.as_deref(), &auth, token, set)
+        })
+        .await?;
+        let bytes = serde_json::to_vec(&Response {
+            protocol: AUTH_PROTOCOL,
+            id: request.id,
+            result: result.unwrap_or_else(|error| json!({"error":error})),
+        })?;
+        timeout(Duration::from_secs(5), write_frame(stream, &bytes)).await??;
+        return Ok(());
     }
     let identity_request = matches!(request.command, AuthCommand::Identity {});
     let setup_metadata = setup.clone();
@@ -1510,6 +1526,7 @@ async fn serve_inner_media(
         airsim: None,
         nas_bluetooth: None,
         update_upload: None,
+        update_preferences: None,
         sim_pin: false,
         number_file: None,
     };
@@ -1563,6 +1580,7 @@ async fn serve_inner_media(
         auth.clone(),
         forwarding.clone(),
     ));
+    let update_preferences = forwarding_state.join(crate::update_preferences::FILE);
     let mut upload_cleanup = Box::pin(crate::update_upload::clean_finished_uploads(
         update_upload.clone(),
     ));
@@ -1630,6 +1648,7 @@ async fn serve_inner_media(
             airsim: airsim.clone(),
             nas_bluetooth: nas_bluetooth.clone(),
             update_upload: update_upload.clone(),
+            update_preferences: Some(update_preferences.clone()),
             sim_pin: observing,
             number_file: observing.then(|| forwarding_state.join("display-numbers.json")),
         };

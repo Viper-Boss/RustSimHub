@@ -45,7 +45,7 @@ function fixture({native = false, storage = tabStorage(), pin = 'c'.repeat(64)} 
       if (url.endsWith('/preview')) return state.preview;
       if (state.submitStatus) return {status:state.submitStatus};
       state.receipt = {state:'received',epoch:123,manifest_sha256:manifest,
-        request_id:options.headers['X-RustSimHub-Update-Request']};
+        request_id:options.headers['X-RustSimHub-Update-Request'] ?? JSON.parse(options.body).request_id};
       if (state.lost) throw Error('lost response');
       return {status:202,json:async()=>({...state.receipt})};
     },
@@ -489,3 +489,24 @@ for (const error of ['missing pin','corrupt','read','write','readback']) {
   if (error==='corrupt') assert.equal(storage.records.size,1);
 }
 console.log('PASS: definitive rejection clears the record. Missing identity, damaged records and unavailable tab storage prevent submission.');
+
+{
+  const downloaded = {epoch:123,manifest_sha256:manifest,schema_min:6,schema_max:6};
+  const {panel,storage,state} = fixture();
+  await panel.installDownloaded({...downloaded,manifest_sha256:'bad'});
+  await panel.installDownloaded({...downloaded,epoch:122});
+  state.canSubmit = false;
+  await panel.installDownloaded(downloaded);
+  state.canSubmit = true;
+  assert.equal(state.calls.length,0,'invalid, old and unauthorized packages are not sent');
+  state.consent = false; // one click is enough: there is no second question
+  await panel.installDownloaded(downloaded);
+  assert.equal(state.calls[0].url,'/api/update/v1/auto');
+  const body = JSON.parse(state.calls[0].options.body);
+  assert.deepEqual(body,{action:'install',request_id:state.receipt.request_id,manifest_sha256:manifest});
+  assert.equal(storage.records.size,1,'the installation is followed like an uploaded package');
+  assert.equal(panel.waiting(),true);
+  await panel.installDownloaded(downloaded);
+  assert.equal(state.calls.length,1,'a running installation is not sent twice');
+}
+console.log('PASS: a package downloaded by the device installs with one click and is recorded like an upload.');

@@ -92,6 +92,11 @@ const server=createServer(async(req,res)=>{
    if(mode==='network-test-held')await new Promise(resolve=>{held=resolve;});
    json(res,{ok:false,reason:'synthetic-network-test-result'});return;
   }
+  if(path==='/api/update/v1/auto'){
+   assert.equal(req.headers['x-rustsimhub-request'],'2');assert.equal(req.headers.authorization,'Bearer '+token);
+   assert.deepEqual(JSON.parse(raw),{action:'status'});
+   json(res,{phase:'idle',settings:{auto:true,beta:false,p2p:true},epoch:null,done:0,total:0,wifi:true,checked:1,peers:0,uploaded:0});return;
+  }
   if(path==='/api/usage-count/v1'){
    assert.equal(req.headers['x-rustsimhub-request'],'2');
    assert.deepEqual(JSON.parse(raw),{});

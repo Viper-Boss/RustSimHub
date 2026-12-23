@@ -22,6 +22,7 @@ import { ConfigurationState } from './configuration-state.js';
 import { NknProductPanel, nknJournal } from './nkn-product.js';
 import { UsageStatsPanel, UsageParticipationPanel, participationPending, participationArchive, bindUsageCounts } from './usage-stats.js';
 import { UpdatePackage } from './update-package.js';
+import { AutoUpdate } from './auto-update.js';
 import { ConsoleDashboard, transientReadError } from './console.js';
 import { NasBridgePanel, nasJournal } from './nas-bridge.js';
 const $=id=>document.getElementById(id);
@@ -104,6 +105,7 @@ const updatePackage=new UpdatePackage({document,getToken:()=>token,getDevicePin:
  if(!token||busy||lease)throw Error('暂时无法恢复更新会话');
  return login({destination:null,keepUpdate:true});
 }});
+const autoUpdate=new AutoUpdate({document,getToken:()=>token,installer:updatePackage,open:()=>dashboard.go('about')});
 const sessionKeeper=new SessionKeeper({env:globalThis,token:()=>token,apply:(old,next,remaining)=>{
  if(token!==old)throw Error('登录会话已变化');
  audioLink.updateAuthentication(old,next);token=next;
@@ -287,6 +289,7 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
  const epoch=viewEpoch;
  token=sessionToken;authenticatedDevicePin=pin;
  if(!keepUpdate)updatePackage.reset();
+ autoUpdate.reset();
  configurationOpen=configurationVisible();void configurationIndicator.set(configurationOpen&&!document.hidden);
  networkPanel.start();dailyPhone.start();notice(message);
  try{await refresh(health);}finally{
@@ -301,7 +304,7 @@ async function enterConsole(sessionToken,pin,destination,message,health,keepUpda
 async function login({destination=classicView?.[0] || 'dashboard',keepUpdate=false,devicePin=$('pin').value.trim()}={}){
  forgetTabSession();
  networkPanel.stop();
- if(!keepUpdate){token=null;updatePackage.reset();}
+ if(!keepUpdate){token=null;updatePackage.reset();autoUpdate.reset();}
  lease=null;resetBluetoothMode();resetDataRoaming();resetUsbShare();
  nknProductPanel.reset();nasBridgePanel?.reset();authenticatedDevicePin=null;
  forwardingPanel.reset();forwardingHistory.reset();
@@ -735,7 +738,7 @@ setInterval(()=>{if(dashboard.page==='sim'&&token&&!document.hidden)void roaming
 function clearConsoleSession(message){
  viewEpoch++;actionGeneration++;busy=false;
  for(const controller of requests)controller.abort();
- requests.clear();token=null;authenticatedDevicePin=null;lease=null;updatePackage.reset();
+ requests.clear();token=null;authenticatedDevicePin=null;lease=null;updatePackage.reset();autoUpdate.reset();
  dashboard.reset();resetBluetoothMode();resetDataRoaming();clearHistory();
  historySources=[];$('history-source').replaceChildren();$('history-entity').replaceChildren();$('history-section').hidden=true;
  for(const id of ['sms-detail','call-detail','recipient','text','number','dtmf','events']){

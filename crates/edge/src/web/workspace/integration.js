@@ -22,6 +22,7 @@ import { ClientsPanel } from '/clients.js';
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ForwardingPanel, ForwardingHistory, ForwardingQuickTest, forwardingJournals } from '/forwarding.js';
 import { UpdatePackage } from '/update-package.js';
+import { AutoUpdate } from '/auto-update.js';
 import { diagnosticText } from '/diagnostics.js';
 import { AudioLink } from '/media.js';
 
@@ -548,6 +549,9 @@ export class DeviceIntegration {
         return this.api.loginApproved();
       }
     });
+    this.autoUpdate = new AutoUpdate({
+      document, getToken: () => this.real ? this.api.token : null, installer: this.firmware, open: () => this.openModal('firmwareModal')
+    });
     this.api.awaitingUpdate = () => this.firmware.waiting() && Date.now() < this.firmware.watchUntil;
     const forwardingStores = forwardingJournals({
       stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change),
@@ -998,6 +1002,7 @@ export class DeviceIntegration {
       this.apWifi.suspend();
       this.clientsPanel.reset();
       this.firmware.reset();
+      this.autoUpdate.reset();
       this.nasPanel.reset(); this.nknPanel.reset();
       this.resetProcesses();
       this.stopPolling(); this.phone.reset();
@@ -1748,6 +1753,7 @@ export class DeviceIntegration {
     this.resetWifiEntry();
     this.nknPanel.reset();
     this.firmware.reset();
+    this.autoUpdate.reset();
     $('connectionLabel').textContent = '已连接设备';
     $('connectDevice').classList.add('connected');
     $('ownerAction').textContent = '查看会话';

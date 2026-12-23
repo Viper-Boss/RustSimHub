@@ -178,6 +178,7 @@
     <div class="topbar-right">
       <button class="demo-badge" id="connectDevice" title="连接真实设备"><i></i><span id="connectionLabel">等待连接设备</span></button>
       <span class="top-divider"></span>
+      <button type="button" class="icon-button auto-update-badge" id="auto-update-badge" hidden><svg class="update-ring" id="auto-update-badge-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-badge-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg><span id="auto-update-badge-label"></span></button>
       <button class="icon-button" id="safeButton" aria-label="脱敏快照" title="脱敏快照"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></button>
       <button class="icon-button" id="refreshButton" aria-label="刷新数据" title="刷新数据"><svg class="i"><use href="#i-refresh"/></svg></button>
       <button class="icon-button theme-button" id="themeButton" aria-label="选择配色主题" title="配色主题"><svg class="i"><use href="#i-sun"/></svg></button>
@@ -1305,6 +1306,19 @@
 <div class="modal-backdrop" id="firmwareModal" role="dialog" aria-modal="true" aria-labelledby="firmwareTitle">
   <div class="modal firmware-panel">
     <div class="modal-head"><div><span class="eyebrow">系统设置</span><h2 id="firmwareTitle">固件更新</h2></div><button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div>
+ <div class="auto-update" id="auto-update" hidden>
+  <svg class="update-ring" id="auto-update-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg>
+  <div><b id="auto-update-title"></b><small id="auto-update-state" role="status"></small></div>
+  <button class="button primary" type="button" id="auto-update-install" hidden>更新</button>
+  <button class="button secondary" type="button" id="auto-update-check">检查更新</button>
+ </div>
+ <details class="auto-update-options" id="auto-update-options" hidden>
+  <summary>自动更新设置</summary>
+  <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>只在 Wi-Fi 下载，安装始终由你点击。</small></span></label>
+  <label class="update-option"><input type="checkbox" id="auto-update-p2p"><span>BT 网络互传<small>GitHub 太慢或连不上时从其他用户下载，并分享验证过的升级包（上传限速 128 KB/s）。其他节点会看到你的公网 IP。</small></span></label>
+  <label class="update-option"><input type="checkbox" id="auto-update-beta"><span>接收测试版</span></label>
+  <small id="auto-update-share"></small>
+ </details>
     <label class="field-label">选择设备适用的 .rshapp 文件<input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled></label>
     <p id="update-package-state" role="status"></p>
     <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>

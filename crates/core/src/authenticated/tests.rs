@@ -1138,3 +1138,66 @@ async fn owner_update_receipt_survives_reopening_the_inbox_and_rejects_conflicts
     assert_eq!(send(auth, reopened, discard, &[]).await["discarded"], true);
     assert!(!file.exists());
 }
+
+#[tokio::test]
+async fn update_preferences_are_readable_by_edge_and_changed_only_by_the_owner() {
+    use rustsimhub_wire::UpdateSettings;
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let mut auth = Auth::new(Identity::open(i.path()).unwrap(), store.handle()).unwrap();
+    let signing = SigningKey::from_bytes(&[113; 32]);
+    let key = signing.verifying_key().to_bytes();
+    let claim = auth.bootstrap_challenge(key).unwrap();
+    auth.bootstrap_finish(&claim.id, &signing.sign(&claim.transcript).to_bytes())
+        .unwrap();
+    let login = auth.login_challenge(key).unwrap();
+    let token = auth
+        .login_finish(&login.id, &signing.sign(&login.transcript).to_bytes())
+        .unwrap()
+        .expose()
+        .to_owned();
+    let auth = Arc::new(Mutex::new(auth));
+    let path = d.path().join(crate::update_preferences::FILE);
+    let call = |token: Option<&str>, set| {
+        round_trip_with_providers(
+            AuthCommand::UpdatePreferences {
+                token: token.map(Into::into),
+                set,
+            },
+            auth.clone(),
+            Providers {
+                update_preferences: Some(path.clone()),
+                ..Providers::default()
+            },
+        )
+    };
+    let defaults = json!({"update_preferences":{"auto":true,"beta":false,"p2p":true}});
+    let quiet = UpdateSettings {
+        auto: false,
+        beta: true,
+        p2p: false,
+    };
+    assert_eq!(call(None, None).await, defaults);
+    let stranger = "0".repeat(64);
+    assert_eq!(call(Some(&stranger), None).await["error"], "denied");
+    assert_eq!(call(Some(&stranger), Some(quiet)).await["error"], "denied");
+    assert!(!path.exists());
+    let saved = json!({"update_preferences":{"auto":false,"beta":true,"p2p":false}});
+    assert_eq!(call(Some(&token), Some(quiet)).await, saved);
+    assert_eq!(call(None, None).await, saved);
+    // A damaged file never silently turns sharing back on; the owner can repair it.
+    std::fs::write(&path, b"{").unwrap();
+    assert_eq!(call(None, None).await["error"], "preferences_unavailable");
+    assert_eq!(call(Some(&token), Some(quiet)).await, saved);
+    // The tokenless form cannot carry a change at all.
+    let request = |set| rustsimhub_wire::AuthRequest {
+        protocol: AUTH_PROTOCOL,
+        id: "preferences".into(),
+        command: AuthCommand::UpdatePreferences { token: None, set },
+    };
+    let bytes = serde_json::to_vec(&request(Some(quiet))).unwrap();
+    assert!(rustsimhub_wire::parse_auth_request(&bytes).is_err());
+    let bytes = serde_json::to_vec(&request(None)).unwrap();
+    assert!(rustsimhub_wire::parse_auth_request(&bytes).is_ok());
+}

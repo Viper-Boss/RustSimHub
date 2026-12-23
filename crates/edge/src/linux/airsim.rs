@@ -571,6 +571,7 @@ mod tests {
             legacy_limit: Arc::new(Semaphore::new(2)),
             media: None,
             nas_bluetooth: false,
+            updates: None,
         }
     }
 
