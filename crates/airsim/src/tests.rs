@@ -263,3 +263,57 @@ fn both_audio_rates_use_twenty_millisecond_frames() {
     assert_eq!(PcmRate::from_hertz(16000), Some(PcmRate::Wide16k));
     assert_eq!(PcmRate::from_hertz(44100), None);
 }
+
+/// A call-bound preface as the app writes it.
+pub(crate) fn call_line(secret: &[u8], at: i64, nonce: &str, ids: [&str; 3]) -> String {
+    let binding = ids.join("\n");
+    let signature = sign(
+        secret,
+        &canonical("PCM", "/v2/pcm/call", binding.as_bytes(), at, nonce),
+    );
+    let encoded = base64::engine::general_purpose::STANDARD.encode(binding);
+    format!("AIRSIMVWL2 {at} {nonce} {signature} {encoded}\n")
+}
+
+/// The vector AirSIM 0.9.12 pins in its own iOS and Android tests.
+#[test]
+fn call_bound_preface_matches_the_upstream_vector() {
+    const LINE: &str = "AIRSIMVWL2 1700000000 nonce-fixture-61 5ob73H0ZN_lcRsKuNiQpy9QMglP8OdkllgYFB_xP4pg YWdlbnQtdGVzdApiYWNrZW5kLXRlc3QKbmF0aXZlLXRlc3Q=\n";
+    let ids = ["agent-test", "backend-test", "native-test"];
+    assert_eq!(
+        call_line(&[0; 32], 1_700_000_000, "nonce-fixture-61", ids),
+        LINE
+    );
+    let call = parse_pcm_call_preface(LINE).unwrap();
+    assert_eq!([&call.agent_id, &call.backend_id, &call.android_id], ids);
+    assert!(verify_signature(
+        &[0; 32],
+        &call.preface.signature,
+        &pcm_call_canonical(&call)
+    ));
+
+    let line = |ids: [&str; 3]| call_line(&[0; 32], 1_700_000_000, "nonce-fixture-61", ids);
+    let long = "x".repeat(129);
+    let refused = [
+        LINE.trim_end().to_owned(),
+        LINE.replace("AIRSIMVWL2", "AIRSIMVWL1"),
+        LINE.replace("AIRSIMVWL2", "AIRSIMVWL3"),
+        LINE.replace("AIRSIMVWL2 ", "AIRSIMVWL2"),
+        LINE.replace("c3Q=\n", "c3Q\n"),
+        LINE.replace("c3Q=\n", "c3R=\n"),
+        LINE.replace(" YWdl", "  YWdl"),
+        LINE.replace('\n', " extra\n"),
+        LINE.replace("nonce-fixture-61", "short"),
+        line(["agent", "back end\nmore", "native"]),
+        line(["", "backend", "native"]),
+        line(["agent", " ", "native"]),
+        line(["agent", "backend", "native\r"]),
+        line(["agent", "backend", "native\0"]),
+        line(["agent", &long, "native"]),
+        line([&"a".repeat(500), "backend", "native"]),
+    ];
+    for bad in refused {
+        assert!(parse_pcm_call_preface(&bad).is_err(), "{bad:?}");
+    }
+    assert!(parse_pcm_call_preface(&line([&long[..128], &long[..128], &long[..128]])).is_ok());
+}

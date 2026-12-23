@@ -93,7 +93,233 @@ async fn pcm_dialling_wait_is_finite_without_issuing_or_opening_media() {
     assert!(!f.calls.log().iter().any(|s| s == "issue_media"));
 }
 
+/// A phone whose audio broke reconnects to its own call at once, although the
+/// gateway has not noticed yet that the old connection is dead.
+#[tokio::test]
+async fn pcm_call_bound_reconnect_takes_over_only_its_own_slot() {
+    let mut f = fixture();
+    f.active_pcm_call().await;
+    let pulse = |opened: &Value| AuthCommand::AirsimPcmPulse {
+        ticket: opened["ticket"].as_str().unwrap().into(),
+        close: false,
+    };
+    let old = f.pcm_open().await.unwrap();
+    assert_eq!(f.ask(pulse(&old)).await.unwrap()["active"], true);
+
+    assert!(f.pcm_open().await.is_err(), "version 1 never takes over");
+    assert!(f.pcm_open_call("call-2").await.is_err(), "another call");
+    assert_eq!(
+        f.ask(pulse(&old)).await.unwrap()["active"],
+        true,
+        "refused attempts leave the running link alone"
+    );
+
+    let new = f.pcm_open_call("call-1").await.unwrap();
+    assert_ne!(new["session"], old["session"]);
+    // The old link still holds the one media session: wait, do not fail.
+    f.calls.with(|m| m.media_busy = true);
+    let waiting = f.ask(pulse(&new)).await.unwrap();
+    assert_eq!(waiting["waiting"], true);
+    assert!(f.ask(pulse(&old)).await.is_err(), "the old ticket is dead");
+    assert!(f
+        .ask(AuthCommand::AirsimPcmPulse {
+            ticket: old["ticket"].as_str().unwrap().into(),
+            close: true
+        })
+        .await
+        .is_err());
+    f.calls.with(|m| m.media_busy = false);
+    let active = f.ask(pulse(&new)).await.unwrap();
+    assert_eq!(active["active"], true);
+    assert_eq!(active["session"], new["session"]);
+    assert!(!active["credentials"].is_null());
+
+    // The wait is finite.
+    let third = f.pcm_open_call("call-1").await.unwrap();
+    f.calls.with(|m| m.media_busy = true);
+    f.controller
+        .inner
+        .lock()
+        .unwrap()
+        .pcm
+        .as_mut()
+        .unwrap()
+        .expire_handover_for_test();
+    assert!(f.ask(pulse(&third)).await.is_err());
+    f.calls.with(|m| m.media_busy = false);
+
+    // Another phone's slot is never taken, nor is an ended call revived.
+    let running = f.pcm_open_call("call-1").await.unwrap();
+    let real = f.pcm_slot_owner("another-paired-phone");
+    assert!(f.pcm_open_call("call-1").await.is_err());
+    f.pcm_slot_owner(&real);
+    assert_eq!(f.ask(pulse(&running)).await.unwrap()["active"], true);
+    f.calls.set("call-1", 7);
+    assert!(f.pcm_open_call("call-1").await.is_err());
+}
+
+#[tokio::test]
+async fn pcm_reconnecting_while_ringing_does_not_extend_the_activation_deadline() {
+    let mut f = fixture();
+    f.active_pcm_call().await;
+    f.calls.set("call-1", 1);
+    f.pcm_open_call("call-1").await.unwrap();
+    f.controller
+        .inner
+        .lock()
+        .unwrap()
+        .pcm
+        .as_mut()
+        .unwrap()
+        .expire_activation_for_test();
+    let again = f.pcm_open_call("call-1").await.unwrap();
+    f.calls.set("call-1", 4);
+    assert!(f
+        .ask(AuthCommand::AirsimPcmPulse {
+            ticket: again["ticket"].as_str().unwrap().into(),
+            close: false
+        })
+        .await
+        .is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pairing_the_same_phone_again_starts_afresh_but_not_during_its_call() {
+    let mut f = fixture();
+    f.client_id = Some("0f8fad5b-d9cb-469f-a165-70867728950e");
+    assert_eq!(f.pair().await["status"], 200);
+    f.receive(1, "for the first pairing");
+    f.control(
+        "POST",
+        "/api/calls/dial",
+        r#"{"number":"10010","operation_id":"op"}"#,
+    )
+    .await;
+    let old = f.secret;
+    f.secret = [0x43; 32];
+    let busy = f.pair().await;
+    assert_eq!(busy["status"], 409, "{busy}");
+    assert_eq!(busy["body"]["error"], "call_in_progress");
+
+    // It vanished without hanging up: once its lease lapsed it may pair again.
+    f.controller
+        .inner
+        .lock()
+        .unwrap()
+        .call_book
+        .lease
+        .as_mut()
+        .unwrap()
+        .2 -= CallLeases::TTL_MS as i64;
+    assert_eq!(f.pair().await["status"], 200);
+    let (pairings, baselines) = {
+        let inner = f.controller.inner.lock().unwrap();
+        (inner.gateway.pairings().len(), inner.baselines.len())
+    };
+    assert_eq!((pairings, baselines), (1, 1));
+    assert_eq!(
+        f.control("GET", "/api/sms", "").await["body"],
+        json!([]),
+        "messages from before this pairing stay private"
+    );
+    let id = f.receive(2, "after pairing again");
+    assert_eq!(
+        f.control("GET", "/api/sms", "").await["body"][0]["delivery_id"],
+        id
+    );
+    f.secret = old;
+    assert_eq!(f.control("GET", "/api/health", "").await["status"], 401);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn call_times_operation_lookup_and_signal_come_from_what_core_observed() {
+    let mut f = fixture();
+    let line = f.store.handle().line_epoch().unwrap();
+    let (stats, _guard) = crate::observer::test_radio_stats(line);
+    f.controller = f
+        .controller
+        .clone()
+        .with_metrics(Arc::new(Mutex::new(stats)));
+    assert_eq!(f.pair().await["status"], 200);
+    let health = f.control("GET", "/v1/health", "").await["body"].clone();
+    assert_eq!(health["call_scoped_pcm_version"], 2);
+    let signal = &health["sim_slots"][0]["signal"];
+    assert!(signal["level"].as_u64().is_some_and(|l| l <= 4), "{signal}");
+    assert!((now_ms() - signal["observed_at_ms"].as_i64().unwrap()).abs() < 15_000);
+
+    f.control(
+        "POST",
+        "/api/calls/dial",
+        r#"{"number":"10010","operation_id":"op-1"}"#,
+    )
+    .await;
+    let route = "/api/calls/operation?operation_id=op-1";
+    let renewals = f.calls.with(|m| m.renewals);
+    let found = f.control("GET", route, "").await["body"].clone();
+    assert_eq!(found["status"], "confirmed");
+    assert_eq!(found["call_state"], "dialing");
+    assert_eq!(
+        f.calls.with(|m| m.renewals),
+        renewals,
+        "a lookup keeps no call alive"
+    );
+    let status = f.control("GET", "/api/calls/status", "").await["body"].clone();
+    assert!(status["active"].get("connected_at").is_none());
+    f.calls.set("call-1", 4);
+    let status = f.control("GET", "/api/calls/status", "").await["body"].clone();
+    let connected = status["active"]["connected_at"].clone();
+    assert!(connected.is_string());
+    f.calls.set("call-1", 7);
+    let status = f.control("GET", "/api/calls/status", "").await["body"].clone();
+    assert_eq!(status["history"][0]["connected_at"], connected);
+    assert_eq!(
+        f.control("GET", route, "").await["body"]["call_state"],
+        "ended"
+    );
+}
+
+#[test]
+fn signal_bars_need_a_live_reading_of_the_same_line() {
+    let line = rustsimhub_domain::LineEpoch(7);
+    let (stats, _guard) = crate::observer::test_radio_stats(line);
+    let metrics = Arc::new(Mutex::new(stats));
+    // The fixture reads 81 percent and no RSRP.
+    assert_eq!(line_signal(Some(&metrics), 7).unwrap().level, 4);
+    assert_eq!(line_signal(Some(&metrics), 8), None);
+    assert_eq!(line_signal(None, 7), None);
+}
+
 impl Fixture {
+    async fn pcm_open_call(&mut self, call: &str) -> Result<Value, Error> {
+        use base64::Engine;
+        self.counter += 1;
+        let nonce = format!("pcm-nonce-{:06}", self.counter);
+        let at = now_ms().div_euclid(1000);
+        let agent = self
+            .controller
+            .inner
+            .lock()
+            .unwrap()
+            .gateway
+            .agent_id()
+            .to_owned();
+        let binding = format!("{agent}\n{call}\n{call}");
+        let signature = sign(
+            &self.secret,
+            &canonical("PCM", "/v2/pcm/call", binding.as_bytes(), at, &nonce),
+        );
+        let encoded = base64::engine::general_purpose::STANDARD.encode(binding);
+        self.ask(AuthCommand::AirsimPcmOpen {
+            preface: format!("AIRSIMVWL2 {at} {nonce} {signature} {encoded}\n"),
+            peer: PEER.into(),
+        })
+        .await
+    }
+    /// Relabels the occupied slot and returns its previous owner.
+    fn pcm_slot_owner(&self, owner: &str) -> String {
+        let mut inner = self.controller.inner.lock().unwrap();
+        inner.pcm.as_mut().unwrap().set_pairing_for_test(owner)
+    }
     fn pcm_line(&mut self) -> String {
         self.counter += 1;
         let nonce = format!("pcm-nonce-{:06}", self.counter);
@@ -391,6 +617,7 @@ struct Modem {
     fail: Option<&'static str>,
     refuse_renew: bool,
     unavailable: bool,
+    media_busy: bool,
     next: u32,
 }
 impl FakeCalls {
@@ -502,6 +729,7 @@ impl CallPort for FakeCalls {
                 Ok(json!({"lease": fake_lease(&lease.call_id, lease.generation)}))
             }
             AuthCommand::IssueMedia { lease, peer_key, .. } => {
+                if m.media_busy { return Err("media_denied"); }
                 if m.owned != Some((lease.call_id.clone(), lease.generation))
                     || !m.live.iter().any(|c|c.0==lease.call_id && c.2==4) || m.unavailable {
                     return Err("media_denied");
@@ -531,6 +759,7 @@ struct Fixture {
     calls: Arc<FakeCalls>,
     secret: [u8; 32],
     counter: u32,
+    client_id: Option<&'static str>,
 }
 fn directory() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
@@ -578,6 +807,7 @@ fn fixture() -> Fixture {
         owner,
         secret: [0x42; 32],
         counter: 0,
+        client_id: None,
     }
 }
 impl Fixture {
@@ -624,8 +854,8 @@ impl Fixture {
         let session = info["body"]["session_id"].as_str().unwrap().to_owned();
         let server = decode_base64url(info["body"]["server_public_key"].as_str().unwrap()).unwrap();
         let client = StaticSecret::from([5u8; 32]);
-        let registration =
-            json!({"vowlan_secret": base64url(&self.secret), "device_id": "synthetic-AB12"});
+        let registration = json!({"vowlan_secret": base64url(&self.secret), "device_id": "synthetic-AB12",
+                "pairing_client_id": self.client_id});
         let sealed = seal_registration(
             &client,
             &server,

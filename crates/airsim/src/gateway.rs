@@ -6,13 +6,13 @@
 //! Ported from NasSimHub `internal/airsimgw` (control.go, pairing.go, store.go).
 use crate::{
     base64url, canonical, decode_base64url, dial_proof, direct_route_proof, fresh_timestamp,
-    health_proof, hex, valid_nonce, verify_signature, Error, PairingSession, ReplayCache,
-    MIN_SECRET_BYTES,
+    health_proof, hex, operation_proof, valid_nonce, verify_signature, Error, OperationStatus,
+    PairingSession, PcmPreface, ReplayCache, MIN_SECRET_BYTES,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use zeroize::Zeroizing;
 
@@ -26,10 +26,14 @@ const MESSAGE_LIMIT: usize = 50;
 const MESSAGE_LOOKBACK_MS: i64 = 7 * 24 * 3600 * 1000;
 const GATEWAY_VERSION: &str = "rustsimhub-airsim/1";
 const AGENT_KIND: &str = "rustsimhub";
+/// The stick has one SIM; calls, messages and health name it alike.
+const SLOT_ID: &str = "rustsimhub-line";
+const MAX_OPERATIONS: usize = 64;
 
 // The routes the AirSIM Android gateway forwards (VoWLANControlPolicy at
-// 93db925). Everything else is 404 before authentication, exactly as there;
-// that includes routes newer app builds probe and accept a 404 for.
+// fa53a1d, app 0.9.12) as far as the stick serves them. Everything else is
+// 404 before authentication, exactly as there; that includes routes newer app
+// builds probe and accept a 404 for.
 const GET_ROUTES: &[&str] = &[
     "/v1/health",
     "/api/health",
@@ -38,6 +42,7 @@ const GET_ROUTES: &[&str] = &[
     "/api/events",
     "/api/calls/status",
     "/api/calls/events",
+    "/api/calls/operation",
     "/api/calls/audio/host/config",
     "/api/push/status",
     "/api/sms",
@@ -81,6 +86,13 @@ pub fn private_peer(address: IpAddr) -> bool {
     }
 }
 
+/// Reception as the app draws it: 0 to 4 bars and when it was measured.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Signal {
+    pub level: u8,
+    pub observed_ms: i64,
+}
+
 /// What the app shows as "the phone" it is paired with.
 #[derive(Debug, Clone, Default)]
 pub struct Line {
@@ -94,6 +106,7 @@ pub struct Line {
     pub iccid: String,
     pub imsi: String,
     pub signal_dbm: Option<i32>,
+    pub signal: Option<Signal>,
     pub registered: bool,
     pub searching: bool,
     pub network_mode: String,
@@ -127,6 +140,8 @@ pub struct Call {
     pub number: String,
     pub created_ms: i64,
     pub updated_ms: i64,
+    /// When it was seen being answered; unknown for a call found already active.
+    pub connected_ms: Option<i64>,
     pub ended_ms: Option<i64>,
     pub missed: bool,
 }
@@ -373,6 +388,16 @@ struct Watch {
     sms_revision: u64,
 }
 
+/// Which call one dial request created. The app asks once, read-only, when
+/// the dial's response was lost, and adopts the call instead of leaving it
+/// running unattended. Kept in memory only: a restarted Core knows no calls.
+struct Operation {
+    pairing_id: String,
+    operation_id: String,
+    /// `None` while the outcome is not known.
+    call_id: Option<String>,
+}
+
 pub struct Gateway {
     state: State,
     dirty: bool,
@@ -385,6 +410,7 @@ pub struct Gateway {
     replay: ReplayCache,
     watches: HashMap<String, Watch>,
     muted: HashMap<String, bool>,
+    operations: VecDeque<Operation>,
 }
 
 fn random_hex(bytes: usize) -> Result<String, Error> {
@@ -449,7 +475,11 @@ fn record(call: &Call, index: usize) -> Value {
         "state": state, "number": call.number,
         "started_at": iso(call.created_ms), "updated_at": iso(call.updated_ms),
         "missed": call.missed, "android_id": call.id,
+        "slot_index": 0, "slot_id": SLOT_ID,
     });
+    if let Some(connected) = call.connected_ms {
+        value["connected_at"] = iso(connected).into();
+    }
     if state == "ended" {
         value["ended_at"] = iso(call.ended_ms.unwrap_or(call.updated_ms)).into();
     }
@@ -515,6 +545,38 @@ fn device_hint(device_id: &str) -> String {
     }
 }
 
+/// The pairing ID of an app installation that names itself (a UUID). Pairing
+/// it again yields the same ID, so the earlier pairing is replaced without a
+/// new field in the stored state, which an older build would refuse to read.
+fn installation_id(agent_id: &str, client_id: &str) -> Option<String> {
+    let valid = client_id.len() == 36
+        && client_id.bytes().enumerate().all(|(index, b)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                b == b'-'
+            } else {
+                b.is_ascii_hexdigit()
+            }
+        });
+    valid.then(|| {
+        let text = format!("{agent_id}\n{}", client_id.to_ascii_lowercase());
+        hex(&Sha256::digest(text.as_bytes())[..12])
+    })
+}
+
+fn valid_operation_id(id: &str) -> bool {
+    (1..=128).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic())
+}
+
+/// Whether a dial was certainly not placed. Everything else may have reached
+/// the modem and must stay "unknown".
+fn refused(error: &BackendError) -> bool {
+    match error {
+        BackendError::Forbidden | BackendError::NotFound | BackendError::Conflict => true,
+        BackendError::Message(status, _) => (400..500).contains(status),
+        BackendError::Unavailable | BackendError::Other => false,
+    }
+}
+
 fn backend_error(error: BackendError) -> Response {
     match error {
         BackendError::Forbidden => fail(403, "forbidden"),
@@ -550,6 +612,7 @@ impl Gateway {
             replay: ReplayCache::default(),
             watches: HashMap::new(),
             muted: HashMap::new(),
+            operations: VecDeque::new(),
         })
     }
     /// NasSimHub has one durable peer. Reopening the code window cannot replace it.
@@ -632,6 +695,7 @@ impl Gateway {
         self.state.pairings.retain(|p| p.id != pairing_id);
         self.watches.remove(pairing_id);
         self.muted.remove(pairing_id);
+        self.operations.retain(|o| o.pairing_id != pairing_id);
         let removed = self.state.pairings.len() != before;
         if removed && self.pairing_limit == 1 {
             self.close_window();
@@ -642,6 +706,16 @@ impl Gateway {
 
     /// The pairing port: `GET /pair/v1/info` and `POST /pair/v1/claim`.
     pub fn pairing(&mut self, request: &Request<'_>, now_ms: i64) -> Response {
+        self.pairing_during(request, now_ms, None)
+    }
+    /// The same while the pairing `controlling` runs a call: pairing that
+    /// phone again is refused, because it would cut the call off.
+    pub fn pairing_during(
+        &mut self,
+        request: &Request<'_>,
+        now_ms: i64,
+        controlling: Option<&str>,
+    ) -> Response {
         if !private_peer(request.peer) {
             return fail(403, "private_network_required");
         }
@@ -654,21 +728,24 @@ impl Gateway {
         match (request.method, request.path()) {
             ("GET", "/pair/v1/info") => {
                 let window = self.window.as_ref().expect("checked above");
-                reply(
-                    200,
-                    json!({
-                        "product": "airsim-pair", "version": 1, "session_id": window.id(),
-                        "server_public_key": base64url(&window.public_key()),
-                        "expires_at": window.expires_at() * 1000, "server_time": now_ms,
-                    }),
-                )
+                let mut info = json!({
+                    "product": "airsim-pair", "version": 1, "session_id": window.id(),
+                    "server_public_key": base64url(&window.public_key()),
+                    "expires_at": window.expires_at() * 1000, "server_time": now_ms,
+                });
+                // Only then does the app name its installation when it claims.
+                // The one NAS peer is replaced by its owner, never by a claim.
+                if self.pairing_limit != 1 {
+                    info["capabilities"] = json!({"pairing_client_id": 1});
+                }
+                reply(200, info)
             }
-            ("POST", "/pair/v1/claim") => self.claim(request, now_ms),
+            ("POST", "/pair/v1/claim") => self.claim(request, now_ms, controlling),
             _ => fail(404, "not_found"),
         }
     }
 
-    fn claim(&mut self, request: &Request<'_>, now_ms: i64) -> Response {
+    fn claim(&mut self, request: &Request<'_>, now_ms: i64, controlling: Option<&str>) -> Response {
         #[derive(Deserialize)]
         struct Claim {
             version: i64,
@@ -709,14 +786,27 @@ impl Gateway {
         if secret.len() < MIN_SECRET_BYTES {
             return fail(400, "vowlan_secret_required");
         }
-        if self.state.pairings.len() >= self.pairing_limit {
-            return fail(409, "too_many_paired_devices");
-        }
-        let Ok(id) = random_hex(12) else {
-            return fail(500, "pairing_store_failed");
-        };
         let hint = device_hint(registration["device_id"].as_str().unwrap_or(""));
         let session_id = window.id().to_owned();
+        let installation = registration["pairing_client_id"]
+            .as_str()
+            .filter(|_| self.pairing_limit != 1)
+            .and_then(|client| installation_id(&self.state.agent_id, client));
+        let replaces = self
+            .state
+            .pairings
+            .iter()
+            .any(|p| Some(&p.id) == installation.as_ref());
+        if replaces && controlling == installation.as_deref() {
+            return fail(409, "call_in_progress");
+        }
+        if !replaces && self.state.pairings.len() >= self.pairing_limit {
+            return fail(409, "too_many_paired_devices");
+        }
+        let Some(id) = installation.or_else(|| random_hex(12).ok()) else {
+            return fail(500, "pairing_store_failed");
+        };
+        self.revoke(&id);
         self.window = None;
         self.state.pairings.push(Pairing {
             id,
@@ -786,15 +876,87 @@ impl Gateway {
         if !fresh_timestamp(preface.timestamp, now) {
             return None;
         }
-        let text = crate::pcm_canonical(&preface);
+        self.pcm_pairing(&preface, &crate::pcm_canonical(&preface), now)
+    }
+
+    /// The same for a preface bound to one call. Returns the pairing and the
+    /// call ID it names, which the caller must hold against the call that
+    /// pairing really controls.
+    pub fn authenticate_pcm_call(
+        &mut self,
+        line: &str,
+        peer: IpAddr,
+        now: i64,
+    ) -> Option<(String, String)> {
+        if !self.enabled || !private_peer(peer) {
+            return None;
+        }
+        let call = crate::parse_pcm_call_preface(line).ok()?;
+        // The gateway gives every call one ID under both names.
+        if !fresh_timestamp(call.preface.timestamp, now)
+            || call.agent_id != self.state.agent_id
+            || call.backend_id != call.android_id
+        {
+            return None;
+        }
+        let pairing = self.pcm_pairing(&call.preface, &crate::pcm_call_canonical(&call), now)?;
+        Some((pairing, call.backend_id))
+    }
+
+    fn pcm_pairing(&mut self, preface: &PcmPreface, text: &str, now: i64) -> Option<String> {
         let id = self
             .state
             .pairings
             .iter()
-            .find(|p| verify_signature(&p.secret(), &preface.signature, &text))?
+            .find(|p| verify_signature(&p.secret(), &preface.signature, text))?
             .id
             .clone();
         self.replay.accept(&preface.nonce, now).then_some(id)
+    }
+
+    fn operation(&mut self, pairing_id: &str, operation_id: &str) -> Option<&mut Operation> {
+        self.operations
+            .iter_mut()
+            .find(|o| o.pairing_id == pairing_id && o.operation_id == operation_id)
+    }
+    /// Remembers a dial about to be made: its outcome is unknown until reported.
+    /// Returns whether this is the first attempt.
+    fn begin_operation(&mut self, pairing_id: &str, operation_id: &str) -> bool {
+        let first =
+            valid_operation_id(operation_id) && self.operation(pairing_id, operation_id).is_none();
+        if first {
+            if self.operations.len() >= MAX_OPERATIONS {
+                self.operations.pop_front();
+            }
+            self.operations.push_back(Operation {
+                pairing_id: pairing_id.to_owned(),
+                operation_id: operation_id.to_owned(),
+                call_id: None,
+            });
+        }
+        first
+    }
+    /// A first attempt that was refused is forgotten: the app then shows the
+    /// original reason. A refused repeat says nothing about the first attempt,
+    /// whose call may be the very one that keeps the line busy.
+    fn finish_operation(
+        &mut self,
+        pairing_id: &str,
+        operation_id: &str,
+        first: bool,
+        outcome: Result<&Call, &BackendError>,
+    ) {
+        match outcome {
+            Ok(call) => {
+                if let Some(known) = self.operation(pairing_id, operation_id) {
+                    known.call_id = Some(call.id.clone());
+                }
+            }
+            Err(error) if first && refused(error) => self
+                .operations
+                .retain(|o| o.pairing_id != pairing_id || o.operation_id != operation_id),
+            Err(_) => {}
+        }
     }
 
     fn touch(&mut self, index: usize, peer: &str, now_ms: i64) {
@@ -870,6 +1032,17 @@ impl Gateway {
         match path.as_str() {
             "/v1/health" => {
                 let line = backend!(backend.line(&id));
+                let mut slot = json!({
+                    "id": SLOT_ID,
+                    "label": if line.operator.trim().is_empty() { "SIM" } else { &line.operator },
+                    "number": line.phone_number, "default": true, "slot_index": 0,
+                    "carrier_name": line.operator,
+                    "is_default_voice": true, "is_default_sms": true,
+                });
+                if let Some(signal) = line.signal.filter(|_| line.registered) {
+                    slot["signal"] =
+                        json!({"level": signal.level.min(4), "observed_at_ms": signal.observed_ms});
+                }
                 done(reply(
                     200,
                     json!({
@@ -877,15 +1050,11 @@ impl Gateway {
                         "agent_id": self.state.agent_id,
                         "identity_proof": health_proof(&secret, &nonce, &self.state.agent_id),
                         "canonical_call_ids": true, "agent_kind": AGENT_KIND,
+                        // Without this the app ends the call when its audio breaks.
+                        "call_scoped_pcm_version": 2,
                         "device_name": line.device_name, "manufacturer": line.manufacturer,
                         "model": line.model, "phone_number": line.phone_number,
-                        "sim_slots": [{
-                            "id": "rustsimhub-line",
-                            "label": if line.operator.trim().is_empty() { "SIM" } else { &line.operator },
-                            "number": line.phone_number, "default": true, "slot_index": 0,
-                            "carrier_name": line.operator,
-                            "is_default_voice": true, "is_default_sms": true,
-                        }],
+                        "sim_slots": [slot],
                     }),
                 ))
             }
@@ -968,8 +1137,10 @@ impl Gateway {
                     return done(fail(400, "number_required"));
                 }
                 let operation = body["operation_id"].as_str().unwrap_or("");
-                let created =
-                    backend!(backend.dial(&id, &number, &request_id("airsim-dial-", operation)));
+                let first = self.begin_operation(&id, operation);
+                let outcome = backend.dial(&id, &number, &request_id("airsim-dial-", operation));
+                self.finish_operation(&id, operation, first, outcome.as_ref());
+                let created = backend!(outcome);
                 let mut result = json!({"ok": true, "call_id": created.id});
                 if !operation.is_empty() {
                     result["operation_id"] = operation.into();
@@ -977,6 +1148,52 @@ impl Gateway {
                     result["backend_id"] = created.id.clone().into();
                     result["operation_proof"] =
                         dial_proof(&secret, &nonce, operation, &created.id, &created.id).into();
+                }
+                done(reply(200, result))
+            }
+            "/api/calls/operation" => {
+                let operation = request.query("operation_id").unwrap_or("").to_owned();
+                let Some(known) = self.operation(&id, &operation) else {
+                    return done(fail(404, "operation_not_found"));
+                };
+                let call_id = known.call_id.clone();
+                let mut state = "unknown".to_owned();
+                let mut ended_at = String::new();
+                if let Some(wanted) = &call_id {
+                    // Looking a call up must not extend its lease.
+                    let (live, history) = backend!(backend.observe_history(&id, HISTORY_LIMIT));
+                    if let Some(call) = live.iter().chain(&history).find(|c| &c.id == wanted) {
+                        let found = record(call, 1);
+                        state = airsim_state(call).to_owned();
+                        ended_at = found["ended_at"].as_str().unwrap_or("").to_owned();
+                    }
+                }
+                let backend_id = call_id.as_deref().unwrap_or("");
+                let status = OperationStatus {
+                    operation_id: &operation,
+                    status: if call_id.is_some() {
+                        "confirmed"
+                    } else {
+                        "unknown"
+                    },
+                    android_id: backend_id,
+                    backend_id,
+                    call_state: &state,
+                    ended_at: &ended_at,
+                };
+                let mut result = json!({
+                    "version": 1, "agent_id": self.state.agent_id, "operation_id": operation,
+                    "status": status.status, "call_state": state,
+                    "status_proof": operation_proof(&secret, &nonce, &self.state.agent_id, &status),
+                });
+                if !ended_at.is_empty() {
+                    result["ended_at"] = ended_at.clone().into();
+                }
+                if call_id.is_some() {
+                    result["android_id"] = backend_id.into();
+                    result["backend_id"] = backend_id.into();
+                    result["operation_proof"] =
+                        dial_proof(&secret, &nonce, &operation, backend_id, backend_id).into();
                 }
                 done(reply(200, result))
             }
@@ -1056,6 +1273,7 @@ impl Gateway {
                             "sender": m.sender, "content": m.content,
                             "timestamp": iso(m.timestamp_ms), "delivery_id": m.delivery_id,
                             "direction": "incoming",
+                            "sim_slot": "SIM 1", "sim_account": SLOT_ID,
                         });
                         if let Some(code) = verification_code(&m.content) {
                             item["code"] = code.into();
