@@ -1184,33 +1184,16 @@ fn call_bound_prefaces_name_this_gateway_and_one_call() {
     use crate::tests::call_line;
     let good = call_line(&app.secret, NOW, [&agent, "call-1", "call-1"]);
     assert!(g.authenticate_pcm_call(&good, PUBLIC, NOW).is_none());
-    for (reason, secret, at, ids) in [
-        (
-            "wrong pairing",
-            [9; 32],
-            NOW,
-            [agent.as_str(), "call-1", "call-1"],
-        ),
-        (
-            "expired",
-            app.secret,
-            NOW - 31,
-            [&agent, "call-1", "call-1"],
-        ),
-        (
-            "wrong agent",
-            app.secret,
-            NOW,
-            ["other-agent", "call-1", "call-1"],
-        ),
-        ("wrong call", app.secret, NOW, [&agent, "call-1", "call-2"]),
-    ] {
-        let bad = call_line(&secret, at, ids);
-        assert!(
-            g.authenticate_pcm_call(&bad, PEER, NOW).is_none(),
-            "{reason}"
-        );
-    }
+    // Keep assertion diagnostics independent of pairing material.
+    let mut reject = |secret: &[u8; 32], at, ids: [&str; 3]| {
+        let bad = call_line(secret, at, ids);
+        assert!(g.authenticate_pcm_call(&bad, PEER, NOW).is_none());
+    };
+    let same_call = [agent.as_str(), "call-1", "call-1"];
+    reject(&[9; 32], NOW, same_call);
+    reject(&app.secret, NOW - 31, same_call);
+    reject(&app.secret, NOW, ["other-agent", "call-1", "call-1"]);
+    reject(&app.secret, NOW, [&agent, "call-1", "call-2"]);
     assert_eq!(
         g.authenticate_pcm(&good, PEER, NOW),
         None,
