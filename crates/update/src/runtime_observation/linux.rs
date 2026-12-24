@@ -421,42 +421,6 @@ fn scan_uid(uid: u32, units: &[Unit]) -> Result<Option<BTreeSet<u32>>> {
     Ok(Some(result))
 }
 
-#[cfg(test)]
-mod inventory_tests {
-    use super::*;
-    #[test]
-    fn vanished_pid_requires_a_whole_new_inventory() {
-        let mut n = 0;
-        let sample = complete_inventory(|| {
-            n += 1;
-            Ok((n == 2).then(|| BTreeSet::from([17])))
-        });
-        assert_eq!(sample, Ok(BTreeSet::from([17])));
-        assert_eq!(n, 2);
-        n = 0;
-        assert_eq!(
-            complete_inventory(|| {
-                n += 1;
-                Ok(None)
-            }),
-            Err(Error::Busy)
-        );
-        assert_eq!(n, 3);
-        assert_eq!(complete_inventory(|| Err(Error::Io)), Err(Error::Io));
-    }
-    #[test]
-    fn missing_status_of_a_live_or_required_process_fails_closed() {
-        let root = tempfile::tempdir().unwrap();
-        let pid = root.path().join("47");
-        assert_eq!(status_bytes(&pid, false), Ok(None));
-        assert_eq!(status_bytes(&pid, true), Err(Error::Io));
-        fs::create_dir(&pid).unwrap();
-        assert_eq!(status_bytes(&pid, false), Err(Error::Io));
-        fs::write(pid.join("status"), vec![0; 65537]).unwrap();
-        assert_eq!(status_bytes(&pid, false), Err(Error::Invalid));
-    }
-}
-
 pub(super) fn check_security(status: &[u8], uid: u32) -> Result<()> {
     let text = std::str::from_utf8(status).map_err(|_| Error::Invalid)?;
     let mut seen = BTreeSet::new();
@@ -514,5 +478,41 @@ impl Process {
             exe: fs::metadata(executable).unwrap().into(),
             cgroups: format!("0::/system.slice/{}\n", super::ROLES[index].0),
         }
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    #[test]
+    fn vanished_pid_requires_a_whole_new_inventory() {
+        let mut n = 0;
+        let sample = complete_inventory(|| {
+            n += 1;
+            Ok((n == 2).then(|| BTreeSet::from([17])))
+        });
+        assert_eq!(sample, Ok(BTreeSet::from([17])));
+        assert_eq!(n, 2);
+        n = 0;
+        assert_eq!(
+            complete_inventory(|| {
+                n += 1;
+                Ok(None)
+            }),
+            Err(Error::Busy)
+        );
+        assert_eq!(n, 3);
+        assert_eq!(complete_inventory(|| Err(Error::Io)), Err(Error::Io));
+    }
+    #[test]
+    fn missing_status_of_a_live_or_required_process_fails_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = root.path().join("47");
+        assert_eq!(status_bytes(&pid, false), Ok(None));
+        assert_eq!(status_bytes(&pid, true), Err(Error::Io));
+        fs::create_dir(&pid).unwrap();
+        assert_eq!(status_bytes(&pid, false), Err(Error::Io));
+        fs::write(pid.join("status"), vec![0; 65537]).unwrap();
+        assert_eq!(status_bytes(&pid, false), Err(Error::Invalid));
     }
 }
