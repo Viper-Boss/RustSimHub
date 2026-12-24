@@ -6,7 +6,7 @@
 use super::*;
 use axum::{body::HttpBody, extract::rejection::JsonRejection, http::Uri, routing::MethodRouter};
 use hyper::body::Incoming;
-use rustsimhub_bt::{bencode, Client, Hash, Info, Item, Link, Options, Storage};
+use rustsimhub_bt::{bencode, Client, Hash, Info, Item, Link, Options};
 use rustsimhub_update::{bundle, store::read_root_release_key};
 use rustsimhub_wire::UpdateSettings;
 use std::{
@@ -443,77 +443,17 @@ impl Wifi {
     }
 }
 
-// ---- Installed package, shared without a second copy ----
-
-enum Part {
-    Bytes(Vec<u8>),
-    File(File, u64),
-}
-impl Part {
-    fn len(&self) -> u64 {
-        match self {
-            Self::Bytes(bytes) => bytes.len() as u64,
-            Self::File(_, length) => *length,
-        }
-    }
-}
-struct Parts(Vec<Part>);
-
-impl Storage for Parts {
-    fn read_at(&self, mut bytes: &mut [u8], mut at: u64) -> io::Result<()> {
-        for part in &self.0 {
-            if bytes.is_empty() {
-                break;
-            }
-            if at >= part.len() {
-                at -= part.len();
-                continue;
-            }
-            let size = (part.len() - at).min(bytes.len() as u64) as usize;
-            let (now, rest) = bytes.split_at_mut(size);
-            match part {
-                Part::Bytes(data) => now.copy_from_slice(&data[at as usize..at as usize + size]),
-                Part::File(file, _) => file.read_exact_at(now, at)?,
-            }
-            bytes = rest;
-            at = 0;
-        }
-        if bytes.is_empty() {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::UnexpectedEof.into())
-        }
-    }
-}
-
+// Read the running package's signed identity without opening its payload.
 struct Installed {
     board: &'static str,
     epoch: u64,
-    info: Arc<Info>,
-    parts: Arc<Parts>,
 }
 
-/// Rebuilds the exact signed package from the running application's files.
 fn installed(directory: &Path, key: &[u8; 32]) -> Option<Installed> {
-    let (manifest, signature, verified, board) = selected(directory, key)?;
-    let mut head = b"RSHAPP01".to_vec();
-    head.extend((manifest.len() as u32).to_be_bytes());
-    head.extend(manifest);
-    head.extend(signature);
-    let mut parts = vec![Part::Bytes(head)];
-    for entry in &verified.files {
-        let file = File::open(directory.join(&entry.name)).ok()?;
-        (file.metadata().ok()?.len() == entry.bytes).then_some(())?;
-        parts.push(Part::File(file, entry.bytes));
-    }
-    let parts = Parts(parts);
-    let length = parts.0.iter().map(Part::len).sum();
-    let name = format!("rustsimhub-{board}-{}.rshapp", verified.epoch);
+    let (_, _, verified, board) = selected(directory, key)?;
     Some(Installed {
         board,
         epoch: verified.epoch,
-        info: Arc::new(Info::build(&name, length, &parts).ok()?),
-        parts: Arc::new(parts),
     })
 }
 
@@ -635,7 +575,6 @@ impl Worker {
         }) else {
             return;
         };
-        client.seed(self.installed.info.clone(), self.installed.parts.clone());
         if let Some(ready) = lock(&self.updates.ready).clone() {
             client.seed(ready.info, ready.file);
         }
