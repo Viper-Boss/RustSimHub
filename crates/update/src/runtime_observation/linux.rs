@@ -346,7 +346,6 @@ fn complete_inventory(
         if let Some(all) = scan()? {
             return Ok(all);
         }
-        eprintln!("runtime observation: discarded process list after PID exit");
     }
     Err(Error::Busy)
 }
@@ -375,13 +374,7 @@ fn status_bytes(directory: &Path, managed: bool) -> Result<Option<Vec<u8>>> {
         {
             Ok(None)
         }
-        Err(err) => {
-            eprintln!(
-                "runtime observation: process status unavailable (managed={managed}, errno={:?})",
-                err.raw_os_error()
-            );
-            Err(Error::Io)
-        }
+        Err(_) => Err(Error::Io),
     }
 }
 

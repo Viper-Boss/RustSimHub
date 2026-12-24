@@ -207,12 +207,8 @@ impl RuntimeObservation {
         started: Instant,
         sources: Box<dyn Sources>,
     ) -> Result<Self> {
-        let units = sources
-            .units()
-            .inspect_err(|_| eprintln!("runtime observation: service sample"))?;
-        let (processes, forwarder) = sources
-            .processes(&units, &slot)
-            .inspect_err(|_| eprintln!("runtime observation: process sample"))?;
+        let units = sources.units()?;
+        let (processes, forwarder) = sources.processes(&units, &slot)?;
         Ok(Self {
             ledger,
             slot,

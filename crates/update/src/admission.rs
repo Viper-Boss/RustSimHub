@@ -115,7 +115,6 @@ impl Observation {
     }
     fn revalidate(&self) -> Result<()> {
         if Self::capture(&self.path)?.stamp != self.stamp {
-            eprintln!("maintenance input changed: {}", self.path.display());
             return Err(Error::Busy);
         }
         Ok(())
@@ -606,7 +605,6 @@ impl MaintenanceSnapshot {
 fn absent(path: &Path, observations: &mut Vec<Observation>) -> Result<()> {
     let observation = Observation::capture(path)?;
     if observation.stamp.is_some() {
-        eprintln!("maintenance input present: {}", path.display());
         return Err(Error::Busy);
     }
     observations.push(observation);
