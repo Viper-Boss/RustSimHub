@@ -36,7 +36,7 @@ function fixture({native = false, storage = tabStorage(), pin = 'c'.repeat(64)} 
       if (command.op === 'delete_update_backup') return {deletion_queued:true,epoch:command.backup.epoch};
       if (state.statusError) throw state.statusError;
       return {available:true,can_submit:state.canSubmit,can_delete_backup:state.canDelete,
-        receipt:state.receipt,retention:state.retention,cleanup:state.cleanup,upload_space:state.uploadSpace};
+        receipt:state.receipt,retention:state.retention,cleanup:state.cleanup,upload_space:state.uploadSpace,trial_space:state.trialSpace};
     },
     reconnect:async()=>{state.reconnects++;},
     confirm:native ? undefined : message=>{state.asked=message;return state.consent;},
@@ -131,6 +131,81 @@ console.log('PASS: file selection verifies automatically, invalid packages never
   assert.equal(element('-submit').disabled,true);
 }
 console.log('PASS: upload space forecast, authoritative 507 rejection and fresh owner recheck.');
+
+{
+  const {panel,element,state,storage,select} = fixture();
+  const MiB = 1024 * 1024, file = {...initialFile, size:22*MiB};
+  const report = async available => {
+    state.uploadSpace = {available_bytes:available, reserve_bytes:16*MiB};
+    state.trialSpace = {...state.uploadSpace, format:1, same_volume:true, database_bytes:4*MiB};
+    await panel.query();
+  };
+  await report(58*MiB);
+  await select(file);
+  assert.match(element('-space').textContent,/可用 58.00 MiB .*上传需要 38.00 MiB .*试用合计需要 64.00 MiB/);
+  assert.match(element('-state').textContent,/试用空间还差 6.00 MiB/);
+  assert.equal(element('-submit').disabled,true);
+  await panel.submit();
+  await panel.installDownloaded({...version(123,'b'),size:file.size});
+  assert.match(panel.message,/试用空间还差 6.00 MiB/);
+  assert.equal(state.calls.length,1,'only preview ran, neither installation was submitted');
+  assert.equal(storage.records.size,0);
+
+  await report(64*MiB);
+  assert.equal(element('-submit').disabled,false);
+  state.trialSpace.database_bytes++;
+  await panel.submit();
+  assert.equal(state.calls.length,1,'WAL growth after preview prevents publishing an upload');
+  assert.equal(storage.records.size,0);
+  assert.match(element('-state').textContent,/还差 1 B/);
+  await report(64*MiB-1);
+  assert.equal(element('-submit').disabled,true);
+  assert.match(element('-state').textContent,/还差 1 B/);
+  await report(64*MiB);
+  const sample = state.trialSpace;
+  state.trialSpace = null;
+  await panel.submit();
+  assert.equal(state.calls.length,1,'losing a known trial measurement cannot bypass the recheck');
+  assert.match(element('-state').textContent,/无法复核试用空间/);
+  await panel.installDownloaded({...version(123,'b'),size:file.size});
+  assert.equal(state.calls.length,1);
+  for (const bad of [undefined, null, {...sample,format:2}, {...sample,same_volume:false},
+    {...sample,available_bytes:0}, {...sample,reserve_bytes:0}, {...sample,database_bytes:-1},
+    {...sample,database_bytes:1.1}, {...sample,database_bytes:Number.MAX_SAFE_INTEGER}]) {
+    state.trialSpace = bad;
+    await panel.query();
+    assert.equal(element('-submit').disabled,true,'do not downgrade an existing trial check');
+    assert.match(element('-state').textContent,/无法复核试用空间/);
+  }
+
+  const current=version(122,'1'), newer=version(121,'2'), older=version(120,'3');
+  state.retention={format:1,current,backups:[newer,older]};
+  state.cleanup={format:1,current,rotates_out:{version:older,bytes:10*MiB},reclaimable:[],
+    unlisted:[{version:version(118,'4'),bytes:10*MiB}],omitted:3};
+  await report(58*MiB);
+  assert.equal(element('-submit').disabled,true,'protected, unlisted or omitted slots cannot cover a gap');
+  state.cleanup.reclaimable=[{version:version(117,'5'),bytes:6*MiB}];
+  await report(58*MiB-1);
+  assert.equal(element('-submit').disabled,true,'the listed slots must cover the entire gap');
+  await report(58*MiB);
+  assert.equal(element('-submit').disabled,false);
+  assert.match(element('-state').textContent,/还差 6.00 MiB.*自动回收并复检/);
+  state.consent=false;
+  await panel.submit();
+  assert.match(state.asked,/安装固件 1.123/);
+  assert.equal(state.calls.length,1,'reclaim preview still needs normal confirmation');
+  await report(38*MiB-1);
+  assert.match(element('-state').textContent,/上传暂存空间还差 1 B/);
+  assert.equal(element('-submit').disabled,true,'reclamation only runs after upload');
+  state.cleanup.reclaimable=[{version:newer,bytes:12*MiB}];
+  await report(58*MiB);
+  assert.equal(element('-submit').disabled,true,'a protected backup cannot be counted twice');
+  state.statusError = {coreCode:'denied'};
+  await panel.query();
+  assert.equal(panel.trialSpace,null);
+  assert.equal(element('-space').textContent,'设备尚未报告');
+}
+console.log('PASS: two-stage estimates isolate old devices, test the exact byte boundary and allow only scoped pre-trial reclamation.');
 
 {
   const {panel,element,state,select,tick} = fixture();

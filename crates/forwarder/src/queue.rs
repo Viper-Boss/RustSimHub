@@ -1176,20 +1176,56 @@ CREATE INDEX pending ON jobs(state,seq);")?;
     }
     /// Explicit bounded housekeeping, to be exposed only behind recent Owner
     /// approval. Unknown/in-flight/queued receipts and payloads are never pruned.
+    /// An acknowledged SMS may still be waiting for its durable read mark.
+    /// While holding the sole writer lock, save these exact message IDs before
+    /// removing their last evidence. A failed delete can safely retry the save.
     pub fn prune_terminal(
         &mut self,
         binding: &Binding,
         generation: u64,
         through: i64,
+        save_reads: impl FnOnce(&[String]) -> Result<()>,
     ) -> Result<usize> {
         self.fence(binding, generation)?;
         if through < 0 {
             return Err(Error::Invalid);
         }
-        Ok(self.conn.execute(
-            "DELETE FROM jobs WHERE seq<=? AND state IN('confirmed','failed','cancelled') AND NOT(purpose='test' AND generation=?)",
+        // Submitted batches need every original job for owner archival.
+        // A pending preview may also be bound to a failed job for in-place retry.
+        const PRUNABLE: &str = "j.seq<=?1 AND j.state IN ('confirmed','failed','cancelled')
+            AND NOT (j.purpose='test' AND j.generation=?2)
+            AND j.id NOT IN (
+                SELECT json_extract(d.value,'$.id') FROM history_batches b,
+                json_each(b.plan,'$.preview.deliveries') d
+                WHERE b.state IN ('prepared','submitted')
+            )";
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let ids = tx
+            .prepare(&format!(
+                "SELECT DISTINCT j.message_id FROM jobs j
+                 WHERE {PRUNABLE} AND j.state='confirmed' AND j.purpose='sms' AND NOT ({IS_NOTICE})
+                 AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)
+                 LIMIT ?3"
+            ))?
+            .query_map(
+                params![through, generation as i64, (MAX_RECEIPTS + 1) as i64],
+                |row| row.get(0),
+            )?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if ids.len() > MAX_RECEIPTS || ids.iter().any(|id| !model::uuid(id)) {
+            return Err(Error::Storage);
+        }
+        if !ids.is_empty() {
+            save_reads(&ids)?;
+        }
+        let pruned = tx.execute(
+            &format!("DELETE FROM jobs AS j WHERE {PRUNABLE}"),
             params![through, generation as i64],
-        )?)
+        )?;
+        tx.commit()?;
+        Ok(pruned)
     }
 }
 

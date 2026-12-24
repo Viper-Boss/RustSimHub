@@ -493,6 +493,20 @@ async fn archived_preview_challenges_fence_late_commit_and_cancel_even_if_the_cl
         q.finish(&b, &claim, rustsimhub_forwarder::State::Confirmed)
             .unwrap();
     }
+    // Clearing terminal receipts cannot strand a submitted batch with
+    // missing receipts or let a second preview submit the same confirmed SMS.
+    let pruned = f
+        .request(AuthCommand::ForwardingPrune {
+            token: f.token.clone(),
+            generation: 1,
+            through: i64::MAX.to_string(),
+        })
+        .await;
+    assert_eq!(pruned["pruned"], 0);
+    assert_eq!(
+        f.request(query(&f, CHANGE)).await["receipt"]["missing_receipts"],
+        false
+    );
     assert_eq!(f.request(archive()).await["jobs_preserved"], true);
     assert_eq!(f.request(query(&f, CHANGE)).await["known"], false);
     assert_eq!(
@@ -508,6 +522,25 @@ async fn archived_preview_challenges_fence_late_commit_and_cancel_even_if_the_cl
             .state,
         rustsimhub_forwarder::State::Confirmed
     );
+    let mut auth = f.auth.lock().unwrap();
+    let b = Binding::from_owner(&mut auth, &f.token).unwrap();
+    let mut control = f.control.0.lock().unwrap();
+    let q = control.queue.as_mut().unwrap();
+    let id = q.receipts(0, 1).unwrap().remove(0).message_id;
+    let mut saved = vec![];
+    assert_eq!(
+        q.prune_terminal(&b, 1, i64::MAX, |ids| {
+            saved.extend_from_slice(ids);
+            Ok(())
+        })
+        .unwrap(),
+        1
+    );
+    assert_eq!(saved, [id]);
+    assert!(q
+        .claim_current(&auth, &f.store.handle(), 1)
+        .unwrap()
+        .is_none());
 }
 
 #[cfg(feature = "email-production-candidate")]

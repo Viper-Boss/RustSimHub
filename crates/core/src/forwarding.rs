@@ -575,7 +575,15 @@ impl Management {
                 let b = denied(Binding::from_owner(auth, &token))?;
                 let through = sequence(&through)?;
                 let q = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
-                let pruned = denied(q.prune_terminal(&b, generation, through))?;
+                let pruned = q
+                    .prune_terminal(&b, generation, through, |ids| {
+                        crate::status_led::persist_confirmed_sms(ids)
+                            .map_err(|_| rustsimhub_forwarder::Error::Busy)
+                    })
+                    .map_err(|e| match e {
+                        rustsimhub_forwarder::Error::Busy => Error::Busy,
+                        _ => Error::Forbidden,
+                    })?;
                 denied(b.check_current(auth))?;
                 json!({"pruned":pruned,"unknown_preserved":true})
             }
