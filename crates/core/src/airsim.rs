@@ -271,7 +271,12 @@ pub(crate) fn sms_time_ms(text: &str) -> Option<i64> {
     Some((days * 86_400 + hour * 3600 + minute * 60 + second - offset_minutes * 60) * 1000)
 }
 
+// NAS and AirSIM persist by renaming files beside the live database.
+// Serialize just the disk operation with the bounded health snapshot.
+// Never acquire auth, gateway or controller locks inside this section.
+pub(crate) static GATEWAY_DISK: Mutex<()> = Mutex::new(());
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let _disk = GATEWAY_DISK.lock().map_err(|_| Error::Storage)?;
     let temporary = path.with_extension("json.new");
     let _ = std::fs::remove_file(&temporary);
     rustsimhub_auth::write_private_new(&temporary, bytes)?;

@@ -353,7 +353,8 @@ pub(super) fn uid_processes(uid: u32) -> Result<BTreeSet<u32>> {
         };
         // An unrelated disappearing PID may have been a worker. Incomplete
         // metadata fails closed; never retry silently within this observation.
-        let bytes = bounded(&entry.path().join("status"), 65536)?;
+        let bytes = bounded(&entry.path().join("status"), 65536)
+            .inspect_err(|_| eprintln!("runtime observation: incomplete process inventory"))?;
         let text = std::str::from_utf8(&bytes).map_err(|_| Error::Invalid)?;
         let fields = text
             .lines()

@@ -10,6 +10,26 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+const FORWARDING: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/forwarding/enabled.json";
+const RECONCILE: &str = "rustsimhub-forwarder-reconcile.service";
+const BOOT: &str = "rustsimhub-forwarder-boot.service";
+const WORKER: &str = "rustsimhub-forwarder.service";
+
+fn forwarding_enabled() -> Result<bool> {
+    match Observation::capture(Path::new(FORWARDING))?.stamp {
+        None => Ok(false),
+        Some(m) if m.uid == 0 && m.mode & 0o170022 == 0o100000 && m.links == 1 => Ok(true),
+        _ => Err(Error::Denied),
+    }
+}
+
+fn should_reconcile(enabled: bool, attempted: bool, elapsed: Duration, states: [&str; 3]) -> bool {
+    enabled
+        && !attempted
+        && elapsed >= Duration::from_secs(3)
+        && states.iter().all(|s| matches!(*s, "inactive" | "failed"))
+}
+
 const APP_GROUP: &str = "rustsimhub-app.target";
 const JOURNAL: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/web-update";
 const TIMERS: [(&str, &str); 2] = [
@@ -214,7 +234,9 @@ impl Trial for SystemTrial<'_> {
             "rustsimhub-media.service",
         ];
         for optional in [
-            "rustsimhub-forwarder.service",
+            BOOT,
+            RECONCILE,
+            WORKER,
             "rustsimhub-setup-ap.service",
             "rustsimhub-setup-edge.service",
         ] {
@@ -254,19 +276,53 @@ impl Trial for SystemTrial<'_> {
         } else {
             &self.baseline
         };
-        let until = Instant::now() + Duration::from_secs(12);
-        loop {
-            if RuntimeObservation::observe()
-                .and_then(|runtime| runtime.selected_version(expected, candidate))
-                == Ok(true)
-            {
-                return Ok(());
+        let started = Instant::now();
+        let budget = Duration::from_secs(if self.auto_confirm { 40 } else { 12 });
+        let mut reconciled = false;
+        let mut ready_since = None;
+        while started.elapsed() < budget {
+            // The root marker is a startup hint only. Core must still attest
+            // the actual policy, worker generation and live lease at commit.
+            let enabled = self.auto_confirm && forwarding_enabled()?;
+            if enabled && !reconciled && started.elapsed() >= Duration::from_secs(3) {
+                let states = [
+                    unit_state(WORKER)?,
+                    unit_state(BOOT)?,
+                    unit_state(RECONCILE)?,
+                ];
+                if should_reconcile(
+                    enabled,
+                    reconciled,
+                    started.elapsed(),
+                    states.each_ref().map(String::as_str),
+                ) {
+                    // Never reset failed units or clear a manager rate limit.
+                    systemd(&["--system", "--no-block", "start", RECONCILE])?;
+                    reconciled = true;
+                    eprintln!("web trial requested forwarding policy reconciliation");
+                }
             }
-            if Instant::now() >= until {
-                return Err(Error::Busy);
+            let ready = RuntimeObservation::observe().is_ok_and(|runtime| {
+                (!self.auto_confirm || runtime.worker_matches(enabled))
+                    && runtime.selected_version(expected, candidate) == Ok(true)
+            });
+            if ready && started.elapsed() < budget {
+                if !self.auto_confirm {
+                    return Ok(());
+                }
+                let (previous, since) =
+                    ready_since.get_or_insert_with(|| (enabled, Instant::now()));
+                if *previous != enabled {
+                    ready_since = None;
+                } else if since.elapsed() >= Duration::from_secs(2) {
+                    return Ok(());
+                }
+            } else {
+                ready_since = None;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(350));
         }
+        Err(Error::Busy)
     }
 
     fn confirm(&self) -> Result<bool> {
@@ -628,6 +684,23 @@ pub fn process_web_upload() -> Result<()> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn forwarding_waits_for_boot_and_reconciles_once_only_when_enabled() {
+        let idle = ["inactive", "failed", "inactive"];
+        let t = Duration::from_secs(3);
+        assert!(should_reconcile(true, false, t, idle));
+        assert!(!should_reconcile(false, false, t, idle));
+        assert!(!should_reconcile(true, true, t, idle));
+        assert!(!should_reconcile(true, false, Duration::from_secs(2), idle));
+        for i in 0..3 {
+            for state in ["active", "activating", "deactivating", "unknown"] {
+                let mut states = idle;
+                states[i] = state;
+                assert!(!should_reconcile(true, false, t, states));
+            }
+        }
+    }
 
     struct Probe {
         fail: &'static str,

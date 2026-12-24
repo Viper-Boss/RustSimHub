@@ -207,8 +207,12 @@ impl RuntimeObservation {
         started: Instant,
         sources: Box<dyn Sources>,
     ) -> Result<Self> {
-        let units = sources.units()?;
-        let (processes, forwarder) = sources.processes(&units, &slot)?;
+        let units = sources
+            .units()
+            .inspect_err(|_| eprintln!("runtime observation: service sample"))?;
+        let (processes, forwarder) = sources
+            .processes(&units, &slot)
+            .inspect_err(|_| eprintln!("runtime observation: process sample"))?;
         Ok(Self {
             ledger,
             slot,
@@ -266,6 +270,13 @@ impl RuntimeObservation {
             Some(age) if age < MAX_AGE => Ok(()),
             _ => Err(Error::Busy),
         }
+    }
+
+    pub(crate) fn worker_matches(&self, enabled: bool) -> bool {
+        matches!(
+            (enabled, self.forwarder),
+            (true, WorkerState::On) | (false, WorkerState::Off)
+        )
     }
 
     pub(crate) fn selected_version(&self, expected: &str, trial: bool) -> Result<bool> {

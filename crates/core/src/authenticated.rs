@@ -1797,6 +1797,11 @@ impl rustsimhub_core::update_health::RuntimeSources for UpdateHealthSources {
             rustsimhub_core::update_health::ForwarderLease,
         ) -> rustsimhub_core::update_health::Result<()>,
     ) -> rustsimhub_core::update_health::Result<()> {
+        // Keep the complete directory stamps meaningful during the live
+        // lease. Fail closed if persistence is already in progress.
+        let _disk = crate::airsim::GATEWAY_DISK
+            .try_lock()
+            .map_err(|_| rustsimhub_core::update_health::Error::Busy)?;
         self.forwarding
             .as_ref()
             .ok_or(rustsimhub_core::update_health::Error::Source)?

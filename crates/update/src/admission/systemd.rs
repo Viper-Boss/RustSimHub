@@ -143,14 +143,17 @@ fn show() -> Result<Vec<u8>> {
 // stopped-Core/data write guard. Only this fixed read-only process transport is
 // reused; maintenance admission semantics above remain unchanged.
 impl MaintenanceSnapshot {
-    pub(crate) fn runtime_unit(index: usize) -> Result<Vec<u8>> {
+    pub(crate) fn runtime_units(index: Option<usize>) -> Result<Vec<u8>> {
         const UNITS: [&str; 4] = [
             "rustsimhub-core.service",
             "rustsimhub-edge.service",
             "rustsimhub-media.service",
             "rustsimhub-forwarder.service",
         ];
-        let unit = UNITS.get(index).ok_or(Error::Invalid)?;
+        let names = match index {
+            None => UNITS.as_slice(),
+            Some(i) => std::slice::from_ref(UNITS.get(i).ok_or(Error::Invalid)?),
+        };
         let mut command = Command::new("/usr/bin/systemctl");
         command
             .args(["--system", "show", "--all", "--no-pager"])
@@ -159,13 +162,18 @@ impl MaintenanceSnapshot {
                     .iter()
                     .flat_map(|p| ["-p", p]),
             )
-            .arg(unit)
+            .args(names)
             .env_clear()
             .current_dir("/")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        runtime_capture(command, Duration::from_millis(250))
+        // One query now covers up to four roles. The complete observation
+        // remains subject to the original five-second freshness deadline.
+        runtime_capture(
+            command,
+            Duration::from_millis(if index.is_some() { 250 } else { 1000 }),
+        )
     }
     #[cfg(test)]
     pub(crate) fn runtime_test_capture(command: Command, budget: Duration) -> Result<Vec<u8>> {
@@ -175,7 +183,7 @@ impl MaintenanceSnapshot {
 
 pub(super) fn web_trial_stopped() -> Result<()> {
     for index in 0..4 {
-        let output = MaintenanceSnapshot::runtime_unit(index)?;
+        let output = MaintenanceSnapshot::runtime_units(Some(index))?;
         let properties = std::str::from_utf8(&output).map_err(|_| Error::Invalid)?;
         let mut active_state = None;
         for line in properties.lines() {
