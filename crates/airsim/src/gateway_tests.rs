@@ -145,9 +145,16 @@ fn nas_sms_operation_id_is_stable_and_old_sim_is_rejected() {
 /// The app's half: holds the VoWLAN secret and signs like VoWLANAuth.swift.
 struct App {
     secret: [u8; 32],
-    counter: u32,
+    last_nonce: String,
 }
 impl App {
+    fn new(secret: [u8; 32]) -> Self {
+        Self {
+            secret,
+            last_nonce: String::new(),
+        }
+    }
+
     fn headers(
         &mut self,
         method: &str,
@@ -155,8 +162,8 @@ impl App {
         body: &[u8],
         at: i64,
     ) -> (String, String, String) {
-        self.counter += 1;
-        let nonce = format!("nonce-{:06}", self.counter);
+        let nonce = crate::tests::fresh_nonce();
+        self.last_nonce.clone_from(&nonce);
         let signature = sign(&self.secret, &canonical(method, target, body, at, &nonce));
         (at.to_string(), nonce, signature)
     }
@@ -305,7 +312,7 @@ fn paired() -> (Gateway, App) {
     let (code, _) = g.open_window(NOW).unwrap();
     let secret = [0x42; 32];
     assert_eq!(pair_with(&mut g, &code, secret).status, 200);
-    (g, App { secret, counter: 0 })
+    (g, App::new(secret))
 }
 
 #[test]
@@ -320,10 +327,7 @@ fn single_nas_binding_survives_restart_and_only_revoke_reopens_pairing() {
     g.require_single_pairing().unwrap();
     g.set_enabled(true);
     assert!(g.open_window(NOW).is_err());
-    let mut old = App {
-        secret: first_key,
-        counter: 0,
-    };
+    let mut old = App::new(first_key);
     let mut backend = Fake {
         forbidden: true,
         ..Default::default()
@@ -536,10 +540,7 @@ fn control_requests_must_be_signed_fresh_unreplayed_and_private() {
         };
         assert_eq!(run(&mut g, &mut b, &stale), 401, "stale timestamp {at}");
     }
-    let mut stranger = App {
-        secret: [0x43; 32],
-        counter: 100,
-    };
+    let mut stranger = App::new([0x43; 32]);
     assert_eq!(stranger.status(&mut g, &mut b, "GET", target, "").0, 401);
     assert_eq!(
         app.status(&mut g, &mut b, "GET", "/api/at", "").0,
@@ -626,13 +627,7 @@ fn dialling_and_call_control_reach_the_backend_with_bounded_input() {
     assert_eq!(dialled["android_id"], "call-new");
     assert_eq!(
         dialled["operation_proof"],
-        dial_proof(
-            &app.secret,
-            &format!("nonce-{:06}", app.counter),
-            "op-1",
-            "call-new",
-            "call-new"
-        )
+        dial_proof(&app.secret, &app.last_nonce, "op-1", "call-new", "call-new")
     );
     assert!(b.log[0].starts_with("dial 10010 airsim-dial-"));
     let first = b.log[0].clone();
@@ -874,20 +869,18 @@ fn long_polls_wait_for_a_change_and_end_on_timeout_or_revocation() {
 fn pcm_prefaces_are_matched_to_a_pairing_once() {
     let (mut g, app) = paired();
     let id = g.pairings()[0].id.clone();
-    let line = |secret: &[u8], at: i64, nonce: &str| {
+    let line = |secret: &[u8], at: i64| {
+        let nonce = crate::tests::fresh_nonce();
         format!(
             "AIRSIMVWL1 {at} {nonce} {}\n",
-            sign(secret, &canonical("PCM", "/v1/pcm", b"", at, nonce))
+            sign(secret, &canonical("PCM", "/v1/pcm", b"", at, &nonce))
         )
     };
-    let good = line(&app.secret, NOW, "nonce-pcm-1");
+    let good = line(&app.secret, NOW);
     assert_eq!(g.authenticate_pcm(&good, PUBLIC, NOW), None);
+    assert_eq!(g.authenticate_pcm(&line(&[9; 32], NOW), PEER, NOW), None);
     assert_eq!(
-        g.authenticate_pcm(&line(&[9; 32], NOW, "nonce-pcm-2"), PEER, NOW),
-        None
-    );
-    assert_eq!(
-        g.authenticate_pcm(&line(&app.secret, NOW - 31, "nonce-pcm-3"), PEER, NOW),
+        g.authenticate_pcm(&line(&app.secret, NOW - 31), PEER, NOW),
         None
     );
     assert_eq!(g.authenticate_pcm(&good, PEER, NOW), Some(id));
@@ -897,10 +890,7 @@ fn pcm_prefaces_are_matched_to_a_pairing_once() {
         "a preface cannot be replayed"
     );
     g.set_enabled(false);
-    assert_eq!(
-        g.authenticate_pcm(&line(&app.secret, NOW, "nonce-pcm-4"), PEER, NOW),
-        None
-    );
+    assert_eq!(g.authenticate_pcm(&line(&app.secret, NOW), PEER, NOW), None);
 }
 
 #[test]
@@ -1005,10 +995,7 @@ fn pairing_an_installation_again_replaces_only_its_own_pairing() {
     assert_eq!(pair(&mut g, [2; 32], Some(CLIENT), None).status, 200);
     let id = g.pairings()[1].id.clone();
     let mut b = Fake::default();
-    let mut old = App {
-        secret: [2; 32],
-        counter: 0,
-    };
+    let mut old = App::new([2; 32]);
     old.ok(
         &mut g,
         &mut b,
@@ -1037,15 +1024,9 @@ fn pairing_an_installation_again_replaces_only_its_own_pairing() {
         401,
         "the earlier secret is dead"
     );
-    let mut new = App {
-        secret: [3; 32],
-        counter: 100,
-    };
+    let mut new = App::new([3; 32]);
     new.ok(&mut g, &mut b, "GET", "/api/health", "");
-    let mut first = App {
-        secret: [1; 32],
-        counter: 200,
-    };
+    let mut first = App::new([1; 32]);
     first.ok(&mut g, &mut b, "GET", "/api/health", "");
 
     // Not an installation ID: an ordinary additional pairing.
@@ -1121,7 +1102,7 @@ fn a_lost_dial_answer_can_be_looked_up_by_the_phone_that_dialled() {
 
     app.ok(&mut g, &mut b, "POST", "/api/calls/dial", dial);
     let check = |app: &App, found: &Value, state: &str, ended: &str| {
-        let nonce = format!("nonce-{:06}", app.counter);
+        let nonce = &app.last_nonce;
         assert_eq!(found["version"], 1);
         assert_eq!(found["status"], "confirmed");
         assert_eq!(found["call_state"], state);
@@ -1129,7 +1110,7 @@ fn a_lost_dial_answer_can_be_looked_up_by_the_phone_that_dialled() {
         assert_eq!(found["android_id"], "call-new");
         assert_eq!(
             found["operation_proof"],
-            dial_proof(&app.secret, &nonce, "op-1", "call-new", "call-new")
+            dial_proof(&app.secret, nonce, "op-1", "call-new", "call-new")
         );
         let agent = found["agent_id"].as_str().unwrap();
         let text = format!("AIRSIM-OPERATION1\n{nonce}\n{agent}\nop-1\nconfirmed\ncall-new\ncall-new\n{state}\n{ended}");
@@ -1153,10 +1134,7 @@ fn a_lost_dial_answer_can_be_looked_up_by_the_phone_that_dialled() {
     // Another paired phone learns nothing about it.
     let (code, _) = g.open_window(NOW).unwrap();
     assert_eq!(pair_with(&mut g, &code, [9; 32]).status, 200);
-    let mut other = App {
-        secret: [9; 32],
-        counter: 500,
-    };
+    let mut other = App::new([9; 32]);
     assert_eq!(other.status(&mut g, &mut b, "GET", route, "").0, 404);
     for n in 0..2 * MAX_OPERATIONS {
         let body = json!({"number":"10010","operation_id":format!("bulk-{n}")}).to_string();
@@ -1203,39 +1181,35 @@ fn call_bound_prefaces_name_this_gateway_and_one_call() {
     let (mut g, app) = paired();
     let id = g.pairings()[0].id.clone();
     let agent = g.agent_id().to_owned();
-    let line = |secret: &[u8], at, nonce: &str, ids: [&str; 3]| {
-        crate::tests::call_line(secret, at, nonce, ids)
-    };
-    let good = line(
-        &app.secret,
-        NOW,
-        "nonce-pcm-1",
-        [&agent, "call-1", "call-1"],
-    );
-    assert_eq!(g.authenticate_pcm_call(&good, PUBLIC, NOW), None);
-    for (secret, at, nonce, ids) in [
+    use crate::tests::call_line;
+    let good = call_line(&app.secret, NOW, [&agent, "call-1", "call-1"]);
+    assert!(g.authenticate_pcm_call(&good, PUBLIC, NOW).is_none());
+    for (reason, secret, at, ids) in [
         (
+            "wrong pairing",
             [9; 32],
             NOW,
-            "nonce-pcm-2",
             [agent.as_str(), "call-1", "call-1"],
         ),
         (
+            "expired",
             app.secret,
             NOW - 31,
-            "nonce-pcm-3",
             [&agent, "call-1", "call-1"],
         ),
         (
+            "wrong agent",
             app.secret,
             NOW,
-            "nonce-pcm-4",
             ["other-agent", "call-1", "call-1"],
         ),
-        (app.secret, NOW, "nonce-pcm-5", [&agent, "call-1", "call-2"]),
+        ("wrong call", app.secret, NOW, [&agent, "call-1", "call-2"]),
     ] {
-        let bad = line(&secret, at, nonce, ids);
-        assert_eq!(g.authenticate_pcm_call(&bad, PEER, NOW), None, "{nonce}");
+        let bad = call_line(&secret, at, ids);
+        assert!(
+            g.authenticate_pcm_call(&bad, PEER, NOW).is_none(),
+            "{reason}"
+        );
     }
     assert_eq!(
         g.authenticate_pcm(&good, PEER, NOW),

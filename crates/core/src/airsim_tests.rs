@@ -11,6 +11,14 @@ use x25519_dalek::{PublicKey, StaticSecret};
 
 const PEER: &str = "192.168.1.20";
 
+fn fresh_nonce() -> String {
+    format!(
+        "{:016x}{:016x}",
+        getrandom::u64().unwrap(),
+        getrandom::u64().unwrap()
+    )
+}
+
 #[tokio::test]
 async fn pcm_active_pulses_check_selected_call_without_relisting_history() {
     let mut f = fixture();
@@ -292,8 +300,7 @@ fn signal_bars_need_a_live_reading_of_the_same_line() {
 impl Fixture {
     async fn pcm_open_call(&mut self, call: &str) -> Result<Value, Error> {
         use base64::Engine;
-        self.counter += 1;
-        let nonce = format!("pcm-nonce-{:06}", self.counter);
+        let nonce = fresh_nonce();
         let at = now_ms().div_euclid(1000);
         let agent = self
             .controller
@@ -321,8 +328,7 @@ impl Fixture {
         inner.pcm.as_mut().unwrap().set_pairing_for_test(owner)
     }
     fn pcm_line(&mut self) -> String {
-        self.counter += 1;
-        let nonce = format!("pcm-nonce-{:06}", self.counter);
+        let nonce = fresh_nonce();
         let at = now_ms().div_euclid(1000);
         let signature = sign(&self.secret, &canonical("PCM", "/v1/pcm", b"", at, &nonce));
         format!("AIRSIMVWL1 {at} {nonce} {signature}\n")
@@ -758,7 +764,6 @@ struct Fixture {
     controller: Controller,
     calls: Arc<FakeCalls>,
     secret: [u8; 32],
-    counter: u32,
     client_id: Option<&'static str>,
 }
 fn directory() -> tempfile::TempDir {
@@ -806,7 +811,6 @@ fn fixture() -> Fixture {
         auth: Arc::new(Mutex::new(auth)),
         owner,
         secret: [0x42; 32],
-        counter: 0,
         client_id: None,
     }
 }
@@ -883,8 +887,7 @@ impl Fixture {
     }
     /// A request signed the way the app's VoWLANAuth does.
     async fn control(&mut self, method: &str, target: &str, body: &str) -> Value {
-        self.counter += 1;
-        let nonce = format!("nonce-{:06}", self.counter);
+        let nonce = fresh_nonce();
         let at = now_ms().div_euclid(1000);
         let signature = sign(
             &self.secret,
