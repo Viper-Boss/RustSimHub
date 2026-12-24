@@ -2046,7 +2046,7 @@ def verify_workspace(browser):
                     page.locator('#bt-nas-binding-read').click()
                     page.get_by_text('尚未绑定。',exact=True).wait_for()
                     page.locator('#bt-nas-binding-code').click()
-                    page.get_by_text('一次性配对码 000042。请在 N1 输入。',exact=True).wait_for()
+                    page.get_by_text('一次性配对码 000042。请在目标 NAS 输入，不要转发。',exact=True).wait_for()
                     assert page.locator('#bt-nas-binding-code').is_disabled()
                     page.locator('#bt-mode-airsim').click()
                     page.once('dialog',lambda dialog:dialog.accept())
