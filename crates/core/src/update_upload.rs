@@ -5,6 +5,7 @@ use crate::linux::write_frame;
 use rustix::fs::{OFlags, RenameFlags, CWD};
 use rustsimhub_auth::Auth;
 use rustsimhub_policy::{allows, Scope};
+use rustsimhub_storage::update_space;
 use rustsimhub_wire::{
     AuthCommand, AuthRequest, Response, UpdateBackup, UpdateBackupDeletion, UpdateBackups,
     UpdateCleanup, UpdateRunPhase, UpdateRunRecord, UpdateUpload, UpdateUploadBinding as Binding,
@@ -24,11 +25,12 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, net::UnixStream, sync::Semaphore, time::timeout};
 
+mod space;
+
 type Outcome<T> = Result<T, &'static str>;
 const SPARE: &str = ".receiving";
 const COMPLETED: &str = "completed.json";
 const COMPLETED_NEXT: &str = ".completed.next";
-const UPLOAD_RESERVE_BYTES: u64 = 16 * 1024 * 1024;
 const PENDING_SWEEP: Duration = Duration::from_secs(5);
 const IDLE_SWEEP: Duration = Duration::from_secs(60);
 
@@ -270,7 +272,10 @@ impl Inbox {
         }
         self.clean_interrupted()?;
         let available = fs2::available_space(&self.directory).map_err(|_| "inbox_unavailable")?;
-        if available < bytes.len() as u64 + UPLOAD_RESERVE_BYTES {
+        if available
+            < update_space::required_bytes(bytes.len() as u64, 0)
+                .ok_or("insufficient_upload_space")?
+        {
             return Err("insufficient_upload_space");
         }
         let pending = self.directory.join(SPARE);
@@ -563,14 +568,16 @@ pub(crate) async fn handle(
                         _ => None,
                     },
                 };
-                let upload_space = fs2::available_space(&inbox.directory).ok().map(|available| {
-                    json!({"available_bytes":available,"reserve_bytes":UPLOAD_RESERVE_BYTES})
+                let available = fs2::available_space(&inbox.directory).ok();
+                let trial_space = available.and_then(|free| space::sample(&inbox.directory, free));
+                let upload_space = available.map(|available| {
+                    json!({"available_bytes":available,"reserve_bytes":update_space::RESERVE_BYTES})
                 });
                 let retention = backup_status()?;
                 let cleanup = retention.as_ref().and_then(cleanup_status);
                 Ok(
                     json!({"available":true,"can_submit":true,"nas_update":true,"can_delete_backup":is_owner,
-                    "receipt":receipt,"retention":retention,"cleanup":cleanup,"upload_space":upload_space}),
+                    "receipt":receipt,"retention":retention,"cleanup":cleanup,"upload_space":upload_space,"trial_space":trial_space}),
                 )
             })
             .await

@@ -128,10 +128,8 @@ fn copy_database(database: &Database, path: &Path, uid: u32, limit: u64) -> Resu
 }
 
 pub(super) fn check_capacity(available: u64, upload: u64, databases: u64) -> Result<()> {
-    let required = upload
-        .checked_add(databases)
-        .and_then(|total| total.checked_add(16 * 1024 * 1024))
-        .ok_or(Error::Io)?;
+    let required =
+        rustsimhub_storage::update_space::required_bytes(upload, databases).ok_or(Error::Io)?;
     if available < required {
         return Err(Error::Io);
     }

@@ -200,7 +200,7 @@ export class AutoUpdate {
     this.message = '';
     this.render();
     try {
-      await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max});
+      await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max, size:this.status.total});
       if (generation === this.generation && !this.installer.waiting()) {
         this.message = this.installer.message || this.installer.installStatus || '未提交安装，请核对设备状态。';
       }

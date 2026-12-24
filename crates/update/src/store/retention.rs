@@ -162,7 +162,7 @@ impl Store {
         runtime: &Path,
         payload_root: &Path,
     ) -> Result<usize, Error> {
-        const RESERVE: u64 = 16 * 1024 * 1024;
+        use rustsimhub_storage::update_space::RESERVE_BYTES as RESERVE;
         const REQUIRED: u64 = (rustsimhub_wire::UPDATE_BUNDLE_LIMIT as u64) * 2 + RESERVE;
         if self.state.candidate.is_some() || self.state.attempted {
             return Ok(0);

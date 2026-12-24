@@ -24,25 +24,9 @@ pub(super) fn checked_spool() -> Result<()> {
 }
 
 fn check_spool(versions: &Path, spool: &Path, core_uid: u32, root_uid: u32) -> Result<()> {
-    let versions = denied_io(fs::symlink_metadata(versions))?;
-    if !versions.is_dir() || versions.uid() != root_uid || versions.mode() & 0o022 != 0 {
-        return Err(Error::Denied);
-    }
-    for (path, uid, mode) in [
-        (spool.to_owned(), root_uid, 0o755),
-        (spool.join("inbox"), core_uid, 0o700),
-        (spool.join("backup"), root_uid, 0o700),
-    ] {
-        let dir = denied_io(fs::symlink_metadata(path))?;
-        if !dir.is_dir()
-            || dir.uid() != uid
-            || dir.mode() & 0o7777 != mode
-            || dir.dev() != versions.dev()
-        {
-            return Err(Error::Denied);
-        }
-    }
-    Ok(())
+    rustsimhub_storage::update_space::checked_inbox(versions, spool, core_uid, root_uid)
+        .map(|_| ())
+        .ok_or(Error::Denied)
 }
 
 struct OpenReceipt {

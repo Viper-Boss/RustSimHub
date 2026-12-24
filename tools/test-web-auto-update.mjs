@@ -72,7 +72,7 @@ function fixture(status = base) {
   assert.equal(get('-install').hidden,false);
   assert.equal(state.installs.length,0,'nothing is installed without a click');
   await get('-badge').onclick();
-  assert.deepEqual(state.installs,[{epoch:210,manifest_sha256:manifest,schema_min:6,schema_max:6}]);
+  assert.deepEqual(state.installs,[{epoch:210,manifest_sha256:manifest,schema_min:6,schema_max:6,size:ready.total}]);
   assert.equal(state.opened,2,'the click also shows the progress');
   assert.match(get('-state').textContent,/正在安装/);
   assert.equal(get('-install').hidden,true);
