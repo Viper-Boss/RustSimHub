@@ -25,8 +25,38 @@ pub struct Stats {
     pub silence_frames: u64,
     pub dropped_frames: u64,
     pub xruns: u64,
+    pub capture_stall_recoveries: u64,
+    pub playback_stall_recoveries: u64,
     pub capture_peak: u32,
     pub playback_peak: u32,
+}
+// Nonblocking drivers can return EAGAIN/zero indefinitely without an xrun.
+// One prepare at a time, never close the healthy half or interrupt a call
+// just because the recovery budget is exhausted. Rearm after real PCM flow.
+#[derive(Default)]
+struct Stall {
+    since: Option<u64>,
+    attempts: u8,
+    completed: u8,
+}
+impl Stall {
+    fn frame(&mut self) {
+        self.since = None;
+        self.completed = self.completed.saturating_add(1);
+        if self.completed >= 25 {
+            self.attempts = 0;
+        }
+    }
+    fn due(&mut self, now: u64) -> bool {
+        let since = *self.since.get_or_insert(now);
+        if self.attempts >= 3 || now.saturating_sub(since) < (300 << self.attempts) {
+            return false;
+        }
+        self.attempts += 1;
+        self.completed = 0;
+        self.since = Some(now);
+        true
+    }
 }
 pub struct Pump<D: Pcm> {
     device: D,
@@ -42,6 +72,8 @@ pub struct Pump<D: Pcm> {
     last_now: u64,
     xrun_since: u64,
     xrun_count: u8,
+    capture_stall: Stall,
+    playback_stall: Stall,
     closed: bool,
     stats: Stats,
 }
@@ -65,6 +97,8 @@ impl<D: Pcm> Pump<D> {
             last_now: now,
             xrun_since: now,
             xrun_count: 0,
+            capture_stall: Stall::default(),
+            playback_stall: Stall::default(),
             closed: false,
             stats: Stats::default(),
         })
@@ -125,6 +159,8 @@ impl<D: Pcm> Pump<D> {
         if self.capture_offset == 0 {
             self.capture_at = now;
         }
+        let captured_before = self.stats.captured_frames;
+        let xruns_before = self.stats.xruns;
         match self.device.read(&mut self.capture[self.capture_offset..]) {
             Ok(n) if n <= SAMPLES - self.capture_offset => {
                 self.capture_offset += n;
@@ -155,6 +191,15 @@ impl<D: Pcm> Pump<D> {
             now = clock();
         }
         self.gate(now)?;
+        if self.stats.captured_frames != captured_before {
+            self.capture_stall.frame();
+        } else if self.stats.xruns == xruns_before && self.capture_stall.due(now) {
+            self.capture.fill(0);
+            self.capture_offset = 0;
+            self.captured.clear();
+            self.recover_stall(Direction::Capture, &mut now, &mut clock)?;
+            self.stats.capture_stall_recoveries += 1;
+        }
         if self
             .playing
             .as_ref()
@@ -162,8 +207,10 @@ impl<D: Pcm> Pump<D> {
         {
             self.playing = None;
             self.stats.dropped_frames += 1;
-            if self.device.recover(Direction::Playback).is_err() {
-                return self.fail(Error::Device);
+            if self.playback_stall.due(now) {
+                self.uplink.clear();
+                self.recover_stall(Direction::Playback, &mut now, &mut clock)?;
+                self.stats.playback_stall_recoveries += 1;
             }
         }
         if self.playing.is_none() && now >= self.next_play {
@@ -197,6 +244,7 @@ impl<D: Pcm> Pump<D> {
                         self.stats.playback_peak =
                             self.stats.playback_peak.max(peak(&frame.samples));
                         self.stats.played_frames += 1;
+                        self.playback_stall.frame();
                         if *silence {
                             self.stats.silence_frames += 1;
                         }
@@ -212,6 +260,21 @@ impl<D: Pcm> Pump<D> {
             self.gate(clock())?;
         }
         Ok(())
+    }
+    fn recover_stall(
+        &mut self,
+        direction: Direction,
+        now: &mut u64,
+        clock: &mut Option<impl FnMut() -> u64>,
+    ) -> Result<(), Error> {
+        self.gate(*now)?;
+        if self.device.recover(direction).is_err() {
+            return self.fail(Error::Device);
+        }
+        if let Some(clock) = clock {
+            *now = clock();
+        }
+        self.gate(*now)
     }
     fn handle_io(&mut self, e: IoError, direction: Direction, now: u64) -> Result<(), Error> {
         if e != IoError::Xrun {
@@ -446,6 +509,57 @@ mod tests {
         assert_eq!(r.lock().unwrap().reads, 100);
         assert!(p.capture(100).unwrap().is_none());
         assert!(p.stats().dropped_frames <= 2);
+    }
+    #[test]
+    fn stuck_duplex_recovers_only_after_persistent_stall_and_never_replays_audio() {
+        for again in [true, false] {
+            let (_a, mut p, r) = pump(0, false, again, false);
+            p.enqueue(frame(1, 0), 0).unwrap();
+            for now in 0..300 {
+                p.step(now).unwrap();
+            }
+            assert_eq!(r.lock().unwrap().recoveries, 0);
+            for now in 300..500 {
+                p.step(now).unwrap();
+            }
+            assert_eq!(p.stats().capture_stall_recoveries, 1);
+            assert_eq!(p.stats().playback_stall_recoveries, 1);
+            p.device.chunk = SAMPLES;
+            p.device.again = false;
+            p.step(500).unwrap();
+            assert!(p.capture(500).unwrap().is_some());
+            assert_eq!(r.lock().unwrap().written, vec![0; SAMPLES]);
+        }
+    }
+    #[test]
+    fn stall_budget_is_per_direction_and_requires_sustained_recovery() {
+        let mut s = Stall::default();
+        for (now, expected) in [
+            (0, false),
+            (300, true),
+            (899, false),
+            (900, true),
+            (2100, true),
+            (9000, false),
+        ] {
+            assert_eq!(s.due(now), expected);
+        }
+        s.frame();
+        assert!(!s.due(9010));
+        assert!(!s.due(20000));
+        for _ in 0..25 {
+            s.frame();
+        }
+        assert!(!s.due(20001));
+        assert!(s.due(20301));
+    }
+    #[test]
+    fn expired_permit_cancels_stall_recovery() {
+        let (_a, mut p, r) = pump(0, false, true, false);
+        p.step(0).unwrap();
+        let mut ticks = [300, 1000].into_iter();
+        assert!(p.step_with_clock(|| ticks.next().unwrap()).is_err());
+        assert_eq!(r.lock().unwrap().recoveries, 0);
     }
     #[test]
     fn persistent_xrun_is_bounded_and_invalid_counts_close_device() {
