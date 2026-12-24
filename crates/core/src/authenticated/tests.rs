@@ -1058,6 +1058,17 @@ async fn owner_update_receipt_survives_reopening_the_inbox_and_rejects_conflicts
     )
     .await;
     assert_eq!(rejected["error"], "denied");
+    let denied = send(
+        auth.clone(),
+        inbox.clone(),
+        AuthCommand::UpdateUploadStatus {
+            token: "f".repeat(64),
+        },
+        &[],
+    )
+    .await;
+    assert_eq!(denied["error"], "denied");
+    assert!(denied.get("trial_space").is_none());
     let damaged = vec![0; body.len()];
     assert_eq!(
         send(
@@ -1097,6 +1108,9 @@ async fn owner_update_receipt_survives_reopening_the_inbox_and_rejects_conflicts
     .await;
     assert_eq!(status["receipt"], receipt);
     assert_eq!(status["upload_space"]["reserve_bytes"], 16 * 1024 * 1024);
+    assert!(status
+        .get("trial_space")
+        .is_some_and(|value| value.is_null()));
     assert!(status["upload_space"]["available_bytes"].as_u64().unwrap() > 0);
     assert_eq!(
         send(

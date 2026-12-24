@@ -423,21 +423,7 @@ fn sample_preflight<T>(phase: &'static str, mut sample: impl FnMut() -> Result<T
 // Writers are still live. Count their WALs as possible checkpoint growth;
 // save() repeats the check with the stopped, validated database snapshot.
 fn preflight_space(state: &Path, upload: u64, available: u64) -> Result<()> {
-    let mut total = 0_u64;
-    for name in [
-        "store.sqlite3",
-        "store.sqlite3-wal",
-        "forwarding/outbox.sqlite3",
-        "forwarding/outbox.sqlite3-wal",
-    ] {
-        match fs::symlink_metadata(state.join(name)) {
-            Ok(meta) if meta.is_file() => {
-                total = total.checked_add(meta.len()).ok_or(Error::Io)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "store.sqlite3" => {}
-            _ => return Err(Error::Denied),
-        }
-    }
+    let total = rustsimhub_storage::update_space::database_bytes(state).ok_or(Error::Denied)?;
     super::web_backup::check_capacity(available, upload, total)
 }
 
@@ -837,7 +823,8 @@ mod tests {
         fs::write(state.join("store.sqlite3"), [0; 8]).unwrap();
         fs::write(state.join("store.sqlite3-wal"), [0; 3]).unwrap();
         fs::write(state.join("forwarding/outbox.sqlite3"), [0; 4]).unwrap();
-        let required = 16 * 1024 * 1024 + 100 + 15;
+        fs::write(state.join("forwarding/outbox.sqlite3-wal"), [0; 2]).unwrap();
+        let required = 16 * 1024 * 1024 + 100 + 17;
         let mut probe = Probe {
             fail: "",
             log: RefCell::default(),

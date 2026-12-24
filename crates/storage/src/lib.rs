@@ -47,6 +47,8 @@ mod frozen;
 pub use frozen::{Counts, Frozen};
 #[cfg(target_os = "linux")]
 pub mod update_health;
+#[cfg(target_os = "linux")]
+pub mod update_space;
 #[cfg(feature = "nkn-session-candidate")]
 pub use auth::NknAuthoritySnapshot;
 mod call_notifications;

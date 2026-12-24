@@ -66,20 +66,34 @@ function checkedUploadSpace(value) {
     ? {available,reserve} : null;
 }
 
+// A trial report belongs to exactly one upload sample. Never combine readings
+// from different moments or volumes, or count the same reserve twice.
+function checkedTrialSpace(value, upload) {
+  const databases = value?.database_bytes;
+  return upload && value?.format === 1 && value.same_volume === true &&
+    value.available_bytes === upload.available && value.reserve_bytes === upload.reserve &&
+    upload.reserve === 16 * 1024 * 1024 && Number.isSafeInteger(databases) && databases >= 0 &&
+    databases <= Number.MAX_SAFE_INTEGER - 2 * MAX_BYTES - upload.reserve
+    ? {databases} : null;
+}
+
 function checkedCleanup(value, retention) {
   const slot = item => validVersion(item?.version) && Number.isSafeInteger(item.bytes) && item.bytes >= 0;
   if (value?.format !== 1 || !validVersion(value.current) ||
-      value.current.manifest_sha256 !== retention.current.manifest_sha256 ||
-      ![value.reclaimable,value.unlisted].every(list => Array.isArray(list) && list.every(slot)) ||
+      value.current.epoch !== retention.current.epoch || value.current.manifest_sha256 !== retention.current.manifest_sha256 ||
+      ![value.reclaimable,value.unlisted].every(list => Array.isArray(list) && list.length <= 6 && list.every(slot)) ||
       (value.rotates_out !== null && !slot(value.rotates_out)) ||
-      !Number.isSafeInteger(value.omitted) || value.omitted < 0) return null;
+      !Number.isSafeInteger(value.omitted) || value.omitted < 0 || value.omitted > 65535) return null;
+  const bytes = value.reclaimable.reduce((sum, item) => sum + item.bytes, value.rotates_out?.bytes ?? 0);
+  if (!Number.isSafeInteger(bytes)) return null;
   const kept = [retention.current, ...retention.backups].map(item => item.manifest_sha256);
   const listed = [...value.reclaimable, ...value.unlisted].map(item => item.version.manifest_sha256);
   if (new Set([...kept, ...listed]).size !== kept.length + listed.length) return null;
-  const oldest = value.rotates_out?.version.manifest_sha256;
+  const oldest = value.rotates_out?.version;
   // Two backups are full: the next version replaces the older one. Without its
   // size the forecast would be wrong, so show none.
-  return (retention.backups.length === 2 ? retention.backups[1].manifest_sha256 : undefined) === oldest ? value : null;
+  return oldest?.manifest_sha256 === retention.backups[1]?.manifest_sha256 &&
+    oldest?.epoch === retention.backups[1]?.epoch ? value : null;
 }
 
 function names(versions) {
@@ -87,6 +101,7 @@ function names(versions) {
 }
 
 function spaceLabel(value) {
+  if (value > 0 && value < 1024) return value + ' B';
   return value < 1024 * 1024 ? Math.ceil(value / 1024) + ' KiB' : (value / (1024 * 1024)).toFixed(2) + ' MiB';
 }
 
@@ -149,7 +164,7 @@ export class UpdatePackage {
     this.cancel(this.pollTimer);
     this.pollTimer = null;
     this.action = this.lookup = this.candidate = this.pending = this.receipt = null;
-    this.retention = this.cleanup = this.backupDeletion = this.uploadSpace = null;
+    this.retention = this.cleanup = this.backupDeletion = this.uploadSpace = this.trialSpace = null;
     this.uploadSpaceRejected = false;
     this.file.value = '';
     this.message = '';
@@ -260,6 +275,30 @@ export class UpdatePackage {
           : plan.removes.length ? '，清理' + names(plan.removes) + '。' : '，不清理其他固件。'));
   }
 
+  capacity(size) {
+    const result = {blocked:this.uploadSpaceRejected, message:this.uploadSpaceRejected ? messages[507] : '',
+      label:'设备尚未报告'};
+    if (!this.uploadSpace || !Number.isSafeInteger(size) || size <= 0 || size > MAX_BYTES) return result;
+    const {available,reserve} = this.uploadSpace;
+    const upload = size + reserve;
+    const trial = this.trialSpace ? upload + size + this.trialSpace.databases : null;
+    result.label = '可用 ' + spaceLabel(available) + ' / 上传需要 ' + spaceLabel(upload) +
+      (trial === null ? ' · 试用空间未报告' : ' · 试用合计需要 ' + spaceLabel(trial) +
+        '（含数据库及 WAL ' + spaceLabel(this.trialSpace.databases) + '，预留 ' + spaceLabel(reserve) + '）');
+    if (available < upload) {
+      result.blocked = true;
+      result.message = '签名验证通过。上传暂存空间还差 ' + spaceLabel(upload - available) + '，请刷新状态核对。';
+    } else if (trial !== null && available < trial) {
+      // Only an explicitly listed, unprotected slot may be reclaimed before
+      // trial. Rotation happens later, after the new firmware is confirmed.
+      const reclaim = this.cleanup?.reclaimable.reduce((sum, slot) => sum + slot.bytes, 0) ?? 0;
+      result.blocked = reclaim < trial - available;
+      result.message = '试用空间还差 ' + spaceLabel(trial - available) +
+        (result.blocked ? '，请腾出空间后刷新。' : '，提交后由设备尝试自动回收并复检，仍不足时不会开始安装。');
+    }
+    return result;
+  }
+
   render() {
     const signedIn = !!this.token();
     const waiting = this.waiting();
@@ -268,29 +307,24 @@ export class UpdatePackage {
     const version = this.candidate?.epoch;
     const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
     const tooOld = !!version && version <= floor;
-    const available = this.uploadSpace?.available;
-    const required = version && available !== undefined ? this.candidate.file.size + this.uploadSpace.reserve : null;
-    const deficit = required === null ? 0 : Math.max(0, required - available);
-    const spaceBlocked = this.uploadSpaceRejected || deficit > 0;
+    const space = this.capacity(this.candidate?.file.size);
     this.file.disabled = !signedIn || busy || this.unauthorized;
     this.previewButton.hidden = !validFile(chosen) || !!version || busy;
     this.previewButton.disabled = this.file.disabled;
     this.submitButton.disabled = !signedIn || busy || !version || tooOld || !this.canSubmit ||
-      spaceBlocked || !!this.journalError;
+      space.blocked || !!this.journalError;
     this.submitButton.textContent = version && !tooOld ? '安装固件 ' + firmwareNumber(version) : '安装更新';
     this.queryButton.disabled = !signedIn || !!this.action || !!this.lookup;
     this.progress.hidden = !signedIn || !busy || (waiting && !this.lookup && this.now() >= this.watchUntil);
     this.result.hidden = !version;
     this.epoch.textContent = version ? '固件 ' + firmwareNumber(version) : '';
     this.schema.textContent = version ? this.candidate.schema_min + '–' + this.candidate.schema_max : '';
-    this.space.textContent = required === null ? '设备尚未报告' :
-      '可用 ' + spaceLabel(available) + ' / 需要 ' + spaceLabel(required);
+    this.space.textContent = space.label;
     this.status.textContent = !signedIn ? '以所有者身份登录后即可更新。'
       : this.journalError || this.message || (waiting ? '设备正在处理更新，页面会自动查看结果。'
       : !this.canSubmit ? (version ? '固件 ' + firmwareNumber(version) + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
       : tooOld ? '请选择版本高于 ' + firmwareNumber(floor) + ' 的更新包。'
-      : this.uploadSpaceRejected ? messages[507]
-      : deficit > 0 ? '签名验证通过。上传暂存空间还差 ' + spaceLabel(deficit) + '，请刷新状态核对。'
+      : space.message ? space.message
       : version ? '固件 ' + firmwareNumber(version) + ' 已验证。安装时设备将核对剩余空间和回退条件。'
       : chosen && !validFile(chosen) ? '请选择有效的 .rshapp 更新包。'
       : '选择更新包后自动检查。');
@@ -388,7 +422,7 @@ export class UpdatePackage {
 
   revokeCapabilities(error) {
     this.canSubmit = false;
-    this.retention = this.cleanup = this.uploadSpace = null;
+    this.retention = this.cleanup = this.uploadSpace = this.trialSpace = null;
     if (denied(error)) this.unauthorized = true;
     this.installStatus = statusProblem(error);
   }
@@ -431,12 +465,26 @@ export class UpdatePackage {
     await this.query();
     if (owner !== this.token() || !this.canSubmit || this.action || this.lookup || this.waiting() || this.backupDeletion || this.journalError) return;
     const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
-    if (candidate.epoch > floor) await this.send(candidate);
+    if (candidate.epoch <= floor) return;
+    const space = this.capacity(candidate.size);
+    if (space.blocked) {
+      this.message = space.message;
+      this.render();
+      return;
+    }
+    await this.send(candidate);
   }
 
   async submit() {
-    if (!this.token() || !this.canSubmit || this.submitButton.disabled || this.action || !this.candidate) return;
-    await this.send(this.candidate);
+    const owner = this.token(), candidate = this.candidate;
+    if (!owner || !this.canSubmit || this.submitButton.disabled || this.action || !candidate) return;
+    // Space and the live WALs can change after preview. Keep the old synchronous
+    // path for firmware without trial telemetry. The device still checks both.
+    if (this.trialSpace) {
+      await this.query();
+      if (owner !== this.token() || candidate !== this.candidate || this.submitButton.disabled) return;
+    }
+    await this.send(candidate);
   }
 
   async send({file, epoch, manifest_sha256: manifest}) {
@@ -471,7 +519,7 @@ export class UpdatePackage {
         this.clearSubmission();
         if ([401,403].includes(response.status)) this.revokeCapabilities({httpStatus:response.status});
         if (response.status === 507) {
-          this.uploadSpace = null;
+          this.uploadSpace = this.trialSpace = null;
           this.uploadSpaceRejected = true;
         }
         this.message = messages[response.status];
@@ -521,6 +569,7 @@ export class UpdatePackage {
       this.unauthorized = false;
       this.canSubmit = value.can_submit === true;
       this.uploadSpace = checkedUploadSpace(value.upload_space);
+      this.trialSpace = checkedTrialSpace(value.trial_space, this.uploadSpace);
       if (this.uploadSpace) this.uploadSpaceRejected = false;
       this.installStatus = this.canSubmit ? '' : '设备未授权网页安装，仅可检查更新包。';
       // A missing or unrelated receipt cannot resolve the operation being watched.
