@@ -26,8 +26,22 @@ pub(super) struct Unit {
     sub_state: String,
 }
 pub(super) fn observe() -> Result<Vec<Unit>> {
-    (0..ROLES.len())
-        .map(|i| parse(i, &MaintenanceSnapshot::runtime_unit(i)?))
+    // One manager query per sample keeps all four roles close in time.
+    // The original age budget and all per-role checks remain mandatory.
+    parse_group(&MaintenanceSnapshot::runtime_units(None)?)
+}
+fn parse_group(bytes: &[u8]) -> Result<Vec<Unit>> {
+    let text = std::str::from_utf8(bytes).map_err(|_| Error::Invalid)?;
+    let rows = text
+        .trim_end_matches('\n')
+        .split("\n\n")
+        .collect::<Vec<_>>();
+    if rows.len() != ROLES.len() {
+        return Err(Error::Invalid);
+    }
+    rows.iter()
+        .enumerate()
+        .map(|(i, block)| parse(i, block.as_bytes()))
         .collect()
 }
 pub(super) fn parse(index: usize, bytes: &[u8]) -> Result<Unit> {
@@ -97,4 +111,21 @@ pub(super) fn parse(index: usize, bytes: &[u8]) -> Result<Unit> {
         state: values["ActiveState"].into(),
         sub_state: values["SubState"].into(),
     })
+}
+
+#[cfg(test)]
+mod group_tests {
+    use super::*;
+    #[test]
+    fn one_complete_ordered_group_only() {
+        let mut rows=ROLES.iter().enumerate().map(|(i,(id,_,user,_))|format!("Id={id}\nLoadState=loaded\nActiveState=active\nSubState=running\nMainPID={}\nUser={user}\nControlGroup=/system.slice/{id}\nNeedDaemonReload=no\nInvocationID={:032x}",i+1,i+1)).collect::<Vec<_>>();
+        let check = |v: &[String]| parse_group(v.join("\n\n").as_bytes());
+        assert_eq!(check(&rows).unwrap().len(), 4);
+        assert!(check(&rows[..3]).is_err());
+        rows.swap(1, 2);
+        assert!(check(&rows).is_err());
+        rows.swap(1, 2);
+        rows[3] = rows[0].clone();
+        assert!(check(&rows).is_err());
+    }
 }

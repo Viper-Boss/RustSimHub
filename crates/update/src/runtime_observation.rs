@@ -268,6 +268,13 @@ impl RuntimeObservation {
         }
     }
 
+    pub(crate) fn worker_matches(&self, enabled: bool) -> bool {
+        matches!(
+            (enabled, self.forwarder),
+            (true, WorkerState::On) | (false, WorkerState::Off)
+        )
+    }
+
     pub(crate) fn selected_version(&self, expected: &str, trial: bool) -> Result<bool> {
         self.revalidate()?;
         Ok(self.slot.attempted == trial

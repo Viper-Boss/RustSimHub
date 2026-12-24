@@ -202,7 +202,11 @@ impl RunningCandidate {
             "prepare web trial and sample runtime",
             RuntimeObservation::collect_after_preflight(|ledger, slot| {
                 let plan = observed(true, "verify fallback", ledger.confirmation_plan())?;
-                let receipt = crate::admission::web_health_receipt(request, manifest)?;
+                let receipt = observed(
+                    true,
+                    "backup receipt",
+                    crate::admission::web_health_receipt(request, manifest),
+                )?;
                 if slot.hash != manifest
                     || slot.manifest.epoch != receipt.epoch
                     || crate::manifest_hash(&plan.verified_baseline().group().0)
@@ -359,6 +363,58 @@ fn web_binding_current(web: Option<&crate::admission::WebHealthReceipt>) -> Resu
             return Err(Error::Busy);
         }
     }
+    Ok(())
+}
+
+/// Exercise the exact Core, data, forwarding and runtime checks on the
+/// confirmed selection without creating a plan, taking an exclusive ledger
+/// lock or publishing any state. No evidence survives the connection.
+pub fn check_web_health() -> Result<()> {
+    if rustix::process::geteuid().as_raw() != 0 {
+        return Err(Error::Denied);
+    }
+    let (runtime, (root, program)) = observed(
+        true,
+        "baseline sample",
+        RuntimeObservation::collect_after_preflight(|_, slot| {
+            if slot.attempted || slot.candidate_present {
+                return Err(Error::Busy);
+            }
+            let root = observed(true, "baseline Root", running::Root::observe_web_ap())?;
+            let program = observed(
+                true,
+                "baseline metadata",
+                SignedPrograms::running_verified(slot.verified()),
+            )?;
+            Ok((root, program))
+        }),
+    )?;
+    observed(true, "baseline processes", runtime.revalidate())?;
+    let mut core = observed(true, "baseline Core", Core::connect(&runtime))?;
+    let data = observed(
+        true,
+        "baseline data",
+        running::Data::observe_for(&core.snapshot, &root),
+    )?;
+    observed(
+        true,
+        "baseline compatibility",
+        running::compatible_web_ap(&core.snapshot, &program, &program),
+    )?;
+    for label in ["before ledger", "after ledger", "final"] {
+        if label == "final" {
+            observed(true, "baseline recheck", core.recheck())?;
+        }
+        observed(true, label, runtime.revalidate())?;
+        observed(true, "baseline Root recheck", root.revalidate())?;
+        observed(true, "baseline data recheck", data.revalidate())?;
+        observed(true, "baseline peer", core.check(&runtime))?;
+    }
+    observed(true, "baseline finish", core.finish())?;
+    eprintln!(
+        "baseline health passed in {} ms",
+        runtime.started.elapsed().as_millis()
+    );
     Ok(())
 }
 

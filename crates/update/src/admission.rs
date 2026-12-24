@@ -27,7 +27,7 @@ pub use programs::{
     admit_stage, Admission, SignedPrograms, SignedVersionCheck, SignedVersionReport,
 };
 pub use web_trial::{process_web_upload, run_web_trial};
-pub use web_upload::{admit_web_upload, reject_web_trial};
+pub use web_upload::{admit_web_upload, check_web_baseline, reject_web_trial};
 
 #[cfg(feature = "email-production-candidate")]
 pub use programs::{migrate_email4, migrate_email4_retained};

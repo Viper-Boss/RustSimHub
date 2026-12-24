@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {firmwareNumber} from './console.js';
 const ENDPOINT = '/api/update/v1/auto';
 const BUSY_MS = 4000;
 const IDLE_MS = 60000;
@@ -7,6 +8,7 @@ const HASH = /^[0-9a-f]{64}$/;
 const WORKING = ['checking', 'downloading', 'verifying'];
 const PHASES = [...WORKING, 'idle', 'available', 'ready', 'error'];
 const errors = {
+  unavailable: '无法核验当前安装版本，请检查发布公钥和已安装清单。',
   download: '下载失败，稍后会自动重试。',
   signature: '签名验证未通过，已丢弃下载的文件。',
   space: '设备剩余空间不足，未下载更新。'
@@ -23,6 +25,7 @@ function valid(value) {
 }
 
 function describe(status) {
+  if (status.error === 'unavailable') return errors.unavailable;
   if (!status.settings) return '正在读取更新设置…';
   if (status.phase === 'ready') return '已下载并通过签名验证，点击更新即可安装。';
   if (status.phase === 'downloading') return `正在下载 ${size(status.done)} / ${size(status.total)}，来自${status.via === 'bt' ? ' BT 网络' : ' GitHub'}`;
@@ -32,7 +35,7 @@ function describe(status) {
   if (status.phase === 'available') return '发现新版本，尚未下载。';
   if (!status.wifi) return '连接 Wi-Fi 后检查更新，不会使用蜂窝流量。';
   if (status.failed) return '暂时连不上更新来源，稍后会自动重试。';
-  if (status.preview_only) return `没有新的正式版。测试版 ${status.preview_only} 可在设置中选择接收。`;
+  if (status.preview_only) return `没有新的正式版。测试版 ${firmwareNumber(status.preview_only)} 可在设置中选择接收。`;
   return status.checked ? '已是最新版本。' : '开机后会自动检查更新。';
 }
 
@@ -79,13 +82,18 @@ export class AutoUpdate {
     if (this.token()) void this.poll();
   }
 
+  alreadyAttempted() {
+    return this.status.epoch <= Math.max(this.status.current ?? 0, this.installer.receipt?.epoch ?? 0);
+  }
+
   render() {
     const status = this.status;
     const visible = !!status && !!this.token();
     this.panel.hidden = this.options.hidden = !visible;
     const installing = visible && this.installer.waiting();
     const downloading = visible && ['downloading', 'verifying'].includes(status.phase);
-    const ready = visible && status.phase === 'ready' && !installing;
+    const blocked = visible && status.phase === 'ready' && this.alreadyAttempted();
+    const ready = visible && status.phase === 'ready' && !installing && !blocked;
     const active = installing || downloading;
     for (const {button} of this.badges) button.hidden = !(active || ready);
     if (!visible) return;
@@ -97,28 +105,31 @@ export class AutoUpdate {
       arc.setAttribute('stroke-dasharray', `${(installing ? 0.3 : part) * LENGTH} ${LENGTH}`);
     }
     const percent = status.total ? Math.floor(status.done / status.total * 100) : 0;
-    const label = installing ? '正在安装更新' : downloading ? `正在下载更新 ${percent}%` : `更新到固件 ${status.epoch}`;
+    const label = installing ? '正在安装更新' : downloading ? `正在下载更新 ${percent}%` : `更新到固件 ${firmwareNumber(status.epoch)}`;
     for (const badge of this.badges) {
       badge.label.textContent = ready ? '更新' : '';
       badge.button.setAttribute('aria-label', label);
       badge.button.setAttribute('title', label);
     }
-    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '自动更新' : '固件 ' + status.epoch;
-    this.state.textContent = installing ? '正在安装，网页可能暂时断开。' : this.message || describe(status);
+    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '自动更新' : '固件 ' + firmwareNumber(status.epoch);
+    this.state.textContent = installing ? '正在安装，网页可能暂时断开。' :
+      blocked ? (this.installer.receipt?.phase === 'restored' ? '已回退到原版本，请等待更高版本。' : '此版本已处理，请检查更新。') :
+      this.message || describe(status);
     this.installButton.hidden = !ready;
     this.installButton.disabled = this.working;
-    this.checkButton.hidden = ready || active;
+    this.checkButton.hidden = ready || active || status.error === 'unavailable';
     this.checkButton.disabled = this.working || WORKING.includes(status.phase) || !status.settings;
     this.checkButton.textContent = status.phase === 'available' ? '下载' : status.phase === 'error' ? '重新下载' : '检查更新';
     for (const [key, input] of Object.entries(this.switches)) {
       input.checked = status.settings?.[key] === true;
-      input.disabled = this.working || !status.settings;
+      input.disabled = this.working || installing || !status.settings;
     }
     this.share.textContent = status.settings?.p2p ? `BT 连接 ${status.peers || 0}，已分享 ${size(status.uploaded || 0)}` : '';
   }
 
   async call(input) {
     const generation = this.generation;
+    const sequence = this.sequence = (this.sequence ?? 0) + 1;
     const controller = new AbortController();
     const timer = globalThis.setTimeout(() => controller.abort(), 20000);
     try {
@@ -130,7 +141,7 @@ export class AutoUpdate {
       if (!response.ok) throw Object.assign(Error(), {httpStatus: response.status});
       const status = await response.json();
       if (!valid(status)) throw Error();
-      if (generation === this.generation) this.status = status;
+      if (generation === this.generation && sequence === this.sequence) this.status = status;
     } finally {
       globalThis.clearTimeout(timer);
     }
@@ -139,7 +150,7 @@ export class AutoUpdate {
   async poll() {
     const generation = this.generation;
     this.cancel(this.timer);
-    if (!this.token()) return;
+    if (!this.token() || this.working) return;
     try {
       if (!this.document.hidden) await this.call({action: 'status'});
     } catch (error) {
@@ -158,7 +169,7 @@ export class AutoUpdate {
   }
 
   async act(input) {
-    if (this.working || !this.token()) return;
+    if (this.working || !this.token() || this.installer.waiting()) return;
     const generation = this.generation;
     this.working = true;
     this.message = '';
@@ -181,10 +192,24 @@ export class AutoUpdate {
   }
 
   async install() {
-    if (this.working || this.status?.phase !== 'ready') return;
+    if (this.working || !this.token() || this.installer.waiting() ||
+        this.status?.phase !== 'ready' || this.alreadyAttempted()) return;
+    const generation = this.generation;
     const {epoch, manifest_sha256, schema_min, schema_max} = this.status;
-    await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max});
+    this.working = true;
+    this.message = '';
     this.render();
-    void this.poll();
+    try {
+      await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max});
+      if (generation === this.generation && !this.installer.waiting()) {
+        this.message = this.installer.message || this.installer.installStatus || '未提交安装，请核对设备状态。';
+      }
+    } finally {
+      if (generation === this.generation) {
+        this.working = false;
+        this.render();
+        void this.poll();
+      }
+    }
   }
 }

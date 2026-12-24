@@ -10,6 +10,26 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+const FORWARDING: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/forwarding/enabled.json";
+const RECONCILE: &str = "rustsimhub-forwarder-reconcile.service";
+const BOOT: &str = "rustsimhub-forwarder-boot.service";
+const WORKER: &str = "rustsimhub-forwarder.service";
+
+fn forwarding_enabled() -> Result<bool> {
+    match Observation::capture(Path::new(FORWARDING))?.stamp {
+        None => Ok(false),
+        Some(m) if m.uid == 0 && m.mode & 0o170022 == 0o100000 && m.links == 1 => Ok(true),
+        _ => Err(Error::Denied),
+    }
+}
+
+fn should_reconcile(enabled: bool, attempted: bool, elapsed: Duration, states: [&str; 3]) -> bool {
+    enabled
+        && !attempted
+        && elapsed >= Duration::from_secs(3)
+        && states.iter().all(|s| matches!(*s, "inactive" | "failed"))
+}
+
 const APP_GROUP: &str = "rustsimhub-app.target";
 const JOURNAL: &str = "/var/lib/rustsimhub/rustsimhub-v1/system/web-update";
 const TIMERS: [(&str, &str); 2] = [
@@ -214,7 +234,9 @@ impl Trial for SystemTrial<'_> {
             "rustsimhub-media.service",
         ];
         for optional in [
-            "rustsimhub-forwarder.service",
+            BOOT,
+            RECONCILE,
+            WORKER,
             "rustsimhub-setup-ap.service",
             "rustsimhub-setup-edge.service",
         ] {
@@ -254,19 +276,53 @@ impl Trial for SystemTrial<'_> {
         } else {
             &self.baseline
         };
-        let until = Instant::now() + Duration::from_secs(12);
-        loop {
-            if RuntimeObservation::observe()
-                .and_then(|runtime| runtime.selected_version(expected, candidate))
-                == Ok(true)
-            {
-                return Ok(());
+        let started = Instant::now();
+        let budget = Duration::from_secs(if self.auto_confirm { 40 } else { 12 });
+        let mut reconciled = false;
+        let mut ready_since = None;
+        while started.elapsed() < budget {
+            // The root marker is a startup hint only. Core must still attest
+            // the actual policy, worker generation and live lease at commit.
+            let enabled = self.auto_confirm && forwarding_enabled()?;
+            if enabled && !reconciled && started.elapsed() >= Duration::from_secs(3) {
+                let states = [
+                    unit_state(WORKER)?,
+                    unit_state(BOOT)?,
+                    unit_state(RECONCILE)?,
+                ];
+                if should_reconcile(
+                    enabled,
+                    reconciled,
+                    started.elapsed(),
+                    states.each_ref().map(String::as_str),
+                ) {
+                    // Never reset failed units or clear a manager rate limit.
+                    systemd(&["--system", "--no-block", "start", RECONCILE])?;
+                    reconciled = true;
+                    eprintln!("web trial requested forwarding policy reconciliation");
+                }
             }
-            if Instant::now() >= until {
-                return Err(Error::Busy);
+            let ready = RuntimeObservation::observe().is_ok_and(|runtime| {
+                (!self.auto_confirm || runtime.worker_matches(enabled))
+                    && runtime.selected_version(expected, candidate) == Ok(true)
+            });
+            if ready && started.elapsed() < budget {
+                if !self.auto_confirm {
+                    return Ok(());
+                }
+                let (previous, since) =
+                    ready_since.get_or_insert_with(|| (enabled, Instant::now()));
+                if *previous != enabled {
+                    ready_since = None;
+                } else if since.elapsed() >= Duration::from_secs(2) {
+                    return Ok(());
+                }
+            } else {
+                ready_since = None;
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(Duration::from_millis(350));
         }
+        Err(Error::Busy)
     }
 
     fn confirm(&self) -> Result<bool> {
@@ -349,6 +405,21 @@ fn discard_failed_confirmation() -> Result<()> {
     Ok(())
 }
 
+// Only before a journal entry or service action. A failed observation is
+// discarded, never renewed. No retry on a busy call, pending version,
+// upload validation, integrity failure, or after touching the application.
+fn sample_preflight<T>(phase: &'static str, mut sample: impl FnMut() -> Result<T>) -> Result<T> {
+    let first = sample();
+    if matches!(first, Err(Error::Busy)) {
+        eprintln!("web preflight {phase}: busy, resampling once");
+        std::thread::sleep(Duration::from_millis(250));
+        sample()
+    } else {
+        first
+    }
+    .inspect_err(|error| eprintln!("web preflight {phase}: {error:?}"))
+}
+
 fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
     if !rustsimhub_wire::UpdateUpload::valid_reference(request, manifest) {
         return Err(Error::Invalid);
@@ -357,18 +428,23 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         .stamp
         .is_some();
     if auto_confirm {
-        super::running::Root::observe_web_ap()?;
+        sample_preflight("root profile", super::running::Root::observe_web_ap)?;
     }
-    check_idle()?;
-    web_upload::check_web_upload(request, manifest)?;
-    let state = ReadOnlyState::observe()?;
+    check_idle().inspect_err(|error| eprintln!("web preflight calls: {error:?}"))?;
+    web_upload::check_web_upload(request, manifest)
+        .inspect_err(|error| eprintln!("web preflight package: {error:?}"))?;
+    let state = ReadOnlyState::observe()
+        .inspect_err(|error| eprintln!("web preflight ledger: {error:?}"))?;
     let (baseline, _, attempted, pending) = state.runtime_version()?;
     if attempted || pending {
         return Err(Error::Busy);
     }
     let baseline = baseline.to_owned();
     drop(state);
-    if !RuntimeObservation::observe()?.selected_version(&baseline, false)? {
+    if !sample_preflight("running baseline", || {
+        RuntimeObservation::observe()?.selected_version(&baseline, false)
+    })? {
+        eprintln!("web preflight running baseline: selection mismatch");
         return Err(Error::Busy);
     }
     let mut active_timers = [false; 2];
@@ -628,6 +704,52 @@ pub fn process_web_upload() -> Result<()> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn preflight_only_resamples_a_busy_read_once() {
+        for (first, second, expected, calls) in [
+            (Err(Error::Busy), Ok(true), Ok(true), 2),
+            (Err(Error::Busy), Err(Error::Busy), Err(Error::Busy), 2),
+            (
+                Err(Error::Busy),
+                Err(Error::Integrity),
+                Err(Error::Integrity),
+                2,
+            ),
+            (Err(Error::Integrity), Ok(true), Err(Error::Integrity), 1),
+            (Err(Error::Denied), Ok(true), Err(Error::Denied), 1),
+            (Err(Error::Io), Ok(true), Err(Error::Io), 1),
+            (Ok(false), Ok(true), Ok(false), 1),
+        ] {
+            let mut n = 0;
+            let result = sample_preflight("test", || {
+                n += 1;
+                if n == 1 {
+                    first
+                } else {
+                    second
+                }
+            });
+            assert_eq!((result, n), (expected, calls));
+        }
+    }
+
+    #[test]
+    fn forwarding_waits_for_boot_and_reconciles_once_only_when_enabled() {
+        let idle = ["inactive", "failed", "inactive"];
+        let t = Duration::from_secs(3);
+        assert!(should_reconcile(true, false, t, idle));
+        assert!(!should_reconcile(false, false, t, idle));
+        assert!(!should_reconcile(true, true, t, idle));
+        assert!(!should_reconcile(true, false, Duration::from_secs(2), idle));
+        for i in 0..3 {
+            for state in ["active", "activating", "deactivating", "unknown"] {
+                let mut states = idle;
+                states[i] = state;
+                assert!(!should_reconcile(true, false, t, states));
+            }
+        }
+    }
 
     struct Probe {
         fail: &'static str,

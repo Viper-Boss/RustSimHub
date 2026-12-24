@@ -17,6 +17,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// A concurrent fork inherits the lock until exec closes CLOEXEC fds.
+// Serialize the immediate unlock assertion with this binary's process probe.
+static FORK_GUARD: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 struct Fixture {
     dir: tempfile::TempDir,
     root: Root,
@@ -182,6 +186,7 @@ fn links_special_files_permissions_and_traversal_are_rejected_without_following(
 }
 #[test]
 fn fixed_lock_is_real_exclusive_and_released_and_unsafe_alias_refused() {
+    let _guard = FORK_GUARD.lock().unwrap();
     let f = Fixture::new();
     f.root.ensure_dir("/journal", 0o700).unwrap();
     let first = f.root.lock_fixed("/journal/.install.lock").unwrap();
@@ -324,6 +329,7 @@ fn dedicated_readonly_tmpfs_rejects_write_and_retains_baseline() {
 
 #[test]
 fn nss_query_transport_is_bounded_env_clear_and_reaps_failed_children() {
+    let _guard = FORK_GUARD.lock().unwrap();
     use std::{
         process::Command,
         time::{Duration, Instant},

@@ -6,7 +6,7 @@
 use super::*;
 use axum::{body::HttpBody, extract::rejection::JsonRejection, http::Uri, routing::MethodRouter};
 use hyper::body::Incoming;
-use rustsimhub_bt::{bencode, Client, Hash, Info, Item, Link, Options, Storage};
+use rustsimhub_bt::{bencode, Client, Hash, Info, Item, Link, Options};
 use rustsimhub_update::{bundle, store::read_root_release_key};
 use rustsimhub_wire::UpdateSettings;
 use std::{
@@ -91,6 +91,7 @@ struct Status {
 struct Ready {
     epoch: u64,
     preview: bool,
+    manifest: String,
     file: Arc<File>,
     length: u64,
     info: Arc<Info>,
@@ -125,6 +126,30 @@ impl Updates {
         }
         status
     }
+    fn apply_settings(&self, settings: Option<UpdateSettings>) {
+        let mut ready = lock(&self.ready);
+        let drop_preview = ready
+            .as_ref()
+            .is_some_and(|r| r.preview && !settings.is_some_and(|s| s.beta));
+        if drop_preview {
+            if let (Some(file), Some(client)) = (ready.take(), lock(&self.client).clone()) {
+                client.remove(&file.info.hash());
+            }
+        }
+        self.set(|s| {
+            s.settings = settings;
+            if drop_preview {
+                s.phase = Phase::Idle;
+                s.manifest_sha256.clear();
+                s.epoch = None;
+                s.tag.clear();
+                s.total = 0;
+                s.done = 0;
+                s.checked = None;
+            }
+        });
+    }
+
     fn busy(&self) -> bool {
         matches!(
             lock(&self.status).phase,
@@ -145,6 +170,15 @@ struct Release {
     sha256: Option<[u8; 32]>,
     url: Option<String>,
     torrent: Option<Hash>,
+}
+
+fn preview_tag(tag: &str) -> bool {
+    tag.split(['.', '-', '_', '+']).any(|part| {
+        let name = part.trim_end_matches(|c: char| c.is_ascii_digit());
+        ["preview", "alpha", "beta", "nightly", "rc", "dev"]
+            .iter()
+            .any(|word| name.eq_ignore_ascii_case(word))
+    })
 }
 
 fn valid_tag(tag: &str) -> bool {
@@ -207,6 +241,7 @@ fn from_github(body: &[u8], board: &str) -> Option<Listed> {
         if entry.draft || !valid_tag(&entry.tag_name) {
             continue;
         }
+        let preview = entry.prerelease || preview_tag(&entry.tag_name);
         let base = format!(
             "https://github.com/{REPOSITORY}/releases/download/{}/",
             entry.tag_name
@@ -215,14 +250,14 @@ fn from_github(body: &[u8], board: &str) -> Option<Listed> {
             if asset.browser_download_url != format!("{base}{}", asset.name) {
                 continue;
             }
-            if asset.name == FEED && !feeds.iter().any(|(beta, _)| *beta == entry.prerelease) {
-                feeds.push((entry.prerelease, asset.browser_download_url));
+            if asset.name == FEED && !feeds.iter().any(|(beta, _)| *beta == preview) {
+                feeds.push((preview, asset.browser_download_url));
             } else if let Some(epoch) = package_epoch(&asset.name, board) {
                 if valid_length(asset.size) {
                     releases.push(Release {
                         epoch,
                         tag: entry.tag_name.clone(),
-                        preview: entry.prerelease,
+                        preview,
                         name: asset.name,
                         length: asset.size,
                         sha256: asset
@@ -253,8 +288,12 @@ fn from_feed(item: &Item, board: &str) -> Option<Release> {
     let text =
         |value: &bencode::Value, key: &str| String::from_utf8(value.bytes(key)?.to_vec()).ok();
     let tag = text(&value, "t").filter(|tag| valid_tag(tag))?;
-    let preview = value.int("p")? != 0;
-    if item.channel != channel_name(preview) {
+    let preview = match value.int("p")? {
+        0 => false,
+        1 => true,
+        _ => return None,
+    };
+    if item.channel != channel_name(preview) || !preview && preview_tag(&tag) {
         return None;
     }
     value.list("f")?.iter().find_map(|file| {
@@ -443,77 +482,17 @@ impl Wifi {
     }
 }
 
-// ---- Installed package, shared without a second copy ----
-
-enum Part {
-    Bytes(Vec<u8>),
-    File(File, u64),
-}
-impl Part {
-    fn len(&self) -> u64 {
-        match self {
-            Self::Bytes(bytes) => bytes.len() as u64,
-            Self::File(_, length) => *length,
-        }
-    }
-}
-struct Parts(Vec<Part>);
-
-impl Storage for Parts {
-    fn read_at(&self, mut bytes: &mut [u8], mut at: u64) -> io::Result<()> {
-        for part in &self.0 {
-            if bytes.is_empty() {
-                break;
-            }
-            if at >= part.len() {
-                at -= part.len();
-                continue;
-            }
-            let size = (part.len() - at).min(bytes.len() as u64) as usize;
-            let (now, rest) = bytes.split_at_mut(size);
-            match part {
-                Part::Bytes(data) => now.copy_from_slice(&data[at as usize..at as usize + size]),
-                Part::File(file, _) => file.read_exact_at(now, at)?,
-            }
-            bytes = rest;
-            at = 0;
-        }
-        if bytes.is_empty() {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::UnexpectedEof.into())
-        }
-    }
-}
-
+// Read the running package's signed identity without opening its payload.
 struct Installed {
     board: &'static str,
     epoch: u64,
-    info: Arc<Info>,
-    parts: Arc<Parts>,
 }
 
-/// Rebuilds the exact signed package from the running application's files.
 fn installed(directory: &Path, key: &[u8; 32]) -> Option<Installed> {
-    let (manifest, signature, verified, board) = selected(directory, key)?;
-    let mut head = b"RSHAPP01".to_vec();
-    head.extend((manifest.len() as u32).to_be_bytes());
-    head.extend(manifest);
-    head.extend(signature);
-    let mut parts = vec![Part::Bytes(head)];
-    for entry in &verified.files {
-        let file = File::open(directory.join(&entry.name)).ok()?;
-        (file.metadata().ok()?.len() == entry.bytes).then_some(())?;
-        parts.push(Part::File(file, entry.bytes));
-    }
-    let parts = Parts(parts);
-    let length = parts.0.iter().map(Part::len).sum();
-    let name = format!("rustsimhub-{board}-{}.rshapp", verified.epoch);
+    let (_, _, verified, board) = selected(directory, key)?;
     Some(Installed {
         board,
         epoch: verified.epoch,
-        info: Arc::new(Info::build(&name, length, &parts).ok()?),
-        parts: Arc::new(parts),
     })
 }
 
@@ -584,11 +563,13 @@ fn verify(
     }
     drop(bytes);
     let info = Info::build(&release.name, release.length, &file).map_err(|_| "file unavailable")?;
+    let manifest = preview.manifest_sha256.clone();
     Ok(Verified {
         preview,
         ready: Ready {
             epoch: release.epoch,
             preview: release.preview,
+            manifest,
             length: release.length,
             file: Arc::new(file),
             info: Arc::new(info),
@@ -635,7 +616,6 @@ impl Worker {
         }) else {
             return;
         };
-        client.seed(self.installed.info.clone(), self.installed.parts.clone());
         if let Some(ready) = lock(&self.updates.ready).clone() {
             client.seed(ready.info, ready.file);
         }
@@ -696,9 +676,6 @@ impl Worker {
         let Some(wifi) = wifi else {
             return false;
         };
-        if !settings.beta && lock(&updates.ready).as_ref().is_some_and(|r| r.preview) {
-            self.discard();
-        }
         let held = lock(&updates.ready).as_ref().map(|ready| ready.epoch);
         updates.set(|s| {
             if held.is_none() {
@@ -806,6 +783,14 @@ impl Worker {
                     .unwrap_or(Err("verification failed"));
             match verified {
                 Ok(Verified { preview, ready }) => {
+                    if !updates
+                        .snapshot()
+                        .settings
+                        .is_some_and(|s| s.beta || !ready.preview)
+                    {
+                        updates.set(|s| s.phase = Phase::Idle);
+                        return false;
+                    }
                     if let Some(client) = self.client() {
                         client.seed(ready.info.clone(), ready.file.clone());
                     }
@@ -938,7 +923,7 @@ impl Worker {
         let mut next_feed = Instant::now() + FEED_EVERY;
         loop {
             let settings = core_preferences(&self.app, None, None).await.ok();
-            updates.set(|s| s.settings = settings);
+            updates.apply_settings(settings);
             // A request survives being interrupted by its own wake-up.
             if let Some(download) = lock(&updates.request).take() {
                 request = Some(download || request == Some(true));
@@ -991,6 +976,10 @@ pub(super) async fn run(app: App) {
     .await;
     // A development installation has no signed version to compare with.
     let Ok(Some((key, installed))) = found else {
+        updates.set(|s| {
+            s.phase = Phase::Error;
+            s.error = "unavailable";
+        });
         return;
     };
     updates.set(|s| s.current = Some(installed.epoch));
@@ -1063,14 +1052,15 @@ async fn owner_request(
         Action::Status {} => {}
         Action::Check { download } => {
             if !updates.busy() {
-                *lock(&updates.request) = Some(download);
+                let mut pending = lock(&updates.request);
+                *pending = Some(download || *pending == Some(true));
                 updates.wake.notify_one();
             }
         }
         Action::Settings { settings } => {
             match core_preferences(app, Some(token.into()), Some(settings)).await {
                 Ok(saved) => {
-                    updates.set(|s| s.settings = Some(saved));
+                    updates.apply_settings(Some(saved));
                     if !saved.p2p {
                         // Sharing stops now, not at the next check.
                         *lock(&updates.client) = None;
@@ -1089,9 +1079,14 @@ async fn owner_request(
                 return denied(StatusCode::BAD_REQUEST);
             }
             let ready = lock(&updates.ready).clone();
-            let Some(ready) =
-                ready.filter(|_| updates.snapshot().manifest_sha256 == manifest_sha256)
-            else {
+            let Some(ready) = ready.filter(|r| {
+                let status = updates.snapshot();
+                status.phase == Phase::Ready
+                    && r.manifest == manifest_sha256
+                    && status.manifest_sha256 == manifest_sha256
+                    && status.epoch == Some(r.epoch)
+                    && status.settings.is_some_and(|s| !r.preview || s.beta)
+            }) else {
                 return denied(StatusCode::GONE);
             };
             let read = move || {

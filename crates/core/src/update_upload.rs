@@ -447,6 +447,18 @@ pub(crate) fn owner(auth: &Mutex<Auth>, token: &str, fresh: bool) -> Outcome<Bin
     })
 }
 
+fn uploader(auth: &Mutex<Auth>, token: &str) -> Outcome<(Binding, bool)> {
+    let mut auth = auth.try_lock().map_err(|_| "busy")?;
+    let p = auth.upload_session(token).map_err(|_| "denied")?;
+    Ok((
+        Binding {
+            realm: auth.durable_realm().map_err(|_| "inbox_unavailable")?,
+            owner_key: p.public_key,
+            generation: p.generation,
+        },
+        p.kind == rustsimhub_policy::Kind::Owner,
+    ))
+}
 async fn submit(
     stream: &mut UnixStream,
     auth: Arc<Mutex<Auth>>,
@@ -455,7 +467,7 @@ async fn submit(
     upload: UpdateUpload,
 ) -> Outcome<Value> {
     let expires = Instant::now() + Duration::from_secs(12);
-    let binding = owner(&auth, &token, false)?;
+    let (binding, _) = uploader(&auth, &token)?;
     let permit = Arc::clone(&inbox.incoming)
         .try_acquire_owned()
         .map_err(|_| "busy")?;
@@ -488,7 +500,7 @@ async fn submit(
             &bytes,
             |previous| run_phase(Path::new(UPDATE_RUN_PATH), 0, previous),
             || {
-                if Instant::now() >= expires || owner(&auth, &token, false)? != record.binding {
+                if Instant::now() >= expires || uploader(&auth, &token)?.0 != record.binding {
                     return Err("denied");
                 }
                 Ok(())
@@ -511,7 +523,7 @@ pub(crate) async fn handle(
         }
         (Some(inbox), AuthCommand::UpdateUploadStatus { token }) => {
             tokio::task::spawn_blocking(move || {
-                let binding = owner(&auth, &token, false)?;
+                let (binding,is_owner) = uploader(&auth,&token)?;
                 let record = inbox.current()?;
                 if record
                     .as_ref()
@@ -534,7 +546,7 @@ pub(crate) async fn handle(
                 let retention = backup_status()?;
                 let cleanup = retention.as_ref().and_then(cleanup_status);
                 Ok(
-                    json!({"available":true,"can_submit":true,"can_delete_backup":true,
+                    json!({"available":true,"can_submit":true,"nas_update":true,"can_delete_backup":is_owner,
                     "receipt":receipt,"retention":retention,"cleanup":cleanup,"upload_space":upload_space}),
                 )
             })

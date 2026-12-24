@@ -50,7 +50,7 @@ impl Default for UpdateSettings {
         Self {
             auto: true,
             beta: false,
-            p2p: true,
+            p2p: false,
         }
     }
 }

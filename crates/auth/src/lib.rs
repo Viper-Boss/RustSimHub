@@ -489,6 +489,16 @@ impl Auth {
         }
         Ok(value)
     }
+    /// An explicitly approved update-only NAS can submit a signed application.
+    /// It never becomes an owner, a backup operator, or a settings manager.
+    pub fn upload_session(&mut self, token: &str) -> Result<Principal> {
+        let p = self.authorize(token, Scope::UpdateManage)?;
+        match p.kind {
+            Kind::Owner if allows(p.scopes, Scope::ClientsManage) => Ok(p),
+            Kind::Nas if Some(p.scopes) == mask(&[Scope::UpdateManage]) => Ok(p),
+            _ => Err(Error::Forbidden),
+        }
+    }
     pub fn owner_session(&mut self, token: &str) -> Result<Principal> {
         let principal = self.authorize(token, Scope::ClientsManage)?;
         if principal.kind != Kind::Owner {

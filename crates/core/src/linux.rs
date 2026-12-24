@@ -115,7 +115,7 @@ async fn handle(stream: &mut UnixStream) -> Result<()> {
     let request = parse_request(&timeout(Duration::from_secs(5), read_frame(stream)).await??)?;
     let result = match request.command {
         Command::Health => {
-            json!({"ok":true,"version":env!("CARGO_PKG_VERSION"),"mode":"read_only","write_api":false})
+            json!({"ok":true,"version":crate::system_status::firmware_version(),"mode":"read_only","write_api":false})
         }
         Command::Capabilities => match probe().await {
             Ok(value) => serde_json::to_value(value)?,

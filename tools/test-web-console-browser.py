@@ -1872,9 +1872,9 @@ def verify_workspace(browser):
                 assert page.locator(f'#settings{name} strong').text_content()==page.locator(f'#perf{name} strong').text_content()
             assert page.locator('#settingsData .performance-usage').text_content().replace('\u00a0',' ')=='1.00 GB / 4.00 GB'
             assert page.locator('#settingsTemperature').text_content()=='39 °C'
-            assert page.locator('#settingsRelease').text_content()=='固件 176'
-            assert page.locator('#settingsVersion').text_content()=='固件 176 · 软件 v0.1.0'
-            assert page.locator('#hwVersion').text_content()=='固件 176'
+            assert page.locator('#settingsRelease').text_content()=='固件 1.176'
+            assert page.locator('#settingsVersion').text_content()=='固件 1.176'
+            assert page.locator('#hwVersion').text_content()=='固件 1.176'
             assert page.locator('#appSpaceFree').text_content()=='49.0 MiB'
             assert '系统预留 52.0 MiB' in page.locator('#appSpaceTotal').text_content()
             assert page.locator('#appSpaceReserved').evaluate('e=>Math.abs(e.getBoundingClientRect().width/e.parentElement.clientWidth-.065)<.01')
@@ -1890,7 +1890,7 @@ def verify_workspace(browser):
                 fixture('ready')
                 page.locator('#refreshButton').evaluate('b=>b.click()')
                 page.wait_for_function("() => document.getElementById('settingsRelease').textContent==='固件版本未报告'")
-                assert page.locator('#settingsVersion').text_content()=='固件版本未报告 · 软件 v0.1.0'
+                assert page.locator('#settingsVersion').text_content()=='固件版本未报告'
                 assert page.locator('#hwVersion').text_content()=='未报告'
             page.evaluate("location.hash='overview'")
             fixture('ready')
@@ -2596,7 +2596,7 @@ def verify_workspace(browser):
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'false'")
         fixture('update-low-space')
         page.locator('#checkUpdate').click()
-        page.wait_for_function("() => document.querySelector('#update-package-current').textContent === '当前固件 143'")
+        page.wait_for_function("() => document.querySelector('#update-package-current').textContent === '当前固件 1.143'")
         assert page.locator('#firmwareModal').is_visible()
         assert page.url == origin + '/#settings'
         page.locator('#update-package').set_input_files(dict(name='fixture.rshapp', mimeType='application/octet-stream', buffer=b'test application'))
@@ -2607,19 +2607,19 @@ def verify_workspace(browser):
         page.locator('#update-package-query').click()
         page.wait_for_function("() => !document.querySelector('#update-package-submit').disabled")
         print('PASS signed update preview reports spool space and unlocks only after it is available')
-        assert page.locator('#update-package-epoch').inner_text() == '固件 144'
-        assert page.locator('#update-package-submit').inner_text() == '安装固件 144'
-        assert page.locator('#update-package-fallback').inner_text() == '固件 143、142'
-        assert page.locator('#update-package-cleanup').inner_text() == '固件 141，约 9.00 MiB'
+        assert page.locator('#update-package-epoch').inner_text() == '固件 1.144'
+        assert page.locator('#update-package-submit').inner_text() == '安装固件 1.144'
+        assert page.locator('#update-package-fallback').inner_text() == '固件 1.143、1.142'
+        assert page.locator('#update-package-cleanup').inner_text() == '固件 1.141，约 9.00 MiB'
         assert '49.00 MiB' in page.locator('#update-package-free').inner_text()
-        assert '固件 138' in page.locator('#update-package-unlisted').inner_text()
+        assert '固件 1.138' in page.locator('#update-package-unlisted').inner_text()
         assert page.locator('#firmwareModal').evaluate('(e) => e.scrollWidth <= e.clientWidth')
         out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
         page.locator('#firmwareModal').screenshot(path=str(out/f'update-plan-{width}.png'))
         asked=[]
         page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
         page.locator('#update-package-submit').click()
-        assert '清理固件 141' in asked[0], asked
+        assert '清理固件 1.141' in asked[0], asked
         assert page.locator('#update-package-submit').is_enabled()
         print('PASS upgrade confirmation names the rollback versions, cleanup and expected space')
         if width==390:
@@ -2639,7 +2639,7 @@ def verify_workspace(browser):
             print('PASS missing update receipt after page reload still blocks another installation')
         page.wait_for_function("() => document.querySelector('#update-package-receipt').textContent.includes('通过健康检查')")
         assert page.locator('#update-package-submit').is_disabled()
-        assert page.locator('#update-package-current').inner_text() == '当前固件 144'
+        assert page.locator('#update-package-current').inner_text() == '当前固件 1.144'
         fixture('no-update-provider')
         page.locator('#update-package-query').click()
         page.wait_for_function("() => document.querySelector('#update-package-state').textContent.includes('未启用网页安装服务')")

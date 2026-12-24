@@ -144,8 +144,8 @@ impl Database {
         let connection = self._connection.as_ref().ok_or(Error::Busy)?;
         let (realm, key, generation, scopes): (String, Vec<u8>, i64, u16) = connection
             .query_row(
-                "SELECT meta.db_epoch, p.public_key, p.generation, p.scopes                  FROM meta CROSS JOIN principals p                  WHERE meta.singleton=1 AND p.kind='owner' AND p.active=1                  AND (SELECT count(*) FROM principals WHERE kind='owner' AND active=1)=1",
-                [],
+                "SELECT meta.db_epoch, p.public_key, p.generation, p.scopes                  FROM meta CROSS JOIN principals p                  WHERE meta.singleton=1 AND p.public_key=?1 AND (p.kind='owner' OR (p.kind='nas' AND p.scopes=?2)) AND p.active=1                  AND (SELECT count(*) FROM principals WHERE kind='owner' AND active=1)=1",
+                rusqlite::params![binding.owner_key.as_slice(),rustsimhub_wire::UPDATE_MANAGE_SCOPE],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .map_err(|_| Error::Denied)?;
@@ -173,13 +173,12 @@ impl Database {
             )
             .map_err(|_| Error::Denied)?;
         let device_key: [u8; 32] = device_key.try_into().map_err(|_| Error::Integrity)?;
-        let proof = serde_json::to_vec(&(
-            device_key,
-            binding.owner_key,
-            binding.generation,
-            &binding.realm,
-        ))
-        .map_err(|_| Error::Invalid)?;
+        // Having verified the exact submitter under the writer fence, bind
+        // confirmation to the same active owner as the running health lease.
+        let (key,generation): (Vec<u8>,i64)=connection.query_row("SELECT public_key,generation FROM principals WHERE kind='owner' AND active=1 AND (scopes & ?1)!=0", [rustsimhub_wire::UPDATE_MANAGE_SCOPE], |r| Ok((r.get(0)?,r.get(1)?))).map_err(|_| Error::Denied)?;
+        let key: [u8; 32] = key.try_into().map_err(|_| Error::Integrity)?;
+        let proof = serde_json::to_vec(&(device_key, key, generation, &binding.realm))
+            .map_err(|_| Error::Invalid)?;
         self.revalidate()?;
         Ok(crate::manifest_hash(&proof))
     }

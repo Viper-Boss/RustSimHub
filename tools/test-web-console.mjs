@@ -45,7 +45,15 @@ const sys=(busy=100,total=1000)=>({schema:1,firmware_version:'0.1.0',model:'UFI0
 function harness(handler,opts={}){const {doc,els,get}=dom(),seen=[];const nav=new El('nav','button');nav.dataset.go='comms';nav.classList.add('nav');doc.navs=[nav];if(opts.dialTheme){get('c-ph-keys').dataset.mode='dial';const b=new El('theme-dark','button');b.dataset.themeMode='dark';doc.themes=[b];}const legacy=get('c-legacy','main');for(const id of ['phone-panel','sms-panel','notice','c-empty','login-section','session-section'])legacy.append(get(id,'details'));get('c-mc-f').value='all';const h=new (opts.Dashboard||ConsoleDashboard)({document:doc,clock:opts.clock||(()=>Date.UTC(2026,10,7,12,0,0)),monotonicClock:opts.monotonicClock||opts.clock,copy:async()=>{},storage:opts.storage,matchDark:opts.matchDark,onLeave:opts.onLeave,readDelay:opts.readDelay,detailText:opts.detailText,confirm:opts.confirm,request:async c=>{seen.push(c);return handler(c);}});return {h,els,seen,doc,nav,$:id=>doc.getElementById(id)};}
 {
  const {h,$}=harness(()=>null);
+ h.renderSystem({...sys(),firmware_epoch:218,build_epoch:219});
+ assert.equal($('c-version').textContent,'RustSimHub 1.218');
+ assert.equal($('c-ab-version').textContent,'1.218');
+ assert.equal($('c-hw-version').textContent,'1.218');
+ assert.equal($('c-mh-sub').textContent,'Debian / 1.218');
+ h.renderSystem({...sys(),build_epoch:219});
+ assert.equal($('c-ab-version').textContent,'1.219');
  h.renderSystem({...sys(),data_storage_total_bytes:109000000,data_storage_free_bytes:21000000});
+ assert.equal($('c-ab-version').textContent,'—');
  assert.equal($('c-hw-data-storage').textContent,'可用 21.0 MB / 109.0 MB');
  assert.match($('c-disk').textContent,/75%/);
  h.renderSystem({...sys(),data_storage_total_bytes:109000000,data_storage_free_bytes:0});

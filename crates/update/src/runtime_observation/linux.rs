@@ -60,7 +60,7 @@ pub(super) fn collect(units: &[Unit], slot: &Slot) -> Result<(Vec<Process>, Work
         slot,
         members,
         |index, pid, uid, _, _, cgroup| probe_verified(index, pid, uid, slot, cgroup),
-        || uid_processes(983),
+        || complete_inventory(|| scan_uid(983, units)),
     )
 }
 pub(super) fn collect_using(
@@ -335,7 +335,50 @@ pub(super) fn read_members(path: &Path, required: bool) -> Result<BTreeSet<u32>>
     }
     Ok(result)
 }
+// A short-lived process can exit between readdir and opening status.
+// Never omit a PID from a sample. Only a confirmed disappearance of a
+// non-service PID allows a new, independent enumeration. The caller keeps
+// the original boot, process/cgroup guards, lease and freshness deadline.
+fn complete_inventory(
+    mut scan: impl FnMut() -> Result<Option<BTreeSet<u32>>>,
+) -> Result<BTreeSet<u32>> {
+    for _ in 0..3 {
+        if let Some(all) = scan()? {
+            return Ok(all);
+        }
+    }
+    Err(Error::Busy)
+}
+
+#[cfg(test)]
 pub(super) fn uid_processes(uid: u32) -> Result<BTreeSet<u32>> {
+    complete_inventory(|| scan_uid(uid, &[]))
+}
+
+fn status_bytes(directory: &Path, managed: bool) -> Result<Option<Vec<u8>>> {
+    let read = || -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        File::open(directory.join("status"))?
+            .take(65537)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    match read() {
+        Ok(bytes) if bytes.len() <= 65536 => Ok(Some(bytes)),
+        Ok(_) => Err(Error::Invalid),
+        Err(err)
+            if !managed
+                && (err.kind() == std::io::ErrorKind::NotFound
+                    || err.raw_os_error() == Some(rustix::io::Errno::SRCH.raw_os_error()))
+                && matches!(fs::symlink_metadata(directory),Err(check) if check.kind()==std::io::ErrorKind::NotFound) =>
+        {
+            Ok(None)
+        }
+        Err(_) => Err(Error::Io),
+    }
+}
+
+fn scan_uid(uid: u32, units: &[Unit]) -> Result<Option<BTreeSet<u32>>> {
     let mut result = BTreeSet::new();
     let mut count = 0;
     for entry in fs::read_dir("/proc").map_err(|_| Error::Io)? {
@@ -351,9 +394,10 @@ pub(super) fn uid_processes(uid: u32) -> Result<BTreeSet<u32>> {
         else {
             continue;
         };
-        // An unrelated disappearing PID may have been a worker. Incomplete
-        // metadata fails closed; never retry silently within this observation.
-        let bytes = bounded(&entry.path().join("status"), 65536)?;
+        let Some(bytes) = status_bytes(&entry.path(), units.iter().any(|unit| unit.pid == pid))?
+        else {
+            return Ok(None);
+        };
         let text = std::str::from_utf8(&bytes).map_err(|_| Error::Invalid)?;
         let fields = text
             .lines()
@@ -374,7 +418,7 @@ pub(super) fn uid_processes(uid: u32) -> Result<BTreeSet<u32>> {
             result.insert(pid);
         }
     }
-    Ok(result)
+    Ok(Some(result))
 }
 
 pub(super) fn check_security(status: &[u8], uid: u32) -> Result<()> {
@@ -434,5 +478,41 @@ impl Process {
             exe: fs::metadata(executable).unwrap().into(),
             cgroups: format!("0::/system.slice/{}\n", super::ROLES[index].0),
         }
+    }
+}
+
+#[cfg(test)]
+mod inventory_tests {
+    use super::*;
+    #[test]
+    fn vanished_pid_requires_a_whole_new_inventory() {
+        let mut n = 0;
+        let sample = complete_inventory(|| {
+            n += 1;
+            Ok((n == 2).then(|| BTreeSet::from([17])))
+        });
+        assert_eq!(sample, Ok(BTreeSet::from([17])));
+        assert_eq!(n, 2);
+        n = 0;
+        assert_eq!(
+            complete_inventory(|| {
+                n += 1;
+                Ok(None)
+            }),
+            Err(Error::Busy)
+        );
+        assert_eq!(n, 3);
+        assert_eq!(complete_inventory(|| Err(Error::Io)), Err(Error::Io));
+    }
+    #[test]
+    fn missing_status_of_a_live_or_required_process_fails_closed() {
+        let root = tempfile::tempdir().unwrap();
+        let pid = root.path().join("47");
+        assert_eq!(status_bytes(&pid, false), Ok(None));
+        assert_eq!(status_bytes(&pid, true), Err(Error::Io));
+        fs::create_dir(&pid).unwrap();
+        assert_eq!(status_bytes(&pid, false), Err(Error::Io));
+        fs::write(pid.join("status"), vec![0; 65537]).unwrap();
+        assert_eq!(status_bytes(&pid, false), Err(Error::Invalid));
     }
 }

@@ -129,6 +129,7 @@ def invoke(root, success, mode='setup_ap', outbox=True, uid=0):
             assert report['outbox'] == {'application_id': 0x52534657, 'format': 3}
     else:
         assert not result.stdout and result.stderr.startswith(b'application update denied: ')
+        assert result.stderr.count(b'\n') == 1 and b'/' not in result.stderr
 
 
 @contextlib.contextmanager

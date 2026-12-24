@@ -56,7 +56,27 @@ impl Guard {
         })
     }
     fn check(&self) -> Result<()> {
-        if Stamp::from(fs::symlink_metadata(&self.path).map_err(|_| Error::Io)?) != self.stamp
+        let current = Stamp::from(fs::symlink_metadata(&self.path).map_err(|_| Error::Io)?);
+        self.check_stamp(current)
+    }
+    fn check_stamp(&self, current: Stamp) -> Result<()> {
+        // Updating an unrelated entry such as motd.dynamic changes /run's
+        // timestamps. Reject the whole sample, but distinguish this from an
+        // inode/owner/mode change or a change in any application directory.
+        if self.path == Path::new("/run")
+            && self.file.is_none()
+            && self.stamp.mode & 0o170000 == 0o040000
+            && current != self.stamp
+            && current
+                == (Stamp {
+                    modified: current.modified,
+                    changed: current.changed,
+                    ..self.stamp.clone()
+                })
+        {
+            return Err(Error::Busy);
+        }
+        if current != self.stamp
             || self.file.as_ref().is_some_and(|file| {
                 file.metadata()
                     .map(Stamp::from)
@@ -313,5 +333,26 @@ impl Slot {
             &[],
             VerifiedManifest::bind_native,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_timestamp_churn_invalidates_the_sample_without_masking_identity_changes() {
+        let mut guard = Guard::capture(Path::new("/run")).unwrap();
+        let mut changed = guard.stamp.clone();
+        changed.changed.0 += 1;
+        assert_eq!(guard.check_stamp(changed.clone()), Err(Error::Busy));
+        let mut replaced = changed.clone();
+        replaced.inode ^= 1;
+        assert_eq!(guard.check_stamp(replaced), Err(Error::Integrity));
+        let mut writable = changed.clone();
+        writable.mode ^= 0o002;
+        assert_eq!(guard.check_stamp(writable), Err(Error::Integrity));
+        guard.path = PathBuf::from("/run/rustsimhub-app");
+        assert_eq!(guard.check_stamp(changed), Err(Error::Integrity));
     }
 }

@@ -1172,7 +1172,7 @@ async fn update_preferences_are_readable_by_edge_and_changed_only_by_the_owner()
             },
         )
     };
-    let defaults = json!({"update_preferences":{"auto":true,"beta":false,"p2p":true}});
+    let defaults = json!({"update_preferences":{"auto":true,"beta":false,"p2p":false}});
     let quiet = UpdateSettings {
         auto: false,
         beta: true,
@@ -1186,6 +1186,12 @@ async fn update_preferences_are_readable_by_edge_and_changed_only_by_the_owner()
     let saved = json!({"update_preferences":{"auto":false,"beta":true,"p2p":false}});
     assert_eq!(call(Some(&token), Some(quiet)).await, saved);
     assert_eq!(call(None, None).await, saved);
+    let sharing = UpdateSettings { p2p: true, ..quiet };
+    assert_eq!(
+        call(Some(&token), Some(sharing)).await["update_preferences"]["p2p"],
+        true
+    );
+    assert_eq!(call(None, None).await["update_preferences"]["p2p"], true);
     // A damaged file never silently turns sharing back on; the owner can repair it.
     std::fs::write(&path, b"{").unwrap();
     assert_eq!(call(None, None).await["error"], "preferences_unavailable");

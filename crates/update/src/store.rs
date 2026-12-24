@@ -397,7 +397,11 @@ impl Store {
             MAX_MANIFEST,
             rustix::process::geteuid().as_raw(),
         )?;
-        let signature = read_checked(&selected.join("manifest.sig"), 64)?;
+        let (signature_file, signature) = read_checked_with_handle(
+            &selected.join("manifest.sig"),
+            64,
+            rustix::process::geteuid().as_raw(),
+        )?;
         let m = verify(&manifest, &signature, &self.key, self.schema, 0)?;
         for name in application_files(m.format)? {
             let path = selected.join(name);
@@ -414,12 +418,14 @@ impl Store {
                 .and_then(|f| f.sync_all())
                 .map_err(|_| Error::Io)?;
         }
-        // Core reads the selected manifest through a read-only bind mount.
-        // Publish its verified metadata before publishing the runtime link.
-        manifest_file
-            .set_permissions(fs::Permissions::from_mode(0o444))
-            .and_then(|_| manifest_file.sync_all())
-            .map_err(|_| Error::Io)?;
+        // The unprivileged Edge reads both files through a read-only bind
+        // to verify the running board and epoch. Publish only the verified
+        // public bytes, using the very same descriptors we just checked.
+        for file in [manifest_file, signature_file] {
+            file.set_permissions(fs::Permissions::from_mode(0o444))
+                .and_then(|_| file.sync_all())
+                .map_err(|_| Error::Io)?;
+        }
         fs::set_permissions(&selected, fs::Permissions::from_mode(0o755)).map_err(|_| Error::Io)?;
         sync_dir(&selected)?;
         let destination = payload_root.join(hash);
@@ -1239,14 +1245,15 @@ mod tests {
         let second = s.stage(&b, &g, &p).unwrap();
         let manifest = physical.join(&second).join("manifest.json");
         assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o600);
+        let sig = physical.join(&second).join("manifest.sig");
+        assert_eq!(fs::metadata(&sig).unwrap().mode() & 0o777, 0o600);
         let selected = s.select_runtime(runtime.path(), &physical).unwrap();
         assert!(selected.ends_with(&second));
         assert_eq!(fs::metadata(&manifest).unwrap().mode() & 0o777, 0o444);
         assert_eq!(fs::read(&manifest).unwrap(), b);
-        assert_eq!(
-            fs::metadata(selected.join("manifest.sig")).unwrap().mode() & 0o777,
-            0o600
-        );
+        assert_eq!(fs::metadata(&sig).unwrap().mode() & 0o777, 0o444);
+        assert_eq!(fs::read(&sig).unwrap(), g);
+        assert_eq!(fs::metadata(&sig).unwrap().nlink(), 1);
         assert_eq!(
             fs::read_link(runtime.path().join("selected")).unwrap(),
             selected

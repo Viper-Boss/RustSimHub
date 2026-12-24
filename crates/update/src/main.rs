@@ -194,6 +194,12 @@ fn run() -> Result<(), rustsimhub_update::Error> {
     if args == ["process-web-upload"] {
         return rustsimhub_update::admission::process_web_upload();
     }
+    if args == ["check-web-health"] {
+        return rustsimhub_update::runtime_observation::confirmation::check_web_health();
+    }
+    if args == ["check-web-baseline"] {
+        return rustsimhub_update::admission::check_web_baseline();
+    }
     if args == ["inspect-maintenance"] {
         let snapshot = rustsimhub_update::admission::MaintenanceSnapshot::observe()?;
         snapshot.revalidate()?;

@@ -29,6 +29,7 @@ rustix = { workspace = true, features = ["process", "fs", "thread", "net", "time
 rusqlite = { workspace = true, features = ["hooks"] }
 
 [dev-dependencies]
+rustsimhub-policy = { path = "../policy" }
 rustsimhub-core = { path = "../core" }
 rustsimhub-auth = { path = "../auth" }
 tokio = { workspace = true, features = ["rt", "time", "macros"] }

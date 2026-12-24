@@ -264,12 +264,21 @@ fn both_audio_rates_use_twenty_millisecond_frames() {
     assert_eq!(PcmRate::from_hertz(44100), None);
 }
 
+pub(crate) fn fresh_nonce() -> String {
+    format!(
+        "{:016x}{:016x}",
+        getrandom::u64().unwrap(),
+        getrandom::u64().unwrap()
+    )
+}
+
 /// A call-bound preface as the app writes it.
-pub(crate) fn call_line(secret: &[u8], at: i64, nonce: &str, ids: [&str; 3]) -> String {
+pub(crate) fn call_line(secret: &[u8], at: i64, ids: [&str; 3]) -> String {
+    let nonce = fresh_nonce();
     let binding = ids.join("\n");
     let signature = sign(
         secret,
-        &canonical("PCM", "/v2/pcm/call", binding.as_bytes(), at, nonce),
+        &canonical("PCM", "/v2/pcm/call", binding.as_bytes(), at, &nonce),
     );
     let encoded = base64::engine::general_purpose::STANDARD.encode(binding);
     format!("AIRSIMVWL2 {at} {nonce} {signature} {encoded}\n")
@@ -280,11 +289,10 @@ pub(crate) fn call_line(secret: &[u8], at: i64, nonce: &str, ids: [&str; 3]) -> 
 fn call_bound_preface_matches_the_upstream_vector() {
     const LINE: &str = "AIRSIMVWL2 1700000000 nonce-fixture-61 5ob73H0ZN_lcRsKuNiQpy9QMglP8OdkllgYFB_xP4pg YWdlbnQtdGVzdApiYWNrZW5kLXRlc3QKbmF0aXZlLXRlc3Q=\n";
     let ids = ["agent-test", "backend-test", "native-test"];
-    assert_eq!(
-        call_line(&[0; 32], 1_700_000_000, "nonce-fixture-61", ids),
-        LINE
-    );
+    // Verify the exact published input independently of the generated app prefaces.
     let call = parse_pcm_call_preface(LINE).unwrap();
+    assert_eq!(call.preface.timestamp, 1_700_000_000);
+    assert!(call.preface.nonce == "nonce-fixture-61");
     assert_eq!([&call.agent_id, &call.backend_id, &call.android_id], ids);
     assert!(verify_signature(
         &[0; 32],
@@ -292,7 +300,20 @@ fn call_bound_preface_matches_the_upstream_vector() {
         &pcm_call_canonical(&call)
     ));
 
-    let line = |ids: [&str; 3]| call_line(&[0; 32], 1_700_000_000, "nonce-fixture-61", ids);
+    let line = |ids: [&str; 3]| call_line(&[0; 32], 1_700_000_000, ids);
+    let generated = line(ids);
+    let parsed = parse_pcm_call_preface(&generated).unwrap();
+    assert!(verify_signature(
+        &[0; 32],
+        &parsed.preface.signature,
+        &pcm_call_canonical(&parsed)
+    ));
+    assert!(
+        generated
+            == LINE
+                .replace(&call.preface.nonce, &parsed.preface.nonce)
+                .replace(&call.preface.signature, &parsed.preface.signature)
+    );
     let long = "x".repeat(129);
     let refused = [
         LINE.trim_end().to_owned(),
@@ -312,8 +333,11 @@ fn call_bound_preface_matches_the_upstream_vector() {
         line(["agent", &long, "native"]),
         line([&"a".repeat(500), "backend", "native"]),
     ];
-    for bad in refused {
-        assert!(parse_pcm_call_preface(&bad).is_err(), "{bad:?}");
+    for (case, bad) in refused.iter().enumerate() {
+        assert!(
+            parse_pcm_call_preface(bad).is_err(),
+            "malformed case {case}"
+        );
     }
     assert!(parse_pcm_call_preface(&line([&long[..128], &long[..128], &long[..128]])).is_ok());
 }
