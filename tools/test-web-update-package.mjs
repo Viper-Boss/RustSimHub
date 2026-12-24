@@ -161,14 +161,21 @@ console.log('PASS: upload space forecast, authoritative 507 rejection and fresh 
   await report(64*MiB-1);
   assert.equal(element('-submit').disabled,true);
   assert.match(element('-state').textContent,/还差 1 B/);
+  await report(64*MiB);
   const sample = state.trialSpace;
+  state.trialSpace = null;
+  await panel.submit();
+  assert.equal(state.calls.length,1,'losing a known trial measurement cannot bypass the recheck');
+  assert.match(element('-state').textContent,/无法复核试用空间/);
+  await panel.installDownloaded({...version(123,'b'),size:file.size});
+  assert.equal(state.calls.length,1);
   for (const bad of [undefined, null, {...sample,format:2}, {...sample,same_volume:false},
     {...sample,available_bytes:0}, {...sample,reserve_bytes:0}, {...sample,database_bytes:-1},
     {...sample,database_bytes:1.1}, {...sample,database_bytes:Number.MAX_SAFE_INTEGER}]) {
     state.trialSpace = bad;
     await panel.query();
-    assert.equal(element('-submit').disabled,false,'unknown trial space retains the legacy upload check');
-    assert.match(element('-space').textContent,/试用空间未报告/);
+    assert.equal(element('-submit').disabled,true,'do not downgrade an existing trial check');
+    assert.match(element('-state').textContent,/无法复核试用空间/);
   }
 
   const current=version(122,'1'), newer=version(121,'2'), older=version(120,'3');

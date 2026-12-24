@@ -165,6 +165,7 @@ export class UpdatePackage {
     this.pollTimer = null;
     this.action = this.lookup = this.candidate = this.pending = this.receipt = null;
     this.retention = this.cleanup = this.backupDeletion = this.uploadSpace = this.trialSpace = null;
+    this.seenTrialSpace = false;
     this.uploadSpaceRejected = false;
     this.file.value = '';
     this.message = '';
@@ -278,6 +279,11 @@ export class UpdatePackage {
   capacity(size) {
     const result = {blocked:this.uploadSpaceRejected, message:this.uploadSpaceRejected ? messages[507] : '',
       label:'设备尚未报告'};
+    if (this.seenTrialSpace && !this.trialSpace) {
+      result.blocked = true;
+      result.message = '无法复核试用空间，请刷新状态后再安装。';
+      return result;
+    }
     if (!this.uploadSpace || !Number.isSafeInteger(size) || size <= 0 || size > MAX_BYTES) return result;
     const {available,reserve} = this.uploadSpace;
     const upload = size + reserve;
@@ -570,6 +576,7 @@ export class UpdatePackage {
       this.canSubmit = value.can_submit === true;
       this.uploadSpace = checkedUploadSpace(value.upload_space);
       this.trialSpace = checkedTrialSpace(value.trial_space, this.uploadSpace);
+      if (this.trialSpace) this.seenTrialSpace = true;
       if (this.uploadSpace) this.uploadSpaceRejected = false;
       this.installStatus = this.canSubmit ? '' : '设备未授权网页安装，仅可检查更新包。';
       // A missing or unrelated receipt cannot resolve the operation being watched.
