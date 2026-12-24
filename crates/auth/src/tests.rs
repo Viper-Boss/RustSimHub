@@ -984,3 +984,30 @@ fn network_manager_is_recent_owner_or_live_approved_client_only() {
     assert_eq!(a.network_manager(t.expose()), Err(Error::Expired));
     assert_eq!(a.recent_network_owner(t.expose()), Err(Error::Expired));
 }
+
+#[test]
+fn only_exact_update_nas_can_upload_and_revocation_is_immediate() {
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let mut a = start(i.path(), &store);
+    let t = owner(&mut a, &SigningKey::from_bytes(&[41; 32]));
+    assert!(a.upload_session(t.expose()).is_ok());
+    for (n, (kind, scopes)) in [
+        (Kind::Nas, vec![Scope::StatusRead]),
+        (Kind::Client, vec![Scope::UpdateManage]),
+        (Kind::Nas, vec![Scope::StatusRead, Scope::UpdateManage]),
+        (Kind::Nas, vec![Scope::UpdateManage]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let k = SigningKey::from_bytes(&[n as u8 + 50; 32]);
+        let p = pair(&mut a, &t, &k, kind, &scopes);
+        let token = login(&mut a, &k);
+        assert_eq!(a.upload_session(token.expose()).is_ok(), n == 3);
+        assert!(a.owner_session(token.expose()).is_err());
+        a.revoke(t.expose(), p.public_key).unwrap();
+        assert!(a.upload_session(token.expose()).is_err());
+    }
+}

@@ -148,15 +148,43 @@ pub(super) fn check_web_upload(request_id: &str, manifest: &str) -> Result<()> {
     Ok(())
 }
 
+/// Exercise the stopped-application guards without publishing a candidate.
+pub fn check_web_baseline() -> Result<()> {
+    super::systemd::web_trial_stopped()?;
+    let snapshot = MaintenanceSnapshot::observe()?;
+    checked_spool()?;
+    let key = read_root_release_key()?;
+    let schema = u32::try_from(snapshot.business.version.format).map_err(|_| Error::Schema)?;
+    let store = Store::open_stable(Path::new(APP), key, schema)?;
+    snapshot.verify_effective_systemd()?;
+    let (manifest, sig, bytes) = store.admission_baseline()?;
+    let installed = SignedPrograms::inspect(&manifest, &sig, &key, &bytes, schema)?;
+    let check = snapshot.compare_signed(&installed, &installed, &installed)?;
+    check.revalidate()?;
+    snapshot.verify_effective_systemd()
+}
+
+fn acquire_snapshot<T>(mut observe: impl FnMut() -> Result<T>) -> Result<T> {
+    for _ in 0..3 {
+        match observe() {
+            Err(Error::Busy) => std::thread::sleep(std::time::Duration::from_millis(250)),
+            result => return result,
+        }
+    }
+    observe()
+}
+
 pub fn admit_web_upload(request_id: &str, manifest_sha256: &str) -> Result<Admission> {
     if !UpdateUpload::valid_reference(request_id, manifest_sha256) {
         return Err(Error::Invalid);
     }
     // A persistent browser receipt does not authorize stopping services, resetting
     // the rollback floor, or overriding the fixed trusted release key.
-    let snapshot = MaintenanceSnapshot::observe()?;
     checked_spool()?;
     let (record, bytes) = load(Path::new(WEB_INBOX), CORE_UID, request_id, manifest_sha256)?;
+    // Finish reading and hashing the upload before observing volatile parents.
+    // The only retryable step is acquiring the initial read-only writer fence.
+    let snapshot = acquire_snapshot(MaintenanceSnapshot::observe)?;
     let authorization_binding = snapshot.business.web_update_owner_proof(&record.binding)?;
     let key = read_root_release_key()?;
     let schema = u32::try_from(snapshot.business.version.format).map_err(|_| Error::Schema)?;
@@ -223,6 +251,25 @@ mod tests {
     use rustsimhub_wire::UpdateUploadBinding;
     use std::os::unix::{fs::symlink, fs::PermissionsExt};
 
+    #[test]
+    fn writer_fence_only_retries_transient_busy_before_admission() {
+        let mut n = 0;
+        let got = acquire_snapshot(|| {
+            n += 1;
+            if n == 1 {
+                Err(Error::Busy)
+            } else {
+                Ok(n)
+            }
+        });
+        assert_eq!(got, Ok(2));
+        let got: Result<()> = acquire_snapshot(|| {
+            n += 1;
+            Err(Error::Denied)
+        });
+        assert_eq!(got, Err(Error::Denied));
+        assert_eq!(n, 3);
+    }
     #[test]
     fn web_upload_spool_requires_the_slot_filesystem_and_private_directories() {
         let root = tempfile::tempdir().unwrap();
@@ -317,6 +364,18 @@ mod tests {
         let owner = auth
             .bootstrap_finish(&c.id, &signer.sign(&c.transcript).to_bytes())
             .unwrap();
+        let nas_key = SigningKey::from_bytes(&[102; 32])
+            .verifying_key()
+            .to_bytes();
+        let nas = store
+            .handle()
+            .approve_client(
+                owner.clone(),
+                nas_key,
+                rustsimhub_policy::Kind::Nas,
+                rustsimhub_wire::UPDATE_MANAGE_SCOPE,
+            )
+            .unwrap();
         let binding = UpdateUploadBinding {
             realm: auth.durable_realm().unwrap(),
             owner_key: key,
@@ -341,6 +400,15 @@ mod tests {
         .unwrap();
         assert_eq!(
             guard.web_update_owner_proof(&binding),
+            Ok(manifest_hash(&expected_proof))
+        );
+        let delegated = UpdateUploadBinding {
+            owner_key: nas_key,
+            generation: nas.generation,
+            ..binding.clone()
+        };
+        assert_eq!(
+            guard.web_update_owner_proof(&delegated),
             Ok(manifest_hash(&expected_proof))
         );
         let generation = UpdateUploadBinding {

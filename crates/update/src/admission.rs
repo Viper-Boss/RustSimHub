@@ -27,7 +27,7 @@ pub use programs::{
     admit_stage, Admission, SignedPrograms, SignedVersionCheck, SignedVersionReport,
 };
 pub use web_trial::{process_web_upload, run_web_trial};
-pub use web_upload::{admit_web_upload, reject_web_trial};
+pub use web_upload::{admit_web_upload, check_web_baseline, reject_web_trial};
 
 #[cfg(feature = "email-production-candidate")]
 pub use programs::{migrate_email4, migrate_email4_retained};
@@ -115,6 +115,7 @@ impl Observation {
     }
     fn revalidate(&self) -> Result<()> {
         if Self::capture(&self.path)?.stamp != self.stamp {
+            eprintln!("maintenance input changed: {}", self.path.display());
             return Err(Error::Busy);
         }
         Ok(())
@@ -605,6 +606,7 @@ impl MaintenanceSnapshot {
 fn absent(path: &Path, observations: &mut Vec<Observation>) -> Result<()> {
     let observation = Observation::capture(path)?;
     if observation.stamp.is_some() {
+        eprintln!("maintenance input present: {}", path.display());
         return Err(Error::Busy);
     }
     observations.push(observation);

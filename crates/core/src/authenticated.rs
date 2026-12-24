@@ -24,10 +24,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             return Err(rustsimhub_auth::Error::Forbidden);
         }
         AuthorizeUpdatePreview { token } => {
-            let owner = auth.owner_session(&token)?;
-            if !rustsimhub_policy::allows(owner.scopes, Scope::UpdateManage) {
-                return Err(rustsimhub_auth::Error::Forbidden);
-            }
+            auth.upload_session(&token)?;
             json!({"update_preview_authorized":true})
         }
         AuthCommand::UsageParticipationStatus { .. }
