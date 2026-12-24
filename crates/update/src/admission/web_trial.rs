@@ -447,6 +447,17 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         eprintln!("web preflight running baseline: selection mismatch");
         return Err(Error::Busy);
     }
+    // A pending upload bypasses the idle retention pass. Reclaim before
+    // writing the running journal or stopping services, with both runner and
+    // Store locks held. The selector still points at the confirmed version.
+    {
+        use crate::store::{read_root_release_key, Store};
+        let store = Store::open_stable(Path::new(web_upload::APP), read_root_release_key()?, 6)?;
+        store.reclaim_application_space(
+            Path::new("/run/rustsimhub-app"),
+            Path::new("/opt/rustsimhub/versions"),
+        )?;
+    }
     let mut active_timers = [false; 2];
     for ((timer, _), active) in TIMERS.into_iter().zip(&mut active_timers) {
         *active = match unit_state(timer)?.as_str() {

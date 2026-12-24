@@ -14,7 +14,7 @@ use std::{
     future::poll_fn,
     io,
     net::{Ipv4Addr, SocketAddrV4},
-    os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt},
+    os::unix::fs::FileExt,
     pin::Pin,
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -24,6 +24,8 @@ use std::{
 };
 use tokio::{sync::Notify, time::sleep};
 use update_preview::{device_trust, selected, Trust, SELECTED};
+
+mod cache;
 
 pub(super) const PATH: &str = "/api/update/v1/auto";
 const REPOSITORY: &str = "Viper-Boss/RustSimHub";
@@ -522,17 +524,7 @@ async fn core_preferences(
 }
 
 fn part_file(truncate: bool) -> io::Result<File> {
-    match std::fs::DirBuilder::new().mode(0o700).create(CACHE) {
-        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => return Err(error),
-        _ => {}
-    }
-    std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(truncate)
-        .mode(0o600)
-        .open(Path::new(CACHE).join("package.part"))
+    cache::open(Path::new(CACHE), truncate)
 }
 
 struct Verified {
@@ -921,7 +913,15 @@ impl Worker {
         let mut request: Option<bool> = None;
         let mut next_check = Instant::now() + FIRST_CHECK;
         let mut next_feed = Instant::now() + FEED_EVERY;
+        let mut next_cleanup = Instant::now();
         loop {
+            // Between downloads only, including when auto-download is off.
+            if Instant::now() >= next_cleanup {
+                next_cleanup = Instant::now() + CHECK_EVERY;
+                if lock(&updates.ready).is_none() {
+                    let _ = cache::expire(Path::new(CACHE), SystemTime::now());
+                }
+            }
             let settings = core_preferences(&self.app, None, None).await.ok();
             updates.apply_settings(settings);
             // A request survives being interrupted by its own wake-up.

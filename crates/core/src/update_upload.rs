@@ -110,11 +110,24 @@ impl Inbox {
         Ok(Some(record))
     }
 
+    // Called only with the single upload permit held. This scratch name never
+    // belongs to a published request. A crash before rename can strand an
+    // entire bundle here, even when there is no receipt to process.
+    fn clean_interrupted(&self) -> Outcome<()> {
+        let pending = self.directory.join(SPARE);
+        if self.check_directory()? && read_file(&pending)?.is_some() {
+            fs::remove_file(pending).map_err(|_| "inbox_unavailable")?;
+            sync_dir(&self.directory)?;
+        }
+        Ok(())
+    }
+
     fn clean_finished(
         &self,
         phase: impl FnOnce(&UpdateUpload) -> Outcome<Option<UpdateRunPhase>>,
     ) -> Outcome<()> {
         let _permit = self.incoming.try_acquire().map_err(|_| "busy")?;
+        self.clean_interrupted()?;
         let Some(record) = self.current()? else {
             return Ok(());
         };
@@ -250,15 +263,12 @@ impl Inbox {
                 .map_err(|_| "inbox_unavailable")?;
             sync_dir(self.directory.parent().ok_or("inbox_unavailable")?)?;
         }
+        self.clean_interrupted()?;
         let available = fs2::available_space(&self.directory).map_err(|_| "inbox_unavailable")?;
         if available < bytes.len() as u64 + UPLOAD_RESERVE_BYTES {
             return Err("insufficient_upload_space");
         }
         let pending = self.directory.join(SPARE);
-        if read_file(&pending)?.is_some() {
-            // The single writer permit makes this an incomplete prior transfer.
-            fs::remove_file(&pending).map_err(|_| "inbox_unavailable")?;
-        }
         let mut f = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -599,6 +609,36 @@ pub(crate) async fn handle(
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn interrupted_upload_cleanup_needs_exclusive_access_and_a_private_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let inbox = Inbox::new(dir.path());
+        fs::create_dir(&inbox.directory).unwrap();
+        fs::set_permissions(&inbox.directory, fs::Permissions::from_mode(0o700)).unwrap();
+        let pending = inbox.directory.join(SPARE);
+        let other = inbox.directory.join("unrelated");
+        let sweep = || inbox.clean_finished(|_| panic!("no upload accepted"));
+        fs::write(&pending, b"partial").unwrap();
+        fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+        let permit = inbox.incoming.try_acquire().unwrap();
+        assert_eq!(sweep(), Err("busy"));
+        assert!(pending.exists());
+        drop(permit);
+        fs::hard_link(&pending, &other).unwrap();
+        assert_eq!(sweep(), Err("inbox_unavailable"));
+        fs::remove_file(&pending).unwrap();
+        symlink(&other, &pending).unwrap();
+        assert_eq!(sweep(), Err("inbox_unavailable"));
+        assert!(pending.is_symlink());
+        fs::remove_file(&pending).unwrap();
+        fs::write(&pending, b"partial").unwrap();
+        fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
+        sweep().unwrap();
+        assert!(!pending.exists());
+        assert_eq!(fs::read(other).unwrap(), b"partial");
+        sweep().unwrap();
+    }
 
     #[test]
     fn update_upload_status_only_reads_the_matching_root_receipt() {

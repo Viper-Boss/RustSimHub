@@ -788,6 +788,38 @@ mod tests {
     }
 
     #[test]
+    fn interrupted_removal_requires_scope_and_safe_contents() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let (store, slots) = upgraded(root.path(), &runtime, 4);
+        let first = slots[0].file_name().unwrap().to_str().unwrap();
+        let retired = versions.join(format!(".retired-{first}"));
+        let foreign = versions.join(format!(".retired-{}", "f".repeat(64)));
+        fs::create_dir(&foreign).unwrap();
+        fs::write(foreign.join("manifest.json"), b"keep").unwrap();
+        let sweep = || store.prune_unreferenced_applications(&runtime, &versions);
+        fs::create_dir(&retired).unwrap();
+        assert_eq!(sweep(), Ok(0));
+        fs::remove_dir(&retired).unwrap();
+        fs::rename(&slots[0], &retired).unwrap();
+        let outside = foreign.join("manifest.json");
+        let file = retired.join("manifest.sig");
+        fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&outside, &file).unwrap();
+        assert_eq!(sweep(), Ok(0));
+        fs::remove_file(&file).unwrap();
+        fs::hard_link(&outside, &file).unwrap();
+        assert_eq!(sweep(), Ok(0));
+        fs::remove_file(&file).unwrap();
+        assert_eq!(sweep(), Ok(1));
+        assert!(!retired.exists());
+        assert_eq!(fs::read(outside).unwrap(), b"keep");
+        assert!(slots[1..].iter().all(|path| path.is_dir()));
+    }
+
+    #[test]
     fn cold_boot_never_reclaims_outside_the_persistent_scope() {
         let root = directory();
         let runtime = root.path().join("runtime");

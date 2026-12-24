@@ -2132,6 +2132,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "rcgen",
+ "rustix",
  "rustsimhub-airsim",
  "rustsimhub-auth",
  "rustsimhub-bt",
