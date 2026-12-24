@@ -286,9 +286,7 @@ export class UpdatePackage {
     this.space.textContent = required === null ? '设备尚未报告' :
       '可用 ' + spaceLabel(available) + ' / 需要 ' + spaceLabel(required);
     this.status.textContent = !signedIn ? '以所有者身份登录后即可更新。'
-      : this.journalError || (waiting && !this.lookup && this.now() >= this.watchUntil
-        ? '尚未确认安装结果。请核对当前版本和设备更新服务日志，勿重复提交。'
-        : this.message) || (waiting ? '设备正在处理更新，页面会自动查看结果。'
+      : this.journalError || this.message || (waiting ? '设备正在处理更新，页面会自动查看结果。'
       : !this.canSubmit ? (version ? '固件 ' + firmwareNumber(version) + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
       : tooOld ? '请选择版本高于 ' + firmwareNumber(floor) + ' 的更新包。'
       : this.uploadSpaceRejected ? messages[507]
@@ -559,7 +557,7 @@ export class UpdatePackage {
         if ((this.waiting() && this.now() < this.watchUntil) || this.syncingRetention() || this.backupDeletion) {
           this.pollTimer = this.schedule(() => void this.query(), RECHECK_MS);
         } else if (this.waiting()) {
-          this.message = '设备尚未返回最终结果，可以在「版本与恢复」里刷新状态。';
+          this.message = '设备尚未返回最终结果。请在「版本与恢复」里刷新状态，核对当前版本和设备更新服务日志，勿重复提交。';
         }
         this.render();
       }
