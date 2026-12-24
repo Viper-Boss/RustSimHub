@@ -127,7 +127,7 @@ pub(super) fn pending_upload() -> Result<Option<UpdateUpload>> {
 }
 
 /// Verify the pending bytes before interrupting a running application group.
-pub(super) fn check_web_upload(request_id: &str, manifest: &str) -> Result<()> {
+pub(super) fn check_web_upload(request_id: &str, manifest: &str) -> Result<u64> {
     if !UpdateUpload::valid_reference(request_id, manifest) {
         return Err(Error::Invalid);
     }
@@ -145,7 +145,7 @@ pub(super) fn check_web_upload(request_id: &str, manifest: &str) -> Result<()> {
     if bundle.epoch() <= state.floor_epoch()? {
         return Err(Error::Rollback);
     }
-    Ok(())
+    Ok(u64::from(record.upload.length))
 }
 
 /// Exercise the stopped-application guards without publishing a candidate.
