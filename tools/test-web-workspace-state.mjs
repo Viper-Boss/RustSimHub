@@ -2022,5 +2022,14 @@ console.log('PASS Issue #310 (2): call number hydration isolated across SIM swap
  assert.equal(get('audioQuality').textContent,'');
  await ui.measureAudio();
  assert.match(get('audioQuality').textContent,/25.0%/);
+ assert.doesNotMatch(get('audioQuality').textContent,/近期|出声/);
+ ui.phone.soundDelay=()=>'接通到出声 0.4 秒';
+ const link=lost=>[{type:'inbound-rtp',kind:'audio',...lost}];let rows=link({packetsLost:0,packetsReceived:900,totalSamplesReceived:1000,concealedSamples:300,silentConcealedSamples:200});
+ ui.audio.pc={getStats:async()=>rows};await ui.measureAudio();
+ assert.doesNotMatch(get('audioQuality').textContent,/近期/,'Another connection is no baseline');
+ rows=link({packetsLost:10,packetsReceived:990,totalSamplesReceived:2000,concealedSamples:600,silentConcealedSamples:250});await ui.measureAudio();
+ assert.match(get('audioQuality').textContent,/累计下行丢包 1\.0% · 近期丢包 10\.0% · 近期补音 25\.0% · 接通到出声 0\.4 秒$/);
+ rows=link({packetsLost:9,packetsReceived:990});await ui.measureAudio();
+ assert.match(get('audioQuality').textContent,/近期丢包 — · 近期补音 —/);
  console.log('PASS daily stats, radio gaps, call timing, incoming replacement and late RTP stats');
 }

@@ -6,17 +6,22 @@ use std::{
     collections::VecDeque,
     io::ErrorKind,
     net::{IpAddr, SocketAddr, UdpSocket},
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
 };
 use str0m::{
     change::SdpOffer,
+    config::DtlsCert,
     media::{Direction, Frequency, MediaKind, MediaTime, Mid},
     net::{Protocol, Receive},
     Candidate, Event, IceConnectionState, Input, Output, Rtc,
 };
 const MAX_SDP: usize = 16_384;
 const MAX_DATAGRAM: usize = 1500;
+/// How long the peer's sound may be missing before the session ends. Wi-Fi
+/// roaming takes a second or more, and the browser waits for it as well. Core
+/// control is checked separately, on every step, and is not extended by this.
+const MEDIA_IDLE: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     Sdp,
@@ -143,6 +148,53 @@ pub(crate) fn relay_signaling(sdp: &str, expected: [u8; 32]) -> Result<SocketAdd
     }
     Ok(address)
 }
+/// One unused certificate made while no session runs. Creating it takes over a
+/// second on the device, which a caller would otherwise hear as silence.
+struct Spare(Mutex<Option<(SystemTime, DtlsCert)>>);
+static SPARE: Spare = Spare(Mutex::new(None));
+impl Spare {
+    fn usable(made: SystemTime, now: SystemTime) -> bool {
+        // A certificate lasts a year from the clock it was made with. That clock may
+        // have been wrong, for example before the first synchronization after boot.
+        now.duration_since(made)
+            .is_ok_and(|age| age < Duration::from_secs(300 * 86_400))
+    }
+    fn ready(&self, now: SystemTime) -> bool {
+        // A lock held elsewhere means that one is being made or used right now.
+        self.0.try_lock().map_or(true, |spare| {
+            spare
+                .as_ref()
+                .is_some_and(|(made, _)| Self::usable(*made, now))
+        })
+    }
+    fn prepare(&self, now: SystemTime) {
+        // Held while generating: a session starting now waits for the rest of this
+        // one instead of beginning its own.
+        if let Ok(mut spare) = self.0.lock() {
+            if !spare
+                .as_ref()
+                .is_some_and(|(made, _)| Self::usable(*made, now))
+            {
+                *spare = str0m::crypto::from_feature_flags()
+                    .dtls_provider
+                    .generate_certificate()
+                    .map(|certificate| (now, certificate));
+            }
+        }
+    }
+    /// Never the same certificate twice, so sessions stay unlinkable.
+    fn take(&self, now: SystemTime) -> Option<DtlsCert> {
+        let (made, certificate) = self.0.lock().ok()?.take()?;
+        Self::usable(made, now).then_some(certificate)
+    }
+}
+pub fn certificate_ready() -> bool {
+    SPARE.ready(SystemTime::now())
+}
+/// Blocking. Call it off the signaling thread and only between sessions.
+pub fn prepare_certificate() {
+    SPARE.prepare(SystemTime::now());
+}
 fn rtc(socket: &UdpSocket) -> Result<Rtc, Error> {
     let address = socket.local_addr().map_err(|_| Error::Transport)?;
     if !local_ip(address.ip()) || address.port() < 1024 {
@@ -155,7 +207,11 @@ fn rtc(socket: &UdpSocket) -> Result<Rtc, Error> {
     Ok(rtc)
 }
 fn configured_rtc(stats: Option<Duration>) -> Rtc {
-    Rtc::builder()
+    let builder = match SPARE.take(SystemTime::now()) {
+        Some(certificate) => Rtc::builder().set_dtls_cert(certificate),
+        None => Rtc::builder(),
+    };
+    builder
         .set_crypto_provider(Arc::new(str0m::crypto::from_feature_flags()))
         .set_fingerprint_verification(true)
         .clear_codecs()
@@ -181,6 +237,7 @@ pub struct Session {
     permit: Option<Permit>,
     authorized_at: Option<Instant>,
     last_media_receive: Option<Instant>,
+    idle_limit: Duration,
     incoming: VecDeque<Frame>,
     timeout: Instant,
     created: Instant,
@@ -270,6 +327,7 @@ impl Session {
             permit: None,
             authorized_at: None,
             last_media_receive: None,
+            idle_limit: MEDIA_IDLE,
             incoming: VecDeque::with_capacity(QUEUE_FRAMES),
             timeout: Instant::now(),
             created: Instant::now(),
@@ -381,7 +439,7 @@ impl Session {
             && self
                 .last_media_receive
                 .or(self.authorized_at)
-                .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
+                .is_some_and(|at| at.elapsed() >= self.idle_limit)
         {
             self.close();
             return Err(Error::Closed);
@@ -602,7 +660,7 @@ impl Session {
             && self
                 .last_media_receive
                 .or(self.authorized_at)
-                .is_some_and(|at| at.elapsed() >= Duration::from_secs(1))
+                .is_some_and(|at| at.elapsed() >= self.idle_limit)
         {
             eprintln!(
                 "rtc_closed reason=media_idle sent={} received={}",
@@ -873,6 +931,7 @@ fn self_check_with(
     let received_a = sender.received_frames;
     let received_b = receiver.received_frames;
     // Keep the authorization mirrors live while the authenticated peer stops speech packets.
+    sender.idle_limit = Duration::from_secs(1);
     let timeout_end = Instant::now() + Duration::from_secs(2);
     let media_timeout_closed = loop {
         let now = rustsimhub_media::local::now_ms();
@@ -1140,5 +1199,46 @@ mod tests {
         ] {
             assert!(validate_sdp(&bad, ip).is_err());
         }
+    }
+    #[test]
+    fn a_spare_certificate_is_used_once_and_never_with_a_doubtful_clock() {
+        let spare = Spare(Mutex::new(None));
+        let now = SystemTime::now();
+        let day = Duration::from_secs(86_400);
+        assert!(!spare.ready(now) && spare.take(now).is_none());
+        spare.prepare(now);
+        assert!(spare.ready(now + day));
+        let first = spare.take(now + day).unwrap();
+        assert!(!spare.ready(now) && spare.take(now).is_none());
+        spare.prepare(now);
+        let second = spare.take(now).unwrap();
+        assert_ne!(first.certificate, second.certificate);
+        assert_ne!(first.private_key, second.private_key);
+        // Made before the clock was set, close to expiry, or the clock went back.
+        for later in [now + 400 * day, now + 300 * day, now - day] {
+            spare.prepare(now);
+            assert!(!spare.ready(later));
+            assert!(spare.take(later).is_none());
+        }
+        // A stale one is replaced, a good one is kept.
+        spare.prepare(now);
+        spare.prepare(now + 400 * day);
+        assert!(spare.ready(now + 401 * day));
+        let kept = spare
+            .0
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .1
+            .certificate
+            .clone();
+        spare.prepare(now + 402 * day);
+        assert_eq!(spare.take(now + 402 * day).unwrap().certificate, kept);
+    }
+    #[test]
+    fn a_session_is_verified_with_the_prepared_certificate() {
+        prepare_certificate();
+        self_check().unwrap();
     }
 }

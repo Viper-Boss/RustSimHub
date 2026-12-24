@@ -184,6 +184,14 @@ export class DailyPhone {
   const banner=this.$('phone-audio-state');
   if(banner){banner.textContent='';banner.classList?.remove('call-audio-status');}
   return this.audio.stop();}
+ // Silence at the start of this call, or '' when it was not measured.
+ soundDelay(){
+  const id=this.lease?.call_id,heard=this.audio.heardAt,since=mark=>mark?.id===id&&heard>=mark.at?((heard-mark.at)/1000).toFixed(1)+' 秒':'';
+  const active=heard==null||!id?'':since(this.activeSeen);
+  if(!active)return '';
+  const clicked=since(this.answered);
+  return '接通到出声 '+active+(clicked?' · 点接听到出声 '+clicked:'');
+ }
  expirePreflight(){
   if(this.audioAttempted||!['ready','primed'].includes(this.audio.state)||this.preflightUntil==null||this.now()<this.preflightUntil)return false;
   this.audioAttempted=true;void this.closeMedia();
@@ -280,7 +288,7 @@ export class DailyPhone {
       await this.renewLeaseIfDue(g,true);this.current(g,a);
       if(!this.lease)return;
      }
-     if(own.modem_state===4&&own.state==='active')this.connectedCall=own.id;
+     if(own.modem_state===4&&own.state==='active'){this.connectedCall=own.id;if(!this.audioAttempted)this.activeSeen={id:own.id,at:this.now()};}
      this.expirePreflight();
      // Observation may finish a prepared connection, never request a new microphone.
      if(this.confirmedControl&&own.state==='active'&&own.modem_state===4&&!this.audioAttempted&&
@@ -359,6 +367,7 @@ export class DailyPhone {
   const popup=starting&&action==='accept'&&this.answerContext?.(target);
   const view=starting?(popup||this.reviewContext?.()):null;
   let audioPrepared=false,expectedLine=null;
+  if(starting){this.activeSeen=null;this.answered=action==='accept'?{id:target,at:this.now()}:null;}
   const check=()=>{
    if(action==='dtmf'&&(!this.lease||!this.confirmedControl||!this.hasLiveLease())){
     this.loseControl('控制租约已到期；声音已关闭');
@@ -372,8 +381,8 @@ export class DailyPhone {
    if(action==='dial'&&this.preflightUntil!=null&&this.now()>=this.preflightUntil)throw Error('声音准备已到期，未拨号');
    if(audioPrepared){
     const tracks=this.stream?.getAudioTracks?.()||[];
-    const wanted=action==='dial'?'ready':'primed';
-    if(!tracks.length||tracks.some(track=>track.readyState==='ended'||track.stopped===true)||this.audio.state!==wanted||(this.audio.pc&&['failed','closed','disconnected'].includes(this.audio.pc.connectionState))){
+    const wanted=action==='dial'?['ready']:['ready','primed'];
+    if(!tracks.length||tracks.some(track=>track.readyState==='ended'||track.stopped===true)||!wanted.includes(this.audio.state)||(this.audio.pc&&['failed','closed','disconnected'].includes(this.audio.pc.connectionState))){
      void this.closeMedia();
      throw Error('通话声音或麦克风已断开，已取消本次操作；请重试或使用手动操作');
     }
@@ -399,7 +408,11 @@ export class DailyPhone {
     this.preflightUntil=this.now()+PREFLIGHT_MS;
     this.say('正在连接通话声音…');
     await this.audio.connect(this.context(null),{stream});this.nextHold=this.now();
-   }else await this.audio.prime(stream);
+   }else{
+    // Never costs the call: without a connection this is ready for a later one.
+    this.preflightUntil=this.now()+PREFLIGHT_MS;
+    await this.audio.preanswer(this.context(null),{stream});this.nextHold=this.now()+HOLD_MS;
+   }
    audioPrepared=true;
    this.current(g,a);check();snapshot=await this.snapshotNow(g,a);
    if(snapshot.line!==expectedLine){
@@ -615,6 +628,7 @@ export class DailyPhone {
    if(!this.hasLiveLease()||stream.getAudioTracks().some(track=>track.readyState==='ended'||track.stopped===true)){
     throw Error('通话控制权或麦克风已失效，已取消声音连接');
    }
+   this.activeSeen=null;
    await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.scheduleLeaseRenewal();this.say('通话声音通道已建立');
   }
   catch(error){if(g===this.generation&&a===this.action)void this.closeMedia();throw error;}

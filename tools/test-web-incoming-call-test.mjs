@@ -10,11 +10,11 @@ const turn=()=>new Promise(resolve=>setImmediate(resolve));
 function deferred(){let resolve;const promise=new Promise(r=>{resolve=r;});return {resolve,promise};}
 const row=(record=id,state='ringing_in',extra={})=>({id:record,line:2,direction:1,state,modem_state:state==='ended'?7:state==='active'?4:3,availability:'observed',...extra});
 function fixture(options={}){
- const calls=[],states=[],scheduled=[],timers=new Set();let pending=null,statusReads=0,lineReads=0,accepted=false,ended=false,hangup=false,primed=false,starts=0;
+ const calls=[],states=[],scheduled=[],timers=new Set();let pending=null,statusReads=0,lineReads=0,accepted=false,ended=false,hangup=false,primed=false,starts=0,connected=0;
  const track={readyState:'live',enabled:true,stopped:false,stop(){this.stopped=true;this.readyState='ended';}},stream={getTracks:()=>[track],getAudioTracks:()=>[track]};
  const lease={call_id:id,line:2,boot:'a'.repeat(64),generation:1,expires_in_seconds:30};
  const env={crypto:webcrypto,performance,setTimeout(fn,ms){scheduled.push(ms);const t=setTimeout(()=>{timers.delete(t);fn();},ms===120000?70:ms===27000?30:ms===3000?20:1);timers.add(t);return t;},clearTimeout(t){clearTimeout(t);timers.delete(t);}};
- const audio={state:'closed',async input(){if(options.denied)throw Error('microphone denied');return options.input?options.input.promise:stream;},async prime(s){assert.equal(s,stream);assert(!accepted);track.enabled=false;primed=true;this.state='primed';},async connect(){throw Error('incoming wait must not reserve a remote preconnection');},async start(context,{stream:s}){assert.equal(s,stream);assert(accepted&&primed);assert.equal(context.lease.call_id,id);starts++;this.state='active';if(options.peerEnded){ended=true;this.state='closed';}},async stop(){this.state='closed';}};
+ const audio={state:'closed',async input(){if(options.denied)throw Error('microphone denied');return options.input?options.input.promise:stream;},async prime(s){assert.equal(s,stream);assert(!accepted);track.enabled=false;primed=true;this.state='primed';},async connect(){throw Error('incoming wait must not reserve a remote preconnection');},async preanswer(context,{stream:s}){assert.equal(s,stream);assert.equal(context.lease,null);assert(primed&&!accepted);assert(calls.some(c=>c.op==='call_detail'),'only once the phone rings');connected++;this.state=options.unconnected?'primed':'ready';},async start(context,{stream:s}){assert.equal(s,stream);assert(accepted&&primed);assert.equal(context.lease.call_id,id);starts++;this.state='active';if(options.peerEnded){ended=true;this.state='closed';}},async stop(){this.state='closed';}};
  const test=new CallTest({audio,env,login:async()=>{},context:value=>({token:'synthetic',lease:value}),onLease:()=>{},getPending:()=>pending,setPending:async value=>{if(options.persistFail&&value?.submit_started)throw Error('storage failed');pending=value;},archivePending:async()=>{},notify:(text,running)=>states.push({text,running}),request:async c=>{
   calls.push(c);
   if(c.op==='call_status'){
@@ -43,15 +43,15 @@ function fixture(options={}){
   if(c.op==='call_operation')return {operation:{id:'accept-op',call_id:id,state:'unknown'}};
   throw Error('unexpected command '+c.op);
  }});
- return {test,audio,track,calls,states,scheduled,starts:()=>starts,pending:()=>pending,close:()=>{for(const t of timers)clearTimeout(t);}};
+ return {test,audio,track,calls,states,scheduled,starts:()=>starts,connected:()=>connected,pending:()=>pending,close:()=>{for(const t of timers)clearTimeout(t);}};
 }
-{
- const f=fixture();await f.test.start('incoming');assert.equal(f.starts(),1);assert.match(f.states.at(-1).text,/测试已结束，电话已挂断/);
+for(const unconnected of [false,true]){
+ const f=fixture({unconnected});await f.test.start('incoming');assert.equal(f.connected(),1);assert.equal(f.starts(),1);assert.match(f.states.at(-1).text,/测试已结束，电话已挂断/);
  assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='accept-op').length,1);assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='hangup-op').length,1);
  assert(f.scheduled.includes(120000)&&f.scheduled.includes(27000));assert(!f.calls.some(c=>c.op==='renew_call'||c.action==='dial'));assert(f.track.stopped);assert.equal(f.audio.state,'closed');f.close();
 }
 for(const options of [{denied:true},{waitForever:true},{unavailable:true},{revoked:true},{lineChanged:true},{multiple:true},{gone:true},{target:row(old)},{target:row(id,'dialing',{direction:2,modem_state:1})},{target:row(id,'ringing_in',{availability:'reconciling'})},{badCatalogue:[row(),row()]},{badCatalogue:Array(65).fill(row())},{preparedWrong:true},{persistFail:true}]){
- const f=fixture(options);await f.test.start('incoming');assert.equal(f.calls.filter(c=>c.op==='submit_call').length,0,JSON.stringify(options));assert.equal(f.starts(),0);if(!options.denied)assert(f.track.stopped);f.close();
+ const f=fixture(options);await f.test.start('incoming');assert.equal(f.calls.filter(c=>c.op==='submit_call').length,0,JSON.stringify(options));assert.equal(f.starts(),0);assert.equal(f.connected(),options.preparedWrong||options.persistFail?1:0);if(!options.denied)assert(f.track.stopped);f.close();
 }
 for(const options of [{lostAccept:true},{unknown:true},{wrongLease:true},{noLease:true}]){
  const f=fixture(options);await f.test.start('incoming');assert.equal(f.calls.filter(c=>c.op==='submit_call'&&c.operation_id==='accept-op').length,1);assert.equal(f.starts(),0);

@@ -1944,14 +1944,22 @@ export class DeviceIntegration {
     try {
       const stats=await pc.getStats();
       if(pc!==this.audio.pc||generation!==this.audio.generation||this.callConnectedId!==id||!this.real)return;
-      let rtt,lost,received;
+      let rtt,lost,received,samples,concealed;
       stats.forEach(r=>{
         if(r.type==='candidate-pair'&&r.state==='succeeded'&&r.nominated)rtt=r.currentRoundTripTime;
-        if(r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'){lost=r.packetsLost;received=r.packetsReceived;}
+        if(r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'){
+          lost=r.packetsLost;received=r.packetsReceived;samples=r.totalSamplesReceived;
+          concealed=r.concealedSamples-(r.silentConcealedSamples||0);
+        }
       });
       const ms=Number.isFinite(rtt)&&rtt>=0?Math.round(rtt*1000)+' ms':'—';
-      const loss=[received,lost].every(n=>Number.isSafeInteger(n)&&n>=0)&&received+lost? (lost*100/(lost+received)).toFixed(1)+'%':'—';
-      node.textContent='浏览器 ↔ 设备 · 往返 '+ms+' · 累计下行丢包 '+loss;node.hidden=false;
+      const share=(part,whole)=>[part,whole].every(n=>Number.isSafeInteger(n)&&n>=0)&&whole?(part*100/whole).toFixed(1)+'%':'—';
+      // Totals hide a bad minute in a long call, so the last few seconds count too.
+      const last=this.qualityLast?.pc===pc?this.qualityLast:null;
+      this.qualityLast={pc,lost,received,samples,concealed};
+      const recent=last?' · 近期丢包 '+share(lost-last.lost,lost-last.lost+received-last.received)+' · 近期补音 '+share(concealed-last.concealed,samples-last.samples):'';
+      const delay=this.phone?.soundDelay?.()||'';
+      node.textContent='浏览器 ↔ 设备 · 往返 '+ms+' · 累计下行丢包 '+share(lost,lost+received)+recent+(delay?' · '+delay:'');node.hidden=false;
     } catch { if(pc===this.audio.pc)node.hidden=true; }
     finally {if(this.qualityRead===pc)this.qualityRead=null;}
   }
