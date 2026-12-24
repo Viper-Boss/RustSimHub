@@ -707,7 +707,6 @@ fn save_file(path: &Path, store: &StoreFile) -> Result<()> {
 #[derive(Clone)]
 struct Undated {
     fingerprint: [u8; 32],
-    line: LineEpoch,
     event_id: String,
     reason: String,
     uptime: i64,
@@ -751,6 +750,18 @@ impl Runtime {
     }
     fn commit(&mut self, next: StoreFile) -> Result<()> {
         save_file(&self.path, &next)?;
+        // Opting out or switching to a fixed expiry must retire this card's
+        // held events even if the owner turns the countdown back on before
+        // time sync. A failed save leaves both the clock and the queue intact.
+        self.undated.retain(|event| {
+            next.sims
+                .get(&sim_id_hex(&event.fingerprint))
+                .is_some_and(|cfg| {
+                    cfg.enabled
+                        && !matches!(cfg.mode, Mode::PlanExpiry)
+                        && !cfg.seen_events.contains(&event.event_id)
+                })
+        });
         self.store = Some(next);
         Ok(())
     }
@@ -763,7 +774,12 @@ impl Runtime {
                 && !cfg.seen_events.contains(&event.event_id)
                 && !clock_plausible(cfg, now)
         });
-        if waiting && !self.undated.iter().any(|e| e.event_id == event.event_id) {
+        if waiting
+            && !self
+                .undated
+                .iter()
+                .any(|e| e.fingerprint == event.fingerprint && e.event_id == event.event_id)
+        {
             if self.undated.len() == MAX_UNDATED {
                 self.undated.remove(0);
             }
@@ -785,6 +801,21 @@ impl Runtime {
         }
         ready
     }
+    // Apply under the same lock that removed the event. An owner edit cannot
+    // interleave and resurrect a disabled card's event. The normal scheduler
+    // delivers the durable pending notice only for the active SIM.
+    fn apply_dated(&mut self, now: i64, uptime: i64) {
+        for (event, at) in self.dated(now, uptime) {
+            let id = sim_id_hex(&event.fingerprint);
+            if self
+                .record_activity(&id, &event.event_id, &event.reason, at)
+                .is_err()
+            {
+                self.undated.push(event);
+            }
+        }
+    }
+
     fn edit_sim(&mut self, sim_id: &str, change: impl FnOnce(&mut SimConfig)) -> Result<()> {
         let mut next = self.store()?.clone();
         let cfg = next.sims.get_mut(sim_id).ok_or(Error::Storage)?;
@@ -1031,7 +1062,6 @@ fn record_outbound(fingerprint: [u8; 32], line: LineEpoch, event_id: &str, reaso
     if let (Some(uptime), Ok(mut rt)) = (uptime_seconds(), runtime().lock()) {
         let event = Undated {
             fingerprint,
-            line,
             event_id: event_id.to_owned(),
             reason: reason.to_owned(),
             uptime,
@@ -1533,18 +1563,10 @@ fn process_tick(
     auth: &Mutex<Auth>,
     forwarding: Option<&crate::forwarding::Controller>,
 ) {
-    let held = match (uptime_seconds(), runtime().lock()) {
-        (Some(uptime), Ok(mut rt)) if !rt.undated.is_empty() => rt.dated(now_unix(), uptime),
-        _ => vec![],
-    };
-    for (event, at) in held {
-        record_outbound_at(
-            event.fingerprint,
-            event.line,
-            &event.event_id,
-            &event.reason,
-            at,
-        );
+    if let (Some(uptime), Ok(mut rt)) = (uptime_seconds(), runtime().lock()) {
+        if !rt.undated.is_empty() {
+            rt.apply_dated(now_unix(), uptime);
+        }
     }
     remind_at(runtime(), store, auth, forwarding, now_unix());
 }
@@ -2325,7 +2347,6 @@ mod tests {
         rt.commit(store).unwrap();
         let event = |id: &str| Undated {
             fingerprint,
-            line: LineEpoch(1),
             event_id: id.into(),
             reason: "outbound_call".into(),
             uptime: 100,
@@ -2360,6 +2381,101 @@ mod tests {
         assert!(!rt.hold_undated(other, 100).unwrap());
     }
 
+    fn held_event(card: u8) -> Undated {
+        Undated {
+            fingerprint: [card; 32],
+            event_id: "sms:shared".into(),
+            reason: "outbound_sms".into(),
+            uptime: 100,
+        }
+    }
+
+    fn two_cards(path: &Path) -> Runtime {
+        let mut rt = isolated(path);
+        let mut store = StoreFile::default();
+        for card in [1, 2] {
+            let mut cfg = enabled_sim(180, "2026-01-01", 0);
+            cfg.target_id = Some(format!("target-{card}"));
+            store.sims.insert(sim_id_hex(&[card; 32]), cfg);
+        }
+        rt.commit(store).unwrap();
+        rt
+    }
+
+    #[test]
+    fn pending_events_use_per_card_identity_even_with_identical_operation_ids() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut rt = two_cards(&dir.path().join("prepaid.json"));
+        for card in [1, 1, 2, 2] {
+            assert!(rt.hold_undated(held_event(card), 100).unwrap());
+        }
+        assert_eq!(rt.undated.len(), 2);
+        let synced = ts(2026, 9, 1, 4);
+        rt.apply_dated(synced, 700);
+        assert!(rt.undated.is_empty());
+        let stored = load_file(&rt.path).unwrap();
+        for card in [1, 2] {
+            let id = sim_id_hex(&[card; 32]);
+            let cfg = &stored.sims[&id];
+            assert_eq!(cfg.last_activity_at, Some(synced - 600));
+            assert_eq!(cfg.pending_notices.len(), 1);
+            assert_eq!(cfg.pending_notices[0].target_id, format!("target-{card}"));
+            assert!(cfg.pending_notices[0]
+                .dedup_key
+                .starts_with(&reset_prefix(&id)));
+        }
+    }
+
+    #[test]
+    fn failed_save_does_not_drop_a_held_activity_or_notify_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prepaid.json");
+        let mut rt = two_cards(&path);
+        let synced = ts(2026, 9, 1, 4);
+        let id = sim_id_hex(&[1; 32]);
+        assert!(rt.hold_undated(held_event(1), 100).unwrap());
+        rt.path = dir.path().to_owned();
+        assert!(rt.edit_sim(&id, |cfg| cfg.enabled = false).is_err());
+        rt.apply_dated(synced, 700);
+        assert_eq!(rt.undated.len(), 1);
+        assert!(rt.store().unwrap().sims[&id].pending_notices.is_empty());
+        rt.path = path;
+        rt.apply_dated(synced + 60, 760);
+        assert!(rt.undated.is_empty());
+        let cfg = &rt.store().unwrap().sims[&id];
+        assert_eq!(cfg.last_activity_at, Some(synced - 600));
+        assert_eq!(cfg.pending_notices.len(), 1);
+    }
+
+    #[test]
+    fn pending_events_do_not_survive_an_opt_out_on_the_same_card() {
+        for plan in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut rt = two_cards(&dir.path().join("prepaid.json"));
+            let id = sim_id_hex(&[2; 32]);
+            assert!(rt.hold_undated(held_event(2), 100).unwrap());
+            let mut first = held_event(1);
+            first.event_id = "sms:other".into();
+            assert!(rt.hold_undated(first, 100).unwrap());
+            rt.edit_sim(&id, |cfg| {
+                if plan {
+                    cfg.mode = Mode::PlanExpiry;
+                } else {
+                    cfg.enabled = false;
+                }
+            })
+            .unwrap();
+            rt.edit_sim(&id, |cfg| {
+                cfg.enabled = true;
+                cfg.mode = Mode::default();
+            })
+            .unwrap();
+            let ready = rt.dated(ts(2026, 9, 1, 4), 700);
+            assert_eq!(ready.len(), 1);
+            assert_eq!(ready[0].0.fingerprint, [1; 32]);
+        }
+    }
+
     #[test]
     fn held_activity_of_a_removed_card_is_dropped_and_the_backlog_is_bounded() {
         let dir = tempfile::tempdir().unwrap();
@@ -2373,7 +2489,6 @@ mod tests {
         for n in 0..MAX_UNDATED + 3 {
             let event = Undated {
                 fingerprint: [3; 32],
-                line: LineEpoch(1),
                 event_id: format!("sms:{n}"),
                 reason: "outbound_sms".into(),
                 uptime: 1,

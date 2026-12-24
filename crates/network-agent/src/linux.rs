@@ -974,6 +974,7 @@ pub fn run() -> Result<()> {
         let (devices, ifaces, active) = match collect_devices() {
             Ok(v) => v,
             Err(_) => {
+                registration.interrupted();
                 thread::sleep(Duration::from_secs(2));
                 continue;
             }
@@ -1032,11 +1033,14 @@ pub fn run() -> Result<()> {
             }
         }
         let (rate_rx, rate_tx) = counter_rates(last_counter, (rx, tx), previous.elapsed());
-        if let Some(modem) = fresh_modem {
-            if roam_request.is_some() || mobile_request.is_some() || !active.is_empty() {
-                registration.interrupted();
-            } else {
-                registration.tick(&radio, &sim, &modem, &state.salt);
+        if registration.network_idle(
+            &devices,
+            roam_request.is_some() || mobile_request.is_some() || !active.is_empty(),
+        ) {
+            if let Some(modem) = fresh_modem {
+                registration.tick(&radio, &sim, &modem, &state.salt, || {
+                    roaming.pending(&boot).is_some() || mobile.pending(&boot).is_some()
+                });
             }
         }
         let data_roaming = roaming.tick(&sim, roam_request);

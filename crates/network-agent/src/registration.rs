@@ -46,7 +46,24 @@ impl Monitor {
         json!({"phase": self.phase, "attempts": self.attempts})
     }
 
-    pub fn tick(&mut self, radio: &Value, sim: &str, modem: &str, salt: &str) {
+    // NetworkManager is sampled more frequently than the radio. Even a
+    // short data connection between two radio samples breaks continuity.
+    pub fn network_idle(&mut self, devices: &[Value], pending: bool) -> bool {
+        if pending || !inactive_cellular(devices) {
+            self.interrupted();
+            return false;
+        }
+        true
+    }
+
+    pub fn tick(
+        &mut self,
+        radio: &Value,
+        sim: &str,
+        modem: &str,
+        salt: &str,
+        pending: impl Fn() -> bool,
+    ) {
         if !enabled() {
             self.interrupted();
             self.phase = "disabled";
@@ -57,9 +74,19 @@ impl Monitor {
             if path != modem || sim_key(&info, salt).ok()? != sim {
                 return None;
             }
-            guarded_request(modem, &info, enabled, |args| {
-                command("/usr/bin/mmcli", args, None)
-            })
+            // Repeat the network sample only for a due request, before
+            // the final SMS, call and modem checks. Re-read owner intent
+            // after those slow probes, immediately before submission.
+            let (devices, _, active) = super::collect_devices().ok()?;
+            if !active.is_empty() || !inactive_cellular(&devices) {
+                return None;
+            }
+            guarded_request(
+                modem,
+                &info,
+                || enabled() && !pending(),
+                |args| command("/usr/bin/mmcli", args, None),
+            )
         });
     }
 
@@ -124,13 +151,36 @@ impl Monitor {
         // Even a timeout consumes the attempt: the modem may have acted.
         self.since = Some(now);
         match request() {
-            None => self.phase = "inhibited",
+            None => self.interrupted(),
             Some(accepted) => {
                 self.attempts += 1;
                 self.phase = if accepted { "requested" } else { "unconfirmed" };
             }
         }
     }
+}
+
+fn inactive_cellular(devices: &[Value]) -> bool {
+    let mut observed = false;
+    for device in devices {
+        match device["kind"].as_str() {
+            Some("cellular") => {
+                observed = true;
+                // NM_DEVICE_STATE_UNAVAILABLE or DISCONNECTED. Connecting,
+                // deactivating and unknown states are not proof of idleness.
+                let state = device["state"]
+                    .as_str()
+                    .and_then(|s| s.split_whitespace().next());
+                if !matches!(state, Some("20" | "30")) {
+                    return false;
+                }
+            }
+            // A raw gsm record means the interface could not be classified.
+            Some("gsm") | None => return false,
+            _ => {}
+        }
+    }
+    observed
 }
 
 fn terminal_objects(output: &str, calls: bool) -> bool {
@@ -243,6 +293,85 @@ mod tests {
             );
         }
         assert!(!monitor.attempted());
+    }
+
+    #[test]
+    fn final_guard_denial_requires_a_new_full_observation_window() {
+        let mut monitor = Monitor::default();
+        let start = Instant::now();
+        let mut checks = Vec::new();
+        for seconds in (0..=375).step_by(15) {
+            monitor.advance(
+                start + Duration::from_secs(seconds),
+                &idle(),
+                "sim",
+                "modem",
+                || {
+                    checks.push(seconds);
+                    if checks.len() == 1 {
+                        None
+                    } else {
+                        Some(true)
+                    }
+                },
+            );
+            if seconds == 180 {
+                assert!(!monitor.attempted());
+            }
+        }
+        // A blocked sample at 180s is not evidence of idle time. The next
+        // clean sample is at 195s and starts a new 180-second observation.
+        assert_eq!(checks, [180, 375]);
+        assert_eq!(monitor.attempts, 1);
+    }
+
+    #[test]
+    fn network_activity_between_radio_samples_resets_idle_without_refunding_attempts() {
+        let offline = json!({"kind":"cellular","state":"20 (unavailable)"});
+        let wifi = json!({"kind":"wifi","state":"100 (connected)"});
+        let clean = [
+            wifi.clone(),
+            json!({"kind":"cellular","state":"30 (disconnected)"}),
+        ];
+        assert!(inactive_cellular(&[offline.clone(), wifi.clone()]));
+        assert!(!inactive_cellular(&[]));
+        assert!(!inactive_cellular(&[wifi]));
+        for snapshot in [
+            json!({"kind":"cellular","state":"40 (prepare)"}),
+            json!({"kind":"cellular","state":"100 (connected)"}),
+            json!({"kind":"cellular","state":"110 (deactivating)"}),
+            json!({"kind":"gsm","state":"30 (disconnected)"}),
+            json!({"kind":"cellular","state":null}),
+        ] {
+            let mut monitor = Monitor::default();
+            let start = Instant::now();
+            for seconds in (0..=465).step_by(15) {
+                assert!(monitor.network_idle(&clean, false));
+                monitor.advance(
+                    start + Duration::from_secs(seconds),
+                    &idle(),
+                    "sim",
+                    "modem",
+                    || {
+                        assert_eq!(seconds, 180);
+                        Some(false)
+                    },
+                );
+            }
+            assert!(!monitor.network_idle(&[offline.clone(), snapshot], false));
+            assert!(monitor.network_idle(&clean, false));
+            monitor.advance(
+                start + Duration::from_secs(480),
+                &idle(),
+                "sim",
+                "modem",
+                || panic!(),
+            );
+            assert_eq!(monitor.phase, "backoff");
+            assert_eq!(monitor.attempts, 1);
+            assert!(!monitor.network_idle(&clean, true));
+            assert!(monitor.since.is_none());
+        }
     }
 
     #[test]
