@@ -72,6 +72,7 @@
 <div class="online off" id="c-online"><i></i>未登录</div>
 <span class="mh-on off top-online-short" id="c-online-short">未登录</span>
 <div class="clock num"><svg class="i"><use href="#i-clock"/></svg><span id="c-now">--</span><em id="c-sync" hidden>时间未同步</em></div>
+<button type="button" class="tbtn auto-update-badge" id="auto-update-badge" hidden><svg class="update-ring" id="auto-update-badge-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-badge-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg><span id="auto-update-badge-label"></span></button>
 <button type="button" class="tbtn" id="c-theme" aria-label="选择配色主题"><svg class="i"><use id="c-theme-icon" href="#i-moon"/></svg></button>
 <button type="button" class="tbtn" id="c-bell" aria-label="查看最近事件"><svg class="i"><use href="#i-bell"/></svg></button>
 <button type="button" class="user" id="c-user"><svg class="i"><use href="#i-user"/></svg><span id="c-user-name">登录</span><svg class="i arr"><use href="#i-down"/></svg></button>
@@ -284,6 +285,19 @@
 <section class="card pg-card pg-narrow num"><h2><svg class="i"><use href="#i-chip"/></svg>关于</h2><dl class="pg-kv"><dt>产品</dt><dd>RustSimHub</dd><dt>固件版本</dt><dd id="c-ab-version">—</dd><dt>型号</dt><dd id="c-ab-model">—</dd><dt>操作系统</dt><dd id="c-ab-os">—</dd><dt>内核</dt><dd id="c-ab-kernel">—</dd><dt>许可证</dt><dd>AGPL-3.0-only</dd></dl></section>
 <section class="card pg-card pg-narrow update-card">
  <h2><svg class="i"><use href="#i-layers"/></svg>固件更新 <small id="update-package-current" hidden></small></h2>
+ <div class="auto-update" id="auto-update" hidden>
+  <svg class="update-ring" id="auto-update-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg>
+  <div><b id="auto-update-title"></b><small id="auto-update-state" role="status"></small></div>
+  <button class="pg-btn main" type="button" id="auto-update-install" hidden>更新</button>
+  <button class="pg-btn" type="button" id="auto-update-check">检查更新</button>
+ </div>
+ <details class="auto-update-options" id="auto-update-options" hidden>
+  <summary>自动更新设置</summary>
+  <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>只在 Wi-Fi 下载，安装始终由你点击。</small></span></label>
+  <label class="update-option"><input type="checkbox" id="auto-update-p2p"><span>BT 网络互传<small>GitHub 太慢或连不上时从其他用户下载，并分享验证过的升级包（上传限速 128 KB/s）。其他节点会看到你的公网 IP。</small></span></label>
+  <label class="update-option"><input type="checkbox" id="auto-update-beta"><span>接收测试版</span></label>
+  <small id="auto-update-share"></small>
+ </details>
  <label class="update-picker" for="update-package">
   <span>选择固件包 <small>.rshapp</small></span>
   <input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled>
@@ -373,7 +387,7 @@
 <section class="card pg-card pg-narrow"><h2><svg class="i"><use href="#i-user"/></svg>账户<span class="pill off" id="c-ac-state">未登录</span></h2><p class="pg-note">登录会话 24 小时，浏览器私钥只保存在本机。</p><div class="ph-acts"><button type="button" class="pg-btn main" id="c-ac-login" data-go="login">登录</button><button type="button" class="pg-btn" id="c-ac-out">退出登录</button><button type="button" class="pg-btn" id="c-ac-done">结束配置</button></div></section>
 </div>
 <div class="pg phone-only m-home" id="v-mhome">
-<header class="mh-top"><svg class="mh-logo" viewBox="0 0 36 36" aria-hidden="true"><use href="#i-logo"/></svg><div><b>RustSimHub</b><span>设备中心</span></div><button type="button" class="mh-ic" data-go="logs" aria-label="最近事件"><svg class="i"><use href="#i-bell"/></svg></button><button type="button" class="mh-ic" id="c-mh-user" aria-label="账户"><svg class="i"><use href="#i-user"/></svg></button></header>
+<header class="mh-top"><svg class="mh-logo" viewBox="0 0 36 36" aria-hidden="true"><use href="#i-logo"/></svg><div><b>RustSimHub</b><span>设备中心</span></div><button type="button" class="mh-ic auto-update-badge" id="auto-update-phone-badge" hidden><svg class="update-ring" id="auto-update-phone-badge-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-phone-badge-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg><span id="auto-update-phone-badge-label"></span></button><button type="button" class="mh-ic" data-go="logs" aria-label="最近事件"><svg class="i"><use href="#i-bell"/></svg></button><button type="button" class="mh-ic" id="c-mh-user" aria-label="账户"><svg class="i"><use href="#i-user"/></svg></button></header>
 <section class="signin" id="c-mh-signin">还没有登录，登录后才显示数据<button type="button" data-go="login">去登录</button></section>
 <section class="mh-dev"><div class="mh-dev-t"><svg class="i"><use href="#i-layers"/></svg><b id="c-mh-model">未登录</b><span class="mh-on off" id="c-mh-online">离线</span></div><p class="num" id="c-mh-sub">—</p><svg class="mh-chip" viewBox="0 0 150 110" aria-hidden="true"><defs><linearGradient id="c-mh-pcb" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1c3f73" stop-opacity="0"/><stop offset=".45" stop-color="#27507f"/><stop offset="1" stop-color="#132d52"/></linearGradient><linearGradient id="c-mh-die" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3a3f47"/><stop offset="1" stop-color="#0f1216"/></linearGradient></defs><rect width="150" height="110" fill="url(#c-mh-pcb)"/><g transform="translate(92 54) rotate(24)"><rect x="-37" y="-37" width="74" height="74" rx="4" fill="#c9ced6"/><path d="M-37-30h-5M-37-20h-5M-37-10h-5M-37 0h-5M-37 10h-5M-37 20h-5M-37 30h-5M37-30h5M37-20h5M37-10h5M37 0h5M37 10h5M37 20h5M37 30h5M-30 37v5M-20 37v5M-10 37v5M0 37v5M10 37v5M20 37v5M30 37v5" stroke="#e9d6a0" stroke-width="2"/><rect x="-32" y="-32" width="64" height="64" rx="3" fill="url(#c-mh-die)"/><text x="0" y="3" text-anchor="middle" font-size="10" font-family="sans-serif" fill="#aab1bc">MSM8916</text></g></svg></section>
 <div class="mh-stats num">

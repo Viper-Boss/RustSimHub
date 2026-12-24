@@ -2017,6 +2017,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustsimhub-bt"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.3",
+ "ring",
+ "socket2",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "rustsimhub-compat"
 version = "0.1.0"
 dependencies = [
@@ -2116,12 +2127,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "ed25519-dalek",
+ "fs2",
  "getrandom 0.4.3",
  "hyper",
  "hyper-util",
  "rcgen",
  "rustsimhub-airsim",
  "rustsimhub-auth",
+ "rustsimhub-bt",
  "rustsimhub-domain",
  "rustsimhub-media",
  "rustsimhub-update",

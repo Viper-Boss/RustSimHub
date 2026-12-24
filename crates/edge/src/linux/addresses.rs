@@ -82,6 +82,15 @@ pub(super) fn current(trie: &str, routes: &str) -> Vec<Ipv4Addr> {
     found
 }
 
+/// The Wi-Fi router, which normally also answers DNS queries.
+pub(super) fn wlan0_gateway(routes: &str) -> Option<Ipv4Addr> {
+    routes.lines().skip(1).find_map(|line| {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let gateway = route(f.get(2)?)?;
+        (*f.first()? == INTERFACE && route(f.get(1)?)? == 0 && gateway != 0).then(|| gateway.into())
+    })
+}
+
 /// `/proc/net/route` prints the network-order bytes as a host little-endian integer.
 fn route(hex: &str) -> Option<u32> {
     let v = u32::from_str_radix(hex, 16).ok()?;
@@ -101,6 +110,8 @@ usb0\t0000370A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\t0\t0\t0\n";
     #[test]
     fn only_local_private_addresses_on_wlan0_subnets_are_listed_once() {
         assert_eq!(current(TRIE, ROUTES), [Ipv4Addr::new(192, 168, 77, 167)]);
+        assert_eq!(wlan0_gateway(ROUTES), Some(Ipv4Addr::new(192, 168, 77, 1)));
+        assert_eq!(wlan0_gateway(&ROUTES.replace("wlan0", "wwan0")), None);
         // usb0, loopback and broadcast entries never appear; no wlan0 route means nothing.
         let usb_only = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n\
 usb0\t0000370A\t00000000\t0001\t0\t0\t100\tF8FFFFFF\n";

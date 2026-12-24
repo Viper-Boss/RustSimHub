@@ -426,7 +426,7 @@ fn visible_receipt(record: &Record, archived: bool) -> Outcome<Option<Value>> {
     Ok(Some(value))
 }
 
-fn owner(auth: &Mutex<Auth>, token: &str, fresh: bool) -> Outcome<Binding> {
+pub(crate) fn owner(auth: &Mutex<Auth>, token: &str, fresh: bool) -> Outcome<Binding> {
     let mut auth = auth.try_lock().map_err(|_| "busy")?;
     let principal = if fresh {
         auth.recent_owner(token)

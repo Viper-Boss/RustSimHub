@@ -10,6 +10,7 @@ pub(super) fn app(path: PathBuf) -> App {
     App {
         media: None,
         nas_bluetooth: false,
+        updates: None,
         origins: Arc::from([(
             Box::<str>::from("https://localhost:8443"),
             Box::<str>::from("localhost:8443"),

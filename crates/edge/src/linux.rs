@@ -42,6 +42,7 @@ use tokio_rustls::{
 type Result<T> = std::result::Result<T, &'static str>;
 mod addresses;
 mod airsim;
+mod auto_update;
 mod captive;
 mod installation;
 mod media;
@@ -244,6 +245,7 @@ struct App {
     legacy_limit: Arc<Semaphore>,
     media: Option<Arc<media::Bridge>>,
     nas_bluetooth: bool,
+    updates: Option<Arc<auto_update::Updates>>,
 }
 fn socket_safe(path: &Path, uid: u32) -> Result<()> {
     let m = std::fs::symlink_metadata(path).map_err(|_| "core unavailable")?;
@@ -341,6 +343,7 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
             | AuthCommand::CheckMediaPreflight { .. }
             | AuthCommand::AuthorizeUpdatePreview { .. }
             | AuthCommand::SubmitUpdateUpload { .. }
+            | AuthCommand::UpdatePreferences { .. }
             // These carry the peer address Edge observed on the AirSIM ports.
             // A page could name any address, so they never come from the browser API.
             | AuthCommand::AirsimPairing { .. }
@@ -385,7 +388,11 @@ async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response 
     let host_ok = pair.is_some();
     let api_path = matches!(
         req.uri().path(),
-        "/api/v2" | "/api/media/v1" | "/api/network/v1/test" | "/api/usage-count/v1"
+        "/api/v2"
+            | "/api/media/v1"
+            | "/api/network/v1/test"
+            | "/api/usage-count/v1"
+            | auto_update::PATH
     );
     let update_preview = matches!(
         req.uri().path(),
@@ -945,6 +952,16 @@ fn router(app: App) -> Router {
                 )
             }),
         )
+        .route(
+            "/auto-update.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("web/auto-update.js"),
+                )
+            }),
+        )
+        .route(auto_update::PATH, auto_update::route())
         .route(update_preview::PATH, post(update_preview::api))
         .route(update_preview::SUBMIT, post(update_preview::submit))
         .route("/api/network/v1/test", post(network_test::api))
@@ -1185,6 +1202,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             remaining: 120,
         })),
         legacy_limit: Arc::new(Semaphore::new(2)),
+        updates: (media.is_some() && captive_listen.is_none()).then(Arc::default),
         media,
         nas_bluetooth: false,
     };
@@ -1211,6 +1229,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
          tokio::spawn(airsim::serve(app.clone(),move || wanted(&configured).iter().map(|a|a.ip()).collect()));}
         if app.media.is_some() && captive_listen.is_none() {
             let configured = configured_addresses.clone();
+            tokio::spawn(auto_update::run(app.clone()));
             tokio::spawn(nas_transport::serve(app.clone(), acceptor.clone(), move || wanted(&configured).iter().map(|a|a.ip()).collect()));
         }
         let mut retry_bind=tokio::time::interval(Duration::from_secs(5));retry_bind.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);

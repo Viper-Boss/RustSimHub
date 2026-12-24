@@ -1,0 +1,19 @@
+[package]
+name = "rustsimhub-bt"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+getrandom.workspace = true
+# Already present through rustls; provides SHA-1 and Ed25519 without a new package.
+ring = "0.17"
+socket2 = { version = "0.6.5", features = ["all"] }
+tokio = { workspace = true, features = ["rt", "macros", "net", "time", "io-util", "sync"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

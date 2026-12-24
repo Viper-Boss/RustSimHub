@@ -36,6 +36,25 @@ pub const UPDATE_CLEANUP_PATH: &str = "/run/rustsimhub/web-update/cleanup.json";
 pub const UPDATE_CLEANUP_LIMIT: usize = 6;
 pub const UPDATE_DELETE_BACKUP: &str = "delete-backup";
 
+/// How new signed packages are fetched. Installing always needs the owner.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateSettings {
+    pub auto: bool,
+    pub beta: bool,
+    pub p2p: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self {
+            auto: true,
+            beta: false,
+            p2p: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct UpdateBackup {
@@ -255,6 +274,12 @@ pub enum AuthCommand {
     },
     AuthorizeUpdatePreview {
         token: String,
+    },
+    /// Without a token this only reads. Edge needs the choice before anyone has
+    /// signed in, and never passes a tokenless request on from a browser.
+    UpdatePreferences {
+        token: Option<String>,
+        set: Option<UpdateSettings>,
     },
     NknStatus {
         token: String,
@@ -1083,6 +1108,13 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         }
         AuthCommand::DiscardUpdateUpload { token, request_id }
             if !source_valid(token) || !canonical_uuid(request_id) =>
+        {
+            return Err(invalid());
+        }
+        AuthCommand::UpdatePreferences { token, set }
+            if token
+                .as_ref()
+                .map_or(set.is_some(), |token| !source_valid(token)) =>
         {
             return Err(invalid());
         }

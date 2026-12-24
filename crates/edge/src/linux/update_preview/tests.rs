@@ -19,7 +19,7 @@ fn request(origin: &str, authorization: &str, body: impl Into<Body>) -> Request 
         .unwrap()
 }
 
-fn fixture() -> (Vec<u8>, [u8; 32]) {
+pub(in crate::linux) fn fixture() -> (Vec<u8>, [u8; 32]) {
     let signing = SigningKey::from_bytes(&[11; 32]);
     let public = signing.verifying_key().to_bytes();
     let mut elf = vec![0; 64];
@@ -119,14 +119,14 @@ async fn owner_preview_checks_boundary_before_body_and_rechecks_session_after_ve
             SUBMIT,
             post(move |req| {
                 let app = submit_app.clone();
-                async move { submit_inner(&app, req, move || Ok(key)).await }
+                async move { submit_inner(&app, req, move || Ok(Trust { key, board: BOARD })).await }
             }),
         )
         .route(
             PATH,
             post(move |req| {
                 let app = app.clone();
-                async move { preview(&app, req, move || Ok(key)).await }
+                async move { preview(&app, req, move || Ok(Trust { key, board: BOARD })).await }
             }),
         )
         .layer(DefaultBodyLimit::max(MAX_FRAME));

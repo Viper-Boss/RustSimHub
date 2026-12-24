@@ -1649,3 +1649,21 @@ a.performance-tile:hover { border-color:var(--tone) }
   .keyboard-open .mobile-nav { display:none; }
   .keyboard-open .topbar { position:static; }
 }
+
+.auto-update{display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:0 0 12px}
+.auto-update>div{display:grid;gap:2px;flex:1 1 170px;min-width:0}
+.auto-update small,.auto-update-options small{color:var(--text-2);font-weight:400}
+.auto-update-options{margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--border)}
+.auto-update-options summary{cursor:pointer;color:var(--text-2)}
+.auto-update-options .update-option{display:flex;align-items:flex-start;gap:10px;margin:10px 0}
+.update-option span{display:grid;gap:2px;min-width:0}
+.update-ring{flex:none;width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.update-ring .track{opacity:.2}
+.update-ring .arc{stroke:var(--lime);transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dasharray .6s ease}
+.update-ring:not(.active):not(.ready) .arc,.update-ring.active path{display:none}
+.update-ring.active{animation:update-turn 1.6s linear infinite}
+.auto-update-badge .update-ring{width:21px;height:21px}
+.auto-update-badge[hidden],.auto-update[hidden]{display:none!important}
+.auto-update-badge:has(.ready){display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:9px 12px;font-size:13px;font-weight:600;white-space:nowrap}
+@keyframes update-turn{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.update-ring.active{animation:none}.update-ring .arc{transition:none}}

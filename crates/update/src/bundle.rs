@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Single-file transport for the existing signed application package.
 use crate::{
-    manifest_hash, verify, verify_manifest, verify_payload, verify_payload_machine, Error,
+    manifest_hash, verify, verify_manifest_for, verify_payload, verify_payload_machine, Error,
     Manifest, MAX_MANIFEST, MAX_PAYLOAD,
 };
 use serde::Serialize;
@@ -57,7 +57,12 @@ pub fn inspect(
 
 /// Report the signed package metadata without asserting device admission.
 pub fn preview(bytes: &[u8], public_key: &[u8; 32]) -> Result<Preview, Error> {
-    Ok(check_bundle(bytes, public_key, None)?.preview())
+    preview_for(crate::BOARD, bytes, public_key)
+}
+
+/// The same for a board named at run time, see `verify_selected`.
+pub fn preview_for(board: &str, bytes: &[u8], public_key: &[u8; 32]) -> Result<Preview, Error> {
+    Ok(check_bundle(board, bytes, public_key, None)?.preview())
 }
 
 /// Signed bytes preserved for the privileged maintenance admission path.
@@ -91,10 +96,11 @@ pub fn verify_for_admission<'a>(
     schema: u32,
     floor: u64,
 ) -> Result<SignedBundle<'a>, Error> {
-    check_bundle(bytes, public_key, Some((schema, floor)))
+    check_bundle(crate::BOARD, bytes, public_key, Some((schema, floor)))
 }
 
 fn check_bundle<'a>(
+    board: &str,
     bytes: &'a [u8],
     public_key: &[u8; 32],
     admission: Option<(u32, u64)>,
@@ -112,7 +118,7 @@ fn check_bundle<'a>(
     let (signature, mut tail) = tail.split_at_checked(SIGNATURE).ok_or(Error::Invalid)?;
     let parsed = match admission {
         Some((schema, floor)) => verify(manifest, signature, public_key, schema, floor)?,
-        None => verify_manifest(manifest, signature, public_key)?,
+        None => verify_manifest_for(board, manifest, signature, public_key)?,
     };
     let mut payloads = Vec::with_capacity(parsed.files.len());
     for entry in &parsed.files {
@@ -156,6 +162,25 @@ mod tests {
         assert_eq!(standalone.epoch, manifest.epoch);
         assert_eq!(standalone.schema_min, manifest.schema_min);
         assert_eq!(standalone.schema_max, manifest.schema_max);
+        for board in crate::BOARDS {
+            let result = super::preview_for(board, &bundle, &public);
+            assert_eq!(result.is_ok(), board == crate::BOARD);
+        }
+        let (selected, board) = crate::verify_selected(&raw, &signed, &public).unwrap();
+        assert_eq!((selected.epoch, board), (manifest.epoch, crate::BOARD));
+        assert!(crate::verify_selected(&raw, &signed, &[0; 32]).is_err());
+        let mut other = manifest.clone();
+        other.board = crate::BOARDS
+            .into_iter()
+            .find(|board| *board != crate::BOARD)
+            .unwrap()
+            .into();
+        let other_raw = serde_json::to_vec(&other).unwrap();
+        let other_signed = key
+            .sign(&crate::signing_bytes(&other_raw).unwrap())
+            .to_bytes();
+        let (_, board) = crate::verify_selected(&other_raw, &other_signed, &public).unwrap();
+        assert_eq!(board, other.board);
         let for_admission = verify_for_admission(&bundle, &public, schema, 0).unwrap();
         assert_eq!(for_admission.manifest, raw);
         assert_eq!(for_admission.signature, signed);
