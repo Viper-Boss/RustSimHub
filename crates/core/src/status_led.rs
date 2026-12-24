@@ -284,6 +284,41 @@ pub(crate) fn sms_read_flags(messages: &[rustsimhub_storage::SmsSummary]) -> Opt
             .collect(),
     )
 }
+/// The caller supplies only confirmed inbox UUIDs, never call IDs or notice
+/// keys. Persist one batch across all policy generations without looking up
+/// numbers or attributing an old SIM's delivery to the current line.
+pub(crate) fn persist_confirmed_sms(ids: &[String]) -> Result<()> {
+    if !enabled() {
+        return Err(Error::Busy);
+    }
+    persist_confirmed_sms_in(state(), Path::new(LEDGER), ids)
+}
+
+fn persist_confirmed_sms_in(state: &Mutex<State>, path: &Path, ids: &[String]) -> Result<()> {
+    // The forwarding lock is held. Never wait here for the observer.
+    let mut s = state.try_lock().map_err(|_| Error::Busy)?;
+    let ledger = s.ledger.as_mut().ok_or(Error::Busy)?;
+    let added: BTreeSet<_> = ids
+        .iter()
+        .filter(|id| !ledger.sms.contains(*id))
+        .cloned()
+        .collect();
+    if ledger.sms.len() + added.len() > 32768 {
+        return Err(Error::Busy);
+    }
+    ledger.sms.extend(added.iter().cloned());
+    s.dirty |= !added.is_empty();
+    // Even a previously observed mark may have failed its first flush.
+    if let Err(error) = flush(&mut s, path) {
+        let ledger = s.ledger.as_mut().ok_or(Error::Busy)?;
+        for id in added {
+            ledger.sms.remove(&id);
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
 pub fn read(id: &str, sms: bool) -> Result<()> {
     if !enabled() || !valid_id(id) {
         return Err(Error::Forbidden);

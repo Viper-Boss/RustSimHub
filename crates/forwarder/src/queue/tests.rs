@@ -139,6 +139,86 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
         .unwrap();
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, false));
     assert!(q.confirmed_sms_id(&claim).unwrap().is_none());
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("call is not an SMS"))
+            .unwrap(),
+        1
+    );
+}
+
+#[test]
+fn pruning_requires_durable_reads_after_owner_and_generation_checks() {
+    let (dir, mut q) = enabled();
+    let first = message();
+    let second = message();
+    for (seq, sms) in [(6, &first), (7, &second)] {
+        q.ingest(&binding(), 1, head(seq), Some(sms)).unwrap();
+        let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+        q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    }
+    let through = q.receipts(0, 1).unwrap()[0].seq.parse().unwrap();
+    let mut other = binding();
+    other.owner_generation += 1;
+    let unexpected = |_: &[String]| panic!("unauthorized read mark");
+    assert!(matches!(
+        q.prune_terminal(&other, 1, through, unexpected),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        q.prune_terminal(&binding(), 0, through, unexpected),
+        Err(Error::Stale)
+    ));
+    assert!(matches!(
+        q.prune_terminal(&binding(), 1, -1, unexpected),
+        Err(Error::Invalid)
+    ));
+    assert_eq!(q.prune_terminal(&binding(), 1, 0, unexpected).unwrap(), 0);
+    assert!(matches!(
+        q.prune_terminal(&binding(), 1, through, |ids| {
+            assert_eq!(ids, std::slice::from_ref(&first.id));
+            Err(Error::Busy)
+        }),
+        Err(Error::Busy)
+    ));
+    drop(q);
+    let mut q = Queue::open(dir.path(), binding()).unwrap();
+    assert!(q.claim(&binding(), 1, LineEpoch(2)).unwrap().is_none());
+    assert_eq!(q.sms_delivery(&first.id).unwrap(), (true, false));
+    assert_eq!(q.sms_delivery(&second.id).unwrap(), (true, false));
+    // A crash or SQL failure after the ledger write must also be retryable.
+    q.conn
+        .execute_batch(
+            "CREATE TRIGGER abort_prune BEFORE DELETE ON jobs
+                           BEGIN SELECT RAISE(ABORT,'synthetic'); END;",
+        )
+        .unwrap();
+    let mut durable = std::collections::BTreeSet::new();
+    assert!(q
+        .prune_terminal(&binding(), 1, through, |ids| {
+            durable.extend(ids.iter().cloned());
+            Ok(())
+        })
+        .is_err());
+    assert!(durable.contains(&first.id));
+    assert_eq!(q.sms_delivery(&first.id).unwrap(), (true, false));
+    q.conn.execute_batch("DROP TRIGGER abort_prune").unwrap();
+    let mut saved = vec![];
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, through, |ids| {
+            saved.extend_from_slice(ids);
+            Ok(())
+        })
+        .unwrap(),
+        1
+    );
+    assert_eq!(saved, std::slice::from_ref(&first.id));
+    assert_eq!(q.sms_delivery(&first.id).unwrap(), (false, false));
+    assert_eq!(q.sms_delivery(&second.id).unwrap(), (true, false));
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, through, unexpected)
+            .unwrap(),
+        0
+    );
 }
 
 #[test]
@@ -228,7 +308,11 @@ fn receipt_failure_is_atomic_optional_and_follows_retention() {
         )
         .unwrap();
     assert!(q.receipts(0, 1).unwrap()[0].failure_reason.is_none());
-    assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 1);
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("no confirmed SMS"))
+            .unwrap(),
+        1
+    );
     let count: i64 = q
         .conn
         .query_row("SELECT count(*) FROM receipt_failure", [], |row| row.get(0))
@@ -612,7 +696,11 @@ fn disabling_cancels_only_unsent_and_fences_late_result() {
         .unwrap();
     assert!(q.claim(&binding(), 3, LineEpoch(2)).unwrap().is_none());
     assert_eq!(q.status().unwrap().unknown, 1);
-    assert_eq!(q.prune_terminal(&binding(), 3, i64::MAX).unwrap(), 1);
+    assert_eq!(
+        q.prune_terminal(&binding(), 3, i64::MAX, |_| panic!("cancelled job"))
+            .unwrap(),
+        1
+    );
     assert_eq!(q.receipts(0, 32).unwrap()[0].state, State::Unknown);
 }
 #[test]
@@ -786,7 +874,11 @@ fn receipt_capacity_rejects_new_jobs_and_owner_pruning_never_removes_unknown() {
     assert_eq!(q.status().unwrap().unknown, 1);
     assert_eq!(q.status().unwrap().queued, 0);
     assert_eq!(
-        q.prune_terminal(&binding(), 1, i64::MAX).unwrap(),
+        q.prune_terminal(&binding(), 1, i64::MAX, |ids| {
+            assert_eq!(ids.len(), MAX_RECEIPTS - 1);
+            Ok(())
+        })
+        .unwrap(),
         MAX_RECEIPTS - 1
     );
     assert_eq!(q.receipts(0, 32).unwrap()[0].id, claim.id);
@@ -1015,7 +1107,11 @@ fn wrong_attempt_cannot_ack_or_prune_unconfirmed_payload() {
     ));
     c.attempt_id = old;
     q.finish(&binding(), &c, State::Unknown).unwrap();
-    assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 0);
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("no confirmed SMS"))
+            .unwrap(),
+        0
+    );
     let payload: Option<String> = q
         .conn
         .query_row("SELECT request FROM jobs", [], |r| r.get(0))
@@ -1353,7 +1449,11 @@ fn synthetic_test_is_single_target_idempotent_and_survives_pruning_and_restart()
         })
         .unwrap();
     assert_eq!(q.sms_delivery(&test_id).unwrap(), (false, false));
-    assert_eq!(q.prune_terminal(&binding(), 1, i64::MAX).unwrap(), 0);
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("no confirmed SMS"))
+            .unwrap(),
+        0
+    );
     drop(q);
     let mut q = Queue::open(d.path(), binding()).unwrap();
     assert_eq!(
@@ -1373,7 +1473,11 @@ fn synthetic_test_is_single_target_idempotent_and_survives_pruning_and_restart()
         q.enqueue_test(&binding(), 1, &request, TARGET, LineEpoch(2)),
         Err(Error::Stale)
     ));
-    assert_eq!(q.prune_terminal(&binding(), 2, i64::MAX).unwrap(), 1);
+    assert_eq!(
+        q.prune_terminal(&binding(), 2, i64::MAX, |_| panic!("synthetic test"))
+            .unwrap(),
+        1
+    );
     assert!(q.test_receipt(&binding(), &request).unwrap().is_none());
     assert!(q
         .enqueue_test(&binding(), 1, &request, TARGET, LineEpoch(2))
@@ -1395,7 +1499,11 @@ fn synthetic_test_has_a_bounded_generation_history_and_keeps_unknown() {
     q.finish(&binding(), &claim, State::Unknown).unwrap();
     q.configure(&binding(), 1, &id(), policy(), head(5))
         .unwrap();
-    assert_eq!(q.prune_terminal(&binding(), 2, i64::MAX).unwrap(), 63);
+    assert_eq!(
+        q.prune_terminal(&binding(), 2, i64::MAX, |_| panic!("synthetic test"))
+            .unwrap(),
+        63
+    );
     assert_eq!(
         q.test_receipt(&binding(), &claim.id)
             .unwrap()
@@ -1720,6 +1828,20 @@ fn notice_keys_remain_private_and_do_not_hide_sms_with_the_same_rule_id() {
         1
     );
     assert_eq!(enqueue(&mut q, daily).id, first.id);
+    for _ in 0..2 {
+        let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+        q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    }
+    let mut saved = vec![];
+    assert_eq!(
+        q.prune_terminal(&binding(), 1, i64::MAX, |ids| {
+            saved.extend_from_slice(ids);
+            Ok(())
+        })
+        .unwrap(),
+        3
+    );
+    assert_eq!(saved, [sms.id]);
 }
 
 #[test]

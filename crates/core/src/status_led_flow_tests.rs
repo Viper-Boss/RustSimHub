@@ -186,6 +186,90 @@ fn forwarded_sms_never_alerts_and_does_not_silence_a_missed_call() {
 }
 
 #[test]
+fn receipt_cleanup_waits_for_durable_reads_and_keeps_calls_manual() {
+    let mut d = Device::new();
+    let sms = d.sms(1);
+    let already = d.sms(2);
+    let missed = d.missed("unanswered");
+    d.after(0);
+    d.mark(true, &already);
+    let ids = [sms.clone(), already.clone()];
+    {
+        let _guard = d.state.lock().unwrap();
+        assert!(matches!(
+            persist_confirmed_sms_in(&d.state, &d.ledger(), &ids),
+            Err(Error::Busy)
+        ));
+    }
+    let bad = d.dir.path().join("absent/ledger");
+    // Even an in-memory positive mark needs to survive a failed prior flush.
+    assert!(persist_confirmed_sms_in(&d.state, &bad, &ids[1..]).is_err());
+    assert!(persist_confirmed_sms_in(&d.state, &bad, &ids).is_err());
+    {
+        let s = d.state.lock().unwrap();
+        assert!(s.dirty);
+        assert_eq!(s.ledger.as_ref().unwrap().sms, [already].into());
+    }
+    d.restart();
+    assert!(matches!(
+        persist_confirmed_sms_in(&d.state, &d.ledger(), &ids),
+        Err(Error::Busy)
+    ));
+    d.after(0);
+    persist_confirmed_sms_in(&d.state, &d.ledger(), &ids).unwrap();
+    // Retry after an interrupted prune, then a cold boot with no receipts.
+    persist_confirmed_sms_in(&d.state, &d.ledger(), &ids).unwrap();
+    d.boot = "next boot".into();
+    d.restart();
+    let copy = d.sms(1);
+    assert_ne!(copy, sms);
+    assert_eq!(d.after(0), with_base(CALL_ONLY));
+    assert_eq!(d.after(60), with_base(CALL_ONLY));
+    d.mark(false, &missed);
+    assert_eq!(d.after(0), [Color::Blue]);
+}
+
+#[test]
+fn pruning_an_old_delivery_never_marks_a_different_sim_read() {
+    let mut d = Device::new();
+    let old = d.sms(1);
+    let line = d
+        .handle()
+        .observe_line(LineObservation {
+            backend: d.boot.clone(),
+            fingerprint: Some([9; 32]),
+            status: LineStatus::Ready,
+        })
+        .unwrap()
+        .line;
+    let current = d
+        .handle()
+        .receive_sms(IncomingSms {
+            line,
+            source: "/org/freedesktop/ModemManager1/SMS/1#1".into(),
+            sender: "synthetic".into(),
+            timestamp: "synthetic-1".into(),
+            text: "message 1".into(),
+            data: vec![],
+        })
+        .unwrap()
+        .id;
+    assert_ne!(old, current);
+    persist_confirmed_sms_in(&d.state, &d.ledger(), &[old]).unwrap();
+    d.after(0);
+    assert_eq!(d.after(60), with_base(SMS_ONLY));
+    assert!(!d
+        .state
+        .lock()
+        .unwrap()
+        .ledger
+        .as_ref()
+        .unwrap()
+        .sms
+        .contains(&current));
+}
+
+#[test]
 fn failed_sms_and_missed_call_clear_independently_in_either_order() {
     for sms_first in [true, false] {
         let mut d = Device::new();
