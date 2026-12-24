@@ -480,7 +480,8 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         )?;
         let available = denied_io(fs2::available_space(web_upload::WEB_BACKUP_ROOT))?
             .min(denied_io(fs2::available_space("/opt/rustsimhub/versions"))?);
-        preflight_space(&Path::new("/").join(STATE), upload, available)?;
+        preflight_space(&Path::new("/").join(STATE), upload, available)
+            .inspect_err(|error| eprintln!("web preflight capacity: {error:?}"))?;
     }
     let mut active_timers = [false; 2];
     for ((timer, _), active) in TIMERS.into_iter().zip(&mut active_timers) {

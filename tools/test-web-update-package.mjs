@@ -148,6 +148,12 @@ console.log('PASS: upload space forecast, authoritative 507 rejection and fresh 
   await wait();
   assert.equal(state.calls.length,2);
   assert.match(element('-receipt').textContent,/已受理固件 1.123/);
+  const deadline = panel.watchUntil;
+  panel.watchUntil = 0;
+  panel.render();
+  assert.match(element('-state').textContent,/勿重复提交/);
+  assert.equal(element('-submit').disabled,true);
+  panel.watchUntil = deadline;
   assert.equal(state.calls[1].options.headers['X-RustSimHub-Update-Manifest'],manifest);
   assert.equal(element('-submit').disabled,true);
   await panel.submit();
