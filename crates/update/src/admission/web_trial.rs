@@ -405,6 +405,21 @@ fn discard_failed_confirmation() -> Result<()> {
     Ok(())
 }
 
+// Only before a journal entry or service action. A failed observation is
+// discarded, never renewed. No retry on a busy call, pending version,
+// upload validation, integrity failure, or after touching the application.
+fn sample_preflight<T>(phase: &'static str, mut sample: impl FnMut() -> Result<T>) -> Result<T> {
+    let first = sample();
+    if matches!(first, Err(Error::Busy)) {
+        eprintln!("web preflight {phase}: busy, resampling once");
+        std::thread::sleep(Duration::from_millis(250));
+        sample()
+    } else {
+        first
+    }
+    .inspect_err(|error| eprintln!("web preflight {phase}: {error:?}"))
+}
+
 fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
     if !rustsimhub_wire::UpdateUpload::valid_reference(request, manifest) {
         return Err(Error::Invalid);
@@ -413,18 +428,23 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         .stamp
         .is_some();
     if auto_confirm {
-        super::running::Root::observe_web_ap()?;
+        sample_preflight("root profile", super::running::Root::observe_web_ap)?;
     }
-    check_idle()?;
-    web_upload::check_web_upload(request, manifest)?;
-    let state = ReadOnlyState::observe()?;
+    check_idle().inspect_err(|error| eprintln!("web preflight calls: {error:?}"))?;
+    web_upload::check_web_upload(request, manifest)
+        .inspect_err(|error| eprintln!("web preflight package: {error:?}"))?;
+    let state = ReadOnlyState::observe()
+        .inspect_err(|error| eprintln!("web preflight ledger: {error:?}"))?;
     let (baseline, _, attempted, pending) = state.runtime_version()?;
     if attempted || pending {
         return Err(Error::Busy);
     }
     let baseline = baseline.to_owned();
     drop(state);
-    if !RuntimeObservation::observe()?.selected_version(&baseline, false)? {
+    if !sample_preflight("running baseline", || {
+        RuntimeObservation::observe()?.selected_version(&baseline, false)
+    })? {
+        eprintln!("web preflight running baseline: selection mismatch");
         return Err(Error::Busy);
     }
     let mut active_timers = [false; 2];
@@ -684,6 +704,35 @@ pub fn process_web_upload() -> Result<()> {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn preflight_only_resamples_a_busy_read_once() {
+        for (first, second, expected, calls) in [
+            (Err(Error::Busy), Ok(true), Ok(true), 2),
+            (Err(Error::Busy), Err(Error::Busy), Err(Error::Busy), 2),
+            (
+                Err(Error::Busy),
+                Err(Error::Integrity),
+                Err(Error::Integrity),
+                2,
+            ),
+            (Err(Error::Integrity), Ok(true), Err(Error::Integrity), 1),
+            (Err(Error::Denied), Ok(true), Err(Error::Denied), 1),
+            (Err(Error::Io), Ok(true), Err(Error::Io), 1),
+            (Ok(false), Ok(true), Ok(false), 1),
+        ] {
+            let mut n = 0;
+            let result = sample_preflight("test", || {
+                n += 1;
+                if n == 1 {
+                    first
+                } else {
+                    second
+                }
+            });
+            assert_eq!((result, n), (expected, calls));
+        }
+    }
 
     #[test]
     fn forwarding_waits_for_boot_and_reconciles_once_only_when_enabled() {
