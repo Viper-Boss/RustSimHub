@@ -6,6 +6,13 @@ const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)?v:{};
 const text=(v,max=64)=>typeof v==='string'&&v.trim()?v.trim().slice(0,max):null;
 const finite=v=>typeof v==='number'&&Number.isFinite(v)?v:null;
 const count=v=>Number.isSafeInteger(v)&&v>=0?v:null;
+// Only format for display. Signed epochs and update comparisons stay integers.
+export function firmwareNumber(epoch) {
+  return Number.isSafeInteger(epoch) && epoch > 0 ? '1.' + epoch : '';
+}
+export function firmwareVersion(sample) {
+  return firmwareNumber(sample?.firmware_epoch) || firmwareNumber(sample?.build_epoch);
+}
 const p2=n=>String(n).padStart(2,'0');
 export function stamp(d){return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())} ${p2(d.getHours())}:${p2(d.getMinutes())}:${p2(d.getSeconds())}`;}
 export function bytesText(n){n=finite(n);if(n===null||n<0)return '—';if(n<1e6)return `${(n/1e3).toFixed(0)} KB`;if(n<1e9)return `${(n/1e6).toFixed(1)} MB`;return `${(n/1e9).toFixed(n<1e10?2:1)} GB`;}
@@ -699,7 +706,7 @@ export class ConsoleDashboard{
  }
  renderSystem(value){const s=record(value),cpu=cpuPercent(this.prevTicks,s),kernelName=text(s.kernel,128),kernel=kernelName?`Linux ${kernelName}`:'—';this.prevTicks=s;this.system=s;this.systemAt=this.clock();
   this.renderWifi(networkView(this.sample,s.wifi).wifi);
-  this.$('c-model').textContent=text(s.model,48)||'型号未知';this.$('c-kernel').textContent=kernel;this.$('c-os').textContent=text(s.os,40)||'—';this.$('c-version').textContent=text(s.firmware_version,24)?`RustSimHub v${text(s.firmware_version,24)}`:'—';
+  this.$('c-model').textContent=text(s.model,48)||'型号未知';this.$('c-kernel').textContent=kernel;this.$('c-os').textContent=text(s.os,40)||'—';this.$('c-version').textContent=firmwareVersion(s)?'RustSimHub '+firmwareVersion(s):'—';
   this.$('c-nav-model').textContent=this.$('c-model').textContent;
   this.$('c-cores').textContent=count(s.cpu_cores)?`${s.cpu_cores} 核`:'—';this.$('c-mem-total').textContent=bytesText(s.memory_total_bytes);this.$('c-disk-total').textContent=bytesText(s.storage_total_bytes);
   this.$('c-cpu').textContent=cpu===null?(hasCpuCounters(s)?'采样中':'—'):`${cpu}%`;this.bar('c-cpu-bar',cpu);
@@ -710,7 +717,7 @@ export class ConsoleDashboard{
    `可用 ${bytesText(dataFree)} / ${bytesText(dataTotal)}`:'—';
   const temp=finite(s.temperature_c);this.$('c-temp').textContent=temp===null?'—':`${Math.round(temp)}°C`;if(temp!==null){this.temps.push(temp);this.temps=this.temps.slice(-SPARK);this.tempTimes.push(this.systemAt);this.tempTimes=this.tempTimes.slice(-SPARK);}this.drawTemp(temp);
   this.$('c-uptime').textContent=uptimeText(s.uptime_seconds);
-  const os=text(s.os,40)||'—',version=text(s.firmware_version,24)?`v${text(s.firmware_version,24)}`:'—',model=text(s.model,48)||'—';
+  const os=text(s.os,40)||'—',version=firmwareVersion(s)||'—',model=text(s.model,48)||'—';
   for(const [id,v] of [['c-hw-model',model],['c-hw-os',os],['c-hw-kernel',kernel],['c-hw-version',version],['c-hw-cores',count(s.cpu_cores)?`${s.cpu_cores} 核`:'—'],['c-ab-version',version],['c-ab-model',model],['c-ab-os',os],['c-ab-kernel',kernel],['c-hw-uptime',uptimeText(s.uptime_seconds)],['c-hw-cpu',cpu===null?'—':`${cpu}%`],['c-hw-load',finite(s.load_1m)===null?(count(s.cpu_cores)?`${s.cpu_cores} 核`:'—'):`负载 ${s.load_1m.toFixed(2)}`],['c-hw-mem',memUsed===null?'—':`${memUsed}%`],['c-hw-mem-d',memUsed===null?'—':`${bytesText(s.memory_total_bytes-s.memory_available_bytes)} / ${bytesText(s.memory_total_bytes)}`],['c-hw-disk',diskUsed===null?'—':`${diskUsed}%`],['c-hw-disk-d',diskUsed===null?'—':`${bytesText(s.storage_total_bytes-s.storage_free_bytes)} / ${bytesText(s.storage_total_bytes)}`],['c-hw-temp',temp===null?'—':`${Math.round(temp)}°C`]])this.$(id).textContent=v;
   this.$('c-mh-model').textContent=text(s.model,32)||'型号未知';this.$('c-mh-sub').textContent=[os,version].filter(v=>v!=='—').join(' / ')||'—';for(const [id,v,bar,p] of [['c-mh-cpu',cpu===null?'—':`${cpu}%`,'c-mh-cpu-b',cpu],['c-mh-mem',memUsed===null?'—':`${memUsed}%`,'c-mh-mem-b',memUsed],['c-mh-disk',diskUsed===null?'—':`${diskUsed}%`,'c-mh-disk-b',diskUsed]]){this.$(id).textContent=v;this.bar(bar,p);}this.$('c-mh-temp').textContent=temp===null?'—':`${Math.round(temp)}°C`;
   this.ring('c-hw-cpu-ring',cpu);this.ring('c-hw-mem-ring',memUsed);this.ring('c-hw-disk-ring',diskUsed);this.ring('c-hw-temp-ring',temp===null?null:temp/85*100);}

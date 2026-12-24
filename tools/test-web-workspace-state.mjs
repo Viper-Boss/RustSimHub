@@ -5,7 +5,7 @@ import {readFile} from 'node:fs/promises';
 import vm from 'node:vm';
 
 const consoleCode=await readFile(new URL('../crates/edge/src/web/console.js', import.meta.url));
-const {PROCESS_NOTES,PROCESS_STATES,callView,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
+const {firmwareVersion,PROCESS_NOTES,PROCESS_STATES,callView,cpuPercent,displayOwnNumber,hasCpuCounters,networkView,signalLabel,usedPercent}=await import('data:text/javascript;base64,'+consoleCode.toString('base64'));
 const networkCode=await readFile(new URL('../crates/edge/src/web/network.js', import.meta.url));
 const {servingFrequencies}=await import('data:text/javascript;base64,'+networkCode.toString('base64'));
 const source = await readFile(new URL('../crates/edge/src/web/workspace/integration.js', import.meta.url), 'utf8');
@@ -80,7 +80,7 @@ function fixture(hold, Clock=Date, globals={}) {
   }
   const document = {getElementById:get, querySelector:get, createElement:node, documentElement:node()};
   document.querySelectorAll = () => [];
-  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, PROCESS_NOTES, PROCESS_STATES, callView, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
+  const DeviceIntegration = controller.runInNewContext({document, Date:Clock, clearTimeout, setTimeout, performance, firmwareVersion, PROCESS_NOTES, PROCESS_STATES, callView, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, signalLabel, usedPercent, servingFrequencies, location:{hostname:'modem.example'}, ...globals});
   const resettable = {reset:noop};
   const phase = name => { calls.push(name); return name === hold ? gate.promise : null; };
   const ui = Object.assign(Object.create(DeviceIntegration.prototype), {
@@ -592,9 +592,11 @@ const time = at => new Date(at).toLocaleTimeString('zh-CN',{hour12:false});
   assert.equal(boot.textContent,new Date(start-60000).toLocaleString('zh-CN'));
   for (const id of ['perfTime','settingsSample']) assert.equal(get(id).textContent,'采样于 '+time(start));
   assert.equal(get('hwKernel').textContent,'fixture-kernel');
-  assert.equal(get('settingsRelease').textContent,'固件 171');
-  assert.equal(get('settingsVersion').textContent,'固件 171 · 软件 v0.1.0');
-  assert.equal(get('hwVersion').textContent,'固件 171');
+  assert.equal(get('settingsRelease').textContent,'固件 1.171');
+  assert.equal(get('settingsVersion').textContent,'固件 1.171');
+  assert.match(get('heroSystem').textContent,/固件 1\.171/);
+  assert.doesNotMatch(get('heroSystem').textContent,/0\.1\.0|软件 v/);
+  assert.equal(get('hwVersion').textContent,'固件 1.171');
   assert.equal(get('settingsDeviceReading').textContent,'已读取');
   assert.equal(get('settingsTemperature').textContent,'39 °C');
   for(const [name,value] of [['Cpu','采样中'],['Memory','—'],['Storage','0%'],['Data','25%']]){
@@ -979,7 +981,7 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
     }
   }
   ui.renderSystem(sample);
-  assert.equal(get('settingsRelease').textContent,'固件 191');
+  assert.equal(get('settingsRelease').textContent,'固件 1.191');
   assert.equal(get('appSpaceFree').textContent,'48.0 MiB');
   assert.equal(get('appSpaceUsage').style.width,'62.5%');
   assert.equal(get('appSpaceTotal').textContent,'已用和系统预留合计 80.0 MiB / 128.0 MiB');
@@ -1004,7 +1006,7 @@ console.log('PASS GNSS read coalescing, ignored late replies, unmanaged source a
   assert.equal(get('appSpace').hidden,false);
   for(const free of [32*mib,32*mib-1,29*mib,0]){
     ui.renderSystem({...sample,firmware_epoch:192,app_storage_free_bytes:free});
-    assert.equal(get('settingsRelease').textContent,'固件 192');
+    assert.equal(get('settingsRelease').textContent,'固件 1.192');
     assert.match(get('appSpaceBudget').textContent,free===32*mib?/已达/:/还差/);
     assert.equal(get('perfAppBudget').textContent,get('appSpaceBudget').textContent);
     if(free===29*mib)assert.match(get('perfAppBudget').textContent,/还差 3.0 MiB/);
@@ -1973,7 +1975,7 @@ console.log('PASS Issue #310 (1): call detail closes on confirmed deletion, igno
 console.log('PASS Issue #310 (2): call number hydration isolated across SIM swaps, historical rows, session renewal, same-SIM recovery, 403 & backoff');
 
 {
-  const snapshot = new vm.Script(source.slice(source.indexOf('const applicationVersion ='), source.indexOf('function renderAppSpace(')) + '\nsafeSnapshot;').runInNewContext();
+  const snapshot = new vm.Script(source.slice(source.indexOf('const applicationVersion ='), source.indexOf('function renderAppSpace(')) + '\nsafeSnapshot;').runInNewContext({firmwareVersion});
   const fake = 'example-private-value';
   const result = snapshot({firmware_epoch:fake, phone:fake, ip:fake, temperature_c:78,
     app_storage_total_bytes:67108864, app_storage_free_bytes:33554432, memory_available_bytes:fake});

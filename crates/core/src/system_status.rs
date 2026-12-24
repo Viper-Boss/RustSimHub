@@ -214,6 +214,19 @@ fn build_epoch(raw: Option<&str>) -> Option<u64> {
     value.parse::<u64>().ok().filter(|epoch| *epoch > 0)
 }
 
+// The signed selection outranks the build fallback. Cargo versions describe
+// crates, not the firmware running on the device.
+fn release_version(selected: Option<u64>, build: Option<u64>) -> Option<String> {
+    selected.or(build).map(|iteration| format!("1.{iteration}"))
+}
+
+pub(crate) fn firmware_version() -> Option<String> {
+    release_version(
+        selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json")),
+        build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH")),
+    )
+}
+
 pub(crate) fn snapshot() -> Value {
     let stat = read_bounded(Path::new("/proc/stat")).unwrap_or_default();
     let mem = read_bounded(Path::new("/proc/meminfo")).unwrap_or_default();
@@ -225,11 +238,13 @@ pub(crate) fn snapshot() -> Value {
     let data_storage = storage_bytes(data);
     let app_storage = app_storage_bytes(Path::new("/opt/rustsimhub/selected"), data);
     let string = |path: &str| read_bounded(Path::new(path)).and_then(|t| clean(&t));
+    let selected = selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json"));
+    let build = build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH"));
     json!({
         "schema": 1,
-        "firmware_version": env!("CARGO_PKG_VERSION"),
-        "firmware_epoch": selected_epoch(Path::new("/opt/rustsimhub/selected/manifest.json")),
-        "build_epoch": build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH")),
+        "firmware_version": release_version(selected, build),
+        "firmware_epoch": selected,
+        "build_epoch": build,
         "model": string("/proc/device-tree/model"),
         "kernel": string("/proc/sys/kernel/osrelease"),
         "os": read_bounded(Path::new("/etc/os-release")).and_then(|t| pretty_name(&t)),
@@ -379,6 +394,16 @@ mod tests {
     }
 
     #[test]
+    fn firmware_uses_one_number_and_never_the_crate_version() {
+        assert_eq!(
+            release_version(Some(218), Some(219)).as_deref(),
+            Some("1.218")
+        );
+        assert_eq!(release_version(None, Some(219)).as_deref(), Some("1.219"));
+        assert_eq!(release_version(None, None), None);
+    }
+
+    #[test]
     fn build_epoch_accepts_only_positive_decimal_integers() {
         assert_eq!(build_epoch(None), None);
         for bad in [
@@ -462,7 +487,7 @@ mod tests {
         .into_iter()
         .collect();
         assert_eq!(keys, expected);
-        assert_eq!(value["firmware_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(value["firmware_version"], json!(firmware_version()));
         assert_eq!(
             value["build_epoch"],
             json!(build_epoch(option_env!("RUSTSIMHUB_BUILD_EPOCH")))

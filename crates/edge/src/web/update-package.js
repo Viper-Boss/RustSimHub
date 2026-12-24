@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {firmwareNumber} from './console.js';
 const MAX_BYTES = 24 * 1024 * 1024 + 8192 + 76;
 const RECHECK_MS = 3000;
 const WATCH_MS = 480000;
@@ -43,7 +44,7 @@ function terminal(receipt) {
 }
 
 function receiptText(receipt) {
-  const name = '固件 ' + receipt.epoch;
+  const name = '固件 ' + firmwareNumber(receipt.epoch);
   if (receipt.phase === 'confirmed') return name + ' 已安装并通过健康检查。';
   if (receipt.phase === 'restored') return name + ' 未完成安装，设备已恢复原版本。';
   if (receipt.phase === 'running') return '正在安装' + name + '，网页可能暂时断开。';
@@ -82,7 +83,7 @@ function checkedCleanup(value, retention) {
 }
 
 function names(versions) {
-  return '固件 ' + versions.map(version => version.epoch).join('、');
+  return '固件 ' + versions.map(version => firmwareNumber(version.epoch)).join('、');
 }
 
 function spaceLabel(value) {
@@ -253,7 +254,7 @@ export class UpdatePackage {
 
   confirmation(epoch) {
     const plan = this.forecast();
-    return '安装固件 ' + epoch + '？安装期间网页会短暂断开。' + (!plan ? ''
+    return '安装固件 ' + firmwareNumber(epoch) + '？安装期间网页会短暂断开。' + (!plan ? ''
       : '\n安装成功后保留' + names(plan.keeps) + '供回退'
         + (!plan.removes ? '。设备未报告清理范围，较旧的固件可能被清理。'
           : plan.removes.length ? '，清理' + names(plan.removes) + '。' : '，不清理其他固件。'));
@@ -276,21 +277,21 @@ export class UpdatePackage {
     this.previewButton.disabled = this.file.disabled;
     this.submitButton.disabled = !signedIn || busy || !version || tooOld || !this.canSubmit ||
       spaceBlocked || !!this.journalError;
-    this.submitButton.textContent = version && !tooOld ? '安装固件 ' + version : '安装更新';
+    this.submitButton.textContent = version && !tooOld ? '安装固件 ' + firmwareNumber(version) : '安装更新';
     this.queryButton.disabled = !signedIn || !!this.action || !!this.lookup;
     this.progress.hidden = !signedIn || !busy || (waiting && !this.lookup && this.now() >= this.watchUntil);
     this.result.hidden = !version;
-    this.epoch.textContent = version ? '固件 ' + version : '';
+    this.epoch.textContent = version ? '固件 ' + firmwareNumber(version) : '';
     this.schema.textContent = version ? this.candidate.schema_min + '–' + this.candidate.schema_max : '';
     this.space.textContent = required === null ? '设备尚未报告' :
       '可用 ' + spaceLabel(available) + ' / 需要 ' + spaceLabel(required);
     this.status.textContent = !signedIn ? '以所有者身份登录后即可更新。'
       : this.journalError || this.message || (waiting ? '设备正在处理更新，页面会自动查看结果。'
-      : !this.canSubmit ? (version ? '固件 ' + version + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
-      : tooOld ? '请选择版本高于 ' + floor + ' 的更新包。'
+      : !this.canSubmit ? (version ? '固件 ' + firmwareNumber(version) + ' 已验证。' : '') + (this.installStatus || '当前会话没有更新权限。')
+      : tooOld ? '请选择版本高于 ' + firmwareNumber(floor) + ' 的更新包。'
       : this.uploadSpaceRejected ? messages[507]
       : deficit > 0 ? '签名验证通过。上传暂存空间还差 ' + spaceLabel(deficit) + '，请刷新状态核对。'
-      : version ? '固件 ' + version + ' 已验证。安装时设备将核对剩余空间和回退条件。'
+      : version ? '固件 ' + firmwareNumber(version) + ' 已验证。安装时设备将核对剩余空间和回退条件。'
       : chosen && !validFile(chosen) ? '请选择有效的 .rshapp 更新包。'
       : '选择更新包后自动检查。');
     this.renderForecast();
@@ -317,7 +318,7 @@ export class UpdatePackage {
       const present = !listed || listed.some(backup => backup.manifest_sha256 === manifest_sha256);
       if (!present || this.now() >= expires) {
         this.backupDeletion = null;
-        this.message = present ? `尚未确认固件 ${epoch} 已删除，请刷新状态。` : `已删除固件 ${epoch}。`;
+        this.message = present ? `尚未确认固件 ${firmwareNumber(epoch)} 已删除，请刷新状态。` : `已删除固件 ${firmwareNumber(epoch)}。`;
       }
     }
     this.retention = {...retention, canDelete: value.can_delete_backup === true};
@@ -335,9 +336,9 @@ export class UpdatePackage {
     if (!show) return;
     const {current, backups, canDelete} = this.retention;
     const unlisted = this.cleanup?.unlisted ?? [], reclaimable = this.cleanup?.reclaimable ?? [];
-    this.currentVersion.textContent = '当前固件 ' + current.epoch;
+    this.currentVersion.textContent = '当前固件 ' + firmwareNumber(current.epoch);
     const pending = this.backupDeletion;
-    this.retentionState.textContent = pending ? '正在核对固件 ' + pending.epoch + ' 的删除结果。'
+    this.retentionState.textContent = pending ? '正在核对固件 ' + firmwareNumber(pending.epoch) + ' 的删除结果。'
       : !backups.length ? '暂无备用固件。'
       : !canDelete ? '请以所有者身份登录后删除备用固件。' : '备用固件';
     this.scopeLine.textContent = !this.cleanup ? '设备未报告自动清理范围。'
@@ -348,11 +349,11 @@ export class UpdatePackage {
     const sizes = new Map(unlisted.map(slot => [slot.version, slot.bytes]));
     const entry = backup => {
       const row = this.document.createElement('li');
-      row.textContent = '固件 ' + backup.epoch + (sizes.has(backup) ? '，约 ' + spaceLabel(sizes.get(backup)) : '');
+      row.textContent = '固件 ' + firmwareNumber(backup.epoch) + (sizes.has(backup) ? '，约 ' + spaceLabel(sizes.get(backup)) : '');
       const remove = this.document.createElement('button');
       remove.type = 'button';
       remove.className = 'pg-btn danger';
-      remove.textContent = '删除固件 ' + backup.epoch;
+      remove.textContent = '删除固件 ' + firmwareNumber(backup.epoch);
       remove.disabled = !canDelete || !!this.journalError || !!this.lookup || !!this.action || this.waiting() || !!pending;
       remove.onclick = () => this.removeBackup(backup);
       row.append(remove);
@@ -446,7 +447,7 @@ export class UpdatePackage {
       this.render();
       return;
     }
-    const action = this.begin('正在提交固件 ' + epoch + '…');
+    const action = this.begin('正在提交固件 ' + firmwareNumber(epoch) + '…');
     this.reconnected = false;
     try {
       const response = file ? await this.upload('submit', action, file, {
@@ -550,7 +551,7 @@ export class UpdatePackage {
       if (this.lookup === lookup) {
         this.lookup = null;
         if (this.backupDeletion && this.now() >= this.backupDeletion.expires) {
-          this.message = `固件 ${this.backupDeletion.epoch} 的删除结果待核对，请刷新状态。`;
+          this.message = `固件 ${firmwareNumber(this.backupDeletion.epoch)} 的删除结果待核对，请刷新状态。`;
           this.backupDeletion = null;
         }
         if ((this.waiting() && this.now() < this.watchUntil) || this.syncingRetention() || this.backupDeletion) {
@@ -567,7 +568,7 @@ export class UpdatePackage {
     const unlisted = !!this.cleanup?.unlisted.some(slot => slot.version === backup);
     if (!this.token() || this.journalError || this.lookup || this.action || this.waiting() || this.syncingRetention() || this.backupDeletion || !this.retention?.canDelete
       || !(unlisted || this.retention.backups.includes(backup))) return;
-    const label = (unlisted ? '旧固件 ' : '备用固件 ') + backup.epoch;
+    const label = (unlisted ? '旧固件 ' : '备用固件 ') + firmwareNumber(backup.epoch);
     if (!this.confirm('永久删除' + label + '？')) return;
     const action = this.begin('正在请求删除' + label + '…');
     this.backupDeletion = {...backup, unlisted, expires: this.now() + 91000};

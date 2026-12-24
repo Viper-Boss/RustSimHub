@@ -11,7 +11,7 @@ import { DailyPhone, checkedCallOperation } from '/phone.js';
 import { SmsManager, smsBodyText } from '/sms-management.js';
 import { HistoryArchive } from './history.js';
 import { CallTest } from '/call-test.js';
-import { airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
+import { firmwareVersion, airsimPairingLifetime, callView, checkedAirsimStatus, cpuPercent, displayOwnNumber, hasCpuCounters, networkView, otpOf, PROCESS_NOTES, PROCESS_STATES, smsTime, transientReadError, usedPercent } from '/console.js';
 import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal, apWifiScanJournal } from '/ap-wifi.js';
@@ -30,9 +30,10 @@ const $ = selector => selector.startsWith('.') || selector.startsWith('[') || se
 const $$ = selector => [...document.querySelectorAll(selector)];
 const text = (value, fallback = '—') => typeof value === 'string' && value.trim() ? value.trim() : fallback;
 const finite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
-const applicationVersion = sample => Number.isSafeInteger(sample?.firmware_epoch) && sample.firmware_epoch > 0
-  ? '固件 '+sample.firmware_epoch
-  : Number.isSafeInteger(sample?.build_epoch) && sample.build_epoch > 0 ? '固件 '+sample.build_epoch : null;
+const applicationVersion = sample => {
+  const version = firmwareVersion(sample);
+  return version ? '固件 '+version : null;
+};
 
 // Only typed numeric readings enter the shareable view. No screen capture,
 // DOM cloning or free-form diagnostic strings from devices.
@@ -44,7 +45,7 @@ function safeSnapshot(sample) {
     Number.isSafeInteger(free) ? number(free, ' MiB', 1048576, total) : '—';
   const app = capacity(s.app_storage_total_bytes, s.app_storage_free_bytes);
   const rows = [
-    ['应用版本', applicationVersion(s) || '—'],
+    ['固件版本', firmwareVersion(s) || '—'],
     ['运行时间', number(s.uptime_seconds, ' 分钟', 60)],
     ['温度', number(s.temperature_c, ' °C', 1, 150)],
     ['可用内存', capacity(s.memory_total_bytes, s.memory_available_bytes)],
@@ -2752,11 +2753,10 @@ export class DeviceIntegration {
     $('hwUptime').textContent = $('.hero-footer strong').textContent = uptimeText;
     const model = text(s.model,'RustSimHub 设备');
     renderAppSpace(s);
-    const app = applicationVersion(s), software = text(s.firmware_version,'');
-    const softwareVersion = software ? '软件 v'+software : '';
+    const app = applicationVersion(s);
     $('settingsRelease').textContent = app || (sample ? '固件版本未报告' : '固件待读取');
     $('settingsVersion').textContent = sample ?
-      [app || '固件版本未报告',softwareVersion].filter(Boolean).join(' · ') :
+      (app || '固件版本未报告') :
       '暂未读取到版本。';
     $('hwModel').textContent = sample ? model : '—';
     $('heroModel').textContent = $('.workspace-card strong').textContent = model;
@@ -2765,7 +2765,7 @@ export class DeviceIntegration {
     $('hwVersion').textContent = sample ? app || '未报告' : '—';
     $('.sidebar-footer b').textContent = app || '固件版本未知';
     $('heroSystem').textContent = !sample ? '系统读数更新失败' :
-      [text(s.os,''),app,softwareVersion].filter(Boolean).join(' · ') || '系统信息未提供';
+      [text(s.os,''),app].filter(Boolean).join(' · ') || '系统信息未提供';
     $('.hero-footer span:nth-child(2) strong').textContent = uptimeValid ?
       new Date(at-s.uptime_seconds*1000).toLocaleString('zh-CN') : '—';
     const settingsValues = { '设备型号':$('hwModel').textContent,'在线核心':cores,'操作系统':$('hwOs').textContent,
@@ -5264,8 +5264,7 @@ export class DeviceIntegration {
         this.smsCapability={epoch,pending:false,disabled:health.messaging_api===false};
         this.onSmsChange?.();
         $('testReport').textContent = [health.ok === true ? '设备健康检查通过' : '设备健康状态未确认',
-          'SIM：'+(LINE[line.status] || '状态未知'),'运行版本：'+(applicationVersion(system) || '未报告'),
-          '软件版本：'+text(system.firmware_version,'未知')].join('\n');
+          'SIM：'+(LINE[line.status] || '状态未知'),'固件版本：'+(firmwareVersion(system) || '未报告')].join('\n');
       } else if (kind === 'forwarding') {
         await this.quickTest.run();
       } else if (kind === 'sms' || phone) {

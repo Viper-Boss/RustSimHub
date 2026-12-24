@@ -73,11 +73,11 @@ function fixture({native = false, storage = tabStorage(), pin = 'c'.repeat(64)} 
   assert.match(element('-state').textContent,/验证失败/);
   state.preview=preview;
   await element('-preview').onclick();
-  assert.equal(element('-submit').textContent,'安装固件 123');
+  assert.equal(element('-submit').textContent,'安装固件 1.123');
   assert.equal(element('-submit').disabled,true,'a verified preview alone is not install authorization');
   await panel.query();
   assert.equal(element('-submit').disabled,false);
-  assert.equal(element('-epoch').textContent,'固件 123');
+  assert.equal(element('-epoch').textContent,'固件 1.123');
   assert.equal(element('-schema').textContent,'6–6');
   assert.equal(state.calls.at(-1).options.body,initialFile);
   assert.equal(state.calls.at(-1).options.headers.Authorization,'Bearer ' + state.token);
@@ -147,7 +147,7 @@ console.log('PASS: upload space forecast, authoritative 507 rejection and fresh 
   await panel.submit();
   await wait();
   assert.equal(state.calls.length,2);
-  assert.match(element('-receipt').textContent,/已受理固件 123/);
+  assert.match(element('-receipt').textContent,/已受理固件 1.123/);
   assert.equal(state.calls[1].options.headers['X-RustSimHub-Update-Manifest'],manifest);
   assert.equal(element('-submit').disabled,true);
   await panel.submit();
@@ -159,13 +159,13 @@ console.log('PASS: upload space forecast, authoritative 507 rejection and fresh 
   assert.match(element('-receipt').textContent,/正在安装/);
   state.receipt={...state.receipt,phase:'confirmed'};
   await tick();
-  assert.match(element('-receipt').textContent,/固件 123 已安装并通过健康检查/);
+  assert.match(element('-receipt').textContent,/固件 1.123 已安装并通过健康检查/);
   assert.equal(element('-progress').hidden,true);
   assert.equal(element('-current').textContent,'正在核对固件版本');
   state.retention={format:1,current:version(123,'b'),backups:[version(121,'a')]};
   await tick();
-  assert.equal(element('-current').textContent,'当前固件 123');
-  assert.equal(element('-backups').children[0].button.textContent,'删除固件 121');
+  assert.equal(element('-current').textContent,'当前固件 1.123');
+  assert.equal(element('-backups').children[0].button.textContent,'删除固件 1.121');
   assert.equal(state.requests.some(command=>command.op==='discard_update_upload'),false);
   state.statusError={coreCode:'unsupported'};
   await panel.query();
@@ -206,7 +206,7 @@ console.log('PASS: browser fetch and confirmation use the Window receiver.');
   const backup=version(121,'c');
   state.retention={format:1,current:version(123,'d'),backups:[backup]};
   await panel.query();
-  assert.equal(element('-current').textContent,'当前固件 123');
+  assert.equal(element('-current').textContent,'当前固件 1.123');
   assert.equal(element('-backups').children[0].button.disabled,true);
   state.canDelete=true;
   await panel.query();
@@ -219,7 +219,7 @@ console.log('PASS: browser fetch and confirmation use the Window receiver.');
   state.retention={...state.retention,backups:[]};
   await tick();
   assert.equal(element('-backups').children.length,0);
-  assert.match(element('-state').textContent,/已删除固件 121/);
+  assert.match(element('-state').textContent,/已删除固件 1.121/);
   assert.equal(state.receipt.phase,'restored');
   assert.equal(element('-discard'),undefined);
 }
@@ -235,24 +235,24 @@ console.log('PASS: backup deletion remains a separate confirmed action and only 
   await panel.query();
   await select({name:'release.rshapp',size:10*MiB});
   // An updater without a report still states the rollback versions.
-  assert.equal(element('-fallback').textContent,'固件 122、121');
+  assert.equal(element('-fallback').textContent,'固件 1.122、1.121');
   assert.equal(element('-cleanup').textContent,'设备尚未报告');
   assert.equal(element('-free').textContent,'设备尚未报告');
   assert.match(element('-scope').textContent,/未报告/);
   assert.equal(element('-submit').disabled,false);
   state.consent=false;
   await panel.submit();
-  assert.match(state.asked,/保留固件 122、121供回退。设备未报告清理范围/);
+  assert.match(state.asked,/保留固件 1.122、1.121供回退。设备未报告清理范围/);
 
   const report={format:1,current,rotates_out:{version:older,bytes:8*MiB},reclaimable:[slot(118,'5',6)],
     unlisted:[slot(117,'6')],omitted:0};
   state.cleanup=report;
   await panel.query();
-  assert.equal(element('-cleanup').textContent,'固件 118、120，约 14.00 MiB');
+  assert.equal(element('-cleanup').textContent,'固件 1.118、1.120，约 14.00 MiB');
   assert.equal(element('-free').textContent,'约 44.00 MiB');
-  assert.match(element('-scope').textContent,/可自动清理：固件 118。/);
+  assert.match(element('-scope').textContent,/可自动清理：固件 1.118。/);
   await panel.submit();
-  assert.match(state.asked,/保留固件 122、121供回退，清理固件 118、120。/);
+  assert.match(state.asked,/保留固件 1.122、1.121供回退，清理固件 1.118、1.120。/);
   assert.equal(state.calls.length,1,'declining the plan uploads nothing');
 
   // A report for another version, a kept version or missing sizes is not shown.
@@ -269,14 +269,14 @@ console.log('PASS: backup deletion remains a separate confirmed action and only 
   assert.equal(element('-unlisted').hidden,false);
   state.consent=true;
   await element('-unlisted').children[0].button.onclick();
-  assert.match(state.asked,/永久删除旧固件 117/);
+  assert.match(state.asked,/永久删除旧固件 1.117/);
   assert.deepEqual(state.requests.at(-1),{op:'delete_update_backup',backup:version(117,'6')});
   state.cleanup=undefined;
   await tick();
   assert.doesNotMatch(element('-state').textContent,/已删除/,'a missing report proves nothing');
   state.cleanup={...report,unlisted:[]};
   await tick();
-  assert.match(element('-state').textContent,/已删除固件 117/);
+  assert.match(element('-state').textContent,/已删除固件 1.117/);
   assert.equal(element('-unlisted').hidden,true);
 
   state.retention={format:1,current,backups:[newer]};

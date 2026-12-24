@@ -65,6 +65,8 @@ function fixture(status = base) {
   state.status = ready;
   await tick();
   assert.equal(get('-badge-label').textContent,'更新');
+  assert.equal(get('-title').textContent,'固件 1.210');
+  assert.equal(get('-phone-badge').attributes.title,'更新到固件 1.210');
   assert.equal(get('-phone-badge-label').textContent,'更新');
   assert.ok(!get('-badge-ring').classList.has('active'));
   assert.equal(get('-install').hidden,false);
@@ -110,7 +112,7 @@ console.log('PASS: the ring follows the download and one click installs the veri
 console.log('PASS: settings show only confirmed values and a manual download needs a click.');
 
 for (const [status,text] of [[{...base,wifi:false},/不会使用蜂窝/],[{...base,failed:true},/连不上/],
-  [{...base,preview_only:211},/测试版 211/],[{...downloading,phase:'error',error:'signature'},/签名验证未通过/],
+  [{...base,preview_only:211},/测试版 1.211/],[{...downloading,phase:'error',error:'signature'},/签名验证未通过/],
   [{...downloading,phase:'error',error:'space'},/空间不足/],[{...downloading,via:'bt'},/BT 网络/]]) {
   const {get} = fixture(status);
   await wait();

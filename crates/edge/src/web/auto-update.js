@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {firmwareNumber} from './console.js';
 const ENDPOINT = '/api/update/v1/auto';
 const BUSY_MS = 4000;
 const IDLE_MS = 60000;
@@ -34,7 +35,7 @@ function describe(status) {
   if (status.phase === 'available') return '发现新版本，尚未下载。';
   if (!status.wifi) return '连接 Wi-Fi 后检查更新，不会使用蜂窝流量。';
   if (status.failed) return '暂时连不上更新来源，稍后会自动重试。';
-  if (status.preview_only) return `没有新的正式版。测试版 ${status.preview_only} 可在设置中选择接收。`;
+  if (status.preview_only) return `没有新的正式版。测试版 ${firmwareNumber(status.preview_only)} 可在设置中选择接收。`;
   return status.checked ? '已是最新版本。' : '开机后会自动检查更新。';
 }
 
@@ -104,13 +105,13 @@ export class AutoUpdate {
       arc.setAttribute('stroke-dasharray', `${(installing ? 0.3 : part) * LENGTH} ${LENGTH}`);
     }
     const percent = status.total ? Math.floor(status.done / status.total * 100) : 0;
-    const label = installing ? '正在安装更新' : downloading ? `正在下载更新 ${percent}%` : `更新到固件 ${status.epoch}`;
+    const label = installing ? '正在安装更新' : downloading ? `正在下载更新 ${percent}%` : `更新到固件 ${firmwareNumber(status.epoch)}`;
     for (const badge of this.badges) {
       badge.label.textContent = ready ? '更新' : '';
       badge.button.setAttribute('aria-label', label);
       badge.button.setAttribute('title', label);
     }
-    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '自动更新' : '固件 ' + status.epoch;
+    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '自动更新' : '固件 ' + firmwareNumber(status.epoch);
     this.state.textContent = installing ? '正在安装，网页可能暂时断开。' :
       blocked ? (this.installer.receipt?.phase === 'restored' ? '已回退到原版本，请等待更高版本。' : '此版本已处理，请检查更新。') :
       this.message || describe(status);
