@@ -21,6 +21,7 @@ const RULES = {
   cpu:{name:'处理器',high:v=>step(`最近 10 分钟平均占用 ${v}%`,'到进程管理查看占用高的程序。持续不降时可重启设备。','processes',true)},
   memory:{name:'运行内存',high:v=>step(`已用 ${v}%`,'到进程管理查看内存占用。持续不降时可重启设备。','processes',true)},
   temperature:{name:'设备温度',high:v=>step(`当前 ${v} °C`,'把设备移到通风处，避开热源和密闭空间。','hardware',true)},
+  power:{name:'疑似高耗电',hot_load:v=>step(`连续 5 次采样温度达到 75 °C 或以上，CPU 平均占用 ${v}%`,'此提示根据温度和负载判断，未测量实际功耗。检查散热，若没有通话、升级或其他任务，请查看进程占用。','processes',true)},
   system_storage:{name:'系统盘',high:v=>step(`已用 ${v}%`,'系统盘由固件管理，请不要手动删除系统文件。更新前先导出诊断报告。','settings')},
   data_storage:{name:'数据分区',high:v=>step(`已用 ${v}%`,'删除不再需要的短信和通话记录。旧安装包由更新程序清理。','messages',true)},
   clock:{name:'设备时间',unsynced:()=>step('尚未完成校时','连接可上网的网络并等待几分钟。校时前不会发送保号提醒。','network')},

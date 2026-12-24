@@ -24,6 +24,14 @@ for (const [id,level,reason] of pairs) {
 }
 
 // Unknown, missing and malformed values never become "normal".
+{
+  const health = checkedHealth(reply(v => { v.checks = [{id:'power',area:'device',level:'warning',reason:'hot_load',value:81.2}]; }));
+  const [notice] = allNotices(health);
+  assert.match(notice.title,/疑似高耗电.*81\.2%/);
+  assert.match(notice.advice,/未测量实际功耗/);
+  assert.equal(notice.href,'processes');
+  assert.equal(healthReport(health).checks[0].reason,'hot_load');
+}
 for (const value of [null,{},{schema:2},{schema:1,checks:[],notices:[]},{schema:1,checks:[{id:'<b>'}],notices:[]}]) assert.equal(checkedHealth(value),null);
 {
   const health = checkedHealth(reply(v => { v.checks = [{id:'memory',area:'device',level:'warning',reason:'constructor',value:'<img>'},{id:'cpu',area:'device',level:'ok',reason:'ok'}]; v.notices=[]; }));

@@ -596,15 +596,41 @@ struct Hint {
     missed_calls: bool,
     ringing: bool,
 }
+impl Hint {
+    fn idle(&self) -> bool {
+        !(self.configuring || self.unread_sms || self.missed_calls || self.ringing)
+    }
+}
+
+// Keep observing the store once per second. Only coalesce identical inactive
+// runtime hints, and refresh well before the LED reader's ten-second expiry.
+// Never coalesce a transition or trust the result of a failed publish.
+fn publish_hint(
+    mut hint: Hint,
+    now: u64,
+    last_idle: Option<u64>,
+    write: impl FnOnce(&Hint) -> Result<()>,
+) -> Result<Option<u64>> {
+    let idle = hint.idle();
+    if idle && last_idle.is_some_and(|at| now.checked_sub(at).is_some_and(|age| age < 4_000)) {
+        return Ok(last_idle);
+    }
+    hint.expires_ms = now.saturating_add(10_000);
+    write(&hint)?;
+    Ok(idle.then_some(now))
+}
+
 fn publish(
     store: &rustsimhub_storage::Handle,
     forward: Option<&crate::forwarding::Controller>,
-) -> Result<()> {
+    last_idle: Option<u64>,
+) -> Result<Option<u64>> {
     let receipts = |ids: &[String]| forward.map(|f| f.sms_receipts(ids)).unwrap_or_default();
-    let mut hint = observe(state(), Path::new(LEDGER), store, receipts, Instant::now())?;
-    hint.expires_ms = uptime_ms()? + 10_000;
-    let bytes = serde_json::to_vec(&hint).map_err(|_| Error::Io)?;
-    atomic(&Path::new(INPUT).join("state.json"), &bytes, false)
+    let hint = observe(state(), Path::new(LEDGER), store, receipts, Instant::now())?;
+    publish_hint(hint, uptime_ms()?, last_idle, |hint| {
+        let bytes = serde_json::to_vec(hint).map_err(|_| Error::Io)?;
+        atomic(&Path::new(INPUT).join("state.json"), &bytes, false)
+    })
 }
 fn observe(
     state: &Mutex<State>,
@@ -637,7 +663,11 @@ fn observe(
     s.receipt_offset = if until == unread.len() { 0 } else { until };
     // Never nest the indicator and forwarding locks. This publisher is single-writer.
     drop(s);
-    let receipts = receipts(&unread[from..until]);
+    let receipts = if unread.is_empty() {
+        Vec::new()
+    } else {
+        receipts(&unread[from..until])
+    };
     let mut s = state.lock().map_err(|_| Error::Busy)?;
     let sms = reconcile_sms(&mut s, &unread, &snapshot.sms_copies, receipts, now)?;
     let (_, calls, changed) = indicators(s.ledger.as_mut().ok_or(Error::Io)?, &snapshot);
@@ -667,25 +697,81 @@ pub async fn run(
     }
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut last_idle = None;
     loop {
         tick.tick().await;
         let h = store.clone();
         // Optional hints expire on failure; they cannot stop calls or messaging.
-        let _ = tokio::task::spawn_blocking({
+        last_idle = tokio::task::spawn_blocking({
             let forward = forward.clone();
-            move || publish(&h, forward.as_ref())
+            move || publish(&h, forward.as_ref(), last_idle)
         })
-        .await;
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .flatten();
     }
 }
 pub async fn initialize(store: rustsimhub_storage::Handle) {
     if enabled() {
-        let _ = tokio::task::spawn_blocking(move || publish(&store, None)).await;
+        let _ = tokio::task::spawn_blocking(move || publish(&store, None, None)).await;
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_unchanged_idle_hints_are_coalesced() {
+        let idle = || Hint {
+            expires_ms: 0,
+            configuring: false,
+            unread_sms: false,
+            missed_calls: false,
+            ringing: false,
+        };
+        let mut last = None;
+        let mut expiries = Vec::new();
+        for now in (0..60_000).step_by(1_000) {
+            last = publish_hint(idle(), now, last, |h| {
+                expiries.push(h.expires_ms);
+                Ok(())
+            })
+            .unwrap();
+            assert!(expiries.last().unwrap() > &now);
+        }
+        assert_eq!(expiries.len(), 15);
+        assert_eq!(expiries[0], 10_000);
+        for alert in [
+            Hint {
+                ringing: true,
+                ..idle()
+            },
+            Hint {
+                configuring: true,
+                ..idle()
+            },
+            Hint {
+                unread_sms: true,
+                ..idle()
+            },
+            Hint {
+                missed_calls: true,
+                ..idle()
+            },
+        ] {
+            let active = publish_hint(alert, 57_000, last, |_| Ok(())).unwrap();
+            assert_eq!(active, None);
+            assert_eq!(
+                publish_hint(idle(), 58_000, active, |_| Ok(())).unwrap(),
+                Some(58_000)
+            );
+        }
+        assert!(publish_hint(idle(), 60_000, last, |_| Err(Error::Io)).is_err());
+        assert_eq!(
+            publish_hint(idle(), 1_000, last, |_| Ok(())).unwrap(),
+            Some(1_000)
+        );
+    }
     const SMS: &str = "11111111-1111-4111-8111-111111111111";
     const CALL: &str = "22222222-2222-4222-8222-222222222222";
     #[test]

@@ -19,6 +19,7 @@ const INTERVAL: u64 = 60;
 const GAP: u64 = INTERVAL * 5 / 2;
 const CAPACITY: usize = 1440;
 const MAX_POINTS: usize = 240;
+const WARM_C: f32 = 75.0;
 const HOUR: u64 = 3600;
 const METRICS: usize = 9;
 const FIELDS: [&str; METRICS] = [
@@ -256,6 +257,30 @@ impl Monitor {
             .collect();
         (known.len() >= 8).then(|| known.iter().sum::<f32>() / known.len() as f32)
     }
+
+    // Correlate raw (not chart-averaged) minute samples. This is a reason
+    // to investigate load, never an estimate of current draw or wattage.
+    fn hot_load(&self, now: u64) -> Option<f32> {
+        let mut latest = self.samples.iter().rev();
+        let mut newer = self.samples.back()?.at;
+        if now.checked_sub(newer)? > 90 {
+            return None;
+        }
+        let mut total = 0.0;
+        for i in 0..5 {
+            let sample = latest.next()?;
+            let cpu = sample.values[0]?;
+            if (i != 0 && !(45..=90).contains(&newer.checked_sub(sample.at)?))
+                || cpu < 70.0
+                || sample.values[2]? < WARM_C
+            {
+                return None;
+            }
+            total += cpu;
+            newer = sample.at;
+        }
+        Some(total / 5.0)
+    }
 }
 
 /// Tenths for percentages and degrees, whole bytes for rates.
@@ -373,7 +398,7 @@ fn evaluate(monitor: &Monitor, facts: &Facts) -> Vec<Value> {
         threshold(
             "temperature",
             system["temperature_c"].as_f64().map(|v| v as f32),
-            75.0,
+            WARM_C,
             90.0,
         ),
         threshold(
@@ -398,6 +423,16 @@ fn evaluate(monitor: &Monitor, facts: &Facts) -> Vec<Value> {
             check("clock", "device", "warning", "unsynced")
         },
     ];
+    if system["temperature_c"]
+        .as_f64()
+        .is_some_and(|v| v >= f64::from(WARM_C))
+    {
+        if let Some(cpu) = monitor.hot_load(facts.uptime) {
+            let mut row = check("power", "device", "warning", "hot_load");
+            row["value"] = rounded(cpu);
+            rows.push(row);
+        }
+    }
     rows.push(match monitor.samples.back() {
         None => check("sampling", "device", "unknown", "starting"),
         Some(last) if facts.uptime.saturating_sub(last.at) > GAP => {

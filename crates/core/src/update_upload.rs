@@ -29,10 +29,13 @@ const SPARE: &str = ".receiving";
 const COMPLETED: &str = "completed.json";
 const COMPLETED_NEXT: &str = ".completed.next";
 const UPLOAD_RESERVE_BYTES: u64 = 16 * 1024 * 1024;
+const PENDING_SWEEP: Duration = Duration::from_secs(5);
+const IDLE_SWEEP: Duration = Duration::from_secs(60);
 
 pub(crate) struct Inbox {
     directory: PathBuf,
     incoming: Arc<Semaphore>,
+    published: tokio::sync::Notify,
 }
 impl Inbox {
     #[cfg(test)]
@@ -59,6 +62,7 @@ impl Inbox {
         Self {
             directory,
             incoming: Arc::new(Semaphore::new(1)),
+            published: tokio::sync::Notify::new(),
         }
     }
 
@@ -125,24 +129,25 @@ impl Inbox {
     fn clean_finished(
         &self,
         phase: impl FnOnce(&UpdateUpload) -> Outcome<Option<UpdateRunPhase>>,
-    ) -> Outcome<()> {
+    ) -> Outcome<Duration> {
         let _permit = self.incoming.try_acquire().map_err(|_| "busy")?;
         self.clean_interrupted()?;
         let Some(record) = self.current()? else {
-            return Ok(());
+            return Ok(IDLE_SWEEP);
         };
         if !matches!(
             phase(&record.upload)?,
             Some(UpdateRunPhase::Confirmed | UpdateRunPhase::Restored)
         ) {
-            return Ok(());
+            return Ok(PENDING_SWEEP);
         }
         // This permit also covers upload replacement. The Root journal is
         // terminal for this exact upload, so maintenance no longer needs it.
         self.write_metadata(COMPLETED, COMPLETED_NEXT, &record)?;
         // Commit the small Owner-bound receipt before removing the payload.
         fs::remove_file(self.directory.join(RECEIPT)).map_err(|_| "inbox_unavailable")?;
-        sync_dir(&self.directory)
+        sync_dir(&self.directory)?;
+        Ok(IDLE_SWEEP)
     }
 
     fn write_metadata(
@@ -295,6 +300,8 @@ impl Inbox {
                 rustix::fs::renameat_with(CWD, &pending, CWD, accepted, RenameFlags::NOREPLACE)
                     .map_err(|_| "inbox_unavailable")?;
             }
+            // Wake the reaper even if syncing the newly visible slot fails.
+            self.published.notify_one();
             sync_dir(&self.directory)?;
             Ok(receipt(record))
         })();
@@ -310,15 +317,21 @@ pub(crate) async fn clean_finished_uploads(inbox: Option<Arc<Inbox>>) {
         std::future::pending::<()>().await;
         return;
     };
-    let mut tick = tokio::time::interval(Duration::from_secs(5));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
-        tick.tick().await;
-        let inbox = Arc::clone(&inbox);
-        let _ = tokio::task::spawn_blocking(move || {
-            inbox.clean_finished(|upload| run_phase(Path::new(UPDATE_RUN_PATH), 0, upload))
+        let worker = Arc::clone(&inbox);
+        let delay = tokio::task::spawn_blocking(move || {
+            worker.clean_finished(|upload| run_phase(Path::new(UPDATE_RUN_PATH), 0, upload))
         })
-        .await;
+        .await
+        .ok()
+        .and_then(Outcome::ok)
+        .unwrap_or(PENDING_SWEEP);
+        // notify_one retains a permit if publication races with this wait.
+        // Recheck periodically for interrupted work even without a publisher.
+        tokio::select! {
+            _ = inbox.published.notified() => {},
+            _ = tokio::time::sleep(delay) => {},
+        }
     }
 }
 
@@ -634,7 +647,7 @@ mod tests {
         fs::remove_file(&pending).unwrap();
         fs::write(&pending, b"partial").unwrap();
         fs::set_permissions(&pending, fs::Permissions::from_mode(0o600)).unwrap();
-        sweep().unwrap();
+        assert_eq!(sweep(), Ok(IDLE_SWEEP));
         assert!(!pending.exists());
         assert_eq!(fs::read(other).unwrap(), b"partial");
         sweep().unwrap();
@@ -768,6 +781,15 @@ mod tests {
             },
         };
         let old = inbox.publish(&first, b"a", phase, || Ok(())).unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            timeout(Duration::from_secs(1), inbox.published.notified())
+                .await
+                .unwrap();
+        });
         let accepted = inbox.directory.join(RECEIPT);
         let saved = fs::read(&accepted).unwrap();
         let mut run = UpdateRunRecord {
@@ -786,7 +808,7 @@ mod tests {
             Err("update_pending")
         );
         assert_eq!(inbox.publish(&first, b"a", phase, || Ok(())).unwrap(), old);
-        inbox.clean_finished(phase).unwrap();
+        assert_eq!(inbox.clean_finished(phase), Ok(PENDING_SWEEP));
         assert_eq!(fs::read(&accepted).unwrap(), saved);
         assert!(inbox.completed().unwrap().is_none());
         run.phase = UpdateRunPhase::Restored;
@@ -799,7 +821,7 @@ mod tests {
         let permit = inbox.incoming.try_acquire().unwrap();
         assert_eq!(inbox.clean_finished(phase), Err("busy"));
         drop(permit);
-        inbox.clean_finished(phase).unwrap();
+        assert_eq!(inbox.clean_finished(phase), Ok(IDLE_SWEEP));
         assert!(!accepted.exists());
         let completed = inbox.completed().unwrap().unwrap();
         assert_eq!(completed.upload, first.upload);

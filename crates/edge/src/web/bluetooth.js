@@ -59,6 +59,11 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
     $('bt-nas-binding-code').disabled=!ready || !!job || !binding || binding.pairings.length!==0 || codeTimer!==null;
     const revoke=$('bt-nas-binding-revoke');
     revoke.disabled=!ready || !!job || binding?.pairings.length!==1;
+    const standby=$('bt-nas-binding-standby');
+    if (standby) {
+      standby.hidden=binding?.pairings.length!==1;
+      standby.disabled=revoke.disabled || !binding?.enabled;
+    }
     if (legacyBinding) revoke.hidden=binding?.pairings.length!==1;
     $('bt-nas-binding-status').textContent=bindingMessage || (!ready?'请先验证所有者身份。':
       binding?.pairings.length?'已绑定一台 NasSimHub。':binding?'尚未绑定。':'请读取绑定状态。');
@@ -181,6 +186,10 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
         if (!current()) return;
         if (updated?.enabled !== true || updated.pcm_rate !== 8000) throw Error('设备未确认启用 NasSimHub 绑定');
       }
+      await issueCode(current);
+    });
+  };
+  async function issueCode(current) {
       const result=await nasAuth('airsim_open_pairing');
       if (!current() || !nasReady()) return;
       const relSeconds = Number.isSafeInteger(result?.expires_in_seconds) ? result.expires_in_seconds
@@ -191,8 +200,23 @@ export function bindBluetooth({$,auth,nasAuth,signedIn,sessionEpoch,login,confir
         ? (relSeconds > 0 && relSeconds <= 120 ? relSeconds * 1000 : 0)
         : Math.min(120000, result.expires_at * 1000 - clock());
       if (remaining<=0) throw Error('设备返回的配对码已过期');
-      bindingMessage='一次性配对码 '+result.code+'。请在 N1 输入。';
+      bindingMessage='一次性配对码 '+result.code+'。请在目标 NAS 输入，不要转发。';
       codeTimer=timers.setTimeout(() => { clearCode(); bindingMessage='配对码已过期，请刷新绑定状态。'; render(); },remaining);
+  }
+  const standby=$('bt-nas-binding-standby');
+  if (standby) standby.onclick=() => {
+    if (!nasReady() || job || binding?.pairings.length!==1 || !binding.enabled) return;
+    const id=binding.pairings[0].id;
+    if (!approve('确认主 NAS 已停用、没有通话或升级，且备用 NAS 已核验本机身份？原授权会立即失效。若接管失败，需手动重新配对。')) return;
+    return run('binding',async current => {
+      const status=await readBinding(current);
+      if (!current() || !status?.enabled || status.pairings[0]?.id!==id) return;
+      const reply=await nasAuth('airsim_revoke',{pairing_id:id});
+      if (!current()) return;
+      if (reply?.revoked!==true) throw Error('设备未确认解除绑定');
+      const after=await readBinding(current);
+      if (!current() || !after?.enabled || after.pairings.length) return;
+      await issueCode(current);
     });
   };
   $('bt-nas-binding-revoke').onclick=() => {
