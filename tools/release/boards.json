@@ -31,7 +31,7 @@
       {
         "id": "upgrade",
         "status": "verified",
-        "zh": "网页升级应用后逐台核对版本和网页资源。",
+        "zh": "升级应用后逐台核对版本和网页资源。",
         "en": "Application upgrades were checked stick by stick, including version and console files.",
         "evidence": [
           "docs/VALIDATION-APPLICATION-198.md"
@@ -161,8 +161,8 @@
       {
         "id": "upgrade",
         "status": "verified",
-        "zh": "网页升级应用后逐台核对版本和网页资源。必须使用 UFI001C 专用包，UFI003 的包会被拒绝。",
-        "en": "Application upgrades were checked stick by stick. Only UFI001C packages work; UFI003 packages are refused.",
+        "zh": "升级应用后逐台核对版本和网页资源。必须使用 UFI001C 专用包，UFI003 的包会被拒绝。210 及更早版本不能从网页安装更新包，需在设备本机安装。",
+        "en": "Application upgrades were checked stick by stick. Only UFI001C packages work; UFI003 packages are refused. Version 210 and earlier cannot install packages from the console; install them on the device itself.",
         "evidence": [
           "docs/VALIDATION-APPLICATION-198.md",
           "docs/VALIDATION-UFI001C-4GB-637-20261202.md"
