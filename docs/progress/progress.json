@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-24T20:48:16.690948+00:00",
+  "updated_at": "2026-12-24T21:48:17.839651+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -69,8 +69,8 @@
   "focus": {
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
-    "state": "正在执行；完成后附证据",
-    "description": "N1 的 API 和网页共用发行切换指针，167 的六件载荷已通过 ARM 更新器本机密钥演练和拒绝路径。实机安装等待授权。"
+    "state": "正在推进",
+    "description": "已验证短信送达回执清理前补写已读、设备与 NAS 升级空间预检、录音跨页刷新。实际低空间安装、重启和录音回放待实机验收。固定里程碑 81.5%。"
   },
   "facts": [
     {
@@ -6859,6 +6859,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-25-idle-thermal.md"
+      ]
+    },
+    {
+      "at": "2026-12-24T21:48:17.839651+00:00",
+      "type": "state",
+      "title": "NAS-01 · 下一关卡：冻结兼容API与状态含义",
+      "detail": "已验证短信送达回执清理前补写已读、设备与 NAS 升级空间预检、录音跨页刷新。实际低空间安装、重启和录音回放待实机验收。固定里程碑 81.5%。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-read-space.md"
       ]
     }
   ],
