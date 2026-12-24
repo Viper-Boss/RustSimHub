@@ -52,17 +52,17 @@ fn package(size: usize) -> Vec<u8> {
         .collect()
 }
 
-fn signed(seed: u8, salt: &str, seq: i64, value: Value) -> Item {
+fn signed(seed: u8, channel: &str, seq: i64, value: Value) -> Item {
     let pair = Ed25519KeyPair::from_seed_unchecked(&[seed; 32]).unwrap();
     let value = value.encode();
     let message = [
-        format!("4:salt{}:{salt}3:seqi{seq}e1:v", salt.len()).as_bytes(),
+        format!("4:salt{}:{channel}3:seqi{seq}e1:v", channel.len()).as_bytes(),
         &value,
     ]
     .concat();
     Item {
         key: pair.public_key().as_ref().try_into().unwrap(),
-        salt: salt.into(),
+        channel: channel.into(),
         seq,
         signature: pair.sign(&message).as_ref().try_into().unwrap(),
         value,
@@ -223,40 +223,40 @@ async fn corrupt_and_mismatched_packages_are_refused() {
 #[tokio::test]
 async fn the_newest_signed_feed_wins_and_is_stored_again() {
     let (dht, state) = node();
-    let salt = "rustsimhub/stable";
-    let old = signed(1, salt, 5, dict([("t", "old".into())]).into());
-    let new = signed(1, salt, 6, dict([("t", "new".into())]).into());
+    let channel = "rustsimhub/stable";
+    let old = signed(1, channel, 5, dict([("t", "old".into())]).into());
+    let new = signed(1, channel, 6, dict([("t", "new".into())]).into());
     let publisher = client(vec![dht], 1);
-    let found = publisher.feed(&new.key, salt, Some(new.clone())).await;
+    let found = publisher.feed(&new.key, channel, Some(new.clone())).await;
     assert_eq!(found, Ok(Some(new.clone())));
     let reader = client(vec![dht], 1);
     assert_eq!(
-        reader.feed(&new.key, salt, None).await,
+        reader.feed(&new.key, channel, None).await,
         Ok(Some(new.clone()))
     );
     assert_eq!(
-        reader.feed(&new.key, salt, Some(old.clone())).await,
+        reader.feed(&new.key, channel, Some(old.clone())).await,
         Ok(Some(new.clone()))
     );
     // Another key, another channel or a changed value is ignored.
-    let foreign = signed(2, salt, 9, dict([("t", "bad".into())]).into());
-    assert_eq!(reader.feed(&foreign.key, salt, None).await, Ok(None));
+    let foreign = signed(2, channel, 9, dict([("t", "bad".into())]).into());
+    assert_eq!(reader.feed(&foreign.key, channel, None).await, Ok(None));
     if let Some(Value::Dict(item)) = &mut state.lock().unwrap().item {
         item.insert(b"seq".to_vec(), 7.into());
     }
     assert_eq!(
-        reader.feed(&new.key, salt, Some(old.clone())).await,
+        reader.feed(&new.key, channel, Some(old.clone())).await,
         Ok(Some(old))
     );
 }
 
 #[test]
-fn feed_files_are_bound_to_key_salt_and_signature() {
+fn feed_files_are_bound_to_key_channel_and_signature() {
     let item = signed(1, "rustsimhub/beta", 5, dict([("t", "x".into())]).into());
     let file = |item: &Item| {
         Value::from(dict([
             ("k", item.key.as_slice().into()),
-            ("salt", item.salt.as_str().into()),
+            ("salt", item.channel.as_str().into()),
             ("seq", item.seq.into()),
             ("sig", item.signature.as_slice().into()),
             ("v", item.value.as_slice().into()),

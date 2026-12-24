@@ -27,7 +27,8 @@ const MAX_VALUE: usize = 1000;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub key: [u8; 32],
-    pub salt: String,
+    /// The public name of this value under the key, `salt` in BEP 44.
+    pub channel: String,
     pub seq: i64,
     pub signature: [u8; 64],
     pub value: Vec<u8>,
@@ -35,8 +36,8 @@ pub struct Item {
 
 impl Item {
     pub fn verify(&self) -> bool {
-        if self.salt.is_empty()
-            || self.salt.len() > 64
+        if self.channel.is_empty()
+            || self.channel.len() > 64
             || self.seq < 0
             || self.value.is_empty()
             || self.value.len() > MAX_VALUE
@@ -45,7 +46,7 @@ impl Item {
             return false;
         }
         let mut signed = b"4:salt".to_vec();
-        signed.extend(Value::from(self.salt.as_str()).encode());
+        signed.extend(Value::from(self.channel.as_str()).encode());
         signed.extend(format!("3:seqi{}e1:v", self.seq).bytes());
         signed.extend(&self.value);
         UnparsedPublicKey::new(&ED25519, &self.key)
@@ -54,21 +55,21 @@ impl Item {
     }
 
     /// Reads the feed file published beside a release.
-    pub fn parse(bytes: &[u8], key: &[u8; 32], salt: &str) -> Option<Self> {
+    pub fn parse(bytes: &[u8], key: &[u8; 32], channel: &str) -> Option<Self> {
         let value = decode(bytes)?;
         let item = Self {
             key: *key,
-            salt: salt.into(),
+            channel: channel.into(),
             seq: value.int("seq")?,
             signature: value.bytes("sig")?.try_into().ok()?,
             value: value.bytes("v")?.into(),
         };
-        (value.bytes("k")? == key && value.bytes("salt")? == salt.as_bytes() && item.verify())
+        (value.bytes("k")? == key && value.bytes("salt")? == channel.as_bytes() && item.verify())
             .then_some(item)
     }
 
-    fn target(key: &[u8; 32], salt: &str) -> Hash {
-        sha1(&[key.as_slice(), salt.as_bytes()].concat())
+    fn target(key: &[u8; 32], channel: &str) -> Hash {
+        sha1(&[key.as_slice(), channel.as_bytes()].concat())
     }
 }
 
@@ -315,10 +316,10 @@ impl Dht {
     pub async fn item(
         &self,
         key: &[u8; 32],
-        salt: &str,
+        channel: &str,
         held: Option<Item>,
     ) -> Result<Option<Item>, Error> {
-        let target = Item::target(key, salt);
+        let target = Item::target(key, channel);
         let mut best = held;
         let args = dict([("target", target.as_slice().into())]);
         let (mut exchange, nearest) = self
@@ -327,7 +328,7 @@ impl Dht {
                     (body.bytes("k")? == key).then_some(())?;
                     Some(Item {
                         key: *key,
-                        salt: salt.into(),
+                        channel: channel.into(),
                         seq: body.int("seq")?,
                         signature: body.bytes("sig")?.try_into().ok()?,
                         // Encoding the decoded value again restores the signed bytes.
@@ -345,7 +346,7 @@ impl Dht {
             let value = decode(&item.value).ok_or(Error::Invalid)?;
             let args = dict([
                 ("k", key.as_slice().into()),
-                ("salt", salt.into()),
+                ("salt", channel.into()),
                 ("seq", item.seq.into()),
                 ("sig", item.signature.as_slice().into()),
                 ("v", value),

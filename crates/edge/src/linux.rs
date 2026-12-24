@@ -961,7 +961,7 @@ fn router(app: App) -> Router {
                 )
             }),
         )
-        .route(auto_update::PATH, post(auto_update::api))
+        .route(auto_update::PATH, auto_update::route())
         .route(update_preview::PATH, post(update_preview::api))
         .route(update_preview::SUBMIT, post(update_preview::submit))
         .route("/api/network/v1/test", post(network_test::api))

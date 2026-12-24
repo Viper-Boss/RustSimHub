@@ -4,7 +4,7 @@
 //! wlan0, so nothing here can use cellular data. Installing always needs the
 //! owner and goes through the same Core submission as a browser upload.
 use super::*;
-use axum::{body::HttpBody, http::Uri};
+use axum::{body::HttpBody, extract::rejection::JsonRejection, http::Uri, routing::MethodRouter};
 use hyper::body::Incoming;
 use rustsimhub_bt::{bencode, Client, Hash, Info, Item, Link, Options, Storage};
 use rustsimhub_update::{bundle, store::read_root_release_key};
@@ -239,7 +239,7 @@ fn from_github(body: &[u8], board: &str) -> Option<Listed> {
     Some((releases, feeds))
 }
 
-fn salt(beta: bool) -> &'static str {
+fn channel_name(beta: bool) -> &'static str {
     if beta {
         "rustsimhub/beta"
     } else {
@@ -254,7 +254,7 @@ fn from_feed(item: &Item, board: &str) -> Option<Release> {
         |value: &bencode::Value, key: &str| String::from_utf8(value.bytes(key)?.to_vec()).ok();
     let tag = text(&value, "t").filter(|tag| valid_tag(tag))?;
     let preview = value.int("p")? != 0;
-    if item.salt != salt(preview) {
+    if item.channel != channel_name(preview) {
         return None;
     }
     value.list("f")?.iter().find_map(|file| {
@@ -645,8 +645,8 @@ impl Worker {
 
     fn hold(&mut self, item: Item) {
         self.feeds
-            .retain(|held| held.salt != item.salt || held.seq > item.seq);
-        if !self.feeds.iter().any(|held| held.salt == item.salt) {
+            .retain(|held| held.channel != item.channel || held.seq > item.seq);
+        if !self.feeds.iter().any(|held| held.channel == item.channel) {
             self.feeds.push(item);
         }
     }
@@ -658,9 +658,9 @@ impl Worker {
         };
         let mut found = false;
         for channel in [false, true].into_iter().filter(|c| beta || !c) {
-            let salt = salt(channel);
-            let held = self.feeds.iter().find(|item| item.salt == salt).cloned();
-            let search = client.feed(&self.key, salt, held);
+            let name = channel_name(channel);
+            let held = self.feeds.iter().find(|item| item.channel == name).cloned();
+            let search = client.feed(&self.key, name, held);
             if let Ok(Ok(Some(item))) = timeout(Duration::from_secs(90), search).await {
                 self.hold(item);
                 found = true;
@@ -679,7 +679,7 @@ impl Worker {
                 continue;
             };
             if let Ok(bytes) = feed.bytes(4096).await {
-                if let Some(item) = Item::parse(&bytes, &self.key, salt(channel)) {
+                if let Some(item) = Item::parse(&bytes, &self.key, channel_name(channel)) {
                     self.hold(item);
                 }
             }
@@ -1025,18 +1025,23 @@ enum Action {
     },
 }
 
-pub(super) async fn api(
+pub(super) fn route() -> MethodRouter<App> {
+    post(api).layer(DefaultBodyLimit::max(1024))
+}
+
+async fn api(
     State(app): State<App>,
     headers: axum::http::HeaderMap,
-    body: Bytes,
+    action: std::result::Result<axum::Json<Action>, JsonRejection>,
 ) -> Response {
-    owner_request(&app, &headers, &body, device_trust).await
+    let action = action.ok().map(|axum::Json(action)| action);
+    owner_request(&app, &headers, action, device_trust).await
 }
 
 async fn owner_request(
     app: &App,
     headers: &axum::http::HeaderMap,
-    body: &[u8],
+    action: Option<Action>,
     trust: impl FnOnce() -> std::result::Result<Trust, rustsimhub_update::Error> + Send + 'static,
 ) -> Response {
     let Some(token) = update_preview::bearer(headers) else {
@@ -1045,10 +1050,7 @@ async fn owner_request(
     if !app.rate.lock().is_ok_and(|mut rate| rate.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    if body.len() > 1024 {
-        return denied(StatusCode::BAD_REQUEST);
-    }
-    let Ok(action) = serde_json::from_slice(body) else {
+    let Some(action) = action else {
         return denied(StatusCode::BAD_REQUEST);
     };
     if let Err(status) = update_preview::authorize(app, token).await {

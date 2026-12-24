@@ -50,9 +50,9 @@ fn github_offers_only_exact_packages_for_this_board() {
 
 #[test]
 fn feeds_describe_a_package_and_stay_in_their_channel() {
-    let feed = |salt: &str, preview: i64| Item {
+    let feed = |channel: &str, preview: i64| Item {
         key: [0; 32],
-        salt: salt.into(),
+        channel: channel.into(),
         seq: 1,
         signature: [0; 64],
         value: Value::from(dict([
@@ -228,8 +228,8 @@ async fn owner_requests_are_authorized_and_install_exactly_the_verified_bytes() 
     let no = serde_json::json!({"error":"denied"});
     let (bytes, key) = update_preview::tests::fixture();
     let call = async |headers: HeaderMap, body: serde_json::Value| {
-        let body = serde_json::to_vec(&body).unwrap();
-        owner_request(&app, &headers, &body, move || {
+        let action = serde_json::from_value(body).ok();
+        owner_request(&app, &headers, action, move || {
             Ok(Trust { key, board: BOARD })
         })
         .await
@@ -322,4 +322,31 @@ fn downloads_stay_on_known_hosts() {
     for bad in ["github.com.example.org", "192.168.1.1", "raw.example", ""] {
         assert!(!allowed_host(bad));
     }
+}
+
+#[tokio::test]
+async fn oversized_and_malformed_requests_are_refused_before_core_is_asked() {
+    use tower::ServiceExt;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("core.sock");
+    let socket = UnixListener::bind(&path).unwrap();
+    let mut app = super::super::tests::app(path);
+    app.updates = Some(Arc::default());
+    let router = Router::new().route(PATH, route()).with_state(app);
+    let send = |body: String| {
+        let request = axum::http::Request::post(PATH)
+            .header(header::AUTHORIZATION, format!("Bearer {}", "a".repeat(64)))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(axum::body::Body::from(body))
+            .unwrap();
+        router.clone().oneshot(request)
+    };
+    let status = r#"{"action":"status"}"#;
+    for bad in [format!("{status:1025}"), "{".into(), "[]".into()] {
+        let reply = send(bad).await.unwrap();
+        assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
+    }
+    let yes = serde_json::json!({"update_preview_authorized":true});
+    let (reply, _) = tokio::join!(send(format!("{status:1024}")), core(&socket, vec![yes]));
+    assert_eq!(reply.unwrap().status(), StatusCode::OK);
 }

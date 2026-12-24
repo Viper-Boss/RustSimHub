@@ -215,10 +215,10 @@ impl Client {
     pub async fn feed(
         &self,
         key: &[u8; 32],
-        salt: &str,
+        channel: &str,
         held: Option<Item>,
     ) -> Result<Option<Item>, Error> {
-        self.shared.dht.item(key, salt, held).await
+        self.shared.dht.item(key, channel, held).await
     }
 
     /// Fetches a package of a known length. `hints` are extra peer addresses.
