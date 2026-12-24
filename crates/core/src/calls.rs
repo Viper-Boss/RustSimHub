@@ -836,8 +836,21 @@ impl Worker {
                     {
                         return Err("call_owned");
                     }
-                } else if self.live.values().any(|call| call.summary.modem_state != 7) {
-                    return Err("modem_busy");
+                } else {
+                    // A single ringing call may be prepared for, so that sound is
+                    // ready when it is answered. Nothing here answers or claims it.
+                    let mut live = self
+                        .live
+                        .values()
+                        .map(|call| &call.summary)
+                        .filter(|call| call.modem_state != 7);
+                    if live
+                        .next()
+                        .is_some_and(|call| call.direction != 1 || call.modem_state != 3)
+                        || live.next().is_some()
+                    {
+                        return Err("modem_busy");
+                    }
                 }
                 // An identity/line fence, never a call lease, ticket or PCM permit.
                 let bytes = serde_json::to_vec(&(

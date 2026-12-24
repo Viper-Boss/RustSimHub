@@ -5,8 +5,12 @@ const MEDIA_STAGES={
  connect:'声音预连接',prepare:'通话声音协商',poll:'核对声音连接',
  activate:'启用通话声音',stop:'关闭声音',
 };
+// How long a ringing call may wait for its sound before it is answered anyway.
+const ANSWER_LIMIT_MS=3000;
+// A lost status reply is not a lost call: the device checks control on its own.
+const MONITOR_GRACE_MS=10000;
 export class AudioLink {
- constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;
+ constructor(audio,notify=()=>{},env=globalThis){this.audio=audio;this.notify=notify;this.env=env;this.generation=0;this.controllers=new Set();this.waiters=new Set();this.context=null;this.session=null;this.pc=null;this.stream=null;this.state='closed';this.muted=false;this.heardAt=null;
   const sync=()=>{if(this.state==='active'&&audio.srcObject)this.say('active',this.playbackMessage());};
   audio.addEventListener?.('pause',sync);
   audio.addEventListener?.('playing',sync);
@@ -88,7 +92,7 @@ export class AudioLink {
      }
      return;
     }
-    const fail=()=>{if(g===this.generation){void this.stop();this.say('closed','声音连接已断开，请检查网络后手动重连');}};
+    const fail=()=>{if(g===this.generation&&this.standby){this.standby(Error('声音连接已断开'));return;}if(g===this.generation){void this.stop();this.say('closed','声音连接已断开，请检查网络后手动重连');}};
     if(pc.connectionState==='disconnected'&&this.state==='active'&&this.context?.lease){
      if(this.interrupted)return;
      for(const track of stream.getAudioTracks())track.enabled=false;
@@ -114,8 +118,8 @@ export class AudioLink {
    const {pc,sdp}=prepared;
    const answer=await this.send(this.context,this.session,{op,offer:sdp},g);this.current(g);if(typeof answer.answer!=='string'||!answer.answer.length)throw Error('声音协商未获得有效应答');
    await pc.setRemoteDescription({type:'answer',sdp:answer.answer});this.current(g);
-   const now=()=>this.env.performance?.now()??Date.now();const end=now()+8000;
-   while(true){const snapshot=await this.poll(g);this.current(g);if(snapshot.phase==='verified'&&!snapshot.pcm_opened)return;if(snapshot.phase!=='handshaking'||now()>=end)throw Error('声音握手未完成；没有自动重试');await this.wait(200,g);}
+   const end=this.now()+8000;
+   while(true){const snapshot=await this.poll(g);this.current(g);if(snapshot.phase==='verified'&&!snapshot.pcm_opened)return;if(snapshot.phase!=='handshaking'||this.now()>=end)throw Error('声音握手未完成；没有自动重试');await this.wait(200,g);}
  }
  async connect(context,{stream}){
   const priming=this.prime(stream),g=this.generation;
@@ -127,6 +131,27 @@ export class AudioLink {
    await this.negotiate(prepared,g,'connect');this.current(g);
    this.prepared={...prepared,remote:true,token:context.token};this.say('ready','加密声音已就绪，等待电话接通');
   }catch(error){if(g===this.generation){void this.stop();this.say('closed',error.message||'声音预连接失败');}throw error;}
+ }
+ // Connect before answering, so the caller's first words are not lost to the
+ // handshake. The call matters more: without a connection, keep the microphone
+ // and prepare locally, exactly as when the handshake follows the answer.
+ async preanswer(context,{stream,limit=ANSWER_LIMIT_MS}){
+  if(this.stream===stream)this.stream=null;
+  await this.prime(stream);
+  const g=this.generation,prepared=this.prepared;let timer;
+  try{
+   if(!context?.token||context.lease)throw Error('请先登录');
+   this.context={token:context.token,lease:null};this.session=this.env.crypto.randomUUID().replaceAll('-','');
+   this.say('connecting','正在连接加密声音，随后接听…');
+   const broken=new Promise((_,reject)=>{this.standby=reject;timer=this.env.setTimeout(()=>reject(Error('声音连接超时')),limit);});
+   await Promise.race([this.negotiate(prepared,g,'connect'),broken]);this.current(g);
+   this.standby=null;
+   this.prepared={...prepared,remote:true,token:context.token};this.say('ready','加密声音已就绪，正在接听');
+  }catch(error){
+   if(g!==this.generation)throw error;
+   this.stream=null;void this.stop();
+   await this.prime(stream);
+  }finally{this.env.clearTimeout(timer);}
  }
  async hold(){
   const g=this.generation;
@@ -148,25 +173,47 @@ export class AudioLink {
    if(stream.getAudioTracks().some(track=>track.readyState==='ended'))throw Error('麦克风已关闭');
    this.say('handshaking','正在建立加密声音连接…');
    if(!prepared?.remote)await this.negotiate(local,g,'prepare');
-   const now=()=>this.env.performance?.now()??Date.now();const end=now()+8000;let snapshot;
+   const end=this.now()+8000;let snapshot;
    // Exactly one activation. A lost reply is closed, never resubmitted.
    snapshot=await this.send(this.context,this.session,{op:'activate'},g);this.current(g);
-   while(snapshot.phase==='authorizing'){await this.wait(200,g);snapshot=await this.poll(g);this.current(g);if(now()>=end)throw Error('声音授权未完成；没有自动重试');}
+   while(snapshot.phase==='authorizing'){await this.wait(100,g);snapshot=await this.poll(g);this.current(g);if(this.now()>=end)throw Error('声音授权未完成；没有自动重试');}
    if(snapshot.phase!=='active'||snapshot.pcm_opened!==true||snapshot.failure)throw Error('当前通话的声音未就绪');
    if(['closed','failed','disconnected'].includes(this.pc?.connectionState))throw Error('声音连接不可用');
    for(const track of stream.getAudioTracks())track.enabled=!this.muted;
-   this.say('active',this.playbackMessage());void this.monitor(g);return snapshot;
+   this.say('active',this.playbackMessage());void this.monitor(g);void this.listen(g);return snapshot;
   }catch(error){if(provided)for(const track of provided.getTracks())track.stop();if(g===this.generation){void this.stop();this.say('closed',error.message||'声音连接失败');}throw error;}
  }
+ // When the browser first played sound from the device. Counters only.
+ async listen(g){
+  const pc=this.pc;
+  try{
+   for(let attempt=0;pc?.getStats&&attempt<150;attempt++){
+    const stats=await pc.getStats();this.current(g);let playing=false;
+    stats.forEach(r=>{if(r.type==='inbound-rtp'&&(r.kind||r.mediaType)==='audio'&&r.packetsReceived>0&&r.jitterBufferEmittedCount>0)playing=true;});
+    if(playing&&!this.audio.paused){this.heardAt=this.now();return;}
+    await this.wait(100,g);
+   }
+  }catch{}
+ }
+ now(){return this.env.performance?.now()??Date.now();}
  async monitor(g){
-  try{while(g===this.generation){await this.wait(1000,g);const snapshot=await this.poll(g);this.current(g);if(snapshot.phase!=='active'||snapshot.pcm_opened!==true||snapshot.failure){void this.stop();this.say('closed','声音连接已结束；请检查当前通话后手动重连');return;}}}
+  let confirmed=this.now();
+  try{while(g===this.generation){await this.wait(1000,g);let snapshot;
+   try{snapshot=await this.poll(g);confirmed=this.now();}
+   catch(error){
+    // Any answer from the device, a refusal included, still ends the sound.
+    if(g!==this.generation||!(error instanceof TypeError||error?.name==='AbortError')||
+     this.pc?.connectionState!=='connected'||this.now()-confirmed>=MONITOR_GRACE_MS)throw error;
+    continue;
+   }
+   this.current(g);if(snapshot.phase!=='active'||snapshot.pcm_opened!==true||snapshot.failure){void this.stop();this.say('closed','声音连接已结束；请检查当前通话后手动重连');return;}}}
   catch(error){if(g===this.generation){void this.stop();this.say('closed',`声音连接失去确认${Number.isInteger(error.status)?`（HTTP ${error.status}）`:''}，麦克风已关闭`);}}
  }
  stop(){
   // While the tracks still run, so a recorder can take the last sound.
   if(this.state==='active')this.onstop?.();
   if(this.interrupted){this.env.clearTimeout(this.interrupted.timer);this.interrupted=null;}
-  const context=this.context,session=this.session;++this.generation;this.context=null;this.session=null;this.prepared=null;
+  const context=this.context,session=this.session;++this.generation;this.context=null;this.session=null;this.prepared=null;this.standby?.(Error('声音连接已取消'));this.standby=null;this.heardAt=null;
   for(const controller of this.controllers)controller.abort();this.controllers.clear();for(const cancel of [...this.waiters])cancel();this.waiters.clear();
   const pc=this.pc;this.pc=null;if(pc){for(const t of pc.getTransceivers())try{t.stop();}catch{}try{pc.close();}catch{}}
   const stream=this.stream;this.stream=null;if(stream)for(const track of stream.getTracks())track.stop();

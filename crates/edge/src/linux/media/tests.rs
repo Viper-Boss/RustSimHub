@@ -517,6 +517,70 @@ async fn preconnection_has_no_ticket_and_promotes_once_to_exact_call_authority()
     assert_eq!(slot.as_ref().unwrap().binding, "a".repeat(64));
 }
 #[tokio::test]
+async fn an_answered_call_replaces_an_unused_preconnection_but_nothing_else() {
+    let other = "b".repeat(32);
+    let answer = |token, lease| {
+        request_lease(
+            serde_json::json!({"op":"prepare","session":other,"offer":offer()}),
+            token,
+            lease,
+        )
+    };
+    let f = Fixture::new().await;
+    let bridge = f.app.media.as_ref().unwrap();
+    let held = || async { bridge.slot.lock().await.as_ref().map(|s| s.session.clone()) };
+    f.send(request_lease(connect(), 'a', None)).await;
+    // Neither a missing nor a refused lease may take the connection away.
+    assert_eq!(
+        f.send(answer('b', None)).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        f.send(answer('d', Some(lease()))).await.status(),
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(held().await.as_deref(), Some(SESSION));
+    assert_eq!(f.phase.load(Ordering::Relaxed), 0);
+    // The same connection cannot turn into another kind of session.
+    assert_eq!(
+        f.send(request(prepare(), 'a')).await.status(),
+        StatusCode::BAD_REQUEST
+    );
+    let before = f.worker_requests.load(Ordering::Relaxed);
+    assert_eq!(
+        f.send(answer('b', Some(lease()))).await.status(),
+        StatusCode::OK
+    );
+    // Stopped, seen closed, then prepared: in that order.
+    assert_eq!(f.worker_requests.load(Ordering::Relaxed), before + 3);
+    assert_eq!(held().await, Some(other.clone()));
+    assert!(bridge
+        .slot
+        .lock()
+        .await
+        .as_ref()
+        .unwrap()
+        .preflight_until
+        .is_none());
+    assert_eq!(f.issues.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        f.send(request_lease(command("poll"), 'a', None))
+            .await
+            .status(),
+        StatusCode::BAD_REQUEST
+    );
+    // A session that belongs to a call is never replaced.
+    let f = Fixture::new().await;
+    let bridge = f.app.media.as_ref().unwrap();
+    f.send(request(prepare(), 'a')).await;
+    assert_eq!(
+        f.send(answer('b', Some(lease()))).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(bridge.slot.lock().await.as_ref().unwrap().session, SESSION);
+    assert_eq!(f.phase.load(Ordering::Relaxed), 0);
+}
+#[tokio::test]
 async fn pending_timeout_is_absolute_and_closes_transport_without_a_ticket() {
     let f = Fixture::new().await;
     assert_eq!(

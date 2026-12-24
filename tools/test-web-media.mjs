@@ -237,3 +237,94 @@ console.log('PASS audio rejects contradictory activation and closes on device lo
  await f.link.stop();
 }
 console.log('PASS stale monitor isolation');
+
+// Answering: connect first, but never lose a ringing call to a failed connection.
+{
+ const f=setup();await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});
+ assert.equal(f.link.state,'ready');assert.equal(f.input.enabled,false);assert(f.requests.every(r=>r.lease===null));
+ await f.link.start(context,{stream:f.stream});
+ assert.deepEqual(f.calls.filter(c=>c!=='poll'),['connect','activate']);assert.equal(f.peers.length,1);assert(f.input.enabled);
+ await f.link.stop();
+}
+{
+ // The automatic test prepares locally while it waits, then connects on ringing.
+ const f=setup();await f.link.prime(f.stream);await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});
+ assert.equal(f.link.state,'ready');assert.equal(f.input.stopped,false);assert(f.peers[0].closed&&!f.peers[1].closed);await f.link.stop();assert(f.input.stopped);
+}
+async function answersAnyway(f,answering){
+ await answering;
+ assert.equal(f.link.state,'primed');assert.equal(f.input.stopped,false);assert.equal(f.input.enabled,false);assert.equal(f.getMedia(),0);
+ assert.equal(f.peers.length,2);assert(f.peers[0].closed&&!f.peers[1].closed);
+ assert.equal(f.link.context,null);
+ await f.link.start(context,{stream:f.stream});assert.equal(f.link.state,'active');assert(f.input.enabled);
+ assert.equal(f.calls.filter(c=>c==='connect').length,1);assert.equal(f.calls.filter(c=>c==='prepare').length,1);assert.equal(f.calls.filter(c=>c==='activate').length,1);
+ await f.link.stop();assert(f.input.stopped);
+}
+for(const status of [403,409,429,503]){
+ const f=setup({reject:({command})=>command.op==='connect'?{status,body:{}}:null});
+ await answersAnyway(f,f.link.preanswer({token:context.token,lease:null},{stream:f.stream}));
+}
+{
+ const connectWait=deferred(),f=setup({connectWait});
+ await answersAnyway(f,f.link.preanswer({token:context.token,lease:null},{stream:f.stream,limit:20}));
+ // The late reply of the abandoned attempt changes nothing.
+ connectWait.resolve();await turn();assert.equal(f.link.state,'closed');
+}
+{
+ const connectWait=deferred(),f=setup({connectWait});
+ const answering=f.link.preanswer({token:context.token,lease:null},{stream:f.stream});await turn();await turn();
+ f.peers[0].connectionState='failed';f.peers[0].onconnectionstatechange();
+ await answersAnyway(f,answering);
+}
+{
+ const connectWait=deferred(),f=setup({connectWait});
+ const answering=f.link.preanswer({token:context.token,lease:null},{stream:f.stream}).catch(e=>e);await turn();await turn();await f.link.stop();
+ assert.match((await answering).message,/取消|abort/i);assert.equal(f.link.state,'closed');assert(f.input.stopped);assert.equal(f.peers.length,1,'cancelling is not a failed connection');
+}
+{
+ const connectWait=deferred(),f=setup({connectWait});
+ const answering=f.link.preanswer({token:context.token,lease:null},{stream:f.stream}).catch(e=>e);await turn();await turn();
+ f.input.readyState='ended';f.input.onended();assert((await answering) instanceof Error);assert.equal(f.link.state,'closed');assert.equal(f.peers.length,1);
+}
+{
+ // Once connected, a lost connection closes the sound as it always did.
+ const f=setup();await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});
+ f.peers[0].connectionState='failed';f.peers[0].onconnectionstatechange();assert.equal(f.link.state,'closed');assert(f.input.stopped);
+}
+console.log('PASS connects before answering and answers anyway');
+
+// A lost status reply on a weak network is not the device ending the sound.
+async function monitored(error,{connected=true,lasting=false}={}){
+ const f=setup();let clock=0,failures=0,polls=0;f.env.performance={now:()=>clock};
+ const wait=f.link.wait.bind(f.link);f.link.wait=(ms,g)=>{if(ms!==1000)return wait(ms,g);clock+=ms;return new Promise((a,b)=>setImmediate(()=>g===f.link.generation?a():b(Error('done'))));};
+ const poll=f.link.poll.bind(f.link);
+ f.link.poll=async g=>{if(f.link.state!=='active')return poll(g);polls++;if(lasting||failures<5){failures++;throw error;}return poll(g);};
+ await f.link.start(context);f.peers[0].connectionState=connected?'connected':'connecting';
+ for(let i=0;i<60&&f.link.state==='active'&&polls<14;i++)await turn();
+ const result={state:f.link.state,failures,clock,stopped:f.input.stopped};await f.link.stop();return result;
+}
+for(const error of [new TypeError('Failed to fetch'),new DOMException('late','AbortError')]){
+ const r=await monitored(error);assert.equal(r.state,'active');assert.equal(r.failures,5);
+ const lost=await monitored(error,{lasting:true});assert.equal(lost.state,'closed');assert(lost.stopped);assert.equal(lost.clock,10000);
+ const gone=await monitored(error,{connected:false});assert.equal(gone.state,'closed');assert.equal(gone.failures,1);
+}
+for(const error of [Object.assign(Error('refused'),{status:403}),Object.assign(Error('down'),{status:503}),Error('声音响应不匹配')]){
+ const r=await monitored(error);assert.equal(r.state,'closed');assert.equal(r.failures,1);assert(r.stopped);
+}
+console.log('PASS sound survives lost replies for ten seconds, never a refusal');
+
+{
+for(const paused of [false,true]){
+ const f=setup();let clock=0,reads=0;f.env.performance={now:()=>clock};
+ const rows=[[{type:'outbound-rtp',kind:'audio'}],[{type:'inbound-rtp',kind:'audio',packetsReceived:0,jitterBufferEmittedCount:960}],
+  [{type:'inbound-rtp',kind:'video',packetsReceived:9,jitterBufferEmittedCount:9}],[{type:'inbound-rtp',kind:'audio',packetsReceived:3,jitterBufferEmittedCount:0}],
+  [{type:'inbound-rtp',kind:'audio',packetsReceived:3,jitterBufferEmittedCount:960}]];
+ const wait=f.link.wait.bind(f.link);f.link.wait=(ms,g)=>{clock+=ms;return ms===1000?wait(ms,g):turn();};
+ const peer=f.link.peer.bind(f.link);f.link.peer=async(...a)=>{const r=await peer(...a);r.pc.getStats=async()=>rows[Math.min(reads++,rows.length-1)];return r;};
+ f.audio.play=async()=>{f.audio.paused=paused;};await f.link.start(context);for(let i=0;i<20;i++)await turn();
+ if(paused)assert.equal(f.link.heardAt,null,'A paused page has played nothing');else assert.equal(reads,rows.length,'Only packets that were played count');
+ f.audio.paused=false;await turn();await turn();await turn();assert.equal(typeof f.link.heardAt,'number');
+ const total=reads;for(let i=0;i<5;i++)await turn();assert.equal(reads,total,'Stops once known');
+ await f.link.stop();assert.equal(f.link.heardAt,null);
+}}
+console.log('PASS first sound is what the browser played, from counters only');

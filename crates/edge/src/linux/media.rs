@@ -110,6 +110,32 @@ impl Bridge {
             })
             .await;
     }
+    /// Stops one session and briefly waits for its thread, which holds the only
+    /// worker slot. False leaves the caller to refuse instead of racing it.
+    async fn release(&self, session: &str) -> bool {
+        self.stop(session).await;
+        for _ in 0..20 {
+            match self
+                .raw(Command::Inspect {
+                    session: session.into(),
+                })
+                .await
+            {
+                Ok(reply)
+                    if matches!(reply.result, Err(wire::Failure::Closed))
+                        || reply
+                            .result
+                            .as_ref()
+                            .is_ok_and(|s| s.phase == Phase::Closed) =>
+                {
+                    return true
+                }
+                Ok(_) => tokio::time::sleep(Duration::from_millis(20)).await,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
     pub async fn takeover(&self) -> Result<()> {
         let receipt = self
             .exchange(Command::StopAll {
@@ -320,7 +346,15 @@ pub(super) async fn api(
         return denied(StatusCode::TOO_MANY_REQUESTS);
     };
     let connecting = matches!(&request.command, Action::Connect { .. });
-    let preflight = connecting || state.as_ref().is_some_and(|s| s.preflight_until.is_some());
+    // A connection made while the phone was ringing belongs to no call. It must
+    // not keep out whoever answered, for example after its own page gave up on it.
+    let answered = matches!(&request.command, Action::Prepare { .. })
+        && request.lease.is_some()
+        && state
+            .as_ref()
+            .is_some_and(|s| s.preflight_until.is_some() && s.session != request.command.session());
+    let preflight =
+        connecting || !answered && state.as_ref().is_some_and(|s| s.preflight_until.is_some());
     if preflight && request.lease.is_some() && !matches!(&request.command, Action::Activate { .. })
     {
         return denied(StatusCode::BAD_REQUEST);
@@ -357,6 +391,16 @@ pub(super) async fn api(
         }
     };
     let session = request.command.session().to_owned();
+    if answered {
+        // Only now: Core has confirmed that this caller controls the ACTIVE call.
+        let unused = state.as_ref().map(|s| s.session.clone());
+        if let Some(unused) = unused {
+            if !bridge.release(&unused).await {
+                return denied(StatusCode::CONFLICT);
+            }
+            *state = None;
+        }
+    }
     if let Some(active) = state.as_ref() {
         if active
             .preflight_until

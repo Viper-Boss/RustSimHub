@@ -19,6 +19,7 @@ enum Mode {
     OfferSynthetic,
     OfferSyntheticGated,
     AnswerSynthetic,
+    AnswerSyntheticGated,
     AnswerAuthorized,
 }
 #[derive(Deserialize)]
@@ -30,6 +31,18 @@ struct Config {
     seconds: u64,
     core_socket: Option<PathBuf>,
     core_uid: Option<u32>,
+    /// Synthetic peers only: a known sound instead of silence.
+    #[serde(default)]
+    tone: bool,
+}
+/// 300 ms at 1000 Hz, then 440 Hz: whoever listens can tell a clipped beginning.
+fn tone(sequence: u64) -> [i16; SAMPLES] {
+    let hertz = if sequence < 15 { 1000.0 } else { 440.0 };
+    let first = sequence as usize * SAMPLES;
+    std::array::from_fn(|i| {
+        let turns = (first + i) as f64 * hertz / (SAMPLES as f64 * 50.0);
+        ((turns.fract() * std::f64::consts::TAU).sin() * 8000.0) as i16
+    })
 }
 fn directory(path: &Path) -> Result<(), &'static str> {
     let m = std::fs::symlink_metadata(path).map_err(|_| "private directory unavailable")?;
@@ -166,7 +179,10 @@ pub fn run(path: &str) -> Result<(), &'static str> {
             .map_err(|_| "verified metadata")?
             .as_slice(),
     )?;
-    if matches!(config.mode, Mode::OfferSyntheticGated) {
+    if matches!(
+        config.mode,
+        Mode::OfferSyntheticGated | Mode::AnswerSyntheticGated
+    ) {
         // Diagnostic peer only: finish DTLS before dialing, then await an explicit
         // private start marker. No PCM and no media packets while waiting.
         let start = base.join("synthetic-start");
@@ -193,12 +209,12 @@ pub fn run(path: &str) -> Result<(), &'static str> {
     }
     match config.mode {
         Mode::AnswerAuthorized => authorized(base, &config, session, socket, peer),
-        _ => synthetic(base, config.seconds, session, socket, peer),
+        _ => synthetic(base, &config, session, socket, peer),
     }
 }
 fn synthetic(
     base: &Path,
-    seconds: u64,
+    config: &Config,
     mut session: Session,
     socket: UdpSocket,
     peer: [u8; 32],
@@ -212,10 +228,14 @@ fn synthetic(
     session
         .authorize(authority.permit(), peer, now)
         .map_err(|_| "synthetic identity")?;
-    let end = Instant::now() + Duration::from_secs(seconds);
+    let started = Instant::now();
+    let end = started + Duration::from_secs(config.seconds);
     let mut next = Instant::now();
     let mut sequence = 0;
     let mut peak = 0;
+    let mut loud_frames = 0u64;
+    let mut first_loud_ms = None;
+    let mut last_loud_ms = None;
     let mut peer_closed = false;
     while Instant::now() < end {
         let now = local::now_ms();
@@ -235,7 +255,11 @@ fn synthetic(
                 .send(
                     &socket,
                     &Frame {
-                        samples: [0; SAMPLES],
+                        samples: if config.tone {
+                            tone(sequence)
+                        } else {
+                            [0; SAMPLES]
+                        },
                         sequence,
                         at_ms: now,
                     },
@@ -252,13 +276,19 @@ fn synthetic(
             .receive(local::now_ms())
             .map_err(|_| "synthetic receive failed")?
         {
-            peak = peak.max(
-                f.samples
-                    .iter()
-                    .map(|s| i32::from(*s).unsigned_abs())
-                    .max()
-                    .unwrap_or(0),
-            );
+            let loudest = f
+                .samples
+                .iter()
+                .map(|s| i32::from(*s).unsigned_abs())
+                .max()
+                .unwrap_or(0);
+            peak = peak.max(loudest);
+            if loudest > 2000 {
+                loud_frames += 1;
+                let at = started.elapsed().as_millis() as u64;
+                first_loud_ms.get_or_insert(at);
+                last_loud_ms = Some(at);
+            }
         }
         std::thread::sleep(Duration::from_millis(2));
     }
@@ -266,7 +296,7 @@ fn synthetic(
     let stopped = session.service(&socket, local::now_ms());
     let revoked = stopped == Err(rustsimhub_audio_alsa::rtc::Error::Authorization);
     let closed = stopped.is_err();
-    let value = serde_json::json!({"synthetic_endpoint":true,"pcm_opened":false,"uplink":"encoded_silence","dtls_verified":true,"sent_frames":session.sent_frames,"received_frames":session.received_frames,"dropped_frames":session.dropped_frames,"decoded_peak":peak,"revocation_closed":revoked,"closed":closed,"peer_closed":peer_closed});
+    let value = serde_json::json!({"synthetic_endpoint":true,"pcm_opened":false,"uplink":if config.tone {"encoded_tone"} else {"encoded_silence"},"loud_frames":loud_frames,"first_loud_ms":first_loud_ms,"last_loud_ms":last_loud_ms,"dtls_verified":true,"sent_frames":session.sent_frames,"received_frames":session.received_frames,"dropped_frames":session.dropped_frames,"decoded_peak":peak,"revocation_closed":revoked,"closed":closed,"peer_closed":peer_closed});
     let bytes = serde_json::to_vec(&value).map_err(|_| "summary failed")?;
     write(&base.join("result.json"), &bytes)?;
     println!("{value}");

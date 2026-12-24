@@ -269,10 +269,27 @@ fn stale_decoded_frame_cannot_evict_existing_fresh_queue() {
 #[test]
 fn dropped_decoded_frame_does_not_extend_actual_media_idle_deadline() {
     let mut pair = Pair::new();
-    let last = Instant::now() - Duration::from_secs(1);
+    let last = Instant::now() - MEDIA_IDLE;
     pair.receiver.last_media_receive = Some(last);
     pair.deliver(0, 0, 60, false).0.unwrap();
     assert_eq!(pair.receiver.last_media_receive, Some(last));
+    assert_eq!(pair.receiver.service(&pair.b, 0), Err(Error::Closed));
+}
+
+#[test]
+fn a_short_outage_keeps_the_session_but_never_without_authority() {
+    let brief = Instant::now() - (MEDIA_IDLE - Duration::from_secs(1));
+    let mut pair = Pair::new();
+    pair.receiver.last_media_receive = Some(brief);
+    pair.receiver.service(&pair.b, 0).unwrap();
+    // The same silence with control gone, or the same time since authorization.
+    pair.receiver_authority.revoke();
+    assert_eq!(pair.receiver.service(&pair.b, 0), Err(Error::Authorization));
+    let mut pair = Pair::new();
+    pair.receiver.last_media_receive = None;
+    pair.receiver.authorized_at = Some(brief);
+    pair.receiver.service(&pair.b, 0).unwrap();
+    pair.receiver.authorized_at = Some(Instant::now() - MEDIA_IDLE);
     assert_eq!(pair.receiver.service(&pair.b, 0), Err(Error::Closed));
 }
 
