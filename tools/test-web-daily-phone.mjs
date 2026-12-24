@@ -43,7 +43,11 @@ function fixture(options={}){
  const grant=()=>({call_id:callId,line,boot:'a'.repeat(64),generation:1,expires_in_seconds:30});
  const audio={state:'closed',muted:false,
   async input(){audioSteps.push('input');if(options.input)return options.input.promise;const track={stopped:false,stop(){this.stopped=true;}};tracks.push(track);return {getTracks:()=>[track],getAudioTracks:()=>[track]};},
-  async prime(){audioSteps.push('prime');this.state='primed';},
+  async preanswer(context,{stream,limit}){
+   assert.equal(context.lease,null);assert(stream);assert.equal(limit,undefined);audioSteps.push('preanswer');
+   assert.equal(sent.filter(c=>c.op==='submit_call').length,0,'Sound comes before the answer');
+   await options.preanswer?.promise;this.state=options.unconnected?'primed':'ready';
+  },
   async connect(context){assert.equal(context.lease,null);audioSteps.push('connect');this.state='ready';},
   async hold(){audioSteps.push('hold');},
   async start(context){assert.equal(context.lease.call_id,callId);audioSteps.push('start');this.state='active';},
@@ -61,7 +65,7 @@ function fixture(options={}){
     if(!options.skipMarkerCheck)assert(saved.some(p=>p?.id===c.operation_id&&p.submit_started),'Client marker must be durable before hardware submission');
     const op=records.get(c.operation_id);assert(op);
     if(op.action==='dial'){assert.equal(audio.state,options.manual?'closed':'ready');calls=[{id:callId,line,direction:2,state:options.ringing?'ringing_out':'active',modem_state:options.ringing?2:4,availability:'observed',number:'12025550123'}];op.call_id=callId;owned=true;}
-    if(op.action==='accept'){assert.equal(audio.state,options.manual?'closed':'primed');calls[0]={...calls[0],state:'active',modem_state:4};owned=true;}
+    if(op.action==='accept'){assert.equal(audio.state,options.manual?'closed':options.unconnected?'primed':'ready');calls[0]={...calls[0],state:'active',modem_state:4};owned=true;}
     if(op.action==='hangup'){calls[0]={...calls[0],state:'ended',modem_state:7};owned=false;}
     op.state=options.unknown&&op.action==='dial'?'unknown':'submitted';
     if(options.submit)return options.submit.promise;
@@ -209,7 +213,7 @@ for(const incoming of [false,true])for(const stage of ['input','prepare','marker
  assert.equal(f.audio.state,'closed');assert(!f.phone.managing);assert.match(f.$('phone-state').textContent,/电话页面已变化/);
  if(stage==='input'){
   assert(track.stopped);assert(!f.sent.some(c=>c.op==='prepare_call'));
-  assert(!f.audioSteps.some(step=>step==='connect'||step==='prime'));
+  assert(!f.audioSteps.some(step=>step==='connect'||step==='preanswer'));
  }else{
   assert(f.tracks.every(t=>t.stopped));assert.equal(f.pending().state,'prepared');
   page=2;await f.$('phone-close').onclick();assert.equal(f.pending(),null);
@@ -229,11 +233,46 @@ for(const incoming of [false,true])for(const stage of ['input','prepare','marker
  assert.equal(f.sent.filter(c=>c.op==='prepare_call'&&c.action==='hangup').length,1);
  assert.equal(f.sent.filter(c=>c.op==='submit_call').length,2);
 }
+// A call is answered once whether or not its sound could be connected first.
+for(const unconnected of [false,true]){
+ const f=fixture({incoming:true,unconnected});await f.phone.refresh();
+ f.advance(1000);const answering=f.$('phone-live').children[0].children[1].onclick();
+ await answering;assert.equal(f.audio.state,unconnected?'primed':'ready');
+ assert.equal(f.phone.soundDelay(),'');
+ f.advance(700);await f.phone.refresh();assert.equal(f.audio.state,'active');assert.equal(f.phone.soundDelay(),'','Not heard yet');
+ f.audio.heardAt=2100;assert.equal(f.phone.soundDelay(),'接通到出声 0.4 秒 · 点接听到出声 1.1 秒');
+ f.audio.heardAt=1699;assert.equal(f.phone.soundDelay(),'','A time before this call was connected is not its delay');
+ f.audio.heardAt=2100;await f.phone.refresh();assert.match(f.phone.soundDelay(),/^接通到出声 0\.4/);
+ assert.equal(f.sent.filter(c=>c.op==='submit_call').length,1);assert.equal(f.audioSteps.filter(x=>x==='input').length,1);
+ await f.$('phone-hangup').onclick();assert.equal(f.phone.soundDelay(),'');
+}
+{
+ // The caller gives up while the sound is still connecting.
+ const preanswer=deferred(),f=fixture({incoming:true,preanswer});await f.phone.refresh();
+ const answering=f.$('phone-live').children[0].children[1].onclick();await turn();
+ assert(f.audioSteps.includes('preanswer'));f.setCalls([]);preanswer.resolve();await answering;
+ assert.equal(f.sent.filter(c=>['prepare_call','submit_call'].includes(c.op)).length,0);
+ assert.equal(f.audio.state,'closed');assert(f.tracks.every(t=>t.stopped));
+}
+{
+ // Accepted, but not active yet: the new connection is not checked again at once.
+ const f=fixture({incoming:true});await f.phone.refresh();await f.$('phone-live').children[0].children[1].onclick();
+ f.setCalls([{id:callId,line,direction:1,state:'ringing_in',modem_state:3,availability:'observed',number:''}]);
+ await f.phone.refresh();assert(!f.audioSteps.includes('hold'));
+ f.advance(8001);await f.phone.refresh();assert.equal(f.audioSteps.filter(x=>x==='hold').length,1);assert(!f.audioSteps.includes('start'));
+}
+{
+ // Sound that a person connected later says nothing about how fast it was.
+ const f=fixture({manual:true,incoming:true});await f.phone.refresh();
+ f.$('phone-manual-kind').value='accept';await f.$('phone-manual-prepare').onclick();await f.$('phone-manual-submit').onclick();
+ await f.phone.refresh();f.advance(9000);await f.$('phone-connect').onclick();assert.equal(f.audio.state,'active');
+ f.advance(100);await f.phone.refresh();f.audio.heardAt=9500;assert.equal(f.phone.soundDelay(),'');
+}
 for(const action of ['accept','reject']){
  const f=fixture({incoming:true});await f.phone.refresh();assert.equal(f.sent.filter(x=>x.op==='prepare_call').length,0,'Observation never answers');
  const row=f.$('phone-live').children[0];assert.match(row.children[0].textContent,/<img/);
  await row.children[action==='accept'?1:2].onclick();const prepared=f.sent.find(x=>x.op==='prepare_call');assert.equal(prepared.call_id,callId);assert.equal(prepared.action,action==='reject'?'hangup':'accept');
- if(action==='accept'){await f.phone.refresh();assert.equal(f.audio.state,'active');assert.equal(f.audioSteps.filter(x=>x==='prime').length,1);}
+ if(action==='accept'){await f.phone.refresh();assert.equal(f.audio.state,'active');assert.equal(f.audioSteps.filter(x=>x==='preanswer').length,1);assert(!f.audioSteps.includes('hold'));}
  else{assert.equal(f.audioSteps.filter(x=>x==='input').length,0);assert.equal(f.sent.find(x=>x.op==='submit_call').lease,null);assert.equal(f.phone.managing,false);}
 }
 {

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One persistent signaling worker; verified DTLS and live Core permission precede ALSA.
-use rustsimhub_audio_alsa::rtc::Session;
+use rustsimhub_audio_alsa::rtc::{self, Session};
 use rustsimhub_media::{
     local::{self, Client},
     protocol::Credentials,
@@ -277,6 +277,9 @@ impl Manager {
             self.used.pop_front();
         }
         Ok(())
+    }
+    fn idle(&self) -> bool {
+        self.active.as_ref().is_none_or(Active::finished)
     }
     fn active(&self, id: &str) -> Result<&Active> {
         self.active
@@ -685,10 +688,22 @@ async fn serve(
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
         .map_err(|_| Failure::Unavailable)?;
     let mut tasks = JoinSet::new();
+    // The first tick fires at once, so the first call after a start is fast too.
+    let mut idle = tokio::time::interval(Duration::from_secs(5));
+    idle.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         let accepted = tokio::select! {
             _=term.recv()=>break,_=interrupt.recv()=>break,
             _=tasks.join_next(),if !tasks.is_empty()=>continue,
+            _=idle.tick()=>{
+                // Never while a session runs: this would compete with its audio.
+                if !rtc::certificate_ready() && manager.lock().is_ok_and(|m| m.idle()) {
+                    let _ = thread::Builder::new()
+                        .name("simhub-cert".into())
+                        .spawn(rtc::prepare_certificate);
+                }
+                continue
+            },
             link=async { pcm.as_ref().expect("guarded").accept().await },if pcm.is_some()=>{
                 if let Ok((stream, _)) = link {
                     if stream.peer_cred().map(|c| c.uid()).ok() == Some(allowed_uid) && tasks.len() < 4 {
@@ -797,12 +812,15 @@ mod tests {
             Err(Failure::Denied)
         ));
         manager.allowed_bind_ips.push(other);
+        assert!(manager.idle());
         assert!(manager
             .prepare_on(id('a'), ip, offer.clone(), Some(other))
             .unwrap()
             .answer
             .unwrap()
             .contains("127.0.0.2"));
+        // No certificate is made while a session may need the processor.
+        assert!(!manager.idle());
         assert!(matches!(
             manager.prepare_on(id('a'), ip, offer.clone(), Some(ip)),
             Err(Failure::Denied)

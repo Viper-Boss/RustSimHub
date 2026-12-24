@@ -58,7 +58,7 @@ function makeHarness(opts = {}) {
       this.state = 'ready'; this.pc = { connectionState: 'connected' };
       if (opts.onConnect) await opts.onConnect({ setLine: v => { line = v; }, audio: this, track });
     },
-    async prime(stream) { this.state = 'primed'; this.pc = { connectionState: 'connected' }; },
+    async preanswer() { this.state = 'ready'; this.pc = { connectionState: 'connected' }; },
     async start() { this.state = 'active'; },
     async hold() {},
     mute(m) { this.muted = !!m; },

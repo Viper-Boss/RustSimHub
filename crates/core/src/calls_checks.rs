@@ -537,6 +537,98 @@ async fn preflight_never_issues_a_ticket_and_is_fenced_to_current_owner_and_line
     assert!(f.worker.process(check(&f.first)).await.is_err());
 }
 #[tokio::test]
+async fn preflight_covers_one_ringing_call_without_claiming_or_answering_it() {
+    let mut f = fixture(true).await;
+    f.worker.media_enabled = true;
+    let (first, second) = (f.first.clone(), f.second.clone());
+    let check = |token: &str| AuthCommand::CheckMediaPreflight {
+        token: token.into(),
+    };
+    let ringing = f.worker.process(check(&first)).await.unwrap();
+    assert_eq!(ringing.as_object().unwrap().len(), 2);
+    assert!(f.worker.process(check(&second)).await.is_err()); // no media.use
+    assert!(f.worker.owned.is_none() && f.worker.media.owner.is_none());
+    assert_eq!(f.data.accepts.load(Ordering::SeqCst), 0);
+    // Only a call that rings here: not outgoing, dialing, active, held or waiting.
+    for (state, direction) in [
+        (3, 2),
+        (3, 0),
+        (0, 1),
+        (1, 1),
+        (2, 1),
+        (4, 1),
+        (5, 1),
+        (6, 1),
+    ] {
+        let mut f = fixture(true).await;
+        f.worker.media_enabled = true;
+        f.data.state.store(state, Ordering::SeqCst);
+        f.data.direction.store(direction, Ordering::SeqCst);
+        let request = check(&f.first);
+        assert_eq!(
+            f.worker.process(request).await.unwrap_err(),
+            "modem_busy",
+            "{state} {direction}"
+        );
+    }
+    assert_eq!(f.worker.process(check(&first)).await.unwrap(), ringing);
+    // Once answered it stays valid for whoever answered, with the same binding.
+    let target = f.worker.live.values().next().unwrap().summary.id.clone();
+    let id = prepare(
+        &mut f.worker,
+        &first,
+        "preflight-answer",
+        CallAction::Accept,
+        Some(target.clone()),
+        "",
+    )
+    .await;
+    submit(&mut f.worker, &first, &id, None).await.unwrap();
+    assert_eq!(f.worker.process(check(&first)).await.unwrap(), ringing);
+    assert_eq!(f.data.accepts.load(Ordering::SeqCst), 1);
+    // Another client answered: a preconnection made while it rang is void.
+    let mut f = fixture(true).await;
+    f.worker.media_enabled = true;
+    f.worker.process(check(&f.first)).await.unwrap();
+    let target = f.worker.live.values().next().unwrap().summary.id.clone();
+    let second = f.second.clone();
+    let id = prepare(
+        &mut f.worker,
+        &second,
+        "other-answer",
+        CallAction::Accept,
+        Some(target),
+        "",
+    )
+    .await;
+    submit(&mut f.worker, &second, &id, None).await.unwrap();
+    assert_eq!(
+        f.worker.process(check(&f.first)).await.unwrap_err(),
+        "call_owned"
+    );
+}
+#[tokio::test]
+async fn preflight_is_refused_while_a_second_call_rings() {
+    let mut f = fixture(true).await;
+    f.worker.media_enabled = true;
+    let token = f.first.clone();
+    let request = || AuthCommand::CheckMediaPreflight {
+        token: token.clone(),
+    };
+    f.worker.process(request()).await.unwrap();
+    let second: OwnedObjectPath = "/org/freedesktop/ModemManager1/Call/9001"
+        .try_into()
+        .unwrap();
+    f.server
+        .object_server()
+        .at(second.clone(), FakeCall(f.data.clone()))
+        .await
+        .unwrap();
+    f.data.paths.lock().unwrap().push(second);
+    assert_eq!(f.worker.process(request()).await.unwrap_err(), "modem_busy");
+    assert_eq!(f.data.accepts.load(Ordering::SeqCst), 0);
+}
+#[tokio::test]
 async fn media_issue_checks_real_owner_scopes_lease_active_and_explicit_mode() {
     let mut f = fixture(false).await;
     let id = prepare(

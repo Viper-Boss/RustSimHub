@@ -80,7 +80,7 @@ export class CallTest {
  async incomingCall(line,initial){
   const before=new Set(liveCalls(initial,line.line).map(call=>call.id));
   // Local preparation has no server session, ticket or PCM. A remote
-  // preconnection has an absolute 30s limit and cannot cover this wait.
+  // preconnection has an absolute 30s limit, so it waits for the ringing.
   await this.step(this.audio.prime(this.stream));
   this.deadlineTimer=this.env.setTimeout(()=>{this.error='等待来电超时，未接听任何电话';void this.stop();},120000);
   this.say('声音已准备好，请用另一部手机拨入；两分钟内自动接听一次新来电');
@@ -92,7 +92,9 @@ export class CallTest {
    if(incoming.length===1&&status.active_calls===1){
     const call=await this.step(this.request({op:'call_detail',call_id:incoming[0].id}));
     if(call.id!==incoming[0].id||call.line!==line.line||call.availability!=='observed'||call.direction!==1||call.state!=='ringing_in'||call.modem_state!==3)throw Error('来电状态已变化，未自动接听');
-    this.env.clearTimeout(this.deadlineTimer);return call;
+    this.env.clearTimeout(this.deadlineTimer);
+    await this.step(this.audio.preanswer(this.context(null),{stream:this.stream}));
+    return call;
    }
    if(status.active_calls!==0)throw Error('出现其他或多个呼叫，未自动接听，请先结束后重试');
    await this.pause(3000);

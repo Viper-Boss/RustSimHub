@@ -28,7 +28,7 @@ Generated from `tools/release/boards.json`; the same text goes into every signed
 
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
-| 应用升级 | 实机通过 | 网页升级应用后逐台核对版本和网页资源。　证据 [1](../VALIDATION-APPLICATION-198.md) |
+| 应用升级 | 实机通过 | 升级应用后逐台核对版本和网页资源。　证据 [1](../VALIDATION-APPLICATION-198.md) |
 | Wi-Fi | 实机通过 | 连接、重启后自动回连和局域网登录通过。只支持 2.4 GHz。　证据 [1](../VALIDATION-WIFI-N1-BLUETOOTH-20261203.md) [2](../VALIDATION-USB-WIFI-SHARING-20261209.md) |
 | 短信与转发 | 部分实机 | 一台设备用电信卡在冷启动后收到新短信。　证据 [1](../deliveries/2026-12-22-telecom-volte.md) |
 | 电话 | 部分实机 | 一台设备用电信卡注册 IMS 并接通来电，双向音质未验收。其他运营商未验收。　证据 [1](../deliveries/2026-12-22-telecom-volte.md) |
@@ -39,7 +39,7 @@ Generated from `tools/release/boards.json`; the same text goes into every signed
 
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
-| 应用升级 | 实机通过 | 网页升级应用后逐台核对版本和网页资源。必须使用 UFI001C 专用包，UFI003 的包会被拒绝。　证据 [1](../VALIDATION-APPLICATION-198.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
+| 应用升级 | 实机通过 | 升级应用后逐台核对版本和网页资源。必须使用 UFI001C 专用包，UFI003 的包会被拒绝。210 及更早版本不能从网页安装更新包，需在设备本机安装。　证据 [1](../VALIDATION-APPLICATION-198.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
 | Wi-Fi | 实机通过 | 连接、重启后自动回连和局域网登录通过。　证据 [1](../VALIDATION-WIFI-N1-BLUETOOTH-20261203.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
 | 短信与转发 | 实机通过 | 真实短信自动转发，设备回执和收件端均已核对。　证据 [1](../VALIDATION-SMS-AND-FORWARDING-181-20261213.md) |
 | 电话 | 未验证 | 真机拨出未观察到接通，不能视为支持通话。　证据 [1](../VALIDATION-SMS-AND-FORWARDING-181-20261213.md) [2](../VALIDATION-DAILY-PHONE-183-20261213.md) |
@@ -104,7 +104,7 @@ Storage in second-hand sticks may be worn. Stop if two backup reads differ or a 
 
 | Function | Status | Notes |
 | --- | --- | --- |
-| Application upgrade | verified | Application upgrades were checked stick by stick. Only UFI001C packages work; UFI003 packages are refused. Evidence [1](../VALIDATION-APPLICATION-198.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
+| Application upgrade | verified | Application upgrades were checked stick by stick. Only UFI001C packages work; UFI003 packages are refused. Version 210 and earlier cannot install packages from the console; install them on the device itself. Evidence [1](../VALIDATION-APPLICATION-198.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
 | Wi-Fi | verified | Connecting, reconnecting after a restart and signing in over the LAN pass. Evidence [1](../VALIDATION-WIFI-N1-BLUETOOTH-20261203.md) [2](../VALIDATION-UFI001C-4GB-637-20261202.md) |
 | Messages and forwarding | verified | A real message was forwarded automatically; the stick receipt and the recipient were both checked. Evidence [1](../VALIDATION-SMS-AND-FORWARDING-181-20261213.md) |
 | Calls | unverified | Real outgoing calls were not seen to connect. Do not count on calls. Evidence [1](../VALIDATION-SMS-AND-FORWARDING-181-20261213.md) [2](../VALIDATION-DAILY-PHONE-183-20261213.md) |
