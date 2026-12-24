@@ -510,3 +510,12 @@ console.log('PASS: definitive rejection clears the record. Missing identity, dam
   assert.equal(state.calls.length,1,'a running installation is not sent twice');
 }
 console.log('PASS: a package downloaded by the device installs with one click and is recorded like an upload.');
+
+{
+  const {panel,state} = fixture();
+  const install = panel.installDownloaded({epoch:123,manifest_sha256:manifest,schema_min:6,schema_max:6});
+  state.token = 'f'.repeat(64);
+  await install;
+  assert.equal(state.calls.length,0);
+}
+console.log('PASS: an owner session change cancels the pending click.');

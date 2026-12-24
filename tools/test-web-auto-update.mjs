@@ -134,3 +134,23 @@ for (const code of [401,403,404]) {
   assert.ok(get(''));
 }
 console.log('PASS: failures are named, malformed or refused answers stay hidden.');
+
+{
+  const {panel,state,get} = fixture(ready);
+  await wait();
+  await Promise.all([get('-install').onclick(), get('-phone-badge').onclick()]);
+  await get('-badge').onclick();
+  assert.equal(state.installs.length,1);
+  state.waiting = false;
+  panel.installer.receipt = {epoch:210,phase:'restored'};
+  panel.render();
+  assert.equal(get('-install').hidden,true);
+  assert.equal(get('-badge').hidden,true);
+  assert.match(get('-state').textContent,/回退/);
+  await panel.install();
+  assert.equal(state.installs.length,1);
+  state.status = {...ready,epoch:211};
+  await panel.poll();
+  assert.equal(get('-install').hidden,false);
+}
+console.log('PASS: concurrent clicks, pending receipts and restored versions cannot submit twice.');

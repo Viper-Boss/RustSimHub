@@ -283,7 +283,11 @@ async fn owner_requests_are_authorized_and_install_exactly_the_verified_bytes() 
     })
     .unwrap();
     *lock(&updates.ready) = Some(verified.ready);
-    updates.set(|s| s.manifest_sha256 = manifest.clone());
+    updates.set(|s| {
+        s.phase = Phase::Ready;
+        s.epoch = Some(120);
+        s.manifest_sha256 = manifest.clone();
+    });
     let free = serde_json::json!({"available":true,"can_submit":true,"receipt":null});
     let received = serde_json::json!({"state":"received","request_id":request_id,"manifest_sha256":manifest,"epoch":120});
     let (reply, asked) = tokio::join!(
@@ -334,4 +338,31 @@ async fn oversized_and_malformed_requests_are_refused_before_core_is_asked() {
     let yes = serde_json::json!({"update_preview_authorized":true});
     let (reply, _) = tokio::join!(send(format!("{status:1024}")), core(&socket, vec![yes]));
     assert_eq!(reply.unwrap().status(), StatusCode::OK);
+}
+
+#[test]
+fn stable_skips_preview_tags_and_invalidates_cached_beta_offline() {
+    for tag in ["app-217-preview", "v1.2.3-RC.1", "beta2", "app-nightly"] {
+        let rows = serde_json::json!([{"tag_name":tag,"draft":false,"prerelease":false,"assets":[asset(tag,&name(217),1000)]}]);
+        let (found, _) = from_github(&serde_json::to_vec(&rows).unwrap(), BOARD).unwrap();
+        assert!(choose(found, 213, false).is_none());
+    }
+    assert!(!preview_tag("app-217"));
+    let (bytes, key) = update_preview::tests::fixture();
+    let mut release = release_for(&bytes, 120);
+    release.preview = true;
+    let verified = verify(&release, file(&bytes), || Ok(Trust { key, board: BOARD })).unwrap();
+    let updates = Updates::default();
+    *lock(&updates.ready) = Some(verified.ready);
+    updates.set(|s| {
+        s.epoch = Some(120);
+        s.manifest_sha256 = verified.preview.manifest_sha256;
+        s.phase = Phase::Ready;
+    });
+    updates.apply_settings(Some(UpdateSettings::default()));
+    assert!(lock(&updates.ready).is_none());
+    let status = updates.snapshot();
+    assert!(
+        status.phase == Phase::Idle && status.manifest_sha256.is_empty() && status.epoch.is_none()
+    );
 }

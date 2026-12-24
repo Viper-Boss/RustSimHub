@@ -425,9 +425,10 @@ export class UpdatePackage {
 
   /** Install the package this device downloaded and verified by itself. */
   async installDownloaded(candidate) {
-    if (!this.token() || !validVersion(candidate) || this.action || this.waiting()) return;
+    const owner = this.token();
+    if (!owner || !validVersion(candidate) || this.action || this.waiting()) return;
     await this.query();
-    if (!this.canSubmit || this.action || this.lookup || this.waiting() || this.backupDeletion || this.journalError) return;
+    if (owner !== this.token() || !this.canSubmit || this.action || this.lookup || this.waiting() || this.backupDeletion || this.journalError) return;
     const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
     if (candidate.epoch > floor) await this.send(candidate);
   }
