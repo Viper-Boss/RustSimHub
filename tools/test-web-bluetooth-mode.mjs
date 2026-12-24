@@ -145,4 +145,31 @@ const healthy = {mode:'airsim',effective:'airsim',healthy:true,can_switch:true,n
  await started;h.state.epoch++;h.reset();release({code:'012345',expires_at:200});await pending;
  assert.doesNotMatch(h.$('bt-nas-binding-status').textContent,/012345/);
 }
+for (const scenario of ['cancel','changed','uncertain','ok']) {
+ const selected='a'.repeat(24);
+ let reads=0, revoked=false, issued=false;
+ const h=harness('owner',command=>{
+  const req=command.request;
+  if (!req) return healthy;
+  if (req.op==='airsim_status') {
+   reads++;
+   return {enabled:true,pairings:revoked?[]:[{id:scenario==='changed'&&reads>1?'b'.repeat(24):selected}]};
+  }
+  if (req.op==='airsim_revoke') {
+   assert.equal(req.pairing_id,selected);
+   revoked=true;
+   return {revoked:scenario!=='uncertain'};
+  }
+  assert.equal(req.op,'airsim_open_pairing');
+  assert.equal(revoked,true);
+  issued=true;
+  return {code:'012345',expires_in_seconds:60};
+ },scenario!=='cancel');
+ await h.read();
+ await h.$('bt-nas-binding-read').onclick();
+ await h.$('bt-nas-binding-standby').onclick();
+ assert.equal(revoked,['ok','uncertain'].includes(scenario));
+ assert.equal(issued,scenario==='ok');
+ assert.equal(h.$('bt-nas-binding-status').textContent.includes('012345'),issued);
+}
 console.log('Bluetooth mode UI passed: current session, busy retry, pending read, unconfigured NAS, single confirmed switch, recent-owner requirement and logout fencing.');

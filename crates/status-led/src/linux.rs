@@ -36,6 +36,25 @@ const BOARDS: [Board; 2] = [
 ];
 const ACTIVE_DIR: &str = "/run/rustsimhub-status-led";
 const ACTIVE_FILE: &str = "/run/rustsimhub-status-led/active.json";
+
+// Inputs are only re-read every 200 ms. Between those reads a steady base
+// colour cannot change. Keep the original 20 ms animation cadence for every
+// timed pattern, including the tail of a 120 ms activity flash.
+fn frame_delay(input: Inputs, color: Color, until_io: Duration) -> Duration {
+    if input.disabled
+        || !(input.ringing
+            || input.upgrading
+            || input.configuring
+            || input.unread_sms
+            || input.missed_calls
+            || input.update_available
+            || color == Color::Cyan)
+    {
+        until_io
+    } else {
+        until_io.min(Duration::from_millis(20))
+    }
+}
 fn checked(path: &Path, uid: u32, mode: u32, limit: u64) -> Result<Vec<u8>> {
     checked_owned(path, uid, None, mode, limit)
 }
@@ -364,13 +383,68 @@ pub fn run() -> Result<()> {
             apply(board.leds, color)?;
             previous = Some(color);
         }
-        thread::sleep(Duration::from_millis(20));
+        thread::sleep(frame_delay(
+            input,
+            color,
+            io_next.saturating_duration_since(Instant::now()),
+        ));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn idle_frames_sleep_until_input_poll_but_transitions_remain_responsive() {
+        let next = Duration::from_millis(200);
+        let idle = Inputs::default();
+        for steady in [Color::Green, Color::Blue, Color::Red, Color::Yellow] {
+            assert_eq!(frame_delay(idle, steady, next), next);
+        }
+        let fast = Duration::from_millis(20);
+        assert_eq!(frame_delay(idle, Color::Cyan, next), fast);
+        for active in [
+            Inputs {
+                ringing: true,
+                ..idle
+            },
+            Inputs {
+                unread_sms: true,
+                ..idle
+            },
+            Inputs {
+                missed_calls: true,
+                ..idle
+            },
+            Inputs {
+                upgrading: true,
+                ..idle
+            },
+            Inputs {
+                update_available: true,
+                ..idle
+            },
+            Inputs {
+                configuring: true,
+                ..idle
+            },
+        ] {
+            assert_eq!(frame_delay(active, Color::Off, next), fast);
+            let imminent = Duration::from_millis(4);
+            assert_eq!(frame_delay(active, Color::Off, imminent), imminent);
+            assert_eq!(
+                frame_delay(
+                    Inputs {
+                        disabled: true,
+                        ..active
+                    },
+                    Color::Off,
+                    next
+                ),
+                next
+            );
+        }
+    }
     /// Unit state text in argument order, as `systemctl show` prints it.
     fn with(id: &str, state: &str) -> String {
         BASE_UNITS

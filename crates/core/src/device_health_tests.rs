@@ -66,6 +66,46 @@ fn find<'a>(rows: &'a [Value], id: &str) -> &'a Value {
 }
 
 #[test]
+fn heat_warning_and_load_correlation_require_fresh_consecutive_measurements() {
+    let mut m = Monitor::default();
+    let mut current = system(0, 0);
+    current["temperature_c"] = json!(75.0);
+    let (network, forwarding) = healthy();
+    let checks = |m: &Monitor, current: &Value| {
+        evaluate(m, &facts(420, current, Some(&network), Some(&forwarding)))
+    };
+    for i in 1..=7 {
+        let mut r = reading(i * 60, i * 70, i * 100);
+        r.system["temperature_c"] = json!(75.0);
+        m.record(r);
+    }
+    let rows = checks(&m, &current);
+    assert_eq!(find(&rows, "power")["value"], 70.0);
+    assert_eq!(find(&rows, "temperature")["level"], "warning");
+    current["temperature_c"] = json!(90.0);
+    assert_eq!(
+        find(&checks(&m, &current), "temperature")["level"],
+        "critical"
+    );
+    current["temperature_c"] = Value::Null;
+    let rows = checks(&m, &current);
+    assert_eq!(find(&rows, "temperature")["level"], "unknown");
+    assert!(!rows.iter().any(|row| row["id"] == "power"));
+    assert_eq!(m.hot_load(511), None);
+    assert_eq!(m.hot_load(419), None);
+    for (metric, value) in [(0, None), (2, None), (0, Some(69.9)), (2, Some(74.9))] {
+        let saved = m.samples[4].values[metric];
+        m.samples[4].values[metric] = value;
+        assert_eq!(m.hot_load(420), None);
+        m.samples[4].values[metric] = saved;
+    }
+    m.samples.remove(4);
+    assert_eq!(m.hot_load(420), None);
+    m.samples.clear();
+    assert_eq!(m.hot_load(420), None);
+}
+
+#[test]
 fn rates_need_two_adjacent_readings_of_the_same_source() {
     let mut m = Monitor::default();
     m.record(reading(100, 0, 0));
