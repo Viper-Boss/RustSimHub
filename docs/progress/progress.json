@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-24T17:38:31.282851+00:00",
+  "updated_at": "2026-12-24T17:54:47.937678+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6787,6 +6787,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-24-answer-speed.md"
+      ]
+    },
+    {
+      "at": "2026-12-24T17:54:47.937678+00:00",
+      "type": "state",
+      "title": "UPD-05 · 状态更新：自动健康确认",
+      "detail": "飞牛 rc.9 和单台 218 完成验签切换及回执核验，已修复公开签名可读性。真实正式版增量安装与试装前拒绝原因仍待验证。",
+      "task_ids": [
+        "UPD-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-answer-218.md"
       ]
     }
   ],
