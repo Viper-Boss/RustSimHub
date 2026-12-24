@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-24T17:54:47.937678+00:00",
+  "updated_at": "2026-12-24T18:18:22.360814+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6799,6 +6799,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-25-answer-218.md"
+      ]
+    },
+    {
+      "at": "2026-12-24T18:18:22.360814+00:00",
+      "type": "state",
+      "title": "UPD-05 · 状态更新：自动健康确认",
+      "detail": "1.219 复核维护命令的错误输出与运行目录波动，限制只读预检重新采集次数。升级确认仍需匹配实际提交与运行状态。",
+      "task_ids": [
+        "UPD-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-release-219.md"
       ]
     }
   ],
