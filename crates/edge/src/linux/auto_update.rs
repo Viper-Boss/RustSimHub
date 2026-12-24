@@ -1045,9 +1045,11 @@ async fn owner_request(
     if !app.rate.lock().is_ok_and(|mut rate| rate.take()) {
         return denied(StatusCode::TOO_MANY_REQUESTS);
     }
-    let action = match serde_json::from_slice(body) {
-        Ok(action) if body.len() <= 1024 => action,
-        _ => return denied(StatusCode::BAD_REQUEST),
+    if body.len() > 1024 {
+        return denied(StatusCode::BAD_REQUEST);
+    }
+    let Ok(action) = serde_json::from_slice(body) else {
+        return denied(StatusCode::BAD_REQUEST);
     };
     if let Err(status) = update_preview::authorize(app, token).await {
         return denied(status);
