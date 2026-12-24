@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Persistent cleanup scope. Only versions this updater itself rotated out or
-//! rejected may be reclaimed, on this boot or any later one. The list lives
+//! rejected, or the Owner explicitly retired, may be reclaimed. The list lives
 //! beside state.json because older updaters refuse unknown ledger fields.
 use super::*;
+use retention::RETIRED_PREFIX;
 use rustsimhub_wire::{UpdateBackup, UpdateCleanup, UpdateSlot, UPDATE_CLEANUP_LIMIT};
 use std::collections::BTreeSet;
 
@@ -37,10 +38,14 @@ impl Store {
         }
     }
 
-    fn extend_scope(&self, added: Vec<String>) -> Result<(), Error> {
+    pub(super) fn extend_scope(&self, added: Vec<String>) -> Result<(), Error> {
         let mut slots = self.reclaim_scope();
         slots.extend(added);
-        slots.retain(|hash| fs::symlink_metadata(self.root.join("versions").join(hash)).is_ok());
+        let versions = self.root.join("versions");
+        slots.retain(|hash| {
+            fs::symlink_metadata(versions.join(hash)).is_ok()
+                || fs::symlink_metadata(versions.join(format!("{RETIRED_PREFIX}{hash}"))).is_ok()
+        });
         let bytes = serde_json::to_vec(&Scope { format: 1, slots }).map_err(|_| Error::Invalid)?;
         if bytes.len() > SCOPE_LIMIT {
             return Err(Error::Invalid);

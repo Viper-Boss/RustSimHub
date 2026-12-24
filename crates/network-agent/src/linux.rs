@@ -15,6 +15,8 @@ use std::{
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+#[path = "registration.rs"]
+mod registration;
 #[path = "sms_storage.rs"]
 mod sms_storage;
 
@@ -426,7 +428,7 @@ fn sim_key(all: &Value, salt: &str) -> Result<String> {
         Sha256::digest(format!("RustSimHub.NetworkMeter.v1\0{salt}\0{iccid}"))
     ))
 }
-fn collect_radio(salt: &str) -> Result<(Value, String)> {
+fn collect_radio(salt: &str) -> Result<(Value, String, String)> {
     let (p, all) = collect_modem()?;
     let key = sim_key(&all, salt)?;
     let cells = command("/usr/bin/mmcli", &["-m", &p, "--get-cell-info", "-J"], None)
@@ -503,6 +505,7 @@ fn collect_radio(salt: &str) -> Result<(Value, String)> {
     Ok((
         json!({"available":true,"operator":text(&all,"/modem/3gpp/operator-name",128),"operator_code":text(&all,"/modem/3gpp/operator-code",8),"registration":text(&all,"/modem/3gpp/registration-state",32),"state":text(&all,"/modem/generic/state",32),"access_technologies":list_field("/modem/generic/access-technologies"),"signal_percent":numeric(&all,"/modem/generic/signal-quality/value"),"signal_recent":signal_quality_recent(&all),"configured_bands":list_field("/modem/generic/current-bands"),"supported_bands":list_field("/modem/generic/supported-bands"),"serving_cell":cell}),
         key,
+        p,
     ))
 }
 
@@ -927,6 +930,7 @@ pub fn run() -> Result<()> {
     let mut last_radio = Instant::now() - Duration::from_secs(30);
     let mut radio = json!({"available":false});
     let mut ims = ImsMonitor::default();
+    let mut registration = registration::Monitor::default();
     let history_path = Path::new(BASE).join("observations.json");
     let mut history = if history_path.try_exists().ok() == Some(false) {
         Some(RadioHistory::default())
@@ -948,16 +952,19 @@ pub fn run() -> Result<()> {
         let tick = Instant::now();
         let roam_request = roaming.pending(&boot);
         let mobile_request = mobile.pending(&boot);
+        let mut fresh_modem = None;
         if roam_request.is_some()
             || mobile_request.is_some()
             || last_radio.elapsed() >= Duration::from_secs(15)
         {
             match collect_radio(&state.salt) {
-                Ok((r, s)) => {
+                Ok((r, s, modem)) => {
                     radio = r;
                     sim = s;
+                    fresh_modem = Some(modem);
                 }
                 Err(_) => {
+                    registration.interrupted();
                     radio = json!({"available":false});
                     sim.clear();
                 }
@@ -1025,6 +1032,13 @@ pub fn run() -> Result<()> {
             }
         }
         let (rate_rx, rate_tx) = counter_rates(last_counter, (rx, tx), previous.elapsed());
+        if let Some(modem) = fresh_modem {
+            if roam_request.is_some() || mobile_request.is_some() || !active.is_empty() {
+                registration.interrupted();
+            } else {
+                registration.tick(&radio, &sim, &modem, &state.salt);
+            }
+        }
         let data_roaming = roaming.tick(&sim, roam_request);
         let mobile_data = mobile.tick(
             &sim,
@@ -1054,6 +1068,10 @@ pub fn run() -> Result<()> {
         ims.update(&mut radio, &sim, timestamp);
         let sms_storage = sms_storage::current(&boot, &sim);
         let mut status = json!({"schema":1,"sms_storage":sms_storage,"data_roaming":data_roaming,"mobile_data":mobile_data,"available":true,"sample_unix_seconds":timestamp,"boot_id":boot,"devices":devices,"cellular":radio,"policy":state.policy,"usage":usage,"rx_bytes":rx,"tx_bytes":tx,"rx_bytes_per_second":rate_rx,"tx_bytes_per_second":rate_tx,"counter_source":"nftables-ip-packets","limit_enforcement":"shared-kernel-quota-and-NM-disconnect","accounting_note":"按当前SIM分开，Asia/Shanghai自然月；本机IP层估算，运营商账单为准；异常掉电可能缺最后5秒，开机校时前的流量在校时后计入，限额开启时计量不确定会阻断普通数据","last_request_id":state.last_request,"policy_applied":applied.is_some(),"hardware_mutations":state.policy.enabled,"apn_autoactivation":false});
+        status["registration_recovery"] = registration.status();
+        if registration.attempted() {
+            status["hardware_mutations"] = true.into();
+        }
         if let Some(h) = history.as_mut() {
             dirty |= h.observe(&sim, &radio, timestamp);
             if dirty {

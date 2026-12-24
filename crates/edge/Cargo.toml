@@ -17,6 +17,7 @@ rustsimhub-domain = { path = "../domain" }
 rustsimhub-update = { path = "../update" }
 rustsimhub-bt = { path = "../bt" }
 fs2.workspace = true
+rustix = { workspace = true, features = ["fs", "process"] }
 serde.workspace = true
 serde_json.workspace = true
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }

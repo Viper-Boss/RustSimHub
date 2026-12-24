@@ -420,6 +420,27 @@ fn sample_preflight<T>(phase: &'static str, mut sample: impl FnMut() -> Result<T
     .inspect_err(|error| eprintln!("web preflight {phase}: {error:?}"))
 }
 
+// Writers are still live. Count their WALs as possible checkpoint growth;
+// save() repeats the check with the stopped, validated database snapshot.
+fn preflight_space(state: &Path, upload: u64, available: u64) -> Result<()> {
+    let mut total = 0_u64;
+    for name in [
+        "store.sqlite3",
+        "store.sqlite3-wal",
+        "forwarding/outbox.sqlite3",
+        "forwarding/outbox.sqlite3-wal",
+    ] {
+        match fs::symlink_metadata(state.join(name)) {
+            Ok(meta) if meta.is_file() => {
+                total = total.checked_add(meta.len()).ok_or(Error::Io)?;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound && name != "store.sqlite3" => {}
+            _ => return Err(Error::Denied),
+        }
+    }
+    super::web_backup::check_capacity(available, upload, total)
+}
+
 fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
     if !rustsimhub_wire::UpdateUpload::valid_reference(request, manifest) {
         return Err(Error::Invalid);
@@ -431,7 +452,7 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         sample_preflight("root profile", super::running::Root::observe_web_ap)?;
     }
     check_idle().inspect_err(|error| eprintln!("web preflight calls: {error:?}"))?;
-    web_upload::check_web_upload(request, manifest)
+    let upload = web_upload::check_web_upload(request, manifest)
         .inspect_err(|error| eprintln!("web preflight package: {error:?}"))?;
     let state = ReadOnlyState::observe()
         .inspect_err(|error| eprintln!("web preflight ledger: {error:?}"))?;
@@ -446,6 +467,21 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
     })? {
         eprintln!("web preflight running baseline: selection mismatch");
         return Err(Error::Busy);
+    }
+    // A pending upload bypasses the idle retention pass. Reclaim before
+    // writing the running journal or stopping services, with both runner and
+    // Store locks held. The selector still points at the confirmed version.
+    {
+        use crate::store::{read_root_release_key, Store};
+        let store = Store::open_stable(Path::new(web_upload::APP), read_root_release_key()?, 6)?;
+        store.reclaim_application_space(
+            Path::new("/run/rustsimhub-app"),
+            Path::new("/opt/rustsimhub/versions"),
+        )?;
+        let available = denied_io(fs2::available_space(web_upload::WEB_BACKUP_ROOT))?
+            .min(denied_io(fs2::available_space("/opt/rustsimhub/versions"))?);
+        preflight_space(&Path::new("/").join(STATE), upload, available)
+            .inspect_err(|error| eprintln!("web preflight capacity: {error:?}"))?;
     }
     let mut active_timers = [false; 2];
     for ((timer, _), active) in TIMERS.into_iter().zip(&mut active_timers) {
@@ -791,6 +827,26 @@ mod tests {
         fn restore_timers(&self) -> Result<()> {
             self.call("restore timers")
         }
+    }
+
+    #[test]
+    fn insufficient_space_after_reclaim_keeps_services_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        fs::create_dir(state.join("forwarding")).unwrap();
+        fs::write(state.join("store.sqlite3"), [0; 8]).unwrap();
+        fs::write(state.join("store.sqlite3-wal"), [0; 3]).unwrap();
+        fs::write(state.join("forwarding/outbox.sqlite3"), [0; 4]).unwrap();
+        let required = 16 * 1024 * 1024 + 100 + 15;
+        let mut probe = Probe {
+            fail: "",
+            log: RefCell::default(),
+        };
+        let result = preflight_space(state, 100, required - 1).and_then(|_| execute(&mut probe));
+        assert_eq!(result, Err(Error::Io));
+        assert!(probe.log.borrow().is_empty());
+        assert_eq!(preflight_space(state, 100, required), Ok(()));
+        assert_eq!(preflight_space(state, u64::MAX, u64::MAX), Err(Error::Io));
     }
 
     #[test]

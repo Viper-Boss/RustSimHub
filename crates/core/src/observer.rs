@@ -24,6 +24,8 @@ pub(crate) struct Stats {
     pub reconnects: u64,
     pub identity_invalidations: u64,
     pub object_read_errors: u64,
+    pub sms_list_failures: u64,
+    pub sms_list_recoveries: u64,
     pub storage_errors: u64,
     #[serde(skip)]
     pub own_number: Option<(LineEpoch, String)>,
@@ -534,30 +536,54 @@ async fn reconcile(
         }
         return Ok(false);
     }
-    let proxy = MessagingProxy::builder(c)
-        .destination(owner.to_owned())?
-        .path(before.modem.clone())?
-        .build()
-        .await?;
-    // Initial and periodic full enumeration repair missed events. Content is read in fair bounded batches.
+    // A transient failure of Messaging.List must not tear down a healthy
+    // voice binding. Identity and storage errors still fail closed below.
     if sources.list_due() {
-        let paths = proxy.list().await?;
-        if sources.needs_restore() {
-            let h = store.clone();
-            let line = view.line;
-            let known = paths.iter().map(|p| p.to_string()).collect();
-            let snapshot =
-                tokio::task::spawn_blocking(move || h.saved_sources(line, known)).await??;
-            sources.restore(snapshot)?;
+        let list = async {
+            MessagingProxy::builder(c)
+                .destination(owner.to_owned())?
+                .path(before.modem.clone())?
+                .build()
+                .await?
+                .list()
+                .await
+        };
+        if let Ok(Ok(paths)) = tokio::time::timeout(Duration::from_secs(1), list).await {
+            if sources.needs_restore() {
+                let h = store.clone();
+                let line = view.line;
+                let known = paths.iter().map(|p| p.to_string()).collect();
+                let snapshot =
+                    tokio::task::spawn_blocking(move || h.saved_sources(line, known)).await??;
+                sources.restore(snapshot)?;
+            }
+            let recovering = sources.retry_in(Instant::now()).is_some();
+            sources.refresh(paths)?;
+            if recovering {
+                metric(metrics, |s| {
+                    s.sms_list_recoveries = s.sms_list_recoveries.saturating_add(1)
+                });
+            }
+        } else {
+            sources.list_failed(Instant::now());
+            metric(metrics, |s| {
+                s.sms_list_failures = s.sms_list_failures.saturating_add(1)
+            });
         }
-        sources.refresh(paths)?;
     }
-    let (paths, more) = sources.next_batch();
+    let (paths, mut more) = sources.next_batch();
     let mut batch = Vec::new();
-    for path in paths {
+    // Do not consume the 15s binding TTL on a batch of stalled GetAlls.
+    let started = Instant::now();
+    for (index, path) in paths.iter().enumerate() {
+        if index > 0 && started.elapsed() >= Duration::from_secs(2) {
+            sources.resume_after(&paths[index - 1]);
+            more = true;
+            break;
+        }
         match tokio::time::timeout(
             Duration::from_secs(1),
-            read_message(c, &before, &path, view.line),
+            read_message(c, &before, path, view.line),
         )
         .await
         {
@@ -566,7 +592,7 @@ async fn reconcile(
                     continue;
                 }
                 sources.bind(&mut sms)?;
-                batch.push((path, sms));
+                batch.push((path.clone(), sms));
             }
             Ok(Ok(None)) => sources.incomplete(path.as_str()),
             _ => metric(metrics, |s| {
@@ -792,6 +818,7 @@ async fn session(
         } else {
             Duration::from_secs(10)
         };
+        let wait = wait.min(sources.retry_in(Instant::now()).unwrap_or(wait));
         tokio::select! {_=tokio::time::sleep(wait)=>{},changed=watcher.receiver.changed()=>{changed.map_err(|_|"watcher ended")?;}}
     }
 }

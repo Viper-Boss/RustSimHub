@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) const BACKUP_LIMIT: usize = 2;
-const RETIRED_PREFIX: &str = ".retired-";
+pub(super) const RETIRED_PREFIX: &str = ".retired-";
 
 impl State {
     pub(super) fn valid_history(&self) -> bool {
@@ -155,8 +155,8 @@ impl Store {
 
     /// Keep enough ordinary free space to upload and stage a maximum-size
     /// application on the shared filesystem, leaving the upload reserve.
-    /// Boot callers use this after selecting a known-good application. Stops at
-    /// the end of the cleanup scope even when space is still short.
+    /// Used at boot and before starting an admitted trial. Stops at the end
+    /// of the cleanup scope even when space is still short.
     pub fn reclaim_application_space(
         &self,
         runtime: &Path,
@@ -187,15 +187,24 @@ impl Store {
         let scope = self.reclaim_scope();
         let mut removed = 0;
         let mut outdated = Vec::new();
-        for name in self.unreferenced_slots()? {
+        let unreferenced = self.unreferenced_slots()?;
+        for name in &unreferenced {
             if let Some(hash) = name.strip_prefix(RETIRED_PREFIX) {
-                // The rename happened only after an approved removal began.
-                let path = self.root.join("versions").join(&name);
-                if hex_digest(hash) && self.check_retired_slot(&path).is_ok() {
+                // A name alone does not prove that a removal was approved.
+                // After a real rename the original path must also be absent.
+                let path = self.root.join("versions").join(name);
+                if scope.contains(hash)
+                    && fs::symlink_metadata(self.root.join("versions").join(hash))
+                        .is_err_and(|err| err.kind() == std::io::ErrorKind::NotFound)
+                    && self.check_retired_slot(&path).is_ok()
+                {
                     outdated.push((0, path, true));
                 }
-            } else if scope.contains(&name) {
-                let Ok((path, epoch)) = self.managed_slot(&name) else {
+            } else if scope.contains(name)
+                && !unreferenced.contains(&format!("{RETIRED_PREFIX}{name}"))
+            {
+                // A conflicting retirement name must not block other slots.
+                let Ok((path, epoch)) = self.managed_slot(name) else {
                     continue;
                 };
                 if epoch > self.state.floor {
@@ -288,6 +297,11 @@ impl Store {
         )
         .map_err(|_| Error::Io)?;
         sync_dir(&versions)?;
+        // Owner removals can also be interrupted. Record approval only
+        // after NOREPLACE succeeded, never for a pre-existing retired path.
+        if !self.reclaim_scope().contains(hash) {
+            let _ = self.extend_scope(vec![hash.to_owned()]);
+        }
         fs::remove_dir_all(retired).map_err(|_| Error::Io)?;
         sync_dir(&versions)
     }

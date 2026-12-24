@@ -228,13 +228,14 @@ async fn list_failure_and_missing_object_preserve_confirmed_rows_and_recover_sou
         .sim_fingerprinter()
         .unwrap();
     let metrics = Arc::new(Mutex::new(Stats::default()));
+    let (bindings, current) = tokio::sync::watch::channel(None);
     let context = Context {
         owner: ":1.20".into(),
         prefix: "synthetic-prefix".into(),
         fingerprinter: &key,
         store: &h,
         metrics: &metrics,
-        bindings: None,
+        bindings: Some(&bindings),
     };
     let mut stable = ready(&key);
     let mut sources = Sources::default();
@@ -262,21 +263,27 @@ async fn list_failure_and_missing_object_preserve_confirmed_rows_and_recover_sou
     assert_eq!(ids.len(), 2);
     let head = h.inbox_event_head().unwrap();
     let mut reconnect = Sources::default();
-    assert!(reconcile(
+    bindings.send_replace(None);
+    reconcile(
         &client,
         &context,
         &mut stable,
         &mut reconnect,
         &mut cached,
         rx.clone(),
-        (0, 0)
+        (0, 0),
     )
     .await
-    .is_err());
+    .unwrap();
+    assert!(current.borrow().as_ref().is_some_and(Binding::valid));
+    assert_eq!(metrics.lock().unwrap().sms_list_failures, 1);
+    assert!(reconnect.needs_restore());
+    assert!(!reconnect.list_due());
     assert_eq!(h.inbox_event_head().unwrap().seq, head.seq);
     assert_eq!(h.inbox_event_head().unwrap().db_epoch, head.db_epoch);
     assert_eq!(message_count(&h), 2);
     failure.store(false, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1010)).await;
     reconcile(
         &client,
         &context,
@@ -300,5 +307,31 @@ async fn list_failure_and_missing_object_preserve_confirmed_rows_and_recover_sou
     assert_eq!(h.inbox_event_head().unwrap().seq, head.seq);
     assert_eq!(h.inbox_event_head().unwrap().db_epoch, head.db_epoch);
     assert_eq!(metrics.lock().unwrap().object_read_errors, 1);
+    assert_eq!(metrics.lock().unwrap().sms_list_recoveries, 1);
     assert_eq!(metrics.lock().unwrap().storage_errors, 0);
+}
+
+#[test]
+fn list_backoff_is_capped_blocks_stale_reads_and_preserves_incarnations() {
+    let mut sources = Sources::default();
+    sources.refresh(vec![path(1), path(2)]).unwrap();
+    let mut first = sms(1);
+    sources.bind(&mut first).unwrap();
+    let now = Instant::now();
+    for seconds in [1, 2, 4, 8, 16, 30, 30] {
+        sources.list_failed(now);
+        assert_eq!(sources.retry_in(now), Some(Duration::from_secs(seconds)));
+        assert!(sources.next_batch().0.is_empty());
+    }
+    sources.refresh(vec![path(1), path(2)]).unwrap();
+    assert_eq!(sources.retry_in(now), None);
+    let mut repeated = sms(1);
+    sources.bind(&mut repeated).unwrap();
+    assert_eq!(first.source, repeated.source);
+    sources.resume_after(&path(1));
+    assert_eq!(sources.next_batch().0, vec![path(2)]);
+    sources.list_failed(now);
+    assert_eq!(sources.retry_in(now), Some(Duration::from_secs(1)));
+    sources.reset();
+    assert!(sources.list_due());
 }

@@ -127,6 +127,17 @@ fn copy_database(database: &Database, path: &Path, uid: u32, limit: u64) -> Resu
     Ok(format!("{readback_digest:x}"))
 }
 
+pub(super) fn check_capacity(available: u64, upload: u64, databases: u64) -> Result<()> {
+    let required = upload
+        .checked_add(databases)
+        .and_then(|total| total.checked_add(16 * 1024 * 1024))
+        .ok_or(Error::Io)?;
+    if available < required {
+        return Err(Error::Io);
+    }
+    Ok(())
+}
+
 /// Called only with the Store lock and the original stopped-writer snapshot.
 /// Publish before changing the slot. A crash can leave NEXT, which is private
 /// and only contains an incomplete copy or the previous verified generation.
@@ -151,10 +162,11 @@ pub(super) fn save(
         .transpose()?
         .unwrap_or(0);
     // Leave room for the expanded app and subsequent database/ledger writes.
-    let required = business_bytes + outbox_bytes + u64::from(upload.length) + 16 * 1024 * 1024;
-    if denied_io(fs2::available_space(root))? < required {
-        return Err(Error::Io);
-    }
+    check_capacity(
+        denied_io(fs2::available_space(root))?,
+        u64::from(upload.length),
+        business_bytes.checked_add(outbox_bytes).ok_or(Error::Io)?,
+    )?;
     denied_io(DirBuilder::new().mode(0o700).create(&next))?;
 
     let business = copy_database(

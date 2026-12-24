@@ -557,7 +557,7 @@ export class UpdatePackage {
         if ((this.waiting() && this.now() < this.watchUntil) || this.syncingRetention() || this.backupDeletion) {
           this.pollTimer = this.schedule(() => void this.query(), RECHECK_MS);
         } else if (this.waiting()) {
-          this.message = '设备尚未返回最终结果，可以在「版本与恢复」里刷新状态。';
+          this.message = '设备尚未返回最终结果。请在「版本与恢复」里刷新状态，核对当前版本和设备更新服务日志，勿重复提交。';
         }
         this.render();
       }

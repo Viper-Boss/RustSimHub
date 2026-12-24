@@ -361,7 +361,7 @@ for (const lost of [false,true]) {
   assert.equal(element('-progress').hidden,true);
   assert.equal(element('-submit').disabled,true);
   assert.equal(element('-query').disabled,false);
-  assert.match(element('-state').textContent,/刷新状态/);
+  assert.match(element('-state').textContent,/刷新状态.*勿重复提交/);
   state.receipt=expected;
   await panel.query();
   assert.equal(panel.waiting(),false);

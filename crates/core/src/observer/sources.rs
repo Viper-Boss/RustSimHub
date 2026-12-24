@@ -10,6 +10,8 @@ pub(super) struct Sources {
     cursor: Option<String>,
     paths: Vec<OwnedObjectPath>,
     refreshed: Option<Instant>,
+    retry_at: Option<Instant>,
+    list_failures: u8,
     restore_pending: bool,
     restore_nodes: bool,
     retired_before_restore: HashSet<String>,
@@ -22,6 +24,8 @@ impl Default for Sources {
             cursor: None,
             paths: Vec::new(),
             refreshed: None,
+            retry_at: None,
+            list_failures: 0,
             restore_pending: true,
             restore_nodes: true,
             retired_before_restore: HashSet::new(),
@@ -68,6 +72,8 @@ impl Sources {
         self.cursor = None;
         self.paths.clear();
         self.refreshed = None;
+        self.retry_at = None;
+        self.list_failures = 0;
     }
     pub fn retire(&mut self, path: &str) {
         if self.restore_pending {
@@ -104,11 +110,31 @@ impl Sources {
         self.nodes.retain(|p, _| present.contains(p.as_str()));
         self.paths = paths;
         self.refreshed = Some(Instant::now());
+        self.retry_at = None;
+        self.list_failures = 0;
         Ok(())
     }
+    // Stop reading stale objects, but keep the deduplication map, retirements
+    // and fair cursor. Only a validated new list may resume inbox reads.
+    pub fn list_failed(&mut self, now: Instant) {
+        self.paths.clear();
+        self.refreshed = None;
+        let delay = (1_u64 << self.list_failures.min(5)).min(30);
+        self.list_failures = self.list_failures.saturating_add(1);
+        self.retry_at = Some(now + Duration::from_secs(delay));
+    }
+    pub fn retry_in(&self, now: Instant) -> Option<Duration> {
+        self.retry_at.map(|at| at.saturating_duration_since(now))
+    }
     pub fn list_due(&self) -> bool {
+        if let Some(delay) = self.retry_in(Instant::now()) {
+            return delay.is_zero();
+        }
         self.refreshed
             .is_none_or(|t| t.elapsed() >= Duration::from_secs(10))
+    }
+    pub fn resume_after(&mut self, path: &OwnedObjectPath) {
+        self.cursor = Some(path.to_string());
     }
     pub fn next_batch(&mut self) -> (Vec<OwnedObjectPath>, bool) {
         let paths = &self.paths;
