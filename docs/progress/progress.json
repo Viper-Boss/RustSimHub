@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-24T18:18:22.360814+00:00",
+  "updated_at": "2026-12-24T19:42:34.476698+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6811,6 +6811,30 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-25-release-219.md"
+      ]
+    },
+    {
+      "at": "2026-12-24T19:42:34.407686+00:00",
+      "type": "state",
+      "title": "NET-03 · 状态更新：网络信息缺值与显示核对",
+      "detail": "采样中断或存在蜂窝活动时重新累计空闲时间。网络代理和多卡计时已通过隔离测试。实际无线状态与显示仍待复核。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-sim-idle-recovery.md"
+      ]
+    },
+    {
+      "at": "2026-12-24T19:42:34.476698+00:00",
+      "type": "state",
+      "title": "FWD-17 · 状态更新：换卡与疑似重复隔离",
+      "detail": "补充预付费事件按卡去重、停用失效与存储失败重试证据。完整换卡转发矩阵待验收，保留原状态。",
+      "task_ids": [
+        "FWD-17"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-sim-idle-recovery.md"
       ]
     }
   ],
