@@ -607,7 +607,7 @@ async fn pending_timeout_is_absolute_and_closes_transport_without_a_ticket() {
     assert_eq!(f.issues.load(Ordering::Relaxed), 0);
 }
 #[tokio::test]
-async fn no_matching_peer_reports_a_fixed_reason_only_after_authorization() {
+async fn an_offer_without_the_peers_address_goes_on_bare_and_only_after_authorization() {
     let f = Fixture::new().await;
     let no_match = serde_json::json!({
         "op":"connect", "session":SESSION, "offer":offer().replace("127.0.0.1", "192.0.2.77")
@@ -619,12 +619,6 @@ async fn no_matching_peer_reports_a_fixed_reason_only_after_authorization() {
             'd',
             StatusCode::FORBIDDEN,
             "request_denied",
-        ),
-        (
-            no_match,
-            'a',
-            StatusCode::BAD_REQUEST,
-            "media_no_peer_candidate",
         ),
         (bad_sdp, 'a', StatusCode::BAD_REQUEST, "request_denied"),
     ] {
@@ -638,6 +632,334 @@ async fn no_matching_peer_reports_a_fixed_reason_only_after_authorization() {
     }
     assert!(f.app.media.as_ref().unwrap().slot.lock().await.is_none());
     assert_eq!(f.worker_requests.load(Ordering::Relaxed), 0);
+    // The fixture worker checks that it is still told the real peer.
+    let sent = f.send(request_lease(no_match, 'a', None)).await;
+    assert_eq!(result(sent).await["peer_unnamed"], true);
+    let named = Fixture::new().await;
+    let sent = named.send(request_lease(connect(), 'a', None)).await;
+    assert!(result(sent).await.get("peer_unnamed").is_none());
+}
+async fn result(response: Response) -> serde_json::Value {
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), 4096).await.unwrap();
+    serde_json::from_slice::<serde_json::Value>(&body).unwrap()["result"].clone()
+}
+
+/// The registered relay's worker: one connection at a time, like the real one.
+struct Relayed {
+    fixture: Fixture,
+    log: Arc<Mutex<Vec<String>>>,
+    task: tokio::task::JoinHandle<()>,
+}
+impl Drop for Relayed {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+impl Relayed {
+    async fn new() -> Self {
+        let fixture = Fixture::new().await;
+        let path = fixture._directory.path().join("remote.sock");
+        let listener = UnixListener::bind(&path).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).unwrap();
+        let log = Arc::new(Mutex::new(Vec::new()));
+        let seen = log.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut phase = Phase::Handshaking;
+                while let Ok(length) = stream.read_u32().await {
+                    let mut bytes = vec![0; length as usize];
+                    stream.read_exact(&mut bytes).await.unwrap();
+                    let request = relay::parse(&bytes).unwrap();
+                    let session = request.command.session().to_owned();
+                    let (mut answer, mut access) = (None, None);
+                    let name = match request.command {
+                        relay::Command::Access { relay_handle, .. } => {
+                            assert_eq!(relay_handle, "primary");
+                            phase = Phase::Closed;
+                            access = Some(relay::Access {
+                                host: "relay.example.org".into(),
+                                port: 5349,
+                                username: "1800003600:rsh".into(),
+                                credential: "synthetic".into(),
+                                expires_in_seconds: 3600,
+                            });
+                            "access"
+                        }
+                        relay::Command::Prepare {
+                            expected_peer,
+                            offer,
+                            ..
+                        } => {
+                            assert_eq!(expected_peer, [7; 32]);
+                            assert_eq!(offer.matches("a=candidate:").count(), 1);
+                            answer = Some("relayed_answer".into());
+                            "prepare"
+                        }
+                        relay::Command::Inspect { .. } => {
+                            if phase == Phase::Handshaking {
+                                phase = Phase::Verified;
+                            }
+                            "inspect"
+                        }
+                        relay::Command::Authorize { credentials, .. } => {
+                            assert_eq!(credentials.peer_key, [7; 32]);
+                            phase = Phase::Active;
+                            "authorize"
+                        }
+                        relay::Command::Stop { .. } => {
+                            phase = Phase::Closing;
+                            "stop"
+                        }
+                    };
+                    seen.lock()
+                        .unwrap()
+                        .push(format!("{name} {}", &session[..1]));
+                    let last = matches!(phase, Phase::Closed | Phase::Closing);
+                    let verified = matches!(phase, Phase::Verified | Phase::Active);
+                    let reply = serde_json::to_vec(&relay::Reply {
+                        protocol: relay::PROTOCOL,
+                        id: request.id,
+                        result: Ok(relay::Snapshot {
+                            session,
+                            phase,
+                            peer_key: verified.then_some([7; 32]),
+                            answer,
+                            pcm_opened: phase == Phase::Active,
+                            counters: Default::default(),
+                            failure: None,
+                            release: relay::Release::Unknown,
+                            access,
+                        }),
+                    })
+                    .unwrap();
+                    stream.write_u32(reply.len() as u32).await.unwrap();
+                    stream.write_all(&reply).await.unwrap();
+                    if last {
+                        break;
+                    }
+                }
+                seen.lock().unwrap().push("closed".into());
+            }
+        });
+        Self { fixture, log, task }
+    }
+    async fn send(&self, action: serde_json::Value, token: char, controls: bool) -> Response {
+        self.fixture
+            .send(request_lease(action, token, controls.then(lease)))
+            .await
+    }
+    fn log(&self) -> Vec<String> {
+        std::mem::take(&mut *self.log.lock().unwrap())
+    }
+    async fn slot(&self) -> Option<String> {
+        let bridge = self.fixture.app.media.as_ref().unwrap();
+        let slot = bridge.slot.lock().await;
+        slot.as_ref().map(|s| s.session.clone())
+    }
+}
+fn relayed_offer() -> String {
+    let key = ["07"; 32].join(":");
+    "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=sendrecv\r\na=rtcp-mux\r\na=rtpmap:111 opus/48000/2\r\na=fingerprint:sha-256 KEY\r\na=candidate:1 1 udp 100 9.9.9.9 50001 typ relay raddr 0.0.0.0 rport 0\r\na=candidate:2 1 udp 100 192.168.1.9 50002 typ host\r\n".replace("KEY", &key)
+}
+fn via_relay(op: &str, session: &str) -> serde_json::Value {
+    serde_json::json!({"op":op,"session":session,"offer":relayed_offer(),"relay":true})
+}
+
+#[tokio::test]
+async fn a_relayed_session_passes_every_check_of_a_local_one() {
+    let f = Relayed::new().await;
+    let access = serde_json::json!({"op":"relay","session":"c".repeat(32)});
+    // No login for the relay without Core's word, with or without a call.
+    for controls in [false, true] {
+        let refused = f.send(access.clone(), 'd', controls).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+        assert!(f.log().is_empty());
+        let granted = result(f.send(access.clone(), 'a', controls).await).await;
+        assert_eq!(
+            granted["relay"],
+            serde_json::json!({"url":"turns:relay.example.org:5349?transport=tcp","username":"1800003600:rsh","credential":"synthetic","expires_in_seconds":3600})
+        );
+        assert_eq!(f.slot().await, None);
+        // The worker notices a little later that this connection is over.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(f.log(), ["access c", "closed"]);
+    }
+    assert_eq!(
+        f.send(via_relay("prepare", SESSION), 'd', true)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(f.log().is_empty());
+    let prepared = result(f.send(via_relay("prepare", SESSION), 'a', true).await).await;
+    assert_eq!(prepared["answer"], "relayed_answer");
+    // Neither the peer key nor anything of the relay's own protocol gets out.
+    assert!(prepared.get("peer_key").is_none() && prepared.get("access").is_none());
+    let early = f.fixture.issues.load(Ordering::Relaxed);
+    assert_eq!(early, 0);
+    for (token, op) in [
+        ('b', "poll"),
+        ('b', "activate"),
+        ('b', "stop"),
+        ('d', "activate"),
+    ] {
+        assert_eq!(
+            f.send(command(op), token, true).await.status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    // The other caller's access and session wait outside, too.
+    assert_eq!(
+        f.send(access.clone(), 'b', true).await.status(),
+        StatusCode::CONFLICT
+    );
+    assert_eq!(
+        result(f.send(command("poll"), 'a', true).await).await["phase"],
+        "verified"
+    );
+    let active = result(f.send(command("activate"), 'a', true).await).await;
+    assert_eq!(active["phase"], "active");
+    assert_eq!(f.fixture.issues.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        f.log(),
+        ["prepare a", "inspect a", "inspect a", "authorize a"]
+    );
+    // Not one word of it went to the local worker.
+    assert_eq!(f.fixture.worker_requests.load(Ordering::Relaxed), 0);
+    result(f.send(command("stop"), 'a', true).await).await;
+    f.fixture.app.media.as_ref().unwrap().reap().await;
+    assert_eq!(f.slot().await, None);
+}
+#[tokio::test]
+async fn a_relayed_offer_needs_exactly_one_relayed_address_and_one_certificate() {
+    let f = Relayed::new().await;
+    let second = relayed_offer() + "a=candidate:3 1 udp 9 9.9.9.9 50003 typ relay\r\n";
+    let key = format!("a=fingerprint:sha-256 {}\r\n", ["08"; 32].join(":"));
+    for (offer, code) in [
+        (offer(), "request_denied"),
+        (
+            relayed_offer().replace("typ relay", "typ srflx"),
+            "media_no_relay_candidate",
+        ),
+        (second, "media_no_relay_candidate"),
+        (relayed_offer() + &key, "request_denied"),
+        (
+            relayed_offer().replace("sha-256", "sha-1"),
+            "request_denied",
+        ),
+        (relayed_offer().replace("07:07", "07:7"), "request_denied"),
+    ] {
+        let sent = f
+            .send(
+                serde_json::json!({"op":"prepare","session":SESSION,"offer":offer,"relay":true}),
+                'a',
+                true,
+            )
+            .await;
+        assert_eq!(sent.status(), StatusCode::BAD_REQUEST);
+        let body = to_bytes(sent.into_body(), 128).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&body).unwrap()["error"],
+            code
+        );
+    }
+    assert!(f.log().is_empty());
+    assert_eq!(f.slot().await, None);
+}
+#[tokio::test]
+async fn without_a_registered_relay_nothing_remote_is_offered_or_reached() {
+    let f = Fixture::new().await;
+    let access = serde_json::json!({"op":"relay","session":SESSION});
+    for action in [access, via_relay("prepare", SESSION)] {
+        assert_eq!(
+            f.send(request(action, 'a')).await.status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+    assert_eq!(f.worker_requests.load(Ordering::Relaxed), 0);
+    let relayed = Relayed::new().await;
+    for (app, expected) in [(f.app.clone(), false), (relayed.fixture.app.clone(), true)] {
+        let body = to_bytes(capabilities(State(app)).await.into_body(), 256)
+            .await
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(value["remote_relay"], expected);
+    }
+}
+#[tokio::test]
+async fn after_a_network_change_only_the_same_control_replaces_its_own_session() {
+    let next = "b".repeat(32);
+    for (before_relay, after_relay) in [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let f = Relayed::new().await;
+        let first = if before_relay {
+            via_relay("prepare", SESSION)
+        } else {
+            prepare()
+        };
+        result(f.send(first, 'a', true).await).await;
+        let again = if after_relay {
+            via_relay("prepare", &next)
+        } else {
+            serde_json::json!({"op":"prepare","session":next,"offer":offer()})
+        };
+        // Someone else, someone refused, or this caller without the call.
+        for (token, controls, status) in [
+            ('b', true, StatusCode::CONFLICT),
+            ('d', true, StatusCode::FORBIDDEN),
+            ('a', false, StatusCode::BAD_REQUEST),
+        ] {
+            assert_eq!(
+                f.send(again.clone(), token, controls).await.status(),
+                status
+            );
+            assert_eq!(f.slot().await.as_deref(), Some(SESSION));
+        }
+        result(f.send(again, 'a', true).await).await;
+        assert_eq!(f.slot().await, Some(next.clone()));
+        assert_eq!(f.fixture.issues.load(Ordering::Relaxed), 0);
+        if before_relay {
+            // Gone before the next one began: they share one sound device.
+            let log = f.log();
+            assert_eq!(log[..3], ["prepare a", "stop a", "closed"]);
+        }
+    }
+}
+#[tokio::test]
+async fn a_stopped_direct_attempt_makes_way_for_the_relay_at_once() {
+    let f = Relayed::new().await;
+    let next = "b".repeat(32);
+    result(f.send(connect(), 'a', false).await).await;
+    // Still held: without a call nobody has a claim to it.
+    let relayed = via_relay("connect", &next);
+    assert_eq!(
+        f.send(relayed.clone(), 'a', false).await.status(),
+        StatusCode::CONFLICT
+    );
+    result(f.send(command("stop"), 'a', false).await).await;
+    result(f.send(relayed, 'a', false).await).await;
+    assert_eq!(f.slot().await, Some(next));
+}
+#[tokio::test]
+async fn a_lost_relay_connection_frees_the_slot_and_shutdown_ends_it() {
+    let f = Relayed::new().await;
+    let bridge = f.fixture.app.media.as_ref().unwrap();
+    result(f.send(via_relay("prepare", SESSION), 'a', true).await).await;
+    bridge.reap().await;
+    assert_eq!(f.slot().await.as_deref(), Some(SESSION));
+    f.task.abort();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    bridge.reap().await;
+    assert_eq!(f.slot().await, None);
+    let f = Relayed::new().await;
+    result(f.send(via_relay("prepare", SESSION), 'a', true).await).await;
+    f.fixture.phase.store(3, Ordering::Relaxed);
+    let _ = f.fixture.app.media.as_ref().unwrap().takeover().await;
+    assert_eq!(f.slot().await, None);
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(f.log().last().map(String::as_str), Some("closed"));
 }
 
 #[tokio::test]
@@ -673,13 +995,16 @@ async fn only_an_exact_owned_preconnection_can_confirm_expiration() {
 fn candidate_filter_never_resolves_dns_or_accepts_other_destinations() {
     let peer = "127.0.0.1".parse().unwrap();
     let filtered = offer_for_peer(&offer(), peer).unwrap();
-    assert!(filtered.contains("127.0.0.1"));
-    assert!(!filtered.contains("10.20.30.40"));
+    assert!(filtered.0.contains("127.0.0.1") && filtered.1);
+    assert!(!filtered.0.contains("10.20.30.40"));
     let mdns = offer_for_peer(&offer().replace("127.0.0.1", "client.local"), peer).unwrap();
-    assert!(mdns.contains("127.0.0.1"));
-    assert!(!mdns.contains("client.local"));
+    assert!(mdns.0.contains("127.0.0.1") && mdns.1);
+    assert!(!mdns.0.contains("client.local"));
     for candidate in ["evil.example", "8.8.8.8", "::1"] {
-        assert!(offer_for_peer(&offer().replace("127.0.0.1", candidate), peer).is_err());
+        // Passed on without any address: the worker then only listens to the peer.
+        let (offer, named) =
+            offer_for_peer(&offer().replace("127.0.0.1", candidate), peer).unwrap();
+        assert!(!named && !offer.contains("a=candidate:"));
     }
     assert!(offer_for_peer(&(offer() + &"a=long\r\n".repeat(161)), peer).is_err());
 }

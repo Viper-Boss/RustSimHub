@@ -8,6 +8,7 @@ const {AudioLink}=await import('data:text/javascript;base64,'+bytes.toString('ba
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
 const context={token:'a'.repeat(64),lease:{call_id:'synthetic',boot:'b'.repeat(64),generation:1,line:1,expires_in_seconds:30}};
 function deferred(){let resolve,reject;const promise=new Promise((a,b)=>{resolve=a;reject=b;});return{promise,resolve,reject};}
+const RELAY={urls:'turns:relay.example.org:5349?transport=tcp',username:'1800003600:rsh',credential:'synthetic'};
 function setup(options={}){
  const input={enabled:true,stopped:false,readyState:'live',stop(){this.stopped=true;this.readyState='ended';}};
  const output={stopped:false,stop(){this.stopped=true;}};
@@ -18,9 +19,9 @@ function setup(options={}){
   audio.paused=true;
   audio.play=async()=>{throw new DOMException('blocked','NotAllowedError');};
  }
- const calls=[],peers=[],requests=[];let getMedia=0,pollBusy=options.pollBusy||0,monitorBusy=options.monitorBusy||0,activated=false,forcedPhase=null;
+ const calls=[],peers=[],requests=[];let getMedia=0,pollBusy=options.pollBusy||0,monitorBusy=options.monitorBusy||0,activated=false,forcedPhase=null,overRelay=false;
  class Peer {
-  constructor(config){assert.deepEqual(config.iceServers,[]);this.iceGatheringState=options.slowIce?'gathering':'complete';this.connectionState='new';this.localDescription=null;this.closed=false;this.stopped=false;this.listeners=new Set();peers.push(this);}
+  constructor(config){this.relay=config.iceTransportPolicy==='relay';assert.deepEqual(config.iceServers,this.relay?[RELAY]:[]);assert.equal(options.noRelay&&this.relay,options.noRelay?false:undefined);this.iceGatheringState=options.slowIce?'gathering':'complete';this.connectionState='new';this.localDescription=null;this.closed=false;this.stopped=false;this.listeners=new Set();peers.push(this);}
   addTransceiver(track,init){assert.equal(track,input);assert.equal(init.direction,'sendrecv');const transceiver={setCodecPreferences(codecs){assert.equal(codecs.length,1);assert.equal(codecs[0].mimeType,'audio/opus');},stop:()=>{this.stopped=true;}};this.transceiver=transceiver;return transceiver;}
   getTransceivers(){return[this.transceiver];}
   async createOffer(){this.offers=(this.offers||0)+1;return options.offer?options.offer.promise:{type:'offer',sdp:'synthetic_sdp'};}
@@ -41,10 +42,13 @@ function setup(options={}){
   if(body.command.op==='poll'&&pollBusy-->0)return{ok:false,status:options.pollStatus||429};
   if(body.command.op==='activate'&&options.activateStatus)return{ok:false,status:options.activateStatus};
   if(body.command.op==='poll'&&activated&&monitorBusy-->0)return{ok:false,status:options.monitorStatus||429};
-  const phase=forcedPhase||(body.command.op==='poll'&&activated?'active':{connect:'handshaking',prepare:'handshaking',poll:'verified',activate:'active',stop:'closed'}[body.command.op]);
+  if(body.command.op==='relay')return{ok:true,json:async()=>({protocol:1,id:body.id,result:{session:body.command.session,phase:'closed',relay:{url:options.relayUrl||RELAY.urls,username:RELAY.username,credential:RELAY.credential,expires_in_seconds:3600}}})};
+  if(body.command.op==='connect'||body.command.op==='prepare')overRelay=body.command.relay===true;
+  const blocked=options.directBlocked&&!overRelay&&body.command.op==='poll';
+  const phase=blocked?options.directBlocked:forcedPhase||(body.command.op==='poll'&&activated?'active':{connect:'handshaking',prepare:'handshaking',poll:'verified',activate:'active',stop:'closed'}[body.command.op]);
   if(body.command.op==='activate')activated=true;
   if(body.command.op==='stop')activated=false;
-  return{ok:true,json:async()=>({protocol:1,id:options.wrongId?'wrong':body.id,result:{session:body.command.session,phase,answer:['prepare','connect'].includes(body.command.op)?'synthetic_answer':null,pcm_opened:phase==='active',failure:null}})};
+  return{ok:true,json:async()=>({protocol:1,id:options.wrongId?'wrong':body.id,result:{session:body.command.session,phase,answer:['prepare','connect'].includes(body.command.op)?'synthetic_answer':null,pcm_opened:phase==='active',failure:null,...(options.unnamed&&!overRelay?{peer_unnamed:true}:{})}})};
  };
  const states=[];const link=new AudioLink(audio,(text,state)=>states.push(state),env);
  return{link,input,output,stream,audio,events,calls,peers,env,requests,phase:value=>{forcedPhase=value;},getMedia:()=>getMedia,states};
@@ -157,10 +161,92 @@ function setup(options={}){
  await f.link.start({...context,token:'e'.repeat(64)},{stream:f.stream});assert.equal(f.peers.length,1);assert.equal(f.calls.filter(c=>c==='connect').length,1);assert.equal(f.calls.filter(c=>c==='prepare').length,0);assert.equal(f.calls.filter(c=>c==='activate').length,1);await f.link.stop();
 }
 {
- const f=setup({reject:({command})=>command.op==='connect'?{status:400,body:{error:'media_no_peer_candidate',offer:'private_sdp'}}:null});
+ const f=setup({reject:({command})=>command.op==='connect'?{status:400,body:{error:'media_no_relay_candidate',offer:'private_sdp'}}:null});
  await assert.rejects(f.link.connect({token:context.token,lease:null},{stream:f.stream}),error=>
-  error.status===400&&/声音预连接未获确认.*HTTPS 地址/.test(error.message)&&!/private_sdp/.test(error.message));
+  error.status===400&&/声音预连接未获确认.*没有连上声音中继/.test(error.message)&&!/private_sdp/.test(error.message));
  assert.deepEqual(f.calls,['connect','stop']);assert(f.input.stopped&&f.peers[0].closed);
+}
+// Behind a tunnel or router without a relay: tried once, then a useful reason.
+{
+ const f=setup({unnamed:true,directBlocked:'closed'});
+ await assert.rejects(f.link.connect({token:context.token,lease:null},{stream:f.stream}),/隧道、代理或路由转换.*HTTPS 地址/);
+ assert.deepEqual(f.calls,['connect','poll','stop']);assert(f.input.stopped);assert.equal(f.peers.length,1);
+}
+{
+ const f=setup({unnamed:true});await f.link.start(context);assert.equal(f.link.path,'direct');await f.link.stop();assert.equal(f.link.path,null);
+}
+// Direct does not get through: the relay once, on the same microphone, and only
+// then activated. The next connection goes there straight away.
+for(const op of ['connect','prepare']){
+ const f=setup({directBlocked:'closed'});f.link.relayAvailable=true;
+ if(op==='connect')await f.link.connect({token:context.token,lease:null},{stream:f.stream});
+ await f.link.start(context,{stream:f.stream});
+ assert.equal(f.link.state,'active');assert.equal(f.link.path,'relay');assert(!f.input.stopped&&f.input.enabled);
+ assert.deepEqual(f.calls.slice(0,6),[op,'poll','stop','relay',op,'poll']);
+ assert.equal(f.calls.filter(c=>c==='activate').length,1);
+ assert.deepEqual(f.peers.map(p=>[p.relay,p.closed]),[[false,true],[true,false]]);
+ const sessions=f.requests.filter(r=>r.command.op===op).map(r=>r.command.session);assert.notEqual(sessions[0],sessions[1]);
+ assert.equal(f.requests.find(r=>r.command.op==='relay').lease===null,op==='connect');
+ await f.link.stop();f.calls.length=0;f.input.readyState='live';f.input.stopped=false;f.input.enabled=false;
+ await f.link.start(context,{stream:f.stream});assert.deepEqual(f.calls.slice(0,3),['relay','prepare','poll']);
+ await f.link.stop();
+}
+// A relay that fails is not tried again on the spot, nor replaced by direct.
+{
+ let down=false;const f=setup({directBlocked:'closed',reject:({command})=>down&&command.relay?{status:503}:null});f.link.relayAvailable=true;
+ await f.link.start(context,{stream:f.stream});await f.link.stop();
+ down=true;f.calls.length=0;f.input.readyState='live';f.input.stopped=false;f.input.enabled=false;
+ await assert.rejects(f.link.start(context,{stream:f.stream}),error=>error.status===503);
+ assert.deepEqual(f.calls,['relay','prepare','stop']);
+}
+// A refusal by the device is never answered with another path.
+for(const status of [401,403,409,429]){
+ const f=setup({reject:({command})=>command.op==='prepare'?{status}:null});f.link.relayAvailable=true;
+ await assert.rejects(f.link.start(context),error=>error.status===status);assert.deepEqual(f.calls,['prepare','stop']);assert(!f.link.relayed());
+}
+// The chosen route holds in both directions, and a failed relay stays failed.
+{
+ const f=setup({directBlocked:'closed',noRelay:true});f.link.relayAvailable=true;f.link.setRoute('direct');f.link.setRoute('anything');
+ await assert.rejects(f.link.start(context),/握手未完成/);assert(!f.calls.includes('relay'));assert.equal(f.peers.length,1);
+}
+{
+ const f=setup({reject:({command})=>command.op==='relay'?{status:503}:null});f.link.relayAvailable=true;f.link.setRoute('relay');
+ await assert.rejects(f.link.start(context),/中继暂时不可用/);assert(!f.calls.includes('prepare'));assert(f.input.stopped);
+}
+for(const relayUrl of ['turn:relay.example.org:5349?transport=tcp','turns:relay.example.org@elsewhere:1?transport=tcp','https://relay.example.org','turns:relay.example.org:5349']){
+ const f=setup({relayUrl});f.link.setRoute('relay');await assert.rejects(f.link.start(context),/中继响应无效/);assert(!f.peers.some(p=>p.relay));
+}
+// Answering never depends on the relay: the microphone stays, and what follows
+// the answer may still use it.
+{
+ let down=true;const f=setup({reject:({command})=>down&&command.op==='relay'?{status:503}:null});f.link.relayAvailable=true;f.link.setRoute('relay');
+ await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});
+ assert.equal(f.link.state,'primed');assert(!f.input.stopped);assert(!f.calls.includes('connect'));
+ down=false;await f.link.start(context,{stream:f.stream});assert.equal(f.link.path,'relay');assert.equal(f.link.state,'active');await f.link.stop();
+}
+{
+ const f=setup();f.link.relayAvailable=true;f.link.setRoute('relay');
+ await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});assert.equal(f.link.state,'ready');
+ await f.link.start(context,{stream:f.stream});assert.equal(f.link.path,'relay');assert.equal(f.calls.filter(c=>c==='relay').length,1);await f.link.stop();
+}
+{
+ const f=setup({directBlocked:'closed'});f.link.relayAvailable=true;
+ await f.link.preanswer({token:context.token,lease:null},{stream:f.stream});assert.equal(f.link.state,'primed');assert(f.link.relayed());assert(!f.input.stopped);await f.link.stop();
+}
+// Only sound that was running for a call can be lost; closing it is not a loss.
+{
+ const f=setup();let lost=0;f.link.onlost=()=>{++lost;assert.equal(f.link.state,'closed');};
+ await f.link.start(context,{stream:f.stream});await f.link.stop();assert.equal(lost,0);
+}
+{
+ const f=setup();let lost=0;f.link.onlost=()=>++lost;
+ await f.link.start(context,{stream:f.stream});f.link.pc.connectionState='failed';f.link.pc.onconnectionstatechange();
+ assert.equal(lost,1);assert.equal(f.link.state,'closed');assert(f.input.stopped);
+}
+{
+ const f=setup();let lost=0;f.link.onlost=()=>++lost;
+ await f.link.connect({token:context.token,lease:null},{stream:f.stream});f.link.pc.connectionState='failed';f.link.pc.onconnectionstatechange();
+ assert.equal(lost,0);assert.equal(f.link.state,'closed');
 }
 {
  const f=setup({reject:({command})=>command.op==='prepare'?{status:400,body:{error:'confidential_backend_text'}}:null});

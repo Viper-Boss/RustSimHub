@@ -531,6 +531,7 @@ export class DeviceIntegration {
       ended:id => this.getCalls().some(row => row.id === id && row.ended)
     });
     this.audio.onstop = () => this.recorder.linkStopping();
+    $('phoneRouteKind').onchange = () => this.audio.setRoute($('phoneRouteKind').value);
     this.roaming = bindDataRoaming({
       $, auth:command => this.api.auth(command), signedIn:() => this.real, sessionEpoch:() => this.viewEpoch,
       lineKey:() => this.line?.status === 'ready' ? `${this.line.line ?? ''}|${this.line.line_epoch ?? ''}|${this.line.sim_tag ?? ''}` : this.line ? 'not-ready' : null,
@@ -1960,7 +1961,7 @@ export class DeviceIntegration {
       this.qualityLast={pc,lost,received,samples,concealed};
       const recent=last?' · 近期丢包 '+share(lost-last.lost,lost-last.lost+received-last.received)+' · 近期补音 '+share(concealed-last.concealed,samples-last.samples):'';
       const delay=this.phone?.soundDelay?.()||'';
-      node.textContent='浏览器 ↔ 设备 · 往返 '+ms+' · 累计下行丢包 '+share(lost,lost+received)+recent+(delay?' · '+delay:'');node.hidden=false;
+      node.textContent='浏览器 ↔ 设备 · '+(this.audio.path==='relay'?'经声音中继 · ':'')+'往返 '+ms+' · 累计下行丢包 '+share(lost,lost+received)+recent+(delay?' · '+delay:'');node.hidden=false;
     } catch { if(pc===this.audio.pc)node.hidden=true; }
     finally {if(this.qualityRead===pc)this.qualityRead=null;}
   }
@@ -5219,16 +5220,20 @@ export class DeviceIntegration {
   async readTestCapabilities() {
     const epoch = this.viewEpoch, gen = (this.mediaCapGen = (this.mediaCapGen || 0) + 1);
     this.updateTestButtons();
-    let available = false, known = false;
+    let available = false, known = false, relay = false;
     try {
       const response = await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});
       const result = await response.json();
       known = response.ok && result.protocol === 1;
       available = known && result.enabled === true;
+      relay = available && result.remote_relay === true;
     } catch {}
     if (!this.current(epoch) || gen !== this.mediaCapGen) return;
     this.mediaCapabilityKnown = known;
     this.mediaAvailable = available;
+    this.audio.relayAvailable = relay;
+    $('phoneRoute').hidden = !relay;
+    if (!relay) { $('phoneRouteKind').value = 'auto'; this.audio.setRoute('auto'); }
     $('phone-media').textContent = available ? '拨号或接听前需允许麦克风。' : '设备暂未提供浏览器通话音频。';
     $('testMediaState').textContent = available ? '设备支持浏览器通话音频' : '设备暂未提供浏览器通话音频，拨出和来电测试不可用。';
     this.updateTestButtons();

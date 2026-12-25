@@ -731,6 +731,50 @@ async fn serve(
     }
     Ok(())
 }
+/// Calls from outside the home network, only where a relay is registered beside
+/// this configuration. Whatever happens there, local calls keep working.
+#[cfg(feature = "turn-relay")]
+struct Remote {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+#[cfg(feature = "turn-relay")]
+impl Remote {
+    fn start(config: &Path) -> Option<Self> {
+        let path = config.with_file_name("remote.json");
+        std::fs::symlink_metadata(&path).ok()?;
+        let bytes = crate::rtc_lan::read(&path, 24_576)
+            .map_err(|reason| eprintln!("remote media unavailable: {reason}"))
+            .ok()?;
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let thread = thread::Builder::new()
+            .name("simhub-remote".into())
+            .spawn(move || {
+                let stopped = async {
+                    let _ = stopped.await;
+                };
+                match rustsimhub_audio_alsa::remote_worker::run_until(&bytes, stopped) {
+                    Ok(()) => eprintln!("remote media stopped"),
+                    Err(reason) => eprintln!("remote media unavailable: {reason}"),
+                }
+            })
+            .ok()?;
+        Some(Self {
+            stop: Some(stop),
+            thread: Some(thread),
+        })
+    }
+}
+#[cfg(feature = "turn-relay")]
+impl Drop for Remote {
+    fn drop(&mut self) {
+        self.stop.take(); // wakes the worker, which closes its sound device first.
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 pub fn run(path: &str) -> std::result::Result<(), &'static str> {
     if rustix::process::geteuid().as_raw() != MEDIA_UID
         || !crate::trusted::service_uid("rustsimhub-media", MEDIA_UID)
@@ -787,6 +831,8 @@ pub fn run(path: &str) -> std::result::Result<(), &'static str> {
             manager.allowed_bind_ips.push(ip);
         }
         let manager = Arc::new(Mutex::new(manager));
+        #[cfg(feature = "turn-relay")]
+        let _remote = Remote::start(Path::new(path));
         let result = serve(listener, pcm, manager.clone(), EDGE_UID).await;
         // Even an accept/runtime failure waits for all PCM/UDP owners to finish.
         if let Ok(mut m) = manager.lock() {

@@ -99,10 +99,25 @@ impl Owner {
             counters,
             failure: self.failure,
             release: self.release,
+            access: None,
         })
     }
     async fn command(&mut self, command: Command, host: &Host) -> Result<Snapshot> {
         match command {
+            Command::Access {
+                session,
+                relay_handle,
+            } => {
+                if !self.id.is_empty() {
+                    return Err(Failure::Denied);
+                }
+                self.id = session;
+                let access = (host.registry.grant)(&relay_handle)?;
+                self.phase = Phase::Closed;
+                let mut snapshot = self.snapshot(None)?;
+                snapshot.access = Some(access);
+                Ok(snapshot)
+            }
             Command::Prepare {
                 session,
                 relay_handle,
@@ -113,7 +128,7 @@ impl Owner {
                     return Err(Failure::Denied);
                 }
                 self.id = session;
-                let registration = (host.registry)(&relay_handle)?;
+                let registration = (host.registry.register)(&relay_handle)?;
                 let (rtc, answer) = tokio::time::timeout(
                     Duration::from_millis(wire::PREPARE_MS),
                     Session::answer(registration, &offer, expected_peer),
@@ -271,6 +286,13 @@ impl Drop for Owner {
 /// `bytes` must come from the existing private native config reader. The CLI is
 /// explicit and feature-gated; installed service/Root material is not activated.
 pub fn run(bytes: &[u8]) -> std::result::Result<(), &'static str> {
+    run_until(bytes, std::future::pending())
+}
+/// The same worker beside the local one, in its process: `stop` ends it too.
+pub fn run_until(
+    bytes: &[u8],
+    stop: impl std::future::Future<Output = ()>,
+) -> std::result::Result<(), &'static str> {
     if rustix::process::getuid().as_raw() != MEDIA_UID
         || rustix::process::geteuid().as_raw() != MEDIA_UID
         || !crate::service_identity::service_uid("rustsimhub-media", MEDIA_UID)
@@ -304,11 +326,38 @@ pub fn run(bytes: &[u8]) -> std::result::Result<(), &'static str> {
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())
                 .map_err(|_| "signal unavailable")?;
         server::serve(listener, host, EDGE_UID, async {
-            tokio::select! { _ = term.recv() => {}, _ = interrupt.recv() => {} }
+            tokio::select! { _ = term.recv() => {}, _ = interrupt.recv() => {}, _ = stop => {} }
         })
         .await
         .map_err(|_| "remote worker unavailable")
     })
+}
+/// Reaches the registered relay once and gives the place back. For whoever
+/// installs a registration: no session, no sound device, no call.
+/// The registered relay with a login of its own, for diagnostics.
+pub fn registration(
+    bytes: &[u8],
+) -> std::result::Result<crate::remote::Registration, &'static str> {
+    let registry = config::installed(bytes).map_err(|_| "invalid installed remote registration")?;
+    (registry.register)(wire::RELAY).map_err(|_| "registration expired or the clock is not set")
+}
+pub fn check(bytes: &[u8]) -> std::result::Result<(), &'static str> {
+    let registration = registration(bytes)?;
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "remote runtime unavailable")?
+        .block_on(crate::remote::probe(registration))
+        .map_err(|error| {
+            use crate::remote::TurnError::*;
+            match error {
+                Certificate => "the relay certificate does not match the registration",
+                Transport => "the relay cannot be reached over Wi-Fi",
+                Deadline => "the relay did not answer in time",
+                Configuration => "invalid installed remote registration",
+                _ => "the relay refused this device",
+            }
+        })
 }
 
 // Test host injection exists only in test builds. Production has one installed
@@ -331,7 +380,7 @@ pub async fn serve_fixture(
         Host {
             core,
             core_uid,
-            registry: Arc::new(registry),
+            registry: config::Registry::without_grant(Arc::new(registry)),
             factory: Arc::new(factory),
         },
         edge_uid,

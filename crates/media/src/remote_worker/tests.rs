@@ -93,6 +93,7 @@ fn snapshot() -> Snapshot {
         counters: Counters::default(),
         failure: None,
         release: Release::NotRequested,
+        access: None,
     }
 }
 #[test]
@@ -237,5 +238,59 @@ mod local {
         assert!(client.exchange(command()).await.is_err());
         assert!(client.exchange(command()).await.is_err());
         server.await.unwrap();
+    }
+}
+
+#[test]
+fn relay_access_is_a_single_bounded_answer_without_a_session() {
+    let request = |handle: &str| {
+        encoded(
+            &serde_json::json!({"protocol":2,"id":1,"command":{"op":"access","session":"a".repeat(32),"relay_handle":handle}}),
+        )
+    };
+    assert!(parse(&request(RELAY)).is_ok());
+    assert!(parse(&request("https://x")).is_err());
+    let access = Access {
+        host: "relay.example.org".into(),
+        port: 5349,
+        username: "1800003600:rsh".into(),
+        credential: "c2VjcmV0".into(),
+        expires_in_seconds: 3600,
+    };
+    let mut good = snapshot();
+    good.phase = Phase::Closed;
+    good.answer = None;
+    good.access = Some(access);
+    let good = serde_json::to_value(Reply {
+        protocol: 2,
+        id: 1,
+        result: Ok(good),
+    })
+    .unwrap();
+    let check = |value: &serde_json::Value| parse_reply(&encoded(value), 1, &"a".repeat(32));
+    assert!(check(&good).is_ok());
+    for (field, value) in [
+        ("host", serde_json::json!("relay.example.org/@evil")),
+        ("host", serde_json::json!("9.9.9.9")),
+        ("host", serde_json::json!("-a.example")),
+        ("port", serde_json::json!(0)),
+        ("username", serde_json::json!("")),
+        ("username", serde_json::json!("a b")),
+        ("credential", serde_json::json!("x".repeat(513))),
+        ("expires_in_seconds", serde_json::json!(3601)),
+        ("expires_in_seconds", serde_json::json!(0)),
+        ("secret", serde_json::json!("x")),
+    ] {
+        let mut bad = good.clone();
+        bad["result"]["Ok"]["access"][field] = value;
+        assert!(check(&bad).is_err(), "{field}");
+    }
+    for (field, value) in [
+        ("phase", serde_json::json!("handshaking")),
+        ("answer", serde_json::json!("sdp")),
+    ] {
+        let mut bad = good.clone();
+        bad["result"]["Ok"][field] = value;
+        assert!(check(&bad).is_err(), "{field}");
     }
 }

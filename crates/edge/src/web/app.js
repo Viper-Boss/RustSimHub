@@ -182,7 +182,7 @@ async function initialize(){
  if(globalThis.location?.hostname==='192.168.100.1'||globalThis.location?.hash==='#ap-wifi-panel'){$('ap-wifi-panel').open=true;await apConfigurator.open();$('ap-wifi-panel').scrollIntoView({block:'start'});}
  $('test-restore-draft').hidden=!await stored('test-center-saved-draft');
  const identity=await api({op:'identity'});showOwnerSetup(identity.owner_setup_available===true);
- try{const response=await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});const capability=await response.json();audioReady=response.ok&&capability.protocol===1&&capability.enabled===true;}catch{audioReady=false;}
+ try{const response=await fetch('/api/media/capabilities',{credentials:'omit',cache:'no-store',redirect:'error'});const capability=await response.json();audioReady=response.ok&&capability.protocol===1&&capability.enabled===true;audioLink.relayAvailable=audioReady&&capability.remote_relay===true;}catch{audioReady=false;}
  $('audio-section').hidden=!audioReady;showAudio();
  showTestControls();$('test-state').textContent=audioReady?'选一个测试即可。来电测试开始后，再用另一部手机拨入。':'可以检查状态和测试短信；此设备暂未开启浏览器音频。';
  await resumeBrowserSession(identity);

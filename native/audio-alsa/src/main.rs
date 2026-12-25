@@ -20,6 +20,19 @@ fn main() {
     }
     if let [command, config] = args.as_slice() {
         #[cfg(feature = "turn-relay")]
+        if command == "--check-remote-relay" {
+            let result = rtc_lan::read(std::path::Path::new(config), 24_576)
+                .and_then(|bytes| rustsimhub_audio_alsa::remote_worker::check(&bytes));
+            match result {
+                Ok(()) => println!("remote_relay reachable=true session=false pcm_opened=false"),
+                Err(reason) => {
+                    eprintln!("remote relay check failed: {reason}");
+                    std::process::exit(1);
+                }
+            }
+            return;
+        }
+        #[cfg(feature = "turn-relay")]
         if command == "--serve-remote-worker" {
             let result = rtc_lan::read(std::path::Path::new(config), 24_576)
                 .and_then(|bytes| rustsimhub_audio_alsa::remote_worker::run(&bytes));
@@ -32,6 +45,14 @@ fn main() {
         if command == "--serve-worker" {
             if let Err(reason) = worker::run(config) {
                 eprintln!("media worker stopped: {reason}");
+                std::process::exit(1);
+            }
+            return;
+        }
+        #[cfg(feature = "turn-relay")]
+        if command == "--rtc-relay-peer" {
+            if let Err(reason) = rtc_lan::relay(config) {
+                eprintln!("relay media stopped: {reason}");
                 std::process::exit(1);
             }
             return;
@@ -65,10 +86,13 @@ fn main() {
         return;
     }
     if args == ["--build-info"] {
-        println!(
-            "{}",
-            serde_json::json!({"source_archive_sha256":rustsimhub_media::build_source_sha256(),"local_media_worker_supported":true,"platform_audio_routes_supported":true})
-        );
+        #[allow(unused_mut)] // Only the optional build adds to the fixed set.
+        let mut info = serde_json::json!({"source_archive_sha256":rustsimhub_media::build_source_sha256(),"local_media_worker_supported":true,"platform_audio_routes_supported":true});
+        #[cfg(feature = "turn-relay")]
+        {
+            info["remote_relay_supported"] = true.into();
+        }
+        println!("{info}");
         return;
     }
     if let [command, socket, uid, credentials, seconds] = args.as_slice() {

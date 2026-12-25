@@ -192,6 +192,19 @@ class ProductRelease(unittest.TestCase):
                 release.managed_stage.module_closure(actual, baseline, own)
 
     @unittest.skipUnless(hasattr(os, 'waitid'), 'Linux owned build process groups')
+    def test_remote_relay_is_only_built_when_asked_for_and_always_visible(self):
+        source = 'a' * 64
+        self.assertEqual(release.audio_features(False), [])
+        self.assertEqual(release.audio_features(True), ['--features', 'turn-relay'])
+        plain = {'source_archive_sha256': source, 'local_media_worker_supported': True}
+        release.audio_contract(plain, source, False)
+        release.audio_contract(dict(plain, remote_relay_supported=True), source, True)
+        for info, wanted in ((plain, True), (dict(plain, remote_relay_supported=True), False),
+                             (dict(plain, source_archive_sha256='0' * 64), False),
+                             (dict(plain, local_media_worker_supported=False), False)):
+            with self.assertRaises(ValueError):
+                release.audio_contract(info, source, wanted)
+
     def test_build_failure_timeout_and_output_cap_are_not_success(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

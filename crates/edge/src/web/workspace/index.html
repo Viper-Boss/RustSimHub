@@ -560,6 +560,9 @@
             </div>
             <audio id="callAudio" playsinline></audio><p id="phone-audio-state" role="status"></p>
             <p id="recordState" class="muted-copy"></p>
+            <label class="field-label" id="phoneRoute" hidden>声音线路（下次连接声音时生效）<select id="phoneRouteKind">
+              <option value="auto">自动，直连不通时用中继</option><option value="direct">只用直连</option><option value="relay">只用中继</option>
+            </select></label>
             <details class="phone-disclosure phone-receipt" id="phoneReceipt" hidden>
               <summary><span id="phoneReceiptTitle">操作回执</span><svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="phone-tool-body">

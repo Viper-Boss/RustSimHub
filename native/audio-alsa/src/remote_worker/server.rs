@@ -87,12 +87,18 @@ async fn connection(stream: UnixStream, host: &Host, stopping: Arc<AtomicBool>) 
                     if request.id != expected_id
                         || (!owner.id.is_empty() && owner.id != request.command.session())
                         || (owner.id.is_empty()
-                            && !matches!(request.command, Command::Prepare { .. }))
+                            && !matches!(
+                                request.command,
+                                Command::Prepare { .. } | Command::Access { .. }
+                            ))
                     {
                         return Err(Failure::Denied);
                     }
                     expected_id = expected_id.checked_add(1).ok_or(Failure::Denied)?;
-                    let stopping = matches!(request.command, Command::Stop { .. });
+                    let stopping = matches!(
+                        request.command,
+                        Command::Stop { .. } | Command::Access { .. }
+                    );
                     let result = owner.command(request.command, host).await;
                     let failed = result.is_err();
                     if failed {

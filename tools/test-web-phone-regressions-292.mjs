@@ -304,3 +304,74 @@ console.log('PASS call control deadline, delayed renewal, overload, stale expiry
   h.phone.reset();
 }
 console.log('PASS late renewal cannot interrupt the next control session');
+
+// Sound lost in a call: connected again under the same control, nothing else.
+async function inCall(opts={}) {
+  opts={deferTimers:true,...opts};
+  const h=makeHarness(opts);
+  await h.phone.run(()=>h.phone.begin('dial'));
+  await h.phone.refresh();
+  assert.equal(h.audio.state,'active');
+  const submits=h.sent.filter(c=>c.op==='submit_call').length;
+  h.lose=()=>{h.audio.state='closed';h.audio.onlost();};
+  h.beat=async(ms=500)=>{h.advance(ms);h.phone.recovery?.timer.fn();for(let i=0;i<60;i++)await Promise.resolve();};
+  h.settled=()=>{
+    assert.equal(h.phone.recovery,null);
+    assert.equal(h.sent.filter(c=>c.op==='submit_call').length,submits,'never dials or answers again');
+  };
+  return h;
+}
+{
+  const h=await inCall();
+  const starts=[];const start=h.audio.start;
+  let broken=2;
+  h.audio.start=async function(...a){starts.push(a);if(broken-->0)throw new TypeError('offline');return start.apply(this,a);};
+  h.lose();await h.beat(0);
+  assert.equal(starts.length,1);assert(h.phone.recovery);
+  await h.beat(500);assert.equal(starts.length,1,'waits between tries');
+  await h.beat(2000);assert.equal(starts.length,2);
+  await h.beat(2500);assert.equal(starts.length,3);
+  assert.equal(h.audio.state,'active');await h.beat();h.settled();
+  assert.equal(starts[2][0].lease.generation,1);
+  h.phone.reset();
+}
+{
+  const h=await inCall();
+  let tries=0;h.audio.start=async()=>{++tries;throw new TypeError('offline');};
+  h.lose();
+  for(let i=0;i<40;i++){await h.beat(2500);if(h.phone.lease)await h.phone.renewLeaseIfDue(h.phone.generation);}
+  assert(tries>2&&tries<=8,String(tries));h.settled();
+  assert.match(h.document.getElementById('phone-state').textContent,/没有自动恢复/);
+  h.phone.reset();
+}
+for(const end of ['hangup','control','closed','logout','refused','button']){
+  const h=await inCall();
+  let tries=0;h.audio.start=async()=>{++tries;throw new TypeError('offline');};
+  if(end==='refused')h.audio.input=async()=>{++tries;throw new DOMException('no','NotAllowedError');};
+  h.lose();await h.beat(0);
+  assert.equal(tries,1);
+  if(end==='hangup')await h.phone.hangup();
+  if(end==='control')h.phone.loseControl('x');
+  if(end==='closed')void h.phone.closeMedia();
+  if(end==='logout')h.phone.reset();
+  if(end==='button')await h.phone.run(()=>h.phone.connect());
+  const before=tries;
+  for(let i=0;i<5;i++)await h.beat(2500);
+  assert.equal(tries,before,end);assert.equal(h.phone.recovery,null,end);
+  h.phone.reset();
+}
+{
+  const h=await inCall();
+  let tries=0;h.audio.start=async()=>{++tries;throw new TypeError('offline');};
+  h.lose();await h.beat(0);
+  h.phone.lease={...h.phone.lease,call_id:'00000000-0000-4000-8000-000000000009'};
+  const before=h.sent.length;await h.beat(2500);
+  assert.equal(tries,1);assert.equal(h.sent.length,before,'another call is not asked about');assert.equal(h.phone.recovery,null);
+  h.phone.reset();
+}
+{
+  const h=await inCall();
+  h.phone.confirmedControl=false;h.lose();assert.equal(h.phone.recovery??null,null);
+  h.phone.reset();h.audio.onlost();assert.equal(h.phone.recovery,null);
+}
+console.log('PASS sound lost in a call comes back under the same control, bounded, without dialing');

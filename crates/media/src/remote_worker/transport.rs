@@ -129,11 +129,17 @@ impl Client {
             started: false,
         })
     }
+    /// Waits until the worker has let go of this connection, and so of its only
+    /// slot and the sound device. False: not seen within a second.
+    pub async fn finished(mut self) -> bool {
+        timeout(Duration::from_secs(1), self.stream.read_u8())
+            .await
+            .is_ok_and(|read| read.is_err())
+    }
     pub async fn exchange(&mut self, command: Command) -> Result<Reply, Error> {
         self.fence.check()?;
         if command.session() != self.session
-            || !self.started && !matches!(command, Command::Prepare { .. })
-            || self.started && matches!(command, Command::Prepare { .. })
+            || self.started == matches!(command, Command::Prepare { .. } | Command::Access { .. })
         {
             return Err(Error::Denied);
         }

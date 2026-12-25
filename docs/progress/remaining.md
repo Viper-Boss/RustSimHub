@@ -1,6 +1,6 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-24T21:48:17.839651+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-25T07:59:58.116839+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
@@ -603,7 +603,7 @@ python tools/progress/build.py --check
 - 前置：REMOTE-05
 - 配合/条件：用户配合、外网对端
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 证据：[VALIDATION-AUDIO-STALE-FRAMES-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-AUDIO-STALE-FRAMES-20261103.md)
+- 证据：[VALIDATION-AUDIO-STALE-FRAMES-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-AUDIO-STALE-FRAMES-20261103.md)、[2026-12-25-remote-call.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-25-remote-call.md)
 
 ### [ ] CALL-10 · 最终电话一键回归与记录
 
@@ -749,7 +749,7 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 - 前置：REMOTE-02、REMOTE-03
 - 配合/条件：外网对端、测试服务器
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 证据：[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-25-remote-call.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-25-remote-call.md)
 
 ### [ ] REMOTE-06 · 断线、重连与切网
 
@@ -760,6 +760,7 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 - 前置：REMOTE-04、REMOTE-05
 - 配合/条件：外网对端
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
+- 证据：[2026-12-25-remote-call.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-25-remote-call.md)
 
 ### [ ] REMOTE-07 · 远程一键诊断与支持说明
 

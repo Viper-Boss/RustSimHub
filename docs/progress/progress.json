@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-24T21:48:17.839651+00:00",
+  "updated_at": "2026-12-25T07:59:58.116839+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -1369,7 +1369,8 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/VALIDATION-AUDIO-STALE-FRAMES-20261103.md"
+            "docs/VALIDATION-AUDIO-STALE-FRAMES-20261103.md",
+            "docs/deliveries/2026-12-25-remote-call.md"
           ],
           "completed_at": null,
           "actual_hours": null
@@ -1667,7 +1668,8 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-25-remote-call.md"
           ],
           "completed_at": null,
           "actual_hours": null
@@ -1691,7 +1693,9 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-25-remote-call.md"
+          ],
           "completed_at": null,
           "actual_hours": null
         },
@@ -6871,6 +6875,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-25-read-space.md"
+      ]
+    },
+    {
+      "at": "2026-12-25T07:59:58.116839+00:00",
+      "type": "state",
+      "title": "CALL-09 · 状态更新：远程TURN与切网媒体验收",
+      "detail": "已完成远程直连、自建中继和换网后恢复声音的源码与隔离网络测试，双向声音均恢复且没有重拨。真实外网、真实中继与实机仍待验收，状态不变。固定里程碑 81.5%。",
+      "task_ids": [
+        "CALL-09"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-25-remote-call.md"
       ]
     }
   ],

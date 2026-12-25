@@ -49,6 +49,8 @@ pub struct Registration {
     username: String,
     password: String,
     until: Instant,
+    /// Fixed for an installed registration: relay traffic never leaves by another link.
+    interface: Option<&'static str>,
     test_loopback: bool,
 }
 fn public_v4(ip: IpAddr) -> bool {
@@ -81,10 +83,13 @@ impl Registration {
         password: String,
         until: Instant,
     ) -> Result<Self, Error> {
-        if !public_v4(address.ip()) || address.port() < 1024 {
+        if !public_v4(address.ip()) || !matches!(address.port(), 443 | 1024..) {
             return Err(Error::Configuration);
         }
-        Self::build(address, hostname, roots, username, password, until, false)
+        let mut registration =
+            Self::build(address, hostname, roots, username, password, until, false)?;
+        registration.interface = Some("wlan0");
+        Ok(registration)
     }
     fn build(
         address: SocketAddr,
@@ -121,6 +126,7 @@ impl Registration {
             username,
             password,
             until,
+            interface: None,
             test_loopback,
         })
     }
@@ -224,7 +230,13 @@ impl Driver {
     }
     pub(crate) async fn allocate(reg: Registration) -> Result<Self, Error> {
         let deadline = tokio::time::Instant::now() + PREPARE;
-        let tcp = tokio::time::timeout_at(deadline, TcpStream::connect(reg.address))
+        let socket = tokio::net::TcpSocket::new_v4().map_err(|_| Error::Transport)?;
+        if let Some(name) = reg.interface {
+            socket
+                .bind_device(Some(name.as_bytes()))
+                .map_err(|_| Error::Transport)?;
+        }
+        let tcp = tokio::time::timeout_at(deadline, socket.connect(reg.address))
             .await
             .map_err(|_| Error::Deadline)?
             .map_err(|_| Error::Transport)?;
