@@ -295,7 +295,7 @@ fn web_health_materials() -> [Material; 3] {
 /// A serialized report by itself cannot retain a writer fence.
 pub struct MaintenanceSnapshot {
     product_qualified: bool,
-    web_health_ap: bool,
+    web_health: bool,
     root_mode: Mode,
     contract: Option<String>,
     root_digests: Vec<RootDigest>,
@@ -477,16 +477,16 @@ impl MaintenanceSnapshot {
             Mode::Device
         };
         let [health_drop, health_tmpfiles, spool_tmpfiles] = web_health_materials();
-        let web_health_ap = material(&health_drop)?;
-        if web_health_ap
+        let web_health = material(&health_drop)?;
+        if web_health
             && (product
-                || root_mode != Mode::SetupAp
+                || !matches!(root_mode, Mode::Forwarding | Mode::SetupAp)
                 || !material(&health_tmpfiles)?
                 || !material(&spool_tmpfiles)?)
         {
             return Err(Error::Integrity);
         }
-        check_core_overrides_qualified(root, root_uid, &mut observations, product, web_health_ap)?;
+        check_core_overrides_qualified(root, root_uid, &mut observations, product, web_health)?;
         let contract = (ap_count > 0).then(|| {
             String::from_utf8(text(include_str!(
                 "../../../firmware/system/setup-ap/contract.json"
@@ -537,7 +537,7 @@ impl MaintenanceSnapshot {
         observations.push(observed);
         let snapshot = Self {
             product_qualified: product,
-            web_health_ap,
+            web_health,
             root_mode,
             contract,
             root_digests: digests,
@@ -616,7 +616,7 @@ fn check_core_overrides_qualified(
     uid: u32,
     observations: &mut Vec<Observation>,
     product: bool,
-    web_health_ap: bool,
+    web_health: bool,
 ) -> Result<()> {
     for (directory, allow_known) in [
         ("etc/systemd/system/rustsimhub-core.service.d", true),
@@ -646,7 +646,7 @@ fn check_core_overrides_qualified(
                             && !(product
                                 && ["50-product-profile.conf", "55-product-health.conf"]
                                     .contains(&name))
-                            && !(web_health_ap && name == WEB_HEALTH_DROP_NAME)))
+                            && !(web_health && name == WEB_HEALTH_DROP_NAME)))
                 {
                     return Err(Error::Integrity);
                 }

@@ -435,7 +435,7 @@ fn prepare<'a>(request: &'a str, manifest: &'a str) -> Result<SystemTrial<'a>> {
         .stamp
         .is_some();
     if auto_confirm {
-        sample_preflight("root profile", super::running::Root::observe_web_ap)?;
+        sample_preflight("root profile", super::running::Root::observe_web)?;
     }
     check_idle().inspect_err(|error| eprintln!("web preflight calls: {error:?}"))?;
     let upload = web_upload::check_web_upload(request, manifest)

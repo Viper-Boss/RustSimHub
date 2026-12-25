@@ -326,6 +326,7 @@ console.log('PASS: backup deletion remains a separate confirmed action and only 
   assert.equal(element('-cleanup').textContent,'固件 1.118、1.120，约 14.00 MiB');
   assert.equal(element('-free').textContent,'约 44.00 MiB');
   assert.match(element('-scope').textContent,/可自动清理：固件 1.118。/);
+  assert.match(element('-scope').textContent,/自动保留当前版本和最近两个已确认的回退版本/);
   await panel.submit();
   assert.match(state.asked,/保留固件 1.122、1.121供回退，清理固件 1.118、1.120。/);
   assert.equal(state.calls.length,1,'declining the plan uploads nothing');

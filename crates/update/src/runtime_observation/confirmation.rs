@@ -216,7 +216,7 @@ impl RunningCandidate {
                 {
                     return Err(Error::Denied);
                 }
-                let root = observed(true, "Root", running::Root::observe_web_ap())?;
+                let root = observed(true, "Root", running::Root::observe_web())?;
                 let programs = observed(
                     true,
                     "inspect signed metadata",
@@ -258,7 +258,7 @@ impl RunningCandidate {
             Programs::Legacy(candidate, baseline) => {
                 if let Some(receipt) = &web {
                     web_matches_health(receipt, &core.snapshot)?;
-                    running::compatible_web_ap(&core.snapshot, &candidate, &baseline)?;
+                    running::compatible_web(&root, &core.snapshot, &candidate, &baseline)?;
                 } else {
                     running::compatible(&core.snapshot, &candidate, &baseline)?;
                 }
@@ -380,7 +380,7 @@ pub fn check_web_health() -> Result<()> {
             if slot.attempted || slot.candidate_present {
                 return Err(Error::Busy);
             }
-            let root = observed(true, "baseline Root", running::Root::observe_web_ap())?;
+            let root = observed(true, "baseline Root", running::Root::observe_web())?;
             let program = observed(
                 true,
                 "baseline metadata",
@@ -399,7 +399,7 @@ pub fn check_web_health() -> Result<()> {
     observed(
         true,
         "baseline compatibility",
-        running::compatible_web_ap(&core.snapshot, &program, &program),
+        running::compatible_web(&root, &core.snapshot, &program, &program),
     )?;
     for label in ["before ledger", "after ledger", "final"] {
         if label == "final" {

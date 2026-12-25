@@ -140,7 +140,7 @@ impl Data {
 }
 pub(crate) struct Root {
     product: Option<product::ProductRoot>,
-    web_ap: bool,
+    web_mode: Option<Mode>,
     observations: Vec<Observation>,
     _files: Vec<File>,
     scratch: PathBuf,
@@ -164,7 +164,7 @@ impl Root {
     fn at(root: &Path, uid: u32, effective: Box<dyn Fn() -> Result<Vec<u8>>>) -> Result<Self> {
         Self::at_profile(root, uid, effective, None, false)
     }
-    pub(crate) fn observe_web_ap() -> Result<Self> {
+    pub(crate) fn observe_web() -> Result<Self> {
         Self::at_profile(
             Path::new("/"),
             0,
@@ -178,13 +178,33 @@ impl Root {
         uid: u32,
         effective: Box<dyn Fn() -> Result<Vec<u8>>>,
         product: Option<product::ProductRoot>,
-        web_ap: bool,
+        web: bool,
     ) -> Result<Self> {
         let mut observations = vec![];
         let mut files = vec![];
-        let materials = if web_ap {
+        let mut web_mode = None;
+        let materials = if web {
+            if product.is_some() {
+                return Err(Error::Denied);
+            }
             let mut materials = forwarding();
-            materials.extend(setup_ap());
+            // Pin absent AP paths too. A partial installation must never
+            // silently select the forwarding-only contract during an update.
+            let ap = setup_ap();
+            let mut present = 0;
+            for spec in &ap {
+                let observed = Observation::capture(&root.join(spec.path))?;
+                present += usize::from(observed.stamp.is_some());
+                observations.push(observed);
+            }
+            web_mode = Some(if present == 0 {
+                Mode::Forwarding
+            } else if present == ap.len() {
+                materials.extend(ap);
+                Mode::SetupAp
+            } else {
+                return Err(Error::Integrity);
+            });
             materials.extend(web_health_materials());
             materials.push(Material {
                 path: BASE_PATH,
@@ -242,7 +262,9 @@ impl Root {
                 "50-product-profile.conf",
                 "55-product-health.conf",
             ]
-        } else if web_ap {
+        } else if web_mode == Some(Mode::Forwarding) {
+            &["30-forwarding.conf", WEB_HEALTH_DROP_NAME]
+        } else if web_mode == Some(Mode::SetupAp) {
             &[
                 "30-forwarding.conf",
                 "50-setup-ap.conf",
@@ -259,7 +281,7 @@ impl Root {
             return Err(Error::Denied);
         }
         observations.push(Observation::capture(&directory)?);
-        let scratch_relative = (if web_ap { WEB_SCRATCH } else { SCRATCH }).trim_start_matches('/');
+        let scratch_relative = (if web { WEB_SCRATCH } else { SCRATCH }).trim_start_matches('/');
         let scratch = root.join(scratch_relative);
         if !parents(root, Path::new(scratch_relative), &[uid], &mut observations)? {
             return Err(Error::Denied);
@@ -272,7 +294,7 @@ impl Root {
         // its original inode/owner/mode, never refresh the business guards.
         let result = Self {
             product,
-            web_ap,
+            web_mode,
             observations,
             _files: files,
             scratch,
@@ -317,14 +339,18 @@ impl Root {
         if let Some(product) = &self.product {
             product.revalidate()?;
         }
-        effective_profile(&((self.effective)()?), self.product.is_some(), self.web_ap)
+        effective_profile(
+            &((self.effective)()?),
+            self.product.is_some(),
+            self.web_mode,
+        )
     }
 }
 #[cfg(test)]
 fn effective(bytes: &[u8]) -> Result<()> {
-    effective_profile(bytes, false, false)
+    effective_profile(bytes, false, None)
 }
-fn effective_profile(bytes: &[u8], product: bool, web_ap: bool) -> Result<()> {
+fn effective_profile(bytes: &[u8], product: bool, web_mode: Option<Mode>) -> Result<()> {
     let mut values = std::collections::BTreeMap::new();
     for line in std::str::from_utf8(bytes)
         .map_err(|_| Error::Invalid)?
@@ -345,7 +371,9 @@ fn effective_profile(bytes: &[u8], product: bool, web_ap: bool) -> Result<()> {
     }
     let expected = if product {
         "/etc/systemd/system/rustsimhub-core.service.d/30-forwarding.conf /etc/systemd/system/rustsimhub-core.service.d/50-product-profile.conf /etc/systemd/system/rustsimhub-core.service.d/55-product-health.conf"
-    } else if web_ap {
+    } else if web_mode == Some(Mode::Forwarding) {
+        "/etc/systemd/system/rustsimhub-core.service.d/30-forwarding.conf /etc/systemd/system/rustsimhub-core.service.d/56-web-update-health.conf"
+    } else if web_mode == Some(Mode::SetupAp) {
         "/etc/systemd/system/rustsimhub-core.service.d/30-forwarding.conf /etc/systemd/system/rustsimhub-core.service.d/50-setup-ap.conf /etc/systemd/system/rustsimhub-core.service.d/56-web-update-health.conf"
     } else {
         "/etc/systemd/system/rustsimhub-core.service.d/30-forwarding.conf /etc/systemd/system/rustsimhub-core.service.d/55-update-health.conf"
@@ -396,11 +424,17 @@ pub(crate) fn compatible(
     compatible_mode(snapshot, candidate, baseline, Mode::Forwarding, None)
 }
 
-pub(crate) fn compatible_web_ap(
+pub(crate) fn compatible_web(
+    root: &Root,
     snapshot: &Snapshot,
     candidate: &SignedPrograms,
     baseline: &SignedPrograms,
 ) -> Result<()> {
+    match root.web_mode {
+        Some(Mode::Forwarding) => return compatible(snapshot, candidate, baseline),
+        Some(Mode::SetupAp) => {}
+        _ => return Err(Error::Denied),
+    }
     let contract =
         include_str!("../../../../firmware/system/setup-ap/contract.json").replace("\r\n", "\n");
     compatible_mode(snapshot, candidate, baseline, Mode::SetupAp, Some(contract))
