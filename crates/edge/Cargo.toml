@@ -27,7 +27,7 @@ tokio = { workspace = true, features = ["rt", "macros", "net", "time", "io-util"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rcgen = { version = "0.14.10", default-features = false, features = ["crypto", "ring", "pem"] }
 sha2.workspace = true
-md-5 = "0.10"
+digest_auth = "=0.3.1"
 subtle = "2.6"
 socket2 = { version = "0.6.5", features = ["all"] }
 getrandom.workspace = true

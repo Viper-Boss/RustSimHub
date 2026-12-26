@@ -4,7 +4,6 @@ use super::super::{
 };
 use super::*;
 use serde_json::json;
-use sha2::Digest;
 use std::{
     os::unix::fs::{MetadataExt, PermissionsExt},
     sync::{Arc, Mutex},
@@ -93,17 +92,14 @@ async fn login(sock: &UdpSocket, x: u16, pass: &str, method: &str, body: &str) -
         .next()
         .unwrap();
     let alg = if x == 201 { "SHA-256" } else { "MD5" };
-    let hash = |s: String| {
-        if x == 201 {
-            format!("{:x}", sha2::Sha256::digest(s))
-        } else {
-            format!("{:x}", md5::Md5::digest(s))
-        }
-    };
-    let a = hash(format!("{x}:RustSimHub:{pass}"));
-    let b = hash(format!("{method}:{uri}"));
-    let answer = hash(format!("{a}:{nonce}:00000001:xyz:auth:{b}"));
-    let signed=msg(2,&format!("Authorization: Digest username=\"{x}\", realm=\"RustSimHub\", nonce=\"{nonce}\", uri=\"{uri}\", algorithm={alg}, response=\"{answer}\", qop=auth, nc=00000001, cnonce=\"xyz\"\r\n"));
+    let mut ctx = digest_auth::AuthContext::new(x.to_string(), pass, uri.as_str());
+    ctx.method = digest_auth::HttpMethod(method.into());
+    let mut challenge = digest_auth::parse(&format!(
+        "Digest realm=\"RustSimHub\", nonce=\"{nonce}\", algorithm={alg}, qop=\"auth\""
+    ))
+    .unwrap();
+    let proof = challenge.respond(&ctx).unwrap();
+    let signed = msg(2, &format!("Authorization: {proof}\r\n"));
     put(sock, &signed).await;
     signed
 }

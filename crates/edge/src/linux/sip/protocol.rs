@@ -1,6 +1,6 @@
 //! Single-hop SIP/UDP on the WLAN. No routing via Via, Contact or SDP.
 use super::*;
-use sha2::{Digest, Sha256};
+use digest_auth::{AuthContext, HttpMethod};
 use subtle::ConstantTimeEq;
 
 pub(super) const REALM: &str = "RustSimHub";
@@ -186,26 +186,24 @@ impl Challenge {
         {
             return false;
         }
-        let sha = match get("algorithm").to_ascii_uppercase().as_str() {
-            "SHA-256" => true,
-            "MD5" | "" => false,
+        // Only negotiate algorithms actually offered. The library computes the
+        // single-use wire proof, never a password database entry.
+        let algorithm = match get("algorithm").to_ascii_uppercase().as_str() {
+            "SHA-256" => "SHA-256",
+            "MD5" | "" => "MD5",
             _ => return false,
         };
-        let hash = |s: String| {
-            if sha {
-                format!("{:x}", Sha256::digest(s.as_bytes()))
-            } else {
-                format!("{:x}", md5::Md5::digest(s.as_bytes()))
-            }
+        let challenge = format!(
+            "Digest realm=\"{REALM}\", nonce=\"{}\", algorithm={algorithm}, qop=\"auth\"",
+            self.nonce
+        );
+        let mut ctx = AuthContext::new(ext.to_string(), password, p.uri.as_str());
+        ctx.method = HttpMethod(p.method.as_str().into());
+        ctx.set_custom_cnonce(get("cnonce"));
+        let Ok(proof) = digest_auth::parse(&challenge).and_then(|mut ch| ch.respond(&ctx)) else {
+            return false;
         };
-        let a = hash(format!("{ext}:{REALM}:{password}"));
-        let b = hash(format!("{}:{}", p.method, p.uri));
-        let expected = hash(format!(
-            "{a}:{}:{}:{}:auth:{b}",
-            self.nonce,
-            get("nc"),
-            get("cnonce")
-        ));
+        let expected = proof.response;
         bool::from(expected.as_bytes().ct_eq(get("response").as_bytes()))
     }
 }
