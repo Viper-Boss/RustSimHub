@@ -17,4 +17,13 @@
 - `node tools/test-web-console-browser.mjs` 使用本地模拟设备和 Edge。设置 `RSH_DAILY_CONSOLE_ONLY=1`、`RSH_WORKSPACE_WIDTHS=1440,390,320,960,2400` 检查登录和拨号布局及第 29、30 天边界。用 `RSH_WORKSPACE_ONLY=1` 检查 390 和 1440 像素工作区。用 `RSH_MOBILE_ONLY=1` 检查手机浅色和深色布局。各模式单独运行。
 - `python tools/test-web-call-recorder.py` 使用合成双音在 Edge 中验证录音、回放、页面刷新后展开播放控件、空间不足与设备隔离。未使用真实通话或麦克风。
 - WSL 执行 `cargo test --locked --offline -p rustsimhub-edge`，108 项通过、1 项忽略。
-- 尚未签名安装，未拨号或投递消息。后续应在实机观察后台轮询、重新打开浏览器和通话中的布局。固定里程碑维持 81.5%。
+- 本地补跑完整浏览器用例，覆盖 320、390、960、1440、1536 和 2400 像素。GitHub 浏览器任务首次安装依赖耗时过长，触及 15 分钟上限。固定提交重跑通过，最终 17 项通过、2 项跳过。
+
+## 固件 1.227 单机验证
+
+[PR #357](https://github.com/Viper-Boss/RustSimHub/pull/357) 已合并。构建提交 `690a4328` 与主线 `abd89422` 的文件树同为 `147e2b992ac550b4155208e8a23daa80be1702a6`。仅对一台 UFI001C 使用既有信任签名安装，未公开发布，未更改常驻组件、分区和信任配置。
+
+- 使用 `cargo build --offline --locked --release --target aarch64-unknown-linux-gnu` 构建，执行 `tools/product-release/signed_release.py`，通过板型、签名、版本和数据格式检查。
+- 核对设备空闲、无待处理更新、原版本及回退签名后，停止服务并回读比对数据库副本。通过 `admit-stage-file` 准入和健康探针后执行 `confirm`。试运行与确认后分别核对 46 个 HTTPS 资源。
+- 重新连接后，`rustsimhub-update inspect-state` 显示 227 已确认，候选为空，回退 226、225 均已验签。IP 入口 HTTP 200，核心、媒体、网页、转发服务与升级定时器均已运行。
+- 未拨号、未投递消息，尚待用户体验登录、通话及长时间观察转发卡片。未进行 30 天自然时间测试。固定里程碑维持 81.5%。
