@@ -118,7 +118,7 @@ fn web_ap_health_requires_exact_root_bytes_and_loaded_config() {
             .into_bytes())
     };
     let snapshot = super::super::tests::snapshot(temp.path());
-    assert!(snapshot.web_health_ap);
+    assert!(snapshot.web_health);
     drop(snapshot);
     let root = Root::at_profile(temp.path(), uid, Box::new(effective), None, true).unwrap();
     root.revalidate().unwrap();
@@ -126,4 +126,41 @@ fn web_ap_health_requires_exact_root_bytes_and_loaded_config() {
     fs::write(temp.path().join(WEB_HEALTH_DROP), b"changed policy").unwrap();
     assert!(root.revalidate().is_err());
     assert!(Root::at_profile(temp.path(), uid, Box::new(effective), None, true).is_err());
+}
+
+#[test]
+fn forwarding_web_profile_is_pinned_without_the_ap_launcher() {
+    let temp = super::super::tests::fixture(Mode::Forwarding, true);
+    let uid = rustix::process::geteuid().as_raw();
+    for spec in web_health_materials() {
+        let path = temp.path().join(spec.path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, spec.expected.unwrap()).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(spec.mode)).unwrap();
+    }
+    let scratch = temp.path().join(WEB_SCRATCH.trim_start_matches('/'));
+    fs::create_dir_all(&scratch).unwrap();
+    fs::set_permissions(scratch, fs::Permissions::from_mode(0o700)).unwrap();
+    let effective = || {
+        Ok(String::from_utf8(output())
+            .unwrap()
+            .replace("55-update-health.conf", WEB_HEALTH_DROP_NAME)
+            .into_bytes())
+    };
+    let snapshot = super::super::tests::snapshot(temp.path());
+    assert!(snapshot.web_health);
+    assert_eq!(snapshot.root_mode, Mode::Forwarding);
+    drop(snapshot);
+    let inspect = || Root::at_profile(temp.path(), uid, Box::new(effective), None, true);
+    let root = inspect().unwrap();
+    assert_eq!(root.web_mode, Some(Mode::Forwarding));
+    assert!(Root::at_profile(temp.path(), uid, Box::new(|| Ok(output())), None, true).is_err());
+    let stray = temp.path().join(setup_ap()[0].path);
+    fs::create_dir_all(stray.parent().unwrap()).unwrap();
+    fs::write(&stray, b"partial ap").unwrap();
+    assert!(root.revalidate().is_err());
+    assert!(inspect().is_err());
+    fs::remove_file(stray).unwrap();
+    fs::write(temp.path().join(WEB_HEALTH_DROP), b"incomplete").unwrap();
+    assert!(inspect().is_err());
 }

@@ -684,6 +684,48 @@ mod tests {
         d
     }
     #[test]
+    fn repeated_web_maintenance_keeps_the_current_and_two_verified_fallbacks() {
+        let root = directory();
+        let runtime = root.path().join("runtime");
+        fs::create_dir(&runtime).unwrap();
+        let versions = root.path().join("versions");
+        let mut store = Store::open(root.path(), key(), 5).unwrap();
+        let (m, s, p) = package(1);
+        store.install_factory(&m, &s, &p).unwrap();
+        for epoch in 2..=7 {
+            let (m, s, p) = package(epoch);
+            let candidate = store.stage(&m, &s, &p).unwrap();
+            store.select_runtime(&runtime, &versions).unwrap();
+            assert_eq!(
+                store.prune_unreferenced_applications(&runtime, &versions),
+                Err(Error::Busy)
+            );
+            store.confirm(&candidate).unwrap();
+            assert_eq!(
+                store
+                    .prune_unreferenced_applications(&runtime, &versions)
+                    .unwrap(),
+                usize::from(epoch > 3)
+            );
+            assert_eq!(
+                store
+                    .prune_unreferenced_applications(&runtime, &versions)
+                    .unwrap(),
+                0
+            );
+            let kept = store.retention_status(&runtime, &versions).unwrap();
+            assert_eq!(kept.current.epoch, epoch);
+            assert_eq!(
+                kept.backups.iter().map(|v| v.epoch).collect::<Vec<_>>(),
+                (1..epoch).rev().take(2).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                fs::read_dir(&versions).unwrap().count(),
+                epoch.min(3) as usize
+            );
+        }
+    }
+    #[test]
     fn confirmed_history_caps_at_two_and_never_prunes_live_or_pending_slots() {
         let root = directory();
         let runtime = root.path().join("runtime");
