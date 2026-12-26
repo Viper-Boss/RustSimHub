@@ -2600,6 +2600,20 @@ def verify_workspace(browser):
                 page.wait_for_function("() => document.querySelector('#nknToolsCounts [data-status]').textContent.startsWith('国内节点')")
                 assert stats.locator('[data-count]').all_text_contents() == ['1','2','3']
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
+        page.locator('#sip-create').click()
+        page.wait_for_function("() => document.querySelector('#sip-secrets').textContent.includes('203  fixture2')")
+        expect(page.locator('#sip-server')).to_have_text('192.168.1.49:5060')
+        expect(page.locator('#sip-phones')).to_have_text('201 已注册 · 202 离线 · 203 已注册')
+        assert page.locator('.sip-card').evaluate('(el) => el.scrollWidth <= el.clientWidth + 1')
+        page.locator('#sip-hide').click()
+        assert page.locator('#sip-secrets').text_content() == ''
+        page.locator('#sip-read').click()
+        expect(page.locator('#sip-off')).to_be_enabled()
+        assert page.locator('#sip-secrets').text_content() == ''
+        page.once('dialog',lambda d:d.accept())
+        page.locator('#sip-off').click()
+        expect(page.locator('#sip-phones')).to_have_text('未开启')
+        print('PASS SIP extension setup, registration state, secret removal and disable',width)
         if width==390:
             download_diagnostics(page,'diagnosticsButton')
             assert page.locator('#page-settings').is_visible()

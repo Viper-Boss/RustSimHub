@@ -1,0 +1,396 @@
+use super::super::{
+    media, router,
+    tests::{app, request},
+};
+use super::*;
+use serde_json::json;
+use sha2::Digest;
+use std::{
+    os::unix::fs::{MetadataExt, PermissionsExt},
+    sync::{Arc, Mutex},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::UnixListener,
+    time::timeout,
+};
+use tower::ServiceExt;
+const TIME: Duration = Duration::from_secs(4);
+
+#[test]
+fn sip_policy_and_malformed_input() {
+    assert_eq!(number("sip:912345@host"), Some("12345"));
+    assert_eq!(number("sip:*1*+12345@host"), Some("+12345"));
+    for uri in ["sip:12345@host", "sip:9*123#@host", "sip:99@host"] {
+        assert!(number(uri).is_none())
+    }
+    assert!(Audio::offered(
+        "c=IN IP4 192.168.9.8\r\nm=audio 4000 RTP/AVP 8",
+        "192.168.9.9".parse().unwrap()
+    )
+    .is_none());
+    assert!(Audio::offered("m=audio 4000 RTP/AVP 18", "192.168.9.9".parse().unwrap()).is_none());
+    assert!(Packet::parse(
+        b"REGISTER sip:x SIP/2.0\r\nCSeq: 1 REGISTER\r\n\r\n",
+        "127.0.0.1:5060".parse().unwrap()
+    )
+    .is_none());
+    assert_eq!(
+        subnet(
+            "192.168.9.9".parse().unwrap(),
+            "wlan0 0009A8C0 00000000 1 0 0 0 00FFFFFF"
+        ),
+        Some(0xffffff00)
+    );
+}
+#[tokio::test]
+async fn sip_agent_is_not_a_browser_api() {
+    let d = tempfile::tempdir().unwrap();
+    let body = serde_json::to_vec(
+        &json!({"protocol":2,"id":"test","command":command("","",0,0,"poll","","")}),
+    )
+    .unwrap();
+    rustsimhub_wire::parse_auth_request(&body).unwrap();
+    let response = router(app(d.path().join("missing.sock")))
+        .oneshot(request("https://localhost:8443", "localhost:8443", body))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), 403);
+}
+async fn read(sock: &UdpSocket) -> Packet {
+    let mut bytes = [0; 8192];
+    let (n, peer) = timeout(TIME, sock.recv_from(&mut bytes))
+        .await
+        .unwrap()
+        .unwrap();
+    Packet::parse(&bytes[..n], peer).unwrap()
+}
+async fn put(sock: &UdpSocket, text: &str) {
+    sock.send(text.as_bytes()).await.unwrap();
+}
+async fn login(sock: &UdpSocket, x: u16, pass: &str, method: &str, body: &str) -> String {
+    let local = sock.local_addr().unwrap();
+    let host = sock.peer_addr().unwrap();
+    let uri = if method == "REGISTER" {
+        format!("sip:{host}")
+    } else {
+        format!("sip:912345@{host}")
+    };
+    let id = random();
+    let msg = |seq, auth: &str| {
+        format!("{method} {uri} SIP/2.0\r\nVia: SIP/2.0/UDP {local};branch=z9hG4bK{};rport\r\nFrom: <sip:{x}@{host}>;tag=phone\r\nTo: <sip:{x}@{host}>\r\nContact: <sip:{x}@{local}>\r\nCall-ID: {id}\r\nCSeq: {seq} {method}\r\n{auth}Content-Length: {}\r\n\r\n{body}",random(),body.len())
+    };
+    put(sock, &msg(1, "")).await;
+    let mut data = [0; 4096];
+    let n = timeout(TIME, sock.recv(&mut data)).await.unwrap().unwrap();
+    let response = std::str::from_utf8(&data[..n]).unwrap();
+    assert!(response.starts_with("SIP/2.0 401"));
+    let nonce = response
+        .split("nonce=\"")
+        .nth(1)
+        .unwrap()
+        .split('"')
+        .next()
+        .unwrap();
+    let alg = if x == 201 { "SHA-256" } else { "MD5" };
+    let hash = |s: String| {
+        if x == 201 {
+            format!("{:x}", sha2::Sha256::digest(s))
+        } else {
+            format!("{:x}", md5::Md5::digest(s))
+        }
+    };
+    let a = hash(format!("{x}:RustSimHub:{pass}"));
+    let b = hash(format!("{method}:{uri}"));
+    let answer = hash(format!("{a}:{nonce}:00000001:xyz:auth:{b}"));
+    let signed=msg(2,&format!("Authorization: Digest username=\"{x}\", realm=\"RustSimHub\", nonce=\"{nonce}\", uri=\"{uri}\", algorithm={alg}, response=\"{answer}\", qop=auth, nc=00000001, cnonce=\"xyz\"\r\n"));
+    put(sock, &signed).await;
+    signed
+}
+#[tokio::test]
+async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut a = app(dir.path().join("core.sock"));
+    let listener = UnixListener::bind(a.socket.as_ref()).unwrap();
+    let pcm = UnixListener::bind(dir.path().join("pcm.sock")).unwrap();
+    a.media = Some(Arc::new(media::Bridge::isolated_pcm(
+        dir.path().join("worker.sock"),
+        dir.path().metadata().unwrap().uid(),
+    )));
+    let log = Arc::new(Mutex::new(Vec::new()));
+    let events = log.clone();
+    let core = tokio::spawn(async move {
+        let mut active = false;
+        let mut ring = false;
+        let mut done = false;
+        loop {
+            let (mut s, _) = listener.accept().await.unwrap();
+            let mut b = vec![0; s.read_u32().await.unwrap() as usize];
+            s.read_exact(&mut b).await.unwrap();
+            let request = rustsimhub_wire::parse_auth_request(&b).unwrap();
+            let AuthCommand::SipAgent {
+                registered,
+                action,
+                extension,
+                value,
+                ..
+            } = request.command
+            else {
+                panic!()
+            };
+            if action != "poll" && action != "check" {
+                events
+                    .lock()
+                    .unwrap()
+                    .push((extension, action.clone(), value))
+            }
+            if registered == 7 && !done {
+                ring = true
+            }
+            let result = match action.as_str() {
+                "poll" if ring || active => {
+                    json!({"owned":active,"live":[{"id":"test","incoming":ring,"number":"12345","ringing":!active,"active":active}]})
+                }
+                "poll" => json!({"live":[]}),
+                "answer" => {
+                    active = true;
+                    json!({"ok":true})
+                }
+                "media" => {
+                    json!({"session":"b".repeat(32),"credentials":{"ticket":vec![1;32],"peer_key":vec![2;32],"boot":"synthetic"}})
+                }
+                "hangup" => {
+                    active = false;
+                    ring = false;
+                    done = true;
+                    json!({"ok":true})
+                }
+                "dial" => {
+                    active = true;
+                    json!({"call":"test"})
+                }
+                _ => json!({"ok":true}),
+            };
+            let reply =
+                serde_json::to_vec(&json!({"id":request.id,"protocol":2,"result":result})).unwrap();
+            s.write_u32(reply.len() as u32).await.unwrap();
+            s.write_all(&reply).await.unwrap();
+        }
+    });
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut server = Server::new(
+        a,
+        sock,
+        0xff000000,
+        json!({"generation":"a","passwords":["one","two","three"]}),
+    )
+    .unwrap();
+    let service = tokio::spawn(async move { server.run().await });
+    let mut clients = vec![];
+    for (i, password) in ["one", "two", "three"].into_iter().enumerate() {
+        let client = socket(Ipv4Addr::new(127, 0, 0, 2 + i as u8), 0).unwrap();
+        client.connect(addr).await.unwrap();
+        if i == 0 {
+            login(&client, 201, "incorrect", "REGISTER", "").await;
+            assert_eq!(read(&client).await.code, 401)
+        }
+        login(&client, 201 + i as u16, password, "REGISTER", "").await;
+        assert_eq!(read(&client).await.code, 200);
+        clients.push(client);
+    }
+    let mut offers = vec![];
+    for phone in &clients {
+        let p = read(phone).await;
+        assert_eq!(p.method, "INVITE");
+        put(phone, &p.reply("180 Ringing", "", "")).await;
+        offers.push(p);
+    }
+    let winner = &clients[1];
+    let voice = socket(Ipv4Addr::new(127, 0, 0, 3), 0).unwrap();
+    let remote = Audio::offered(&offers[1].body, addr.ip()).unwrap();
+    voice.connect(remote.addr).await.unwrap();
+    let answer = offers[1].reply("200 OK", "", &sdp(voice.local_addr().unwrap(), None));
+    put(winner, &answer).await;
+    let ack = read(winner).await;
+    assert_eq!(ack.method, "ACK");
+    for i in [0, 2] {
+        let cancel = read(&clients[i]).await;
+        assert_eq!(cancel.method, "CANCEL");
+        put(&clients[i], &cancel.reply("200 OK", "", "")).await;
+    }
+    put(
+        &clients[0],
+        &offers[0].reply("200 OK", "", &sdp(clients[0].local_addr().unwrap(), None)),
+    )
+    .await;
+    assert_eq!(read(&clients[0]).await.method, "ACK");
+    assert_eq!(read(&clients[0]).await.method, "BYE");
+    put(winner, &answer).await;
+    assert_eq!(read(winner).await.method, "ACK");
+    let (mut media, _) = timeout(TIME, pcm.accept()).await.unwrap().unwrap();
+    let mut hello = vec![0; media.read_u32().await.unwrap() as usize];
+    media.read_exact(&mut hello).await.unwrap();
+    media.write_u8(1).await.unwrap();
+    media.write_all(&[12; 640]).await.unwrap();
+    let mut buf = [0; 640];
+    assert_eq!(
+        timeout(TIME, voice.recv(&mut buf)).await.unwrap().unwrap(),
+        172
+    );
+    assert_eq!(buf[1] & 127, 8);
+    assert_ne!(buf[12], 0xd5);
+    let mut frame = [0x99; 172];
+    frame[..4].copy_from_slice(&[128, 8, 0, 1]);
+    voice.send(&frame).await.unwrap();
+    timeout(TIME, async {
+        loop {
+            media.read_exact(&mut buf).await.unwrap();
+            if buf[0] != 0 {
+                break;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    frame[1] = 101;
+    frame[12] = 5;
+    for seq in 2..=4 {
+        frame[3] = seq;
+        voice.send(&frame[..16]).await.unwrap();
+    }
+    let bye=format!("BYE sip:sim@{addr} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bKbye\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: 2 BYE\r\n\r\n",ack.to,ack.from,ack.id);
+    put(&clients[0], &bye).await;
+    assert_eq!(read(&clients[0]).await.code, 481);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    put(winner, &bye).await;
+    assert_eq!(read(winner).await.code, 200);
+    let invite = login(
+        winner,
+        202,
+        "two",
+        "INVITE",
+        &sdp(voice.local_addr().unwrap(), None),
+    )
+    .await;
+    assert_eq!(read(winner).await.code, 100);
+    assert_eq!(read(winner).await.code, 180);
+    put(winner, &invite).await;
+    assert_eq!(read(winner).await.code, 180);
+    let (mut worker, _) = timeout(TIME, pcm.accept()).await.unwrap().unwrap();
+    let mut hello = vec![0; worker.read_u32().await.unwrap() as usize];
+    worker.read_exact(&mut hello).await.unwrap();
+    worker.write_u8(1).await.unwrap();
+    let success = read(winner).await;
+    assert_eq!(success.code, 200);
+    assert!(Audio::offered(&success.body, addr.ip()).is_some());
+    for method in ["ACK", "BYE"] {
+        let seq = if method == "ACK" { 2 } else { 3 };
+        put(
+            winner,
+            &format!(
+                "{method} sip:sim@{addr} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bK{method}\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {seq} {method}\r\n\r\n",
+                success.from, success.to, success.id
+            ),
+        )
+        .await;
+    }
+    assert_eq!(read(winner).await.code, 200);
+    timeout(TIME, async {
+        while log.lock().unwrap().len() < 7 {
+            tokio::task::yield_now().await
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            (202, "answer".into(), "".into()),
+            (202, "media".into(), "".into()),
+            (202, "digit".into(), "5".into()),
+            (202, "hangup".into(), "".into()),
+            (202, "dial".into(), "12345".into()),
+            (202, "media".into(), "".into()),
+            (202, "hangup".into(), "".into())
+        ]
+    );
+    service.abort();
+    core.abort()
+}
+
+#[tokio::test]
+#[ignore = "optional independent SIPp registration, requires sipp with Digest support"]
+async fn sip_sipp_register() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut server = Server::new(
+        app(dir.path().join("unused")),
+        sock,
+        0xff000000,
+        json!({"generation":"test","passwords":["testpass"]}),
+    )
+    .unwrap();
+    let mut scenario = String::from("<?xml version=\"1.0\"?>\n<scenario name=\"Register\">");
+    for seq in 1..=2 {
+        let auth = if seq == 2 {
+            "[authentication username=201 password=testpass]\n"
+        } else {
+            ""
+        };
+        scenario += &format!(
+            r#"<send><![CDATA[
+REGISTER sip:[remote_ip]:[remote_port] SIP/2.0
+Via: SIP/2.0/UDP [local_ip]:[local_port];branch=[branch];rport
+From: <sip:201@[remote_ip]>;tag=[call_number]
+To: <sip:201@[remote_ip]>
+Call-ID: [call_id]
+CSeq: {seq} REGISTER
+Contact: <sip:201@[local_ip]:[local_port]>
+Expires: 300
+{auth}Content-Length: 0
+
+]]></send>"#
+        );
+        scenario += if seq == 1 {
+            r#"<recv response="401" auth="true"/>"#
+        } else {
+            r#"<recv response="200"/>"#
+        };
+    }
+    scenario += "</scenario>";
+    let file = dir.path().join("register.xml");
+    std::fs::write(&file, scenario).unwrap();
+    let client = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("sipp")
+            .current_dir(dir.path())
+            .args([
+                &addr.to_string(),
+                "-i",
+                "127.0.0.2",
+                "-m",
+                "1",
+                "-timeout",
+                "5s",
+                "-timeout_error",
+                "-sf",
+                "register.xml",
+                "-nostdin",
+            ])
+            .output()
+            .unwrap()
+    });
+    for _ in 0..2 {
+        let p = read(&server.sock).await;
+        server.packet(p).await;
+    }
+    let output = client.await.unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(server.phones.contains_key(&201))
+}

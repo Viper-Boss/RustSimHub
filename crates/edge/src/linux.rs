@@ -49,6 +49,7 @@ mod listeners;
 mod media;
 mod nas_transport;
 mod network_test;
+mod sip;
 mod update_preview;
 mod usage_count;
 mod usb_setup;
@@ -347,6 +348,7 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
             | AuthCommand::UpdatePreferences { .. }
             // These carry the peer address Edge observed on the AirSIM ports.
             // A page could name any address, so they never come from the browser API.
+            | AuthCommand::SipAgent { .. }
             | AuthCommand::AirsimPairing { .. }
             | AuthCommand::AirsimControl { .. }
             | AuthCommand::NasOwnerChallenge { .. }
@@ -1234,6 +1236,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         {let configured=configured_addresses.clone();
          tokio::spawn(airsim::serve(app.clone(),move || wanted(&configured).iter().map(|a|a.ip()).collect()));}
         if app.media.is_some() && captive_listen.is_none() {
+            tokio::spawn(sip::serve(app.clone()));
             let configured = configured_addresses.clone();
             tokio::spawn(auto_update::run(app.clone()));
             tokio::spawn(nas_transport::serve(app.clone(), acceptor.clone(), move || wanted(&configured).iter().map(|a|a.ip()).collect()));

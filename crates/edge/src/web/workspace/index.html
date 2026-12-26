@@ -1275,6 +1275,19 @@
               <div><span id="appSpaceTotal"></span><span id="appSpaceBudget"></span></div>
             </div>
             <button class="button secondary full-width" id="checkUpdate">管理固件更新</button></article>
+<article class="card sip-card" aria-labelledby="sip-title">
+          <div class="card-head"><div><h3 id="sip-title">家庭座机 · SIP</h3><p>同一 Wi-Fi 局域网内的座机同时响铃，先接听的分机通话。</p></div>
+            <button class="button secondary" type="button" id="sip-read" disabled>刷新状态</button></div>
+          <div class="info-list"><div><span>服务器</span><strong id="sip-server">—</strong></div><div><span>分机</span><strong id="sip-phones">—</strong></div></div>
+          <label class="field-label">座机数量<select id="sip-count" disabled><option value="1">1 台 · 201</option><option value="2">2 台 · 201、202</option><option value="3" selected>3 台 · 201 至 203</option></select></label>
+          <div class="inline-actions"><button class="button primary" type="button" id="sip-create" disabled>开启并生成账号</button>
+            <button class="button secondary" type="button" id="sip-off" hidden>关闭座机</button></div>
+          <p id="sip-state" role="status">登录后读取状态。</p>
+          <div id="sip-keys" hidden><strong>密码仅本次显示，请保存到对应座机。</strong>
+            <pre id="sip-secrets"></pre><button class="button secondary" type="button" id="sip-hide">已保存，隐藏密码</button></div>
+          <p>分机号同时作为用户名和认证 ID。选择 UDP 5060、G.711 A 律或 μ 律、按键 RFC 2833。外拨先按 9 再拨号码。</p>
+          <p>仅在可信家庭网络使用。语音未加密，请勿将端口映射到公网。外呼使用棒子的 SIM 卡并按套餐计费。</p>
+        </article>
 <article class="card usb-share-card" aria-labelledby="usb-share-heading"><div class="card-head"><div><h3 id="usb-share-heading">USB 供网</h3><p>通过 USB 共享设备的 Wi-Fi 连接</p></div><button class="button secondary" id="usb-share-read" disabled>刷新状态</button></div>
         <div class="info-list"><div><span>IPv4 网关</span><strong>10.55.0.2</strong></div><div><span>IPv6</span><strong id="usb-share-ipv6">—</strong></div></div>
         <label class="field-label">下发 DNS<select id="usb-share-dns" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select></label>

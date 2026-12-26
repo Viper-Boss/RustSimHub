@@ -22,7 +22,7 @@ use tokio::{
     time::timeout,
 };
 #[path = "airsim_pcm.rs"]
-mod pcm;
+pub(super) mod pcm;
 
 pub(super) const CONTROL_PORT: u16 = 7592;
 pub(super) const PAIRING_PORT: u16 = 7594;

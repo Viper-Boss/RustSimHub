@@ -33,6 +33,8 @@ use std::{
 use zeroize::Zeroizing;
 #[path = "airsim_pcm.rs"]
 mod pcm;
+#[path = "sip.rs"]
+pub(crate) mod sip;
 
 pub(crate) const CONTROL_PORT: u16 = 7592;
 pub(crate) const PCM_PORT: u16 = 7593;

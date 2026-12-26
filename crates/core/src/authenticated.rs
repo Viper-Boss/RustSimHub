@@ -113,6 +113,9 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | LegacyBindingStatus { .. }
         | LegacySession { .. }
         | LegacyRead { .. }
+        | SipStatus { .. }
+        | SipConfigure { .. }
+        | SipAgent { .. }
         | AirsimStatus { .. }
         | AirsimConfigure { .. }
         | AirsimOpenPairing { .. }
@@ -377,6 +380,7 @@ pub(crate) struct Providers {
     pub setup: Option<Arc<Mutex<rustsimhub_auth::LocalSetup>>>,
     pub history: Option<Arc<Mutex<rustsimhub_compat::history::HistoryService>>>,
     pub compat: Option<Arc<Mutex<rustsimhub_compat::session::Authority>>>,
+    pub sip: Option<crate::airsim::sip::Phones>,
     pub airsim: Option<crate::airsim::Controller>,
     pub nas_bluetooth: Option<crate::airsim::Controller>,
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
@@ -447,6 +451,7 @@ pub(crate) async fn handle(
         setup,
         history,
         compat,
+        sip,
         airsim,
         nas_bluetooth,
         update_upload,
@@ -732,6 +737,19 @@ pub(crate) async fn handle(
             }
         })
         .await?
+    } else if matches!(
+        request.command,
+        AuthCommand::SipStatus { .. }
+            | AuthCommand::SipConfigure { .. }
+            | AuthCommand::SipAgent { .. }
+    ) {
+        match sip {
+            Some(phones) => {
+                let auth = auth.clone();
+                tokio::task::spawn_blocking(move || phones.run(&auth, request.command)).await?
+            }
+            None => Err(rustsimhub_auth::Error::Forbidden),
+        }
     } else if matches!(
         request.command,
         AuthCommand::AirsimStatus { .. }
@@ -1479,6 +1497,9 @@ async fn serve_inner_media(
         .map(|c| Arc::new(c) as Arc<dyn crate::airsim::CallPort>);
     // The AirSIM gateway stays disabled until a recent owner enables it. A
     // damaged state file leaves it unavailable instead of being overwritten.
+    let sip = gateway_calls
+        .clone()
+        .and_then(|c| crate::airsim::sip::Phones::open(&forwarding_state, c).ok());
     let airsim = match crate::airsim::Controller::open(
         &forwarding_state,
         sender.clone(),
@@ -1535,6 +1556,7 @@ async fn serve_inner_media(
         setup: setup.clone(),
         history: history.clone(),
         compat: compat.clone(),
+        sip: None,
         airsim: None,
         nas_bluetooth: None,
         update_upload: None,
@@ -1658,6 +1680,7 @@ async fn serve_inner_media(
             setup,
             history,
             compat: compat.clone(),
+            sip: sip.clone(),
             airsim: airsim.clone(),
             nas_bluetooth: nas_bluetooth.clone(),
             update_upload: update_upload.clone(),

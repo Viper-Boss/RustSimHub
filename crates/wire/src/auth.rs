@@ -929,6 +929,23 @@ pub enum AuthCommand {
         expected: String,
         mode: String,
     },
+    SipStatus {
+        token: String,
+    },
+    SipConfigure {
+        token: String,
+        count: u8,
+    },
+    /// Private local Edge IPC. Never exposed to HTTP or remote transports.
+    SipAgent {
+        generation: String,
+        address: String,
+        registered: u8,
+        extension: u16,
+        action: String,
+        call: String,
+        value: String,
+    },
     AirsimStatus {
         token: String,
     },
@@ -2007,6 +2024,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::BluetoothModeStatus { token }
         | AuthCommand::UsbShareStatus { token }
         | AuthCommand::UsbShareSet { token, .. }
+        | AuthCommand::SipStatus { token }
         | AuthCommand::AirsimStatus { token }
         | AuthCommand::AirsimOpenPairing { token }
         | AuthCommand::AirsimClosePairing { token }
@@ -2014,6 +2032,34 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::Clients { token }
         | AuthCommand::Revoke { token, .. } => {
             if token.len() != 64 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SipConfigure { token, count } => {
+            if token.len() != 64 || *count > 3 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SipAgent {
+            generation,
+            address,
+            registered,
+            extension,
+            action,
+            call,
+            value,
+        } => {
+            if generation.len() > 32
+                || address.len() > 15
+                || *registered > 7
+                || !matches!(extension, 0 | 201..=203)
+                || call.len() > 128
+                || value.len() > 21
+                || !matches!(
+                    action.as_str(),
+                    "poll" | "dial" | "answer" | "hangup" | "digit" | "media" | "check"
+                )
+            {
                 return Err(invalid());
             }
         }

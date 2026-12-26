@@ -92,7 +92,7 @@ pub(super) fn wlan0_gateway(routes: &str) -> Option<Ipv4Addr> {
 }
 
 /// `/proc/net/route` prints the network-order bytes as a host little-endian integer.
-fn route(hex: &str) -> Option<u32> {
+pub(super) fn route(hex: &str) -> Option<u32> {
     let v = u32::from_str_radix(hex, 16).ok()?;
     Some(u32::from_be_bytes(v.to_le_bytes()))
 }
