@@ -1,4 +1,8 @@
 [Unit]
+# A failed CONFIG or APPS mount must not suppress trial recovery.
+DefaultDependencies=no
+Before=shutdown.target
+Conflicts=shutdown.target
 Description=Verify and confirm the running RustSimHub firmware slot
 ConditionPathExists=/usr/share/rustsimhub/ab-system.json
 ConditionPathExists=/run/initramfs/rustsimhub-ab-boot
@@ -6,4 +10,6 @@ ConditionPathExists=/run/initramfs/rustsimhub-ab-boot
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/rustsimhub-firmware-slot health
-TimeoutStartSec=280
+TimeoutStartSec=250
+TimeoutStopSec=20
+ExecStopPost=/usr/local/libexec/rustsimhub-firmware-slot health-timeout

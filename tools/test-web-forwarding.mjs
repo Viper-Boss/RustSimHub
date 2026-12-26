@@ -931,3 +931,17 @@ console.log('PASS: both legacy and workspace consoles expose explicit forwarding
  assert.ok(f.calls.every(c=>['forwarding_rules','forwarding_status','forwarding_log_page'].includes(c.op)));
 }
 console.log('PASS: refreshing logs observes outages, service recovery and changed filters without writes.');
+
+{
+ const f=fixture({existing:true,consent:false});
+ await f.read();
+ assert.doesNotMatch(allText(f),/恢复备份规则/);
+ f.panel.sample.restore_rules_available=true;
+ f.panel.render();
+ const restore=f.$('forwarding-rules').children.at(-1);
+ assert.equal(restore.textContent,'恢复备份规则');
+ await restore.onclick();
+ assert.equal(f.writes.length,0);
+ assert.match(f.confirmations.at(-1),/总开关保持关闭/);
+ console.log('PASS: staged forwarding rules require owner confirmation.');
+}

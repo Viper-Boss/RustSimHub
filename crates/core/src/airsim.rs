@@ -1517,6 +1517,9 @@ impl Controller {
                                     }
                                 }
                             }
+                            if let Some(report) = crate::resilience::current() {
+                                response.body["system_health"] = report;
+                            }
                             let sample = crate::system_status::snapshot();
                             for key in [
                                 "firmware_epoch",

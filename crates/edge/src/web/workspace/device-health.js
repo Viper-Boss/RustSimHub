@@ -18,6 +18,18 @@ const minutes = seconds => seconds < 60 ? '不到 1 分钟' : seconds < 7200 ? M
 // something, so it is only ever described and never run from here.
 const step = (text,advice,href,manual=false) => ({text,advice,href,manual});
 const RULES = {
+  boot_order:{name:'启动与分区',critical:()=>step('共享存储或启动依赖异常','暂停升级，先核实应用分区与挂载顺序。','settings',true),
+    degraded:()=>step('核心服务尚未全部就绪','待启动完成后复查，持续异常时请导出诊断报告。','processes')},
+  emmc:{name:'存储健康',critical:v=>step('存储存在风险 · I/O 错误 '+v+' 次','暂停写入和升级，优先备份现有配置。','settings',true),
+    warning:()=>step('存储空间或介质指标预警','检查可用空间与寿命指标，未知读数不能用于推断剩余寿命。','hardware')},
+  shutdown:{name:'上次关机',slow:v=>step('停止服务用时 '+v+' 秒','请对照上次关机记录排查耗时，勿直接缩短超时。','processes'),
+    incomplete:v=>step('未确认完整关机 · 已观察 '+v+' 秒','关机记录不完整，检查供电和服务退出情况。','hardware')},
+  self_heal:{name:'自动恢复',waiting:()=>step('等待再次确认','短时异常暂不操作。','hardware'),
+    service:()=>step('已尝试恢复服务','请等待下一轮采样确认结果。','processes'),
+    network:()=>step('已尝试恢复网络','请检查连接是否恢复。','network'),
+    blocked:()=>step('恢复受到保护条件限制','检查业务和升级状态，待空闲后复查。','hardware'),
+    backoff:v=>step('已尝试 '+v+' 次，暂停重试','避免重复干扰，请检查服务和网络。','processes')},
+
   cpu:{name:'处理器',high:v=>step(`最近 10 分钟平均占用 ${v}%`,'到进程管理查看占用高的程序。持续不降时可重启设备。','processes',true)},
   memory:{name:'运行内存',high:v=>step(`已用 ${v}%`,'到进程管理查看内存占用。持续不降时可重启设备。','processes',true)},
   temperature:{name:'设备温度',high:v=>step(`当前 ${v} °C`,'把设备移到通风处，避开热源和密闭空间。','hardware',true)},
@@ -97,6 +109,17 @@ function checkedNotice(row) {
 const order = (a,b) => LEVELS.indexOf(a.level)-LEVELS.indexOf(b.level);
 const SOURCES = {delivery:'投递记录',missed_call:'未接来电',prepaid:'保号状态'};
 
+// Only format bounded numbers. Never render raw device log text.
+function storageFacts(h) {
+  if (h?.schema !== 1 || integer(h.age_seconds) === null || h.age_seconds > 150) return '';
+  const life = n => Number.isInteger(n) && n>0 && n<=11 ? n===11 ? '已超估计寿命' : (n-1)*10+'–'+n*10+'%' : '未知';
+  const eol = ['未知','正常','预警','紧急'][integer(h.pre_eol)] || '未知';
+  const writes = integer(h.write_mb) === null ? '' : ' · 本次开机写入 '+h.write_mb+' MiB';
+  const stop = ['normal','slow','incomplete'].includes(h.last_shutdown) && integer(h.shutdown_seconds) !== null
+    ? ' · 上次关机'+(h.last_shutdown==='incomplete'?'已观察 ':' ')+h.shutdown_seconds+' 秒' : '';
+  return 'eMMC 估计耗用 A / B '+life(h.life_time_a)+' / '+life(h.life_time_b)+' · 预寿命状态 '+eol+writes+stop;
+}
+
 export function checkedHealth(value) {
   if (value?.schema !== 1 || !Array.isArray(value.checks) || !Array.isArray(value.notices)) return null;
   const checks = value.checks.slice(0,64).map(checkedRow).filter(Boolean).sort(order);
@@ -104,7 +127,7 @@ export function checkedHealth(value) {
   return {
     sampledAt:value.clock_valid === true ? integer(value.sampled_at) : null,
     uptime:integer(value.uptime_seconds),line:integer(value.line),release:integer(value.firmware_epoch),
-    sampleAge:integer(value.last_sample_age_seconds),checks,
+    sampleAge:integer(value.last_sample_age_seconds),checks,storageFacts:storageFacts(value.system_health),
     notices:value.notices.slice(0,64).map(checkedNotice).filter(Boolean),
     unavailable:Array.isArray(value.notices_unavailable) ? value.notices_unavailable.filter(id=>Object.hasOwn(SOURCES,id)) : [],
     trend:checkedTrend(value.trend)
@@ -297,7 +320,7 @@ export class DeviceHealth {
     $('deviceHealthTime').textContent = !health ? this.failure || '登录后读取'
       : health.sampledAt === null ? '设备尚未校时' : '检查于 '+new Date(health.sampledAt*1000).toLocaleString('zh-CN',{hour12:false});
     $('deviceHealthRows').replaceChildren(...bad.map(row => this.issue(row)));
-    $('deviceHealthOk').textContent = good.length ? '正常：'+good.map(row => row.name).join('、') : '';
+    $('deviceHealthOk').textContent = [good.length ? '正常：'+good.map(row => row.name).join('、') : '',health?.storageFacts].filter(Boolean).join(' · ');
   }
   renderTrend() {
     const {$} = this, trend = this.health?.trend ?? null;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
+pub(super) mod config_snapshot;
 use fs2::FileExt;
 use rusqlite::{Connection, OpenFlags};
 use std::{

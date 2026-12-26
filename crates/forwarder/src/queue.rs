@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use crate::{model::cursor, *};
+mod rule_snapshot;
 use fs2::FileExt;
+pub use rule_snapshot::RuleSnapshot;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use rustsimhub_domain::{InboxCursor, LineEpoch};
 use serde::Serialize;

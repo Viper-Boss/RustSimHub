@@ -5,6 +5,10 @@ umask 077
 [ "$#" -eq 1 ] && [ "$(id -u)" = 0 ]
 [ -f /usr/share/rustsimhub/ab-system.json ]
 mode=$1
+# ExecStopPost also runs after normal completion or a manual unit stop.
+if [ "$mode" = health-timeout ] && [ "${SERVICE_RESULT:-}" != timeout ]; then
+    exit 0
+fi
 marker=/run/initramfs/rustsimhub-ab-boot
 [ -f "$marker" ] && [ ! -L "$marker" ]
 [ "$(stat -c '%u:%g:%a:%h' "$marker")" = 0:0:600:1 ]
@@ -26,31 +30,79 @@ if [ "$mode" = rollback ]; then
     printf '%s\n' '备用固件已设为下次启动'
     exit
 fi
-[ "$mode" = health ]
-[ "$state" = stable ] && exit 0
-[ "$state" = trial ]
-
-healthy() {
-    systemctl is-active --quiet rustsimhub-ab-storage.service &&
-        systemctl is-active --quiet rustsimhub-app.target &&
-        systemctl is-active --quiet rustsimhub-core.service &&
-        systemctl is-active --quiet rustsimhub-edge.service &&
-        /usr/local/libexec/rustsimhub-state-check --read-only &&
-        systemctl start rustsimhub-ab-core-probe.service
+report() {
+    receipt=$(mktemp /run/.rustsimhub-ab-result.XXXXXX) || return 1
+    printf '%s %s %s\n' "$slot" "$generation" "$1" > "$receipt" &&
+        chmod 0644 "$receipt" && mv -fT "$receipt" /run/rustsimhub-ab-result
 }
 
-# Require two successful observations, preserving the trial budget when boot
-# races temporary modem/app startup. Only a still-current trial can reboot.
+# Only an unconfirmed trial in the same boot generation may request a
+# normal reboot. The initramfs selector debits the retry before each boot.
+request_retry() {
+    if "$select" check-trial "$device" "$slot" "$generation"; then
+        report "$1" || :
+        echo "RustSimHub A/B trial $slot $generation: $1, requesting normal reboot" >&2
+        timeout -k 1 6 systemctl --no-block reboot
+    else
+        report rejected || :
+        return 1
+    fi
+}
+
+case "$mode" in health|health-timeout) ;; *) exit 1 ;; esac
+if [ "$state" = stable ]; then
+    report stable || :
+    exit 0
+fi
+[ "$state" = trial ]
+if [ "$mode" = health-timeout ]; then
+    request_retry timeout
+    exit
+fi
+
+spool_healthy() {
+    unit='opt-rustsimhub-web\x2dupdate.mount'
+    if [ ! -e "/etc/systemd/system/local-fs.target.wants/$unit" ] &&
+       [ ! -L "/etc/systemd/system/local-fs.target.wants/$unit" ]; then
+        return 0
+    fi
+    src=/var/lib/rustsimhub/rustsimhub-v1/system/app/web-upload-spool
+    dest=/opt/rustsimhub/web-update
+    [ -d "$src" ] && [ ! -L "$src" ] && [ ! -L "$dest" ] &&
+        mountpoint -q "$dest" && [ "$src" -ef "$dest" ] &&
+        timeout -k 1 4 systemctl is-active --quiet "$unit"
+}
+
+healthy() {
+    for service in rustsimhub-ab-storage.service rustsimhub-app.target \
+        rustsimhub-core.service rustsimhub-edge.service; do
+        timeout -k 1 4 systemctl is-active --quiet "$service" || return 1
+    done
+    timeout -k 1 5 /usr/local/libexec/rustsimhub-state-check --read-only &&
+        spool_healthy &&
+        timeout -k 1 8 systemctl start rustsimhub-ab-core-probe.service
+}
+
+# Require consecutive successes. Bound both the samples and CLOCK_BOOTTIME
+# elapsed, so a slow system bus cannot swallow the whole trial window.
+report trial || :
+now() { cut -d. -f1 /proc/uptime; }
+deadline=$(($(now) + 180))
 confirmed=0
 remaining=24
-while [ "$remaining" -gt 0 ]; do
-    if healthy; then
+while [ "$remaining" -gt 0 ] && [ "$(now)" -lt "$deadline" ]; do
+    if healthy && [ "$(now)" -lt "$deadline" ]; then
         confirmed=$((confirmed + 1))
         if [ "$confirmed" = 2 ]; then
-            session=$("$select" confirm "$device" "$slot" "$generation")
+            if ! session=$("$select" confirm "$device" "$slot" "$generation"); then
+                request_retry confirmation_failed || :
+                exit 1
+            fi
             temporary=$(mktemp /run/initramfs/.rustsimhub-ab-boot.XXXXXX)
             printf '%s stable\n' "$session" > "$temporary"
             mv -fT "$temporary" "$marker"
+            generation=${session#* }
+            report confirmed || :
             exit 0
         fi
     else
@@ -59,8 +111,5 @@ while [ "$remaining" -gt 0 ]; do
     remaining=$((remaining - 1))
     sleep 5
 done
-if "$select" check-trial "$device" "$slot" "$generation"; then
-    echo 'RustSimHub A/B trial did not become healthy; rebooting for next boot choice' >&2
-    systemctl --no-block reboot
-fi
+request_retry unhealthy || :
 exit 1
