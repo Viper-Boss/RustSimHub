@@ -199,6 +199,17 @@ def run_build(command, cwd, env, log, *, timeout=1200, max_bytes=8*1024**2):
                 process.wait(timeout=3)
 
 
+def audio_features(relay):
+    """The relay for calls from outside is only ever built when asked for."""
+    return ['--features', 'turn-relay'] if relay else []
+
+
+def audio_contract(info, source, relay):
+    require(info.get('source_archive_sha256') == source and info.get('local_media_worker_supported') is True,
+            'same-source production audio required')
+    require((info.get('remote_relay_supported') is True) == relay, 'audio build does not match the requested relay support')
+
+
 def build(args):
     require(__debug__, 'existing SDK verifier must not run with Python optimization')
     require(sys.platform == 'linux' and os.geteuid() != 0, 'ordinary Linux workstation required')
@@ -253,7 +264,8 @@ def build(args):
     audio_env = dict(env, PKG_CONFIG_ALLOW_CROSS='1', PKG_CONFIG_PATH='',
         PKG_CONFIG_SYSROOT_DIR=str(args.audio_sysroot), PKG_CONFIG_LIBDIR=str(audio_lib/'pkgconfig'))
     run_build(['cargo', '+1.98.0', 'build', '--release', '--manifest-path', 'native/audio-alsa/Cargo.toml',
-               '--locked', '--offline', '--target', 'aarch64-unknown-linux-gnu', '-j', '2'], source, audio_env, log)
+               '--locked', '--offline', '--target', 'aarch64-unknown-linux-gnu', '-j', '2', *audio_features(args.remote_relay)],
+              source, audio_env, log)
     binary_dir = args.output / 'target/aarch64-unknown-linux-gnu/release'
     programs = args.output / 'programs'
     programs.mkdir(mode=0o700)
@@ -280,8 +292,7 @@ def build(args):
     infos = {n: inspect_program(programs / ('rustsimhub-' + n), runner) for n in arm.COMPONENTS}
     worker = inspect_program(programs / 'rustsimhub-forwarder', runner)
     audio = inspect_program(programs / 'rustsimhub-audio-alsa', runner)
-    require(audio.get('source_archive_sha256') == args.source and audio.get('local_media_worker_supported') is True,
-            'same-source production audio required')
+    audio_contract(audio, args.source, args.remote_relay)
     arm.contracts(infos, args.source)
     runtime = contract(infos['core'], worker, args.profile, args.source)
     mode_info = inspect_program(programs / 'rustsimhub-core', runner,
@@ -381,6 +392,7 @@ def main():
     parser.add_argument('--revision', required=True)
     parser.add_argument('--source', required=True)
     parser.add_argument('--verified-sdk-stage', type=Path)
+    parser.add_argument('--remote-relay', action='store_true', help='Also build calls through a registered TURN relay (off by default)')
     args = parser.parse_args()
     try:
         result = build(args)

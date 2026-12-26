@@ -305,6 +305,111 @@ fn synthetic(
     }
     Ok(())
 }
+/// The same synthetic peer over the registered relay: tones, never hardware.
+/// The peer key comes from the test's private directory, as Edge would give it.
+#[cfg(feature = "turn-relay")]
+pub fn relay(path: &str) -> Result<(), &'static str> {
+    use rustsimhub_audio_alsa::{remote, remote_worker, rtc};
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Relayed {
+        seconds: u64,
+        peer_key: [u8; 32],
+    }
+    let path = Path::new(path);
+    let base = path.parent().ok_or("private config path")?;
+    let config: Relayed =
+        serde_json::from_slice(&read(path, 4096)?).map_err(|_| "invalid private config")?;
+    if !(1..=30).contains(&config.seconds) {
+        return Err("invalid diagnostic duration");
+    }
+    let registration = remote_worker::registration(&read(&base.join("remote.json"), 24_576)?)?;
+    let offer =
+        String::from_utf8(read(&base.join("offer.sdp"), 16384)?).map_err(|_| "offer encoding")?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| "relay runtime unavailable")?;
+    runtime.block_on(async {
+        let (mut session, answer) = remote::Session::answer(registration, &offer, config.peer_key)
+            .await
+            .map_err(|_| "offer denied or relay unavailable")?;
+        write(&base.join("answer.sdp"), answer.as_bytes())?;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let start = base.join("synthetic-start");
+        while session.verified_peer().is_none() || !start.exists() {
+            if Instant::now() >= deadline {
+                return Err("relayed session deadline");
+            }
+            session
+                .service()
+                .await
+                .map_err(|_| "relayed handshake stopped")?;
+            if session.verified_peer().is_some() && !base.join("verified.json").exists() {
+                write(&base.join("verified.json"), b"{}")?;
+            }
+        }
+        let boot = "s".repeat(64);
+        let mut authority = RemoteAuthority::new(boot.clone()).map_err(|_| "synthetic gate")?;
+        let now = local::now_ms();
+        authority
+            .update(&boot, now + 1000, now)
+            .map_err(|_| "synthetic gate")?;
+        session
+            .authorize(authority.permit(), config.peer_key)
+            .map_err(|_| "synthetic identity")?;
+        let started = Instant::now();
+        let (mut next, mut sequence, mut loud_frames) = (started, 0, 0u64);
+        let (mut first_loud_ms, mut last_loud_ms, mut peer_closed) = (None, None, false);
+        while started.elapsed() < Duration::from_secs(config.seconds) {
+            let now = local::now_ms();
+            authority
+                .update(&boot, now + 1000, now)
+                .map_err(|_| "synthetic expired")?;
+            match session.service().await {
+                Ok(()) => {}
+                Err(remote::Error::Rtc(rtc::Error::Closed) | remote::Error::Turn(_)) => {
+                    peer_closed = true;
+                    break;
+                }
+                Err(_) => return Err("synthetic transport failed"),
+            }
+            if Instant::now() >= next {
+                let frame = Frame {
+                    samples: tone(sequence),
+                    sequence,
+                    at_ms: local::now_ms(),
+                };
+                if session.send(&frame).await.is_err() {
+                    peer_closed = true;
+                    break;
+                }
+                sequence += 1;
+                next = (next + Duration::from_millis(20)).max(Instant::now());
+            }
+            while let Some(f) = session
+                .receive()
+                .map_err(|_| "synthetic receive failed")?
+            {
+                if f.samples.iter().any(|s| s.unsigned_abs() > 2000) {
+                    loud_frames += 1;
+                    let at = started.elapsed().as_millis() as u64;
+                    first_loud_ms.get_or_insert(at);
+                    last_loud_ms = Some(at);
+                }
+            }
+        }
+        authority.revoke();
+        let closed = session.service().await.is_err();
+        session.close().await;
+        let value = serde_json::json!({"synthetic_endpoint":true,"pcm_opened":false,"loud_frames":loud_frames,"first_loud_ms":first_loud_ms,"last_loud_ms":last_loud_ms,"closed":closed,"peer_closed":peer_closed});
+        write(&base.join("result.json"), value.to_string().as_bytes())?;
+        if !closed {
+            return Err("synthetic did not close");
+        }
+        Ok(())
+    })
+}
 fn authorized(
     base: &Path,
     config: &Config,

@@ -1122,12 +1122,15 @@ name = "rustsimhub-audio-alsa"
 version = "0.1.0"
 dependencies = [
  "alsa",
+ "base64",
+ "hmac",
  "libc",
  "opus",
  "rustix",
  "rustsimhub-media",
  "serde",
  "serde_json",
+ "sha1",
  "str0m",
  "stun-proto",
  "stun-types",

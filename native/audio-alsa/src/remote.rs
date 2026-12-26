@@ -38,6 +38,11 @@ impl VerifiedRemotePeer {
         (self.local, self.peer)
     }
 }
+/// Takes a place on the relay and gives it back.
+pub(crate) async fn probe(registration: Registration) -> Result<(), TurnError> {
+    Driver::allocate(registration).await?.close().await;
+    Ok(())
+}
 struct Packet {
     data: Vec<u8>,
     at: u64,

@@ -9,7 +9,7 @@ license = "AGPL-3.0-only"
 
 [features]
 default = []
-turn-relay = ["dep:turn-client-proto", "dep:tokio-rustls", "dep:stun-proto", "dep:stun-types", "rustsimhub-media/remote-signaling"]
+turn-relay = ["dep:turn-client-proto", "dep:tokio-rustls", "dep:stun-proto", "dep:stun-types", "dep:hmac", "dep:sha1", "dep:base64", "rustsimhub-media/remote-signaling"]
 
 [dependencies]
 alsa = "=0.12.1"
@@ -25,6 +25,10 @@ str0m = { version = "=0.24.1", default-features = false, features = ["rust-crypt
 turn-client-proto = { git = "https://github.com/ystreet/turn-proto", rev = "d8d127ab1e37aef14f95a9f6b529073c31ee04a5", optional = true }
 stun-proto = { version = "=2.0.3", optional = true, default-features = false, features = ["std"] }
 stun-types = { version = "=2.0.3", optional = true, default-features = false, features = ["std"] }
+# Time-limited relay access (TURN REST credentials); all three are already in the closure.
+hmac = { version = "=0.12.1", optional = true }
+sha1 = { version = "=0.10.7", optional = true }
+base64 = { version = "=0.22.1", optional = true }
 tokio-rustls = { version = "=0.26.6", optional = true, default-features = false, features = ["ring", "tls12"] }
 
 [dev-dependencies]

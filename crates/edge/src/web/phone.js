@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Daily controls use the same durable operation journal, lease and AudioLink.
 // Polling only observes/renews this client's lease; it never dials or answers.
+// Sound that breaks during a call is connected again while this client still
+// controls that call. Every attempt passes the same checks as the button.
 const POLL_MS=4000;
 const ANSWER_CHECK_MS=350;
 const FAST_ANSWER_MS=10500;
@@ -8,6 +10,9 @@ const HOLD_MS=8000;
 const PREFLIGHT_MS=25000;
 const NUMBER_MS=8000;
 const OVERLOAD_BACKOFF_MS=10000;
+const RECOVERY_TRIES=8;
+const RECOVERY_WAIT_MS=2000;
+const RECOVERY_LIMIT_MS=60000;
 
 const uuid=value=>typeof value==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const states=['prepared','submitting','submitted','cancelled','unknown'];
@@ -47,6 +52,7 @@ export class DailyPhone {
    this.$('phone-manual-submit').onclick=()=>this.run(()=>this.submitManual());
    this.$('phone-manual-cancel').onclick=()=>this.run(()=>this.cancelManual());
   }
+  this.audio.onlost=()=>this.soundLost();
   this.$('phone-muted').onchange=()=>{this.audio.mute(this.$('phone-muted').checked);this.render();};
   this.$('phone-play').onclick=()=>void this.audio.play().catch(()=>this.say('浏览器暂停播放，请检查声音设备'));
   this.render();
@@ -180,7 +186,38 @@ export class DailyPhone {
   },ANSWER_CHECK_MS);
   this.answerTimer=timer;
  }
- closeMedia(){this.stopAnswerWatch();if(this.stream)for(const track of this.stream.getTracks())track.stop();this.stream=null;this.preflightUntil=null;
+ stopRecovery(){this.env.clearInterval?.(this.recovery?.timer);this.recovery=null;}
+ // After a network change: bounded in tries and time, and over as soon as the
+ // call, its control or this page's wish for sound ends.
+ soundLost(){
+  if(!this.enabled||!this.confirmedControl||!this.hasLiveLease())return;
+  this.stopRecovery();
+  if(this.stream)for(const track of this.stream.getTracks())track.stop();
+  this.stream=null;
+  const recovery=this.recovery={id:this.lease.call_id,tries:0,until:this.now()+RECOVERY_LIMIT_MS,next:this.now()};
+  recovery.timer=this.env.setInterval(()=>void this.recoverSound(recovery),500);
+  this.say('声音中断，网络恢复后会自动重新连接，不会重新拨号。');
+  void this.recoverSound(recovery);
+ }
+ async recoverSound(recovery){
+  if(this.recovery!==recovery)return;
+  if(!this.enabled||!this.confirmedControl||!this.hasLiveLease()||this.lease.call_id!==recovery.id||this.audio.state==='active')return this.stopRecovery();
+  if(this.now()>=recovery.until||recovery.tries>=RECOVERY_TRIES){
+   this.stopRecovery();this.say('声音没有自动恢复。电话可能仍在进行，请检查网络后点「连接声音」。');this.render();return;
+  }
+  if(this.working||this.blocked()||this.polling||this.now()<recovery.next||this.now()<this.nextPollAt)return;
+  ++recovery.tries;
+  let microphone=true;
+  await this.run(async()=>{
+   try{await this.connect(recovery);}
+   catch(error){microphone=!['NotAllowedError','NotFoundError','NotReadableError'].includes(error?.name);throw error;}
+  });
+  if(this.recovery!==recovery)return;
+  if(this.audio.state==='active'){this.stopRecovery();this.say('声音已自动恢复');}
+  else if(!microphone){this.stopRecovery();this.say('浏览器没有再次允许使用麦克风。电话可能仍在进行，请点「连接声音」。');}
+  else{recovery.next=this.now()+RECOVERY_WAIT_MS;this.say('声音中断，正在等待网络恢复。电话没有重新拨号。');}
+ }
+ closeMedia(recovery=null){this.stopAnswerWatch();if(!recovery||recovery!==this.recovery)this.stopRecovery();if(this.stream)for(const track of this.stream.getTracks())track.stop();this.stream=null;this.preflightUntil=null;
   const banner=this.$('phone-audio-state');
   if(banner){banner.textContent='';banner.classList?.remove('call-audio-status');}
   return this.audio.stop();}
@@ -219,7 +256,7 @@ export class DailyPhone {
   if(!this.enabled||!this.token()){this.say('请先登录');return;}
   if(this.blocked()){this.say('其他操作正在进行，请稍后再试');return;}
   const g=this.generation,a=++this.action;this.working=true;this.render();
-  try{await fn();}catch(error){if(g===this.generation&&a===this.action){if(!this.managing)void this.closeMedia();this.say(error.message||'操作未确认，请查询原操作');}}
+  try{await fn();}catch(error){if(g===this.generation&&a===this.action){if(!this.managing)void this.closeMedia(this.recovery);this.say(error.message||'操作未确认，请查询原操作');}}
   finally{if(g===this.generation&&a===this.action){this.working=false;this.render();}}
  }
  async requestCurrent(command,g,a){
@@ -604,7 +641,7 @@ export class DailyPhone {
   }
   await this.slot(g,a);this.say('已保存回执并关闭本次电话操作');
  }
- async connect(){
+ async connect(recovery=null){
   const g=this.generation,a=this.action,lease=this.lease;if(!lease||!this.confirmedControl||!this.hasLiveLease())throw Error('请先查询并确认当前电话控制权');
   await this.ensureSession();this.current(g,a);
   if(this.leaseRenewalDue()){
@@ -631,7 +668,7 @@ export class DailyPhone {
    this.activeSeen=null;
    await this.audio.start(this.context(this.lease),{stream});this.current(g,a);this.audioAttempted=true;this.scheduleLeaseRenewal();this.say('通话声音通道已建立');
   }
-  catch(error){if(g===this.generation&&a===this.action)void this.closeMedia();throw error;}
+  catch(error){if(g===this.generation&&a===this.action)void this.closeMedia(recovery);throw error;}
  }
  // Clears the missed-call indicator. Core decides which calls are missed and still
  // unread, including those from before a restart, exactly as it does for the light.

@@ -11,6 +11,8 @@ pub const PROTOCOL: u16 = 2;
 pub const MAX_FRAME: usize = 24_576;
 pub const MAX_SDP: usize = 16_384;
 pub const PREPARE_MS: u64 = 10_000;
+/// The one relay a device may have registered.
+pub const RELAY: &str = "primary";
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Request {
@@ -21,6 +23,12 @@ pub struct Request {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
+    /// Short-lived relay access for the browser's own side. Only the first and
+    /// last request of a connection; it opens no session and proves nothing.
+    Access {
+        session: String,
+        relay_handle: String,
+    },
     Prepare {
         session: String,
         relay_handle: String,
@@ -41,7 +49,8 @@ pub enum Command {
 impl Command {
     pub fn session(&self) -> &str {
         match self {
-            Self::Prepare { session, .. }
+            Self::Access { session, .. }
+            | Self::Prepare { session, .. }
             | Self::Inspect { session }
             | Self::Authorize { session, .. }
             | Self::Stop { session } => session,
@@ -53,6 +62,42 @@ impl Command {
 pub enum Release {
     NotRequested,
     Unknown,
+}
+/// What a browser needs to reach the registered relay. Expires by itself; never
+/// the registered secret. No Debug, so it cannot reach a log by accident.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Access {
+    pub host: String,
+    pub port: u16,
+    pub username: String,
+    pub credential: String,
+    pub expires_in_seconds: u32,
+}
+impl Access {
+    fn valid(&self) -> bool {
+        let text = |value: &str, max| {
+            (1..=max).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic())
+        };
+        host(&self.host)
+            && self.port != 0
+            && text(&self.username, 512)
+            && text(&self.credential, 512)
+            && (1..=3600).contains(&self.expires_in_seconds)
+    }
+}
+/// A plain DNS name: goes into a URL, so nothing that could end the host part.
+pub fn host(value: &str) -> bool {
+    (1..=253).contains(&value.len())
+        && value.parse::<std::net::IpAddr>().is_err()
+        && value.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 // Metadata only. Never convert phase/peer_key into a Permit or Core capability.
 #[derive(Serialize, Deserialize)]
@@ -66,6 +111,8 @@ pub struct Snapshot {
     pub counters: Counters,
     pub failure: Option<Failure>,
     pub release: Release,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access: Option<Access>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -108,6 +155,10 @@ pub fn parse(bytes: &[u8]) -> Result<Request, Error> {
         return Err(Error::Denied);
     }
     match &request.command {
+        Command::Access {
+            relay_handle: handle,
+            ..
+        } if !relay_handle(handle) => return Err(Error::Denied),
         Command::Prepare {
             relay_handle: handle,
             expected_peer,
@@ -170,6 +221,9 @@ pub fn parse_reply(bytes: &[u8], id: u64, session: &str) -> Result<Reply, Error>
                 Phase::Handshaking | Phase::Verified | Phase::Authorizing | Phase::Closed
             ) && snapshot.pcm_opened
             || snapshot.phase == Phase::Active && !snapshot.pcm_opened
+            || snapshot.access.as_ref().is_some_and(|a| {
+                !a.valid() || snapshot.phase != Phase::Closed || snapshot.answer.is_some()
+            })
         {
             return Err(Error::Denied);
         }

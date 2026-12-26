@@ -205,6 +205,7 @@ impl WorkerBoundary {
                 let session = request.command.session().to_owned();
                 let mut answer = None;
                 let phase = match request.command {
+                    Command::Access { .. } => unreachable!("the signaling host never asks for it"),
                     Command::Prepare { .. } => {
                         answer = Some("external answer".into());
                         Phase::Handshaking
@@ -246,6 +247,7 @@ impl WorkerBoundary {
                     } else {
                         Release::NotRequested
                     },
+                    access: None,
                 };
                 let response = serde_json::to_vec(&wire::Reply {
                     protocol: 2,

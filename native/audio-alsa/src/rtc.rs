@@ -40,6 +40,14 @@ fn local_ip(ip: IpAddr) -> bool {
 }
 /// Additional product limits, before calling the library parser. No DNS or TURN yet.
 fn validate_sdp(sdp: &str, peer_ip: IpAddr) -> Result<[u8; 32], Error> {
+    if !sdp.lines().any(|line| line.starts_with("a=candidate:")) {
+        return Err(Error::Sdp);
+    }
+    validate_offer(sdp, peer_ip)
+}
+/// An offer may name no address: behind a tunnel or router the browser does not
+/// know the one we see. It then has to speak first, from `peer_ip` all the same.
+fn validate_offer(sdp: &str, peer_ip: IpAddr) -> Result<[u8; 32], Error> {
     validate_sdp_path(sdp, peer_ip, "host", None)
 }
 fn validate_sdp_path(
@@ -116,7 +124,7 @@ fn validate_sdp_path(
             }
         }
     }
-    if media != 1 || candidates == 0 || !opus || !sendrecv || !mux {
+    if media != 1 || !opus || !sendrecv || !mux {
         return Err(Error::Sdp);
     }
     fingerprint.ok_or(Error::Identity)
@@ -284,7 +292,7 @@ impl Session {
         self.drain(socket, Instant::now(), rustsimhub_media::local::now_ms())
     }
     pub fn answer(socket: &UdpSocket, peer_ip: IpAddr, sdp: &str) -> Result<(Self, String), Error> {
-        let expected_peer = validate_sdp(sdp, peer_ip)?;
+        let expected_peer = validate_offer(sdp, peer_ip)?;
         let offer = SdpOffer::from_sdp_string(sdp).map_err(|_| Error::Sdp)?;
         let mut rtc = rtc(socket)?;
         let answer = rtc
@@ -1199,6 +1207,38 @@ mod tests {
         ] {
             assert!(validate_sdp(&bad, ip).is_err());
         }
+    }
+    #[test]
+    fn an_unnamed_offer_connects_from_the_seen_address_only() {
+        let ip = "127.0.0.1".parse().unwrap();
+        // The browser really is at 127.0.0.1; `seen` is what the device was told.
+        let connects = |seen: &str| {
+            let bind = || UdpSocket::bind("127.0.0.1:0").unwrap();
+            let (browser, device) = (bind(), bind());
+            let (mut a, offer, pending) = Session::offer(&browser, ip).unwrap();
+            let bare: String = offer
+                .split_inclusive("\r\n")
+                .filter(|line| !line.starts_with("a=candidate:"))
+                .collect();
+            // Only an answerer may listen first, and an address that is named must fit.
+            assert!(validate_sdp(&bare, ip).is_err());
+            assert!(Session::answer(&device, ip, &offer.replace("127.0.0.1", "8.8.8.8")).is_err());
+            let (mut b, answer) = Session::answer(&device, seen.parse().unwrap(), &bare).unwrap();
+            a.accept_answer(&browser, pending, &answer).unwrap();
+            for _ in 0..600 {
+                let now = rustsimhub_media::local::now_ms();
+                if a.service(&browser, now).is_err() || b.service(&device, now).is_err() {
+                    return false;
+                }
+                if a.verified_peer().is_some() && b.verified_peer().is_some() {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            false
+        };
+        assert!(connects("127.0.0.1"));
+        assert!(!connects("127.0.0.2"));
     }
     #[test]
     fn a_spare_certificate_is_used_once_and_never_with_a_doubtful_clock() {
