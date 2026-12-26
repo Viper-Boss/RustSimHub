@@ -15,5 +15,6 @@
 - `node tools/test-web-workspace-state.mjs` 覆盖繁忙后恢复、持续不可达、拒绝和迟到返回。核心的转发协调器在锁争用时可返回 Busy，尚未取得用户截图对应的实机返回码。
 - `node tools/test-web-daily-phone.mjs`、`node tools/test-web-media.mjs`、`node tools/test-web-phone-regressions-292.mjs` 通过。
 - `node tools/test-web-console-browser.mjs` 使用本地模拟设备和 Edge。设置 `RSH_DAILY_CONSOLE_ONLY=1`、`RSH_WORKSPACE_WIDTHS=1440,390,320,960,2400` 检查登录和拨号布局及第 29、30 天边界。用 `RSH_WORKSPACE_ONLY=1` 检查 390 和 1440 像素工作区。用 `RSH_MOBILE_ONLY=1` 检查手机浅色和深色布局。各模式单独运行。
+- `python tools/test-web-call-recorder.py` 使用合成双音在 Edge 中验证录音、回放、页面刷新后展开播放控件、空间不足与设备隔离。未使用真实通话或麦克风。
 - WSL 执行 `cargo test --locked --offline -p rustsimhub-edge`，108 项通过、1 项忽略。
 - 尚未签名安装，未拨号或投递消息。后续应在实机观察后台轮询、重新打开浏览器和通话中的布局。固定里程碑维持 81.5%。
