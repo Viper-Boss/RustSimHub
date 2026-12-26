@@ -31,7 +31,7 @@ case "$reg" in
   unregistered) echo unregistered; exit ;;
   *)
     if services=$(timeout 3 qrtr-lookup 2>/dev/null) &&
-       printf '%s\n' "$services" | awk '$1==9 {voice=1} $1==33 {ims=1} END{exit !(voice && !ims)}'; then
+       printf '%s\n' "$services" | awk '$1==36 && $4==0 {voice=1} $1==33 {ims=1} END{exit !(voice && !ims)}'; then
       echo no_imsa
     else
       echo error

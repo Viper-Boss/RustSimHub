@@ -4,6 +4,6 @@
 
 正常每五分钟检测，异常在 30 秒、90 秒后重试，随后恢复五分钟间隔。重新驻网、换卡及网络变化丢弃旧值。携带当前线路代次的已配对 NAS 可以提前触发，最短间隔 15 秒。两个漫游样本的 ROW_Generic_3GPP 配置没有公布 IMSA，两个归属网样本的 Gen_3GPP 配置返回注册可用。样本不足以推断因果，未切换运营商配置。
 
-通话使用独立 QRTR Voice v02 观察器订阅呼叫和编码事件，仅输出单路通话的时间、方向、承载和编码枚举。忽略多方、未匹配和过期结果。协议字段参考 [Voice v02](https://github.com/bcyj/android_tools_leeco_msm8996/blob/master/qmi/services/voice_service_v02.h)。
+通话使用独立 libqmi 共享代理 Voice v02 观察器订阅呼叫和编码事件，仅输出单路通话的时间、方向、承载和编码枚举。忽略多方、未匹配和过期结果。协议字段参考 [Voice v02](https://github.com/bcyj/android_tools_leeco_msm8996/blob/master/qmi/services/voice_service_v02.h)。
 
 验证使用 cargo test -p rustsimhub-core -p rustsimhub-airsim -p rustsimhub-edge，534 通过、6 忽略。cc -DTEST tools/system/speech.c 通过解析、错配与截断回归。真实运营商通话中的承载、编码和长通话质量仍需实测。

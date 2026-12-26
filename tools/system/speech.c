@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Fixed QMI Voice v02 subscription. No dialing, modem settings, subscriber
 // identifiers or raw responses on disk. Only a single active call is eligible.
-#include <linux/qrtr.h>
-#include <sys/socket.h>
+#ifndef TEST
+#include <libqmi-glib.h>
+#endif
 #include <sys/stat.h>
-#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -60,53 +60,96 @@ static int publish(const struct view *v) {
     if(fclose(f)) return -1;
     return rename(CURRENT ".next",CURRENT);
 }
+// The port is shared with ModemManager. Only register local notifications
+// and read the current list on this client's CID, never claim the raw fd.
+static QmiDevice *dev;
+static QmiClient *client;
+static struct view current;
+static int pending;
+static guint timer;
+static void query(void);
+static gboolean tick(gpointer unused) {
+    (void)unused;
+    timer=0;
+    if (!pending) query();
+    return G_SOURCE_REMOVE;
+}
+static void schedule(void) {
+    if(timer) g_source_remove(timer);
+    timer=g_timeout_add_seconds(current.id?2:30,tick,NULL);
+}
+static void consume(QmiMessage *m) {
+    gsize len=0;
+    const byte *raw=qmi_message_get_data(m,&len,NULL);
+    if(!raw) return;
+    int rc=update(&current,raw,len);
+    if(rc<0) { memset(&current,0,sizeof current); unlink(CURRENT); }
+    if(rc>0) {
+        if(publish(&current)) exit(10);
+        schedule();
+    }
+}
+static void event(QmiDevice *d,QmiMessage *m,gpointer unused) {
+    (void)d;(void)unused;
+    if(qmi_message_get_service(m)!=QMI_SERVICE_VOICE) return;
+    guint8 cid=qmi_message_get_client_id(m);
+    if(cid==0xff || cid==qmi_client_get_cid(client)) consume(m);
+}
+static void reply(GObject *object,GAsyncResult *res,gpointer unused) {
+    (void)object;(void)unused;
+    QmiMessage *m=qmi_device_command_full_finish(dev,res,NULL);
+    pending=0;
+    if(!m) exit(6);
+    guint16 len=0;
+    const byte *result=qmi_message_get_raw_tlv(m,2,&len);
+    if(!result || len!=4 || word(result)) exit(7);
+    if(qmi_message_get_message_id(m)==3) {
+        puts("Voice event subscription ready");fflush(stdout);query();
+    } else {
+        consume(m);
+        if(!timer) schedule();
+    }
+    qmi_message_unref(m);
+}
+static void issue(int subscribe) {
+    QmiMessage *m=qmi_message_new(QMI_SERVICE_VOICE,qmi_client_get_cid(client),
+        qmi_client_get_next_transaction_id(client),subscribe?3:0x2f);
+    if(subscribe) {
+        const guint8 yes=1;
+        if(!qmi_message_add_raw_tlv(m,0x13,&yes,1,NULL) ||
+           !qmi_message_add_raw_tlv(m,0x15,&yes,1,NULL)) exit(5);
+    }
+    pending=1;
+    qmi_device_command_full(dev,m,NULL,6,NULL,reply,NULL);
+    qmi_message_unref(m);
+}
+static void query(void) { issue(0); }
+static void allocated(GObject *obj,GAsyncResult *res,gpointer unused) {
+    (void)obj;(void)unused;
+    client=qmi_device_allocate_client_finish(dev,res,NULL);
+    if(!client) exit(4);
+    g_signal_connect(dev,QMI_DEVICE_SIGNAL_INDICATION,G_CALLBACK(event),NULL);
+    issue(1);
+}
+static void opened(GObject *obj,GAsyncResult *res,gpointer unused) {
+    (void)obj;(void)unused;
+    if(!qmi_device_open_finish(dev,res,NULL)) exit(3);
+    qmi_device_allocate_client(dev,QMI_SERVICE_VOICE,QMI_CID_NONE,6,NULL,allocated,NULL);
+}
+static void created(GObject *obj,GAsyncResult *res,gpointer unused) {
+    (void)obj;(void)unused;
+    dev=qmi_device_new_finish(res,NULL);
+    if(!dev) exit(2);
+    qmi_device_open(dev,QMI_DEVICE_OPEN_FLAGS_PROXY,6,NULL,opened,NULL);
+}
 int main(void) {
     umask(022);
     unlink(CURRENT);
-    FILE *lookup=popen("/usr/bin/timeout 4 /usr/bin/qrtr-lookup","r");
-    if(!lookup) return 1;
-    char line[256];
-    unsigned svc,version,instance,node,port,target=0;
-    while(fgets(line,sizeof(line),lookup))
-        if(sscanf(line,"%u %u %u %u %u",&svc,&version,&instance,&node,&port)==5 &&
-           svc==9 && node==0 && !instance && port) target=port;
-    if(pclose(lookup) || !target) return 2;
-    int fd=socket(AF_QIPCRTR,SOCK_DGRAM,0);
-    struct sockaddr_qrtr to={.sq_family=AF_QIPCRTR,.sq_node=0,.sq_port=target};
-    if(fd<0 || connect(fd,(struct sockaddr*)&to,sizeof(to))) return 3;
-    const byte subscribe[]={0,1,0,3,0,8,0,0x13,1,0,1,0x15,1,0,1};
-    if(send(fd,subscribe,sizeof(subscribe),0)!=(ssize_t)sizeof(subscribe)) return 4;
-    struct view v={0};
-    struct pollfd po={fd,POLLIN,0};
-    unsigned tx=1,missed=0;
-    time_t due=0;
-    for(;;) {
-        time_t now=time(NULL);
-        if(now>=due || due>now+30) {
-            if(++missed>3) return 5;
-            tx=tx>=65535?2:tx+1;
-            byte ask[]={0,tx&255,tx>>8,0x2f,0,0,0};
-            if(send(fd,ask,sizeof(ask),0)!=(ssize_t)sizeof(ask)) return 6;
-            due=now+(v.id?2:30);
-        }
-        int rc=poll(&po,1,v.id?1000:3000);
-        if(rc<0) return 7;
-        if(!rc) continue;
-        byte b[8192];
-        struct sockaddr_qrtr from={0};
-        socklen_t len=sizeof(from);
-        ssize_t n=recvfrom(fd,b,sizeof(b),MSG_TRUNC,(struct sockaddr*)&from,&len);
-        if(n<7 || n>(ssize_t)sizeof(b) || from.sq_node || from.sq_port!=target) return 8;
-        if(b[0]==2 && word(b+3)==3 && (n<14 || b[7]!=2 || word(b+10))) return 9;
-        if(b[0]==2 && word(b+3)==0x2f && word(b+1)!=tx) continue;
-        int changed=update(&v,b,(size_t)n);
-        if(changed<0) return 10;
-        if(changed) {
-            missed=0;
-            if(publish(&v)) return 11;
-            if(v.id && due>now+2) due=now+2;
-        }
-    }
+    GFile *port=g_file_new_for_path("/dev/wwan0qmi0");
+    qmi_device_new(port,NULL,created,NULL);
+    g_object_unref(port);
+    g_main_loop_run(g_main_loop_new(NULL,FALSE));
+    return 0;
 }
 #else
 #include <assert.h>
