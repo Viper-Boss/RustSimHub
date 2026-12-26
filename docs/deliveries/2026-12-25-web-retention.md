@@ -12,6 +12,8 @@
 
 同一业务格式下，受管转发与热点配网两种启动方式均可使用网页更新。两端升级需要同时安装匹配的 Core、Edge 和 Root 更新器。请保留原有转发或热点配置。不要把热点服务装到仅转发设备上。
 
+**独立 RSH_APPS 分区的 A/B 设备先完成下节的挂载准备和核验，再安装下列配置。**
+
 在受控维护时段，从同一份已核实源码的 `firmware/system/update-health` 部署下列文件，属主 root，权限 0644。遇到同名不同内容先停止。
 
 | 源文件 | 安装位置 |
@@ -28,27 +30,36 @@
 
 启用定时器前，用 `stat -c '%d %n' /opt/rustsimhub/{versions,web-update,web-update/inbox,web-update/backup}` 比较设备号。四项必须相同。若版本目录位于独立分区，而上传目录仍在根分区，更新器会拒绝处理。请保留这项保护。
 
-以下为使用独立应用分区设备的挂载示例。先用 `mountpoint` 核实应用分区已挂载，检查版本目录和实际选中版本。确认没有升级请求、候选版本或未处理的回执。目标目录若非空，不要直接覆盖或遮蔽。仅在原目录为空或只有空的 inbox 和 backup 子目录时继续。
+仅适用于已有独立 RSH_APPS 的 A/B 系统。普通同分区安装不需要增加挂载。先核实当前应用、备份、回退槽及维护窗口。确认无通话、候选版本、待处理请求或未处理回执，网页更新服务和定时器已停止。若已有定制的启动前检查，保留原文件并只运行最后的 `--check`，异常时停止安装。
 
-在应用分区创建 `web-upload-spool`，属主 root，权限 0755。创建其子目录 `inbox`（986:986，0700）和 `backup`（root，0700）。用 `unit=$(systemd-escape --path --suffix=mount /opt/rustsimhub/web-update)` 取得单元名，以下内容存入 `/etc/systemd/system/` 下的同名单元，属主 root，权限 0644。
+使用已核实源码的 `firmware/system/update-health` 目录，在受信任的 root 目录中保留脚本和三份模板。先安装依赖再启用挂载。每步失败立即停止，保留原有数据，切勿单独复制挂载单元。
 
-```ini
-[Unit]
-Description=RustSimHub signed web update spool on the application partition
-RequiresMountsFor=/var/lib/rustsimhub/rustsimhub-v1/system/app
-Before=rustsimhub-core.service rustsimhub-web-update.service
-
-[Mount]
-What=/var/lib/rustsimhub/rustsimhub-v1/system/app/web-upload-spool
-Where=/opt/rustsimhub/web-update
-Type=none
-Options=bind
-
-[Install]
-WantedBy=local-fs.target
+```sh
+set -eu
+unit=$(systemd-escape --path --suffix=mount /opt/rustsimhub/web-update)
+sh ./install-boot-order.sh --apply
+systemctl enable --now "$unit"
+sh ./install-boot-order.sh --check
 ```
 
-执行 `systemctl daemon-reload`，再用 `systemctl enable --now "$unit"` 启用上一步取得的挂载单元。复核源和目标的设备号及 inode 相同。Core 的挂载命名空间在启动时创建，因此必须在这个挂载生效后启动新版 Core。原来已满足同分区条件的设备无需新增挂载。
+脚本核对当前分区、版本绑定、上传目录和 systemd 依赖。遇到内容冲突不会替换旧文件。安装阶段验证失败会撤销本次新增的单元文件。启用挂载是独立步骤，若启用或核验失败，勿继续部署服务或定时器。先对照维护前的备份核查挂载和启用状态。Core 的挂载命名空间在启动时创建，需在挂载生效后启动新版 Core。
+
+### A/B 镜像与启动回归
+
+`tools/compose-system-tree.py` 将两份依赖写入 A/B 根文件系统。共享存储在 local-fs.target 之前运行。网页上传挂载显式依赖该服务成功完成，未选择网页升级的系统不自动启用该挂载。构建时核对依赖内容、权限和类型，`verify_ab_flash_inputs.py` 要求两个槽的镜像报告均通过检查。旧报告需从核实过的源码重新构建。
+
+早期安装可能在配置分区中的应用挂载点下留下空目录。挂载前只对已确认的 RSH_APPS 布局处理已知空占位目录，先核实整个目录树的类型、权限和属主，再逐项使用 rmdir。发现文件、未知目录、链接或子挂载就停止，保留数据供人工核对。
+
+Linux 隔离验证使用以下命令。在可供测试低权限用户遍历的临时目录运行。
+
+```sh
+set -eu
+work=$(mktemp -d)
+cc -O2 -Wall -Wextra -Werror native/ab-boot-control/select.c -o "$work/ab-select"
+sudo env TMPDIR=/var/tmp RSH_AB_SELECTOR_COMMAND="$work/ab-select" python3 -m unittest discover -s tools/system -p 'test_*.py'
+```
+
+系统测试 267 项通过，含真实 systemd 事务检查、两份临时 ext4 文件系统读回、模拟安装失败回滚、空占位目录与已有文件保护。尚未进行完整生产镜像刷写、断电恢复和双槽实机回读。未签发正式包，固定里程碑仍为 81.5%。
 
 升级后核对 `check-web-health`、定时器的 active/enabled 状态、服务最近一次结果及应用分区余量。检查 `system/web-update/backups.json` 中的版本与运行版本和回退清单相符，并核对 `cleanup.json`。早期版本若出现在 unlisted 中，需所有者单独核实并清理。禁止按目录日期或名称直接删除。
 

@@ -18,15 +18,52 @@ safe_directory() (
 )
 
 empty_directory() {
-    [ -z "$(find "$1" -mindepth 1 -maxdepth 1 -print -quit)" ]
+    entry=$(find "$1" -mindepth 1 -maxdepth 1 -print -quit) || return 1
+    [ -z "$entry" ]
 }
+
+# Older web installs could populate the CONFIG mountpoint before APPS.
+# Only empty, correctly owned placeholders may be retired, never a real spool.
+retire_web_placeholders() (
+    cd "$1"
+    expected_dev=$(stat -c %d "$base")
+    present() { [ -e "$1" ] || [ -L "$1" ]; }
+    placeholder() {
+        [ ! -L "$1" ] && [ -d "$1" ] &&
+            [ "$(stat -c %u:%g:%a:%d "$1")" = "$2:$expected_dev" ] &&
+            ! mountpoint -q "$1"
+    }
+    placeholder . 0:0:700 || exit 1
+    spool=web-upload-spool
+    other=$(find . -mindepth 1 -maxdepth 1 ! -name "$spool" ! -name web-update-health -print -quit)
+    [ -z "$other" ]
+    if present "$spool"; then
+        placeholder "$spool" 0:0:755 || exit 1
+        other=$(find "$spool" -mindepth 1 -maxdepth 1 ! -name inbox ! -name backup -print -quit)
+        [ -z "$other" ]
+    fi
+    for dir in "$spool/inbox" "$spool/backup" web-update-health; do
+        if present "$dir"; then
+            owner=0:0:700
+            if [ "$dir" = "$spool/inbox" ]; then owner=986:986:700; fi
+            placeholder "$dir" "$owner" || exit 1
+            empty_directory "$dir" || exit 1
+        fi
+    done
+    for dir in "$spool/inbox" "$spool/backup" "$spool" web-update-health; do
+        if present "$dir"; then rmdir -- "$dir"; fi
+    done
+)
 
 partition_mount() (
     label=$1 target=$2 owner=$3
     if ! mountpoint -q "$target"; then
         safe_directory "$target" "$owner"
-        empty_directory "$target"
         node=$(ab_partition "$label")
+        if [ "$label" = RSH_APPS ] && ! empty_directory "$target"; then
+            retire_web_placeholders "$target"
+        fi
+        empty_directory "$target"
         mount -t ext4 -o rw,nodev,nosuid,noexec "/dev/${node##*/}" "$target"
     fi
     ab_verify_mount "$target" "$label"

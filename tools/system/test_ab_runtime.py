@@ -52,6 +52,11 @@ class CompositionTests(unittest.TestCase):
             self.assertEqual((system/"usr/libexec/rustsimhub/rustsimhub-ab-select").read_bytes(), selector.read_bytes())
             service = system/"etc/systemd/system/rustsimhub-firstboot.service.d/60-ab-storage.conf"
             self.assertIn("Requires=rustsimhub-ab-storage.service", service.read_text())
+            for relative, template in compose.web_boot_order.ORDER.items():
+                path = system/"etc/systemd/system"/relative
+                self.assertEqual(path.read_bytes(), (compose.web_boot_order.PROFILE/template).read_bytes())
+                self.assertEqual(metadata[path.relative_to(system).as_posix()], hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertFalse((system/"etc/systemd/system"/compose.web_boot_order.MOUNT).exists())
             timer = system/"etc/systemd/system/timers.target.wants/rustsimhub-ab-health.timer"
             self.assertEqual(os.readlink(timer), "../rustsimhub-ab-health.timer")
 

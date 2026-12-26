@@ -51,6 +51,8 @@ def verify(boot, a, b, shared, profile):
         require(all(report.get(name) is True for name in ("passed", "source_tree_unchanged",
                                                          "filesystem_clean_readonly_check")),
                 f"Slot {slot} did not pass the root image check")
+        require(report.get("ab_web_boot_order_verified") is True,
+                f"Slot {slot} lacks verified web spool boot ordering")
         require((report.get("ab_slot"), report.get("ab_capacity_gb"), report.get("filesystem_label"),
                  report.get("ab_boot_sha256"), report.get("ab_selector_sha256")) ==
                 (slot, profile, f"RSH_{slot}", boot_report["boot_sha256"], boot_report["selector_sha256"]),
