@@ -190,6 +190,12 @@ def install_ab(tree, boot_build, selector, overlay_hashes):
         overlay_hashes[relative] = hashlib.sha256(content.encode()).hexdigest()
     timer = destination(tree, 'etc/systemd/system/timers.target.wants/rustsimhub-ab-health.timer')
     timer.symlink_to('../rustsimhub-ab-health.timer')
+    early = destination(tree, 'etc/systemd/system/sysinit.target.wants/rustsimhub-ab-health.timer')
+    early.symlink_to('../rustsimhub-ab-health.timer')
+    for target_name, unit in [('timers', 'rustsimhub-device-health.timer'),
+                              ('shutdown', 'rustsimhub-shutdown-watch.service')]:
+        link = destination(tree, f'etc/systemd/system/{target_name}.target.wants/{unit}')
+        link.symlink_to('../' + unit)
     write_metadata(tree, 'usr/share/rustsimhub/ab-system.json', report)
     return report
 

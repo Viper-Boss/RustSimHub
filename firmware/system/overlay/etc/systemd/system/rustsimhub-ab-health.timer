@@ -1,4 +1,8 @@
 [Unit]
+# A failed CONFIG or APPS mount must not suppress trial recovery.
+DefaultDependencies=no
+Before=shutdown.target
+Conflicts=shutdown.target
 Description=Check the RustSimHub trial slot after boot
 ConditionPathExists=/usr/share/rustsimhub/ab-system.json
 
@@ -8,4 +12,4 @@ AccuracySec=1s
 Unit=rustsimhub-ab-health.service
 
 [Install]
-WantedBy=timers.target
+WantedBy=sysinit.target timers.target

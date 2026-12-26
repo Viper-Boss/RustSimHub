@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from test_ab_boot_candidate import SELECTOR, boot_record, MIB
 import unittest
 from unittest.mock import patch
 
@@ -59,6 +60,8 @@ class CompositionTests(unittest.TestCase):
             self.assertFalse((system/"etc/systemd/system"/compose.web_boot_order.MOUNT).exists())
             timer = system/"etc/systemd/system/timers.target.wants/rustsimhub-ab-health.timer"
             self.assertEqual(os.readlink(timer), "../rustsimhub-ab-health.timer")
+            early = timer.parent.parent/"sysinit.target.wants"/timer.name
+            self.assertEqual(os.readlink(early), "../rustsimhub-ab-health.timer")
 
     def test_ab_core_probe_uses_the_edge_identity_and_verified_application(self):
         units = OVERLAY/"etc/systemd/system"
@@ -85,11 +88,17 @@ class HealthScriptTests(unittest.TestCase):
         source = (OVERLAY/"usr/local/libexec/rustsimhub-firmware-slot").read_text()
         source = source.replace('[ "$(id -u)" = 0 ]', "true")
         source = source.replace('/usr/share/rustsimhub/ab-system.json', str(self.marker))
+        source = source.replace('/run/.rustsimhub-ab-result', str(self.root/'.result'))
+        source = source.replace('/run/rustsimhub-ab-result', str(self.root/'result'))
+        source = source.replace('/etc/systemd/system/local-fs.target.wants', str(self.root))
+        source = source.replace('/opt/rustsimhub/web-update', str(self.root/'upload'))
+        source = source.replace('/var/lib/rustsimhub/rustsimhub-v1/system/app/web-upload-spool', str(self.root/'spool'))
         source = source.replace('/run/initramfs', str(self.root))
         source = source.replace('= 0:0:600:1', f'= {os.geteuid()}:{os.getegid()}:600:1')
         source = source.replace('/usr/local/libexec/rustsimhub-state-check --read-only', 'true')
         source = source.replace('sleep 5', 'true').replace('remaining=24', 'remaining=2')
         helpers = f'''
+timeout() {{ shift 3; "$@"; }}
 ab_partition() {{ echo '{fixture}'; }}
 findmnt() {{ printf '%s\\n' "$DEVICE"; }}
 systemctl() {{
@@ -116,9 +125,9 @@ esac
         selector.chmod(0o755)
         self.script = source.replace('/usr/libexec/rustsimhub/rustsimhub-ab-select', str(selector))
 
-    def run_mode(self, mode, *, healthy="yes", device="179:17", pending="yes"):
+    def run_mode(self, mode, *, healthy="yes", device="179:17", pending="yes", service_result="success"):
         return subprocess.run(["sh", "-c", self.script, "firmware-slot", mode], capture_output=True,
-                              text=True, timeout=5, env=dict(os.environ, HEALTHY=healthy, DEVICE=device, PENDING=pending))
+                              text=True, timeout=5, env=dict(os.environ, HEALTHY=healthy, DEVICE=device, PENDING=pending, SERVICE_RESULT=service_result))
 
     def events(self):
         path = self.root/"events"
@@ -139,6 +148,43 @@ esac
         self.assertNotEqual(self.run_mode("health", healthy="no", pending="no").returncode, 0)
         self.assertNotEqual(self.run_mode("health", healthy="no").returncode, 0)
         self.assertEqual(self.events(), ["check-trial B 11", "check-trial B 11", "reboot"])
+
+
+    def test_timeout_only_retries_a_real_trial(self):
+        self.assertEqual(self.run_mode("health-timeout").returncode, 0)
+        self.assertEqual(self.events(), [])
+        self.assertEqual(self.run_mode("health-timeout", service_result="timeout").returncode, 0)
+        self.assertEqual(self.events(), ["check-trial B 11", "reboot"])
+        self.assertEqual((self.root/"result").read_text(), "B 11 timeout\n")
+        self.marker.write_text("A 12 stable\n")
+        self.assertEqual(self.run_mode("health-timeout", service_result="timeout").returncode, 0)
+        self.assertEqual(self.events(), ["check-trial B 11", "reboot"])
+
+    def test_broken_enabled_web_bind_blocks_confirmation(self):
+        (self.root / compose.web_boot_order.MOUNT).symlink_to(self.root/"missing")
+        self.assertNotEqual(self.run_mode("health").returncode, 0)
+        self.assertEqual(self.events(), ["check-trial B 11", "reboot"])
+        self.assertEqual((self.root/"result").read_text(), "B 11 unhealthy\n")
+
+    @unittest.skipUnless(SELECTOR, "requires a compiled selector")
+    def test_real_selector_loses_two_trials_and_restores_confirmed_root(self):
+        image = self.root / "ledger.img"
+        with image.open("xb") as handle:
+            handle.write(boot_record(10, pending=1, tries=2))
+            handle.truncate(8 * MIB)
+        selector = self.root / "selector"
+        import shlex
+        selector.write_text('#!/bin/sh\nexec '+shlex.join(SELECTOR)+
+                            ' "$1-image" '+shlex.quote(str(image))+' "$3" "$4"\n')
+        for expected in ("B 11 trial", "B 12 trial", "A 13 stable", "A 13 stable"):
+            session = subprocess.check_output([*SELECTOR, "select-session-image", str(image)],
+                                              text=True, timeout=5)
+            self.assertEqual(session.strip(), expected)
+            self.marker.write_text(session)
+            result = self.run_mode("health", healthy="no")
+            self.assertEqual(result.returncode == 0, "stable" in expected, result.stderr)
+        self.assertEqual(self.events(), ["reboot", "reboot"])
+        self.assertEqual((self.root/"result").read_text(), "A 13 stable\n")
 
 
 @unittest.skipUnless(os.geteuid() == 0, "requires an isolated Linux mount namespace")

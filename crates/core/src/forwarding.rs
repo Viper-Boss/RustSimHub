@@ -310,6 +310,11 @@ impl Management {
         };
         // Intent is deliberately separate from observed service/process state.
         value["available"] = true.into();
+        value["restore_rules_available"] = self
+            .directory
+            .parent()
+            .is_some_and(|p| p.join("restore-rules.json").is_file())
+            .into();
         value["configuration_api"] = true.into();
         value["email_revision"] = serde_json::to_value(rustsimhub_forwarder::email_revision())
             .map_err(|_| Error::Forbidden)?;
@@ -467,8 +472,21 @@ impl Management {
                 policy,
             } => {
                 let b = denied(Binding::from_owner(auth, &token))?;
-                let edit: PolicyEdit =
-                    serde_json::from_value(policy).map_err(|_| Error::InvalidInput)?;
+                let restore = policy == json!({"restore_snapshot":true});
+                let staged = self
+                    .directory
+                    .parent()
+                    .ok_or(Error::Storage)?
+                    .join("restore-rules.json");
+                let edit: PolicyEdit = if restore {
+                    let data = rustsimhub_auth::read_private(&staged, 128 * 1024)
+                        .map_err(|_| Error::Storage)?;
+                    let saved = serde_json::from_slice(&data).map_err(|_| Error::InvalidInput)?;
+                    let queue = self.existing(b.clone())?.ok_or(Error::Forbidden)?;
+                    denied(queue.restore_rules(&b, saved))?
+                } else {
+                    serde_json::from_value(policy).map_err(|_| Error::InvalidInput)?
+                };
                 // All semantic/Owner validation precedes filesystem creation.
                 let policy = match self.existing(b.clone())? {
                     Some(q) => denied(q.resolve_policy_edit(&b, edit))?,
@@ -488,6 +506,9 @@ impl Management {
                     &request_id,
                     policy,
                 ))?;
+                if restore {
+                    let _ = fs::remove_file(&staged);
+                }
                 // An exact lost-response retry must NOT revoke the already
                 // current worker. An actual new generation always does.
                 if self

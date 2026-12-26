@@ -660,8 +660,9 @@ pub(crate) async fn authorized(
             let (rows, unavailable) = notices(&mut auth, &token, view.line.0, forwarding.as_ref());
             (view, rows, unavailable)
         };
+        let report = crate::resilience::current();
         let monitor = monitor().try_lock().map_err(|_| Error::Busy)?;
-        let checks = evaluate(
+        let mut checks = evaluate(
             &monitor,
             &Facts {
                 now,
@@ -675,8 +676,35 @@ pub(crate) async fn authorized(
                     .any(|led| Path::new("/sys/class/leds").join(led).exists()),
             },
         );
+        if let Some(h) = &report {
+            for (key, id) in [
+                ("boot", "boot_order"),
+                ("storage", "emmc"),
+                ("last_shutdown", "shutdown"),
+                ("recovery", "self_heal"),
+            ] {
+                let reason = h[key].as_str().unwrap_or("unknown");
+                let level = match reason {
+                    "critical" => "critical",
+                    "degraded" | "warning" | "slow" | "incomplete" | "backoff" => "warning",
+                    "idle" | "ok" | "normal" => "ok",
+                    "unknown" => "unknown",
+                    _ => "info",
+                };
+                let mut row = check(id, "device", level, reason);
+                row["value"] = h[match key {
+                    "last_shutdown" => "shutdown_seconds",
+                    "recovery" => "attempts",
+                    "storage" => "io_errors",
+                    _ => "age_seconds",
+                }]
+                .clone();
+                checks.push(row);
+            }
+        }
         Ok(json!({
             "schema": 1,
+            "system_health": report,
             "sampled_at": now,
             "clock_valid": now >= crate::opensource_notice::MIN_VALID_UNIX_SECS,
             "uptime_seconds": uptime,
