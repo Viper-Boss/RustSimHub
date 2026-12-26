@@ -2756,7 +2756,7 @@ def verify_workspace(browser):
 def verify_mobile(browser):
     found=web_mobile_audit.audit(browser,origin,fixture,expect)
     assert not found,'\n'.join(f'{line}  <- {len(where)}: {where[0]}' for line,where in sorted(found.items()))
-    print('PASS mobile pages in light and dark: width, touch size, text entry and contrast',flush=True)
+    print('PASS mobile pages across six themes: width, touch size, text entry and contrast',flush=True)
 
 
 with sync_playwright() as p:

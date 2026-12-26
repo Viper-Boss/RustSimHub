@@ -1,5 +1,7 @@
 # 最新开发进度：2026-12-27
 
+[控制台六主题细节](deliveries/console-theme-polish.md) 已修正横屏主题选择、手机网络速率卡及扫描反馈，补充登录密码显隐。模拟浏览器验证通过，未部署。固定里程碑 81.5%。
+
 [正常重启与串口状态输出](deliveries/headless-reboot.md) 已接入通用镜像、A/B 镜像、维护安装脚本和签名系统补丁。单台设备使用相同配置完成一次正常重启，关机记录为 2 秒，IMS 语音恢复。新镜像整机刷写、双板型长时间运行后的重复重启仍待验收。固定里程碑 81.5%。
 
 [启动健康、关机诊断和受限自愈](deliveries/device-health.md)、[A/B 回退与系统签名补丁](deliveries/ab-health-system-patch.md)、[本地配置快照与分项恢复](deliveries/device-config-snapshot.md) 已接入。NAS 状态只传脱敏字段。系统隔离测试 277 项通过。当时尚未在实体设备刷写、断电、回读及验收慢关机，固定里程碑 81.5%。

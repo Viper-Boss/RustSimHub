@@ -4277,7 +4277,7 @@ export class DeviceIntegration {
     this.wifiScanBusy=button.disabled=true;
     // Do not offer old candidates while their availability is being checked.
     networks.splice(0);
-    this.renderWifi();
+    this.renderWifi('正在查找附近的 Wi-Fi…');
     state.textContent='正在扫描';
     try {
       let result;
@@ -4292,9 +4292,11 @@ export class DeviceIntegration {
       networks.push(...result.networks.map(n => ({
         name:n.ssid, detail:n.frequency_mhz+' MHz · 信号 '+n.strength+'% · '+
           ({wpa2_personal:'WPA2',open:'开放网络',unsupported:'不支持此加密'})[n.security],
-        selectable:n.selectable && !n.connected, connected:n.connected
+        selectable:n.selectable && !n.connected, connected:n.connected, open:n.security === 'open'
       })));
-      this.renderWifi();
+      this.renderWifi(!result.wifi_enabled ? '开启设备 Wi-Fi 后再扫描。'
+        : result.scan_requested ? '未发现附近网络，请重新扫描或手动配置。'
+        : '没有可用的扫描记录，可重新扫描或手动配置。');
       if (!result.wifi_enabled) state.textContent='Wi-Fi 已关闭';
       else if (result.source === 'before_setup_ap' || result.source === 'before_setup_ap_scan') {
         const age=result.snapshot_age_seconds;
@@ -4306,7 +4308,9 @@ export class DeviceIntegration {
       if (!this.current(epoch)) return;
       const unavailable=error?.coreCode==='unsupported';
       state.textContent=unavailable?'扫描不可用':'读取失败';
-      throw Error(unavailable?'当前固件未提供 Wi-Fi 列表，可手动输入网络名称。':'无法读取 Wi-Fi 列表，请重新扫描或手动输入网络名称。');
+      const message = unavailable ? '当前固件未提供 Wi-Fi 列表，可手动输入网络名称。' : '无法读取 Wi-Fi 列表，请重新扫描或手动输入网络名称。';
+      // Keep feedback in the list so the next scan replaces it immediately.
+      this.renderWifi(message);
     } finally {
       this.wifiScanBusy=button.disabled=false;
     }

@@ -183,8 +183,31 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (summaryFilter==='call') renderSummary();
   }
 
-  function renderWifi() {
-    $('#wifiList').innerHTML = wifiNetworks.map((w, i) => `<div class="wifi-row ${w.connected ? 'connected' : ''}" data-wifi="${i}" tabindex="${w.selectable ? 0 : -1}" aria-disabled="${!w.selectable}" role="button">${icon('wifi')}<div><strong>${escapeHtml(w.name)}</strong><small>${escapeHtml(w.detail)}</small></div>${w.connected ? '<span class="pill success">已连接</span>' : icon('lock')}</div>`).join('');
+  const password = $('#loginPassword');
+  const reveal = $('#revealLoginPassword');
+  function showPassword(visible) {
+    password.type = visible ? 'text' : 'password';
+    reveal.textContent = visible ? '隐藏' : '显示';
+    reveal.setAttribute('aria-label', reveal.textContent + '密码');
+  }
+  reveal.addEventListener('click', () => showPassword(password.type === 'password'));
+  const caps = $('#loginCaps');
+  const updateCaps = event => { caps.hidden = !event.getModifierState('CapsLock'); };
+  password.addEventListener('keydown', updateCaps);
+  password.addEventListener('keyup', updateCaps);
+  password.addEventListener('blur', () => { caps.hidden = true; });
+  function maskLogin() {
+    showPassword(false);
+    caps.hidden = true;
+  }
+  $('#deviceLoginForm').addEventListener('submit', maskLogin, true);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) maskLogin(); });
+  window.addEventListener('pagehide', maskLogin);
+
+  function renderWifi(empty = '点击「扫描网络」查找附近的 Wi-Fi。') {
+    $('#wifiEmpty').hidden = wifiNetworks.length !== 0;
+    $('#wifiEmptyText').textContent = empty;
+    $('#wifiList').innerHTML = wifiNetworks.map((w, i) => `<div class="wifi-row ${w.connected ? 'connected' : ''}" data-wifi="${i}" tabindex="${w.selectable ? 0 : -1}" aria-disabled="${!w.selectable}" role="button">${icon('wifi')}<div><strong>${escapeHtml(w.name)}</strong><small>${escapeHtml(w.detail)}</small></div>${w.connected ? '<span class="pill success">已连接</span>' : w.open ? '' : icon('lock')}</div>`).join('');
     $$('[data-wifi]').forEach(row => {
       if (row.getAttribute('aria-disabled') === 'true') return;
       const choose = () => {
@@ -518,12 +541,20 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     $('#themeButton').innerHTML = icon(light ? 'sun' : 'moon');
     $('#themeButton').setAttribute('aria-label', '选择配色主题');
     $('#themeButton').title = `配色主题 · ${themeNames[name]}`;
-    if (persist) { try { localStorage.setItem('rustsimhub-theme', name === 'porcelain' ? 'light' : name); } catch {} }
+    $('#themeCurrent').textContent = '当前使用 · ' + themeNames[name];
+    if (persist) {
+      try {
+        localStorage.setItem('rustsimhub-theme', light ? 'light' : name);
+        $('#themeStorage').textContent = '已保存到当前浏览器';
+      } catch {
+        $('#themeStorage').textContent = '浏览器无法保存，仅本次生效';
+      }
+    }
   }
   let savedTheme = 'porcelain'; try { savedTheme = localStorage.getItem('rustsimhub-theme') || 'porcelain'; } catch {}
   applyTheme(savedTheme, false);
   $('#themeButton').addEventListener('click', () => openModal('themeModal'));
-  $$('[data-theme-choice]').forEach(button => button.addEventListener('click', () => { applyTheme(button.dataset.themeChoice); toast(`已切换至「${themeNames[button.dataset.themeChoice]}」`, 'n'); }));
+  $$('[data-theme-choice]').forEach(button => button.addEventListener('click', () => applyTheme(button.dataset.themeChoice)));
   $('#refreshButton').addEventListener('click', () => integration.refreshAll());
 
   $('#notificationButton').addEventListener('click', () => {

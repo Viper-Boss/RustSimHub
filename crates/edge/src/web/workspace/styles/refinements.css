@@ -108,8 +108,47 @@
   gap: 18px;
 }
 
-.network-summary {
-  grid-template-columns: minmax(0,1.65fr) minmax(0,.474fr) minmax(0,.474fr);
+/* Keep the two rate cards in equal tracks when Wi-Fi spans the first row. */
+@media (min-width:1021px) {
+  .network-summary {
+    grid-template-columns: minmax(0,1.65fr) repeat(2,minmax(10rem,.474fr));
+  }
+}
+.network-primary > div:nth-child(2), .wifi-row > div { min-width:0; overflow-wrap:anywhere }
+.network-primary .pill, .wifi-row > .i { flex:none }
+.wifi-card .card-head { flex-wrap:wrap; gap:.6rem }
+.wifi-card .card-head > div { flex:1 1 11rem }
+.wifi-card .card-head .pill { max-width:100%; white-space:normal }
+.wifi-empty:not([hidden]) {
+  display:grid;
+  justify-items:center;
+  align-content:center;
+  gap:.75rem;
+  padding:clamp(1rem,5vw,4rem) .75rem;
+  border-top:1px solid var(--border-soft);
+  text-align:center;
+  color:var(--text-2);
+  font-size:var(--font-control);
+}
+.wifi-empty .i { width:2rem; height:2rem; color:var(--lime) }
+@media (max-width:1020px) {
+  .network-summary { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .network-summary .small-stat { min-width:0 }
+}
+@media (max-width:760px) {
+  .network-primary .pill { display:inline-flex }
+  .network-primary { gap:10px; padding:15px }
+  .wifi-card { padding:16px }
+  .wifi-empty:not([hidden]) { gap:.4rem; padding:.9rem 0 .15rem }
+  .wifi-empty .i { width:1.45rem; height:1.45rem }
+  .wifi-row { gap:8px }
+}
+@media (max-width:360px) {
+  .network-primary .network-orb { display:none }
+  .network-primary .pill { padding-inline:.45rem }
+  #page-network .page-heading .eyebrow, #page-network .page-heading p { display:none }
+  #page-network .page-heading { align-items:center; margin-bottom:14px }
+  #page-network .page-heading .heading-actions { flex-direction:row; gap:6px }
 }
 
 .field-label select {
@@ -404,6 +443,22 @@
 .login-card h1 { font-size: 28px; margin: 24px 0 8px; }
 .login-card #loginStatus { color: var(--text-2); font-size: 14px; line-height: 1.6; margin: 0; }
 .login-card input { width: 100%; }
+.login-secret { position:relative; margin-top:7px }
+.login-secret input { padding-inline-end:4.25rem; margin:0; min-height:46px }
+.login-secret input::-ms-reveal { display:none }
+#revealLoginPassword {
+  position:absolute;
+  inset:1px 1px 1px auto;
+  min-width:3.75rem;
+  border-radius:8px;
+  background:transparent;
+  color:var(--lime);
+  font-size:var(--font-control);
+  font-weight:600;
+}
+#revealLoginPassword:hover { background:var(--lime-dim) }
+.login-card input:focus { box-shadow:0 0 0 3px var(--lime-dim) }
+#loginCaps:not([hidden]) { display:block; margin-top:.4rem; color:var(--orange) }
 .login-card form .button { margin: 22px 0 10px; }
 .settings-resources { container-type:inline-size }
 .settings-resources .performance-grid { grid-template-columns:repeat(2,minmax(0,1fr)); margin-block:.85rem }
