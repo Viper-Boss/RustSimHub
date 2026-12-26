@@ -540,6 +540,100 @@ async fn graceful_shutdown_closes_store_and_restarts_on_same_socket() {
         drop(store);
     }
 }
+#[tokio::test]
+async fn public_identity_survives_auth_contention_without_granting_access() {
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let auth = Auth::open(i.path(), store.handle()).unwrap();
+    let expected = auth.public_key();
+    let providers = Providers {
+        device_public_key: Some(expected),
+        ..Providers::default()
+    };
+    let auth = Arc::new(Mutex::new(auth));
+    // Hold the same lock as a concurrent session operation, on a separate thread.
+    let (entered, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let other = auth.clone();
+    let worker = std::thread::spawn(move || {
+        let _guard = other.lock().unwrap();
+        entered.send(()).unwrap();
+        let _ = wait.recv_timeout(Duration::from_secs(5));
+    });
+    ready.await.unwrap();
+    let reply = timeout(
+        Duration::from_secs(2),
+        round_trip_with_providers(AuthCommand::Identity {}, auth.clone(), providers.clone()),
+    )
+    .await
+    .unwrap();
+    let protected = round_trip_with_providers(
+        AuthCommand::Health {
+            token: "0".repeat(64),
+        },
+        auth.clone(),
+        providers.clone(),
+    )
+    .await;
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    assert_eq!(
+        reply,
+        json!({"public_key":expected,"signature_algorithm":"ed25519","protocol":AUTH_PROTOCOL,"owner_setup_available":false})
+    );
+    assert_eq!(protected["error"], "busy");
+    assert_eq!(
+        round_trip_with_providers(
+            AuthCommand::Health {
+                token: "0".repeat(64)
+            },
+            auth,
+            providers
+        )
+        .await["error"],
+        "denied"
+    );
+}
+#[tokio::test]
+async fn public_identity_keeps_live_setup_state_and_fails_closed_on_poison() {
+    let d = directory();
+    let i = directory();
+    let store = Store::open(d.path()).unwrap();
+    let auth = Auth::open(i.path(), store.handle()).unwrap();
+    let path = i.path().join("setup.code");
+    rustsimhub_auth::write_private_new(&path, &[11; 32]).unwrap();
+    let mut providers = Providers {
+        device_public_key: Some(auth.public_key()),
+        setup: Some(Arc::new(Mutex::new(
+            rustsimhub_auth::LocalSetup::load(&path).unwrap(),
+        ))),
+        ..Providers::default()
+    };
+    let auth = Arc::new(Mutex::new(auth));
+    let query = || AuthCommand::Identity {};
+    assert_eq!(
+        round_trip_with_providers(query(), auth.clone(), providers.clone()).await
+            ["owner_setup_available"],
+        true
+    );
+    providers.setup = None;
+    assert_eq!(
+        round_trip_with_providers(query(), auth.clone(), providers.clone()).await
+            ["owner_setup_available"],
+        false
+    );
+    let other = auth.clone();
+    assert!(std::thread::spawn(move || {
+        let _guard = other.lock().unwrap();
+        panic!("test poisoned auth");
+    })
+    .join()
+    .is_err());
+    let reply = round_trip_with_providers(query(), auth, providers).await;
+    assert_eq!(reply, json!({"ok":false,"error":"denied"}));
+}
+
 fn directory() -> tempfile::TempDir {
     use std::os::unix::fs::PermissionsExt;
     let d = tempfile::tempdir().unwrap();

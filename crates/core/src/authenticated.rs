@@ -13,6 +13,10 @@ use std::{
 use tokio::{net::UnixStream, sync::Semaphore, time::timeout};
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn identity_response(public_key: [u8; 32]) -> Value {
+    json!({"public_key":public_key,"signature_algorithm":"ed25519","protocol":AUTH_PROTOCOL})
+}
+
 pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth::Result<Value> {
     use AuthCommand::*;
     Ok(match command {
@@ -205,9 +209,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             limit,
         } => serde_json::to_value(auth.call_events(&token, after, limit)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
-        Identity {} => {
-            json!({"public_key":auth.public_key(),"signature_algorithm":"ed25519","protocol":AUTH_PROTOCOL})
-        }
+        Identity {} => identity_response(auth.public_key()),
         Challenge { public_key } => serde_json::to_value(auth.login_challenge(public_key)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         Authenticate {
@@ -367,6 +369,9 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
 }
 #[derive(Clone, Default)]
 pub(crate) struct Providers {
+    // Captured from this Core's validated Auth instance before serving requests.
+    // Sessions, credentials and owner setup availability must never be cached here.
+    pub device_public_key: Option<[u8; 32]>,
     pub nkn: Option<crate::nkn_product::Controller>,
     pub forwarding: Option<crate::forwarding::Controller>,
     pub setup: Option<Arc<Mutex<rustsimhub_auth::LocalSetup>>>,
@@ -436,6 +441,7 @@ pub(crate) async fn handle(
     providers: Providers,
 ) -> Result<()> {
     let Providers {
+        device_public_key,
         nkn,
         forwarding,
         setup,
@@ -591,7 +597,15 @@ pub(crate) async fn handle(
             | AuthCommand::ApplySmsOtpFolder { .. }
             | AuthCommand::SetSmsDeletedBatch { .. }
     );
-    let result = if matches!(
+    // This public read must not race try_lock() against a session or modem operation.
+    // Keep the existing error path for poisoned state and the live setup check below.
+    let result = if let (true, Some(key)) = (identity_request, device_public_key) {
+        if auth.is_poisoned() {
+            Err(rustsimhub_auth::Error::Forbidden)
+        } else {
+            Ok(identity_response(key))
+        }
+    } else if matches!(
         &request.command,
         AuthCommand::SimPinStatus { .. }
             | AuthCommand::ChangeSimPin { .. }
@@ -1423,10 +1437,10 @@ async fn serve_inner_media(
     let metrics = Arc::new(Mutex::new(crate::observer::Stats::default()));
     let observer_metrics = metrics.clone();
     let (publisher, bindings) = tokio::sync::watch::channel(None);
-    let boot = auth
-        .try_lock()
-        .map_err(|_| "startup auth busy")?
-        .observer_instance();
+    let (boot, device_public_key) = {
+        let a = auth.try_lock().map_err(|_| "startup auth busy")?;
+        (a.observer_instance(), Some(a.public_key()))
+    };
     let (call_controller, mut call_worker) = crate::calls::channel(
         auth.clone(),
         store.handle(),
@@ -1515,6 +1529,7 @@ async fn serve_inner_media(
         }
     });
     let nkn_providers = Providers {
+        device_public_key,
         nkn: nkn.clone(),
         forwarding: forwarding.clone(),
         setup: setup.clone(),
@@ -1637,6 +1652,7 @@ async fn serve_inner_media(
         let setup = setup.clone();
         let history = history.clone();
         let providers = Providers {
+            device_public_key,
             nkn: nkn.clone(),
             forwarding: forwarding.clone(),
             setup,
