@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T06:47:51.967513+00:00",
+  "updated_at": "2026-12-26T07:00:26.866093+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6983,6 +6983,18 @@
       ],
       "evidence": [
         "docs/deliveries/console-wifi-origin.md"
+      ]
+    },
+    {
+      "at": "2026-12-26T07:00:26.866093+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "修复公开身份查询和会话锁竞争。持锁时公钥仍可读，无权限请求仍拒绝，541 项回归通过。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-public-identity.md"
       ]
     }
   ],
