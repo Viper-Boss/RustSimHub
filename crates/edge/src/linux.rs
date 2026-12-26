@@ -45,6 +45,7 @@ mod airsim;
 mod auto_update;
 mod captive;
 mod installation;
+mod listeners;
 mod media;
 mod nas_transport;
 mod network_test;
@@ -377,15 +378,19 @@ async fn api(State(app): State<App>, body: Bytes) -> Response {
 }
 async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response {
     let headers = req.headers();
+    // The listener owns this origin. A keep-alive connection must not extend its lease.
+    let wifi = req.extensions().get::<listeners::WifiOrigin>();
+    let current = wifi.and_then(|lease| lease.upgrade());
     let pair = (headers.get_all(header::HOST).iter().count() == 1)
         .then(|| headers.get(header::HOST))
         .flatten()
         .and_then(|v| {
             app.origins
                 .iter()
+                .chain(current.as_deref())
                 .find(|(_, a)| v.as_bytes() == a.as_bytes())
         });
-    let host_ok = pair.is_some();
+    let host_ok = pair.is_some() && (wifi.is_none() || current.is_some());
     let api_path = matches!(
         req.uri().path(),
         "/api/v2"
@@ -404,6 +409,7 @@ async fn boundary(State(app): State<App>, req: Request, next: Next) -> Response 
         && headers
             .get(header::ORIGIN)
             .is_some_and(|v| pair.is_some_and(|(o, _)| v.as_bytes() == o.as_bytes()));
+    drop(current);
     let content_type: &[u8] = if update_preview {
         b"application/octet-stream"
     } else {
@@ -1167,21 +1173,22 @@ pub fn run(args: Vec<String>) -> Result<()> {
             .iter()
             .map(|ip| SocketAddr::new(*ip, config.listen.port())),
     );
-    // Served under the fixed .local name: also follow wlan0's current private address, so a
-    // Wi-Fi change keeps the daily page reachable, and the fixed usb0 address for a USB tool.
-    // Never cellular; Host/Origin checks unchanged (the .local origin, whatever the TCP address).
-    let follow_local = origins.first().is_some_and(|(_, a)| {
-        a.rsplit_once(':')
-            .is_some_and(|(h, _)| h.ends_with(".local"))
-    });
+    let follow_local = config.captive_listen.is_none() && listeners::daily(&origins[0].1);
+    let origins = if follow_local {
+        listeners::fixed_origins(&origins)
+    } else {
+        origins
+    };
     let port = config.listen.port();
-    let wanted = move |configured: &[SocketAddr]| -> Vec<SocketAddr> {
-        let wlan = if follow_local {
+    let wifi = move || {
+        if follow_local {
             addresses::wlan0()
         } else {
             Vec::new()
-        };
-        addresses::followed(configured, port, follow_local, &wlan)
+        }
+    };
+    let wanted = move |configured: &[SocketAddr]| {
+        addresses::followed(configured, port, follow_local, &wifi())
     };
     let captive_listen = config.captive_listen;
     if captive_listen.is_some_and(|a| a != captive::LISTEN) {
@@ -1211,9 +1218,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
         .build()
         .map_err(|_| "runtime unavailable")?;
     runtime.block_on(async {
-        let accept_one=|listener:TcpListener|async move{let accepted=listener.accept().await;(listener,accepted)};
-        let mut acceptors=JoinSet::new();let mut listening=Vec::new();
-        for address in &wanted(&configured_addresses) {match TcpListener::bind(address).await {Ok(listener)=>{acceptors.spawn(accept_one(listener));listening.push(*address);},Err(e) if e.kind()==std::io::ErrorKind::AddrNotAvailable=>{},Err(_) if !configured_addresses.contains(address)=>{},Err(_)=>return Err("listener unavailable"),}}
+        let mut listening = listeners::Listeners::default();
+        listening.refresh(&configured_addresses, port, follow_local, &wifi()).await?;
         if let Some(bridge)=&app.media {bridge.takeover().await?;}
         // The signed Edge variant adds a root-only local transport while
         // keeping the existing unit/config usable by both active and fallback groups.
@@ -1247,14 +1253,19 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 _=interrupt.recv()=>break,
                 _=tasks.join_next(),if !tasks.is_empty()=>{},
                 _=reaper.tick(),if app.media.is_some()=>{if let Some(bridge)=&app.media {bridge.reap().await;}},
-                _=retry_bind.tick()=>{for address in &wanted(&configured_addresses) {if !listening.contains(address) && listening.len()<8 {match TcpListener::bind(address).await {Ok(listener)=>{acceptors.spawn(accept_one(listener));listening.push(*address);},Err(e) if e.kind()==std::io::ErrorKind::AddrNotAvailable=>{},Err(_) if !configured_addresses.contains(address)=>{},Err(_)=>return Err("additional listener unavailable"),}}}},
-                incoming=acceptors.join_next(),if !acceptors.is_empty()=>{
-                    let (listener,incoming)=incoming.ok_or("listeners stopped")?.map_err(|_|"listener failed")?;
-                    acceptors.spawn(accept_one(listener));
-                    let (stream,peer)=incoming.map_err(|_|"listener failed")?;
+                _=retry_bind.tick()=>{
+                    listening.refresh(&configured_addresses, port, follow_local, &wifi()).await?;
+                },
+                incoming=listening.accept()=>{
+                    let (stream,peer,wifi)=incoming.map_err(|_|"listener failed")?;
                     let local=stream.local_addr().map_err(|_|"listener address unavailable")?;
                     let Ok(slot)=slots.clone().try_acquire_owned() else {continue;};
-                    let acceptor=acceptor.clone();let service=TowerToHyperService::new(routes.clone().layer(axum::Extension(media::Connection{peer:peer.ip(),local:local.ip()})));
+                    let acceptor=acceptor.clone();
+                    let mut service=routes.clone().layer(axum::Extension(media::Connection{peer:peer.ip(),local:local.ip()}));
+                    if let Some(lease) = wifi {
+                        service = service.layer(axum::Extension(lease));
+                    }
+                    let service=TowerToHyperService::new(service);
                     tasks.spawn(async move {
                         let _slot=slot;
                         let Ok(Ok(stream))=timeout(Duration::from_secs(3),acceptor.accept(stream)).await else {return;};
@@ -1268,7 +1279,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Ok::<(),&'static str>(())
         }.await;
         // No submitted core mutation is retried. Core durable operations resolve uncertainty.
-        acceptors.abort_all();while acceptors.join_next().await.is_some() {}
+        drop(listening);
         tasks.abort_all();while tasks.join_next().await.is_some() {}
         if let Some(bridge)=&app.media {bridge.takeover().await?;}
         served

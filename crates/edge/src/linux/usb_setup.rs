@@ -151,14 +151,25 @@ fn usb_router(app: App, manage: HeaderValue, credential: Option<Arc<str>>) -> Ro
         .with_state(UsbSetup { app, credential })
 }
 
-fn bind(address: Ipv4Addr, interface: &[u8]) -> std::io::Result<TcpListener> {
-    let socket = socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None)?;
-    socket.bind_device(Some(interface))?;
-    socket.set_reuse_address(true)?;
-    socket.set_nonblocking(true)?;
-    socket.bind(&SocketAddr::from((address, 80)).into())?;
-    socket.listen(16)?;
-    TcpListener::from_std(socket.into())
+fn lan_router(ip: Ipv4Addr, port: u16, follow: bool, daily: HeaderValue) -> Router {
+    let address = ip.to_string();
+    let (origin, _) = listeners::wifi_origin(SocketAddr::from((ip, port)));
+    Router::new().route(
+        "/",
+        get(move |headers: axum::http::HeaderMap| async move {
+            let exact_ip = headers.get_all(header::HOST).iter().count() == 1
+                && headers.get(header::HOST).is_some_and(|host| {
+                    host == address.as_str() || host == format!("{address}:80").as_str()
+                });
+            if follow && exact_ip {
+                redirect(
+                    HeaderValue::from_str(&format!("{origin}/")).expect("numeric socket address"),
+                )
+            } else {
+                redirect(daily)
+            }
+        }),
+    )
 }
 
 async fn handle(listener: TcpListener, router: Router, usb: bool) -> std::io::Result<()> {
@@ -218,8 +229,8 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
             (code.len() == 64 && code.bytes().all(|v| v.is_ascii_hexdigit()))
                 .then(|| Arc::from(code))
         });
+    let follow = listeners::daily(&app.origins[0].1);
     let usb = usb_router(app, usb_location, credential);
-    let lan = Router::new().route("/", get(move || async { redirect(daily) }));
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -248,9 +259,13 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
                     } else {
                         b"wlan0".as_slice()
                     };
-                    match bind(ip, interface) {
+                    match listeners::bind_interface(SocketAddr::from((ip, 80)), interface) {
                         Ok(listener) => {
-                            let routes = if direct { usb.clone() } else { lan.clone() };
+                            let routes = if direct {
+                                usb.clone()
+                            } else {
+                                lan_router(ip, config.listen.port(), follow, daily.clone())
+                            };
                             listeners.insert(ip, tokio::spawn(handle(listener, routes, direct)));
                         }
                         Err(error)
@@ -270,6 +285,36 @@ pub(super) fn run(config: Config, origins: Arc<[(Box<str>, Box<str>)]>) -> Resul
 mod tests {
     use super::*;
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn lan_redirect_uses_bound_ip_only_for_exact_numeric_host() {
+        let daily = HeaderValue::from_static("https://stick.local:8443/");
+        for (host, follow, by_ip) in [
+            ("192.168.33.4", true, true),
+            ("192.168.33.4:80", true, true),
+            ("192.168.33.4", false, false),
+            ("192.168.33.40", true, false),
+            ("stick.local", true, false),
+            ("else.local", true, false),
+        ] {
+            let routes = lan_router("192.168.33.4".parse().unwrap(), 8443, follow, daily.clone());
+            let req = Request::builder()
+                .uri("/")
+                .header(header::HOST, host)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let reply = routes.oneshot(req).await.unwrap();
+            assert_eq!(reply.status(), StatusCode::TEMPORARY_REDIRECT);
+            assert_eq!(
+                reply.headers()[header::LOCATION],
+                if by_ip {
+                    "https://192.168.33.4:8443/"
+                } else {
+                    daily.to_str().unwrap()
+                }
+            );
+        }
+    }
 
     #[tokio::test]
     async fn setup_http_forwards_only_first_owner_commands_from_the_usb_origin() {

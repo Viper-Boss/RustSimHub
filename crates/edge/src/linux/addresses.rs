@@ -34,7 +34,7 @@ pub(super) fn followed(
 /// The setup hotspot's own address belongs to the setup edge only. Field test 2026-10-29: the
 /// daily edge bound it first while the AP was up, the setup edge then exited and Root closed
 /// every first-setup round.
-const SETUP_AP: Ipv4Addr = Ipv4Addr::new(192, 168, 100, 1);
+pub(super) const SETUP_AP: Ipv4Addr = Ipv4Addr::new(192, 168, 100, 1);
 
 pub(super) fn wlan0() -> Vec<Ipv4Addr> {
     match (
