@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 #![forbid(unsafe_code)]
 #[cfg(target_os = "linux")]
+mod system_patch;
+#[cfg(target_os = "linux")]
 fn check_maintenance_versions(
     paths: &[String],
     schema: u32,
@@ -62,6 +64,12 @@ fn run() -> Result<(), rustsimhub_update::Error> {
     }
     if rustix::process::geteuid().as_raw() != 0 {
         return Err(Error::Denied);
+    }
+    if matches!(
+        args.first().map(String::as_str),
+        Some("make-system-patch" | "inspect-system-patch" | "apply-system-patch")
+    ) {
+        return system_patch::dispatch(&args);
     }
     if args
         .first()
@@ -189,6 +197,14 @@ fn run() -> Result<(), rustsimhub_update::Error> {
             "{}",
             serde_json::to_string(&confirmation).map_err(|_| Error::Invalid)?
         );
+        return Ok(());
+    }
+    if args
+        .first()
+        .is_some_and(|command| command == "config-snapshot")
+    {
+        let report = rustsimhub_update::admission::config_snapshot_command(&args[1..])?;
+        println!("{report}");
         return Ok(());
     }
     if args == ["process-web-upload"] {

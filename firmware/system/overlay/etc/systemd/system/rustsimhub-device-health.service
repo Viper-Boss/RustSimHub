@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=RustSimHub A/B storage and service health
+ConditionPathExists=/usr/share/rustsimhub/ab-system.json
+After=rustsimhub-ab-storage.service systemd-tmpfiles-setup.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/rustsimhub-device-health sample
+RuntimeDirectory=rustsimhub/health
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=40
+TimeoutStopSec=3
+UMask=0077
+NoNewPrivileges=yes
+# Allow traversal to inspect the 0700 Core-owned RECORDS mountpoint.
+CapabilityBoundingSet=CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=48M
+TasksMax=16
+LimitCORE=0

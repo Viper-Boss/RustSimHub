@@ -173,9 +173,9 @@ jobs:
       - name: Optional updater indicator under actual thread exhaustion
         run: |
           cargo build -p rustsimhub-update --example indicator-resource --locked
-          # Cargo hard-links examples into deps. Preserve the single-link fixture guard.
+          # Strip the isolated fixture only. Keep the 64 MiB size and single-link checks.
           fixture_dir="$(mktemp -d)"
-          install -m 0555 target/debug/examples/indicator-resource "$fixture_dir/indicator-resource"
+          install -s -m 0555 target/debug/examples/indicator-resource "$fixture_dir/indicator-resource"
           sudo -n python3 tools/test-update-indicator-resource.py --fixture "$fixture_dir/indicator-resource"
       - name: Separate signed setup AP maintenance material
         run: |

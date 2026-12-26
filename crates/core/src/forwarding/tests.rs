@@ -1516,3 +1516,30 @@ async fn prepaid_configure_cancellation_clears_reset_and_daily_without_affecting
     assert_eq!(snap(&reset_a_id, &reset_a_key), Some(State::Cancelled));
     assert_eq!(snap(&daily_b_id, &daily_b_key), Some(State::Queued));
 }
+
+#[tokio::test]
+async fn snapshot_rule_restore_uses_owner_generation_and_never_enables_delivery() {
+    let f = Fixture::new();
+    let first = f.request(f.configure(0, REQUEST, false)).await;
+    assert_eq!(first["generation"], 1);
+    let binding = Binding::from_owner(&mut f.auth.lock().unwrap(), &f.token).unwrap();
+    let mut original: Policy = serde_json::from_value(policy(false)).unwrap();
+    original.rules[0].sender_equals = Some("synthetic".into());
+    let rules = rustsimhub_forwarder::RuleSnapshot::capture(&binding, &original).unwrap();
+    let staged = f.state.path().join("restore-rules.json");
+    rustsimhub_auth::write_private_new(&staged, &serde_json::to_vec(&rules).unwrap()).unwrap();
+    let command = |generation| AuthCommand::ForwardingConfigure {
+        token: f.token.clone(),
+        expected_generation: generation,
+        request_id: CHANGE.into(),
+        policy: json!({"restore_snapshot":true}),
+    };
+    let stale = f.request(command(0)).await;
+    assert_ne!(stale["generation"], 2);
+    assert!(staged.is_file());
+    let applied = f.request(command(1)).await;
+    assert_eq!(applied["generation"], 2);
+    assert_eq!(applied["enabled"], false);
+    assert!(!staged.exists());
+    assert!(!applied.to_string().contains("synthetic-bearer-secret"));
+}

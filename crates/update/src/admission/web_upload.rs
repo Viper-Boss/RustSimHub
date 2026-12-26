@@ -194,6 +194,7 @@ pub fn admit_web_upload(request_id: &str, manifest_sha256: &str) -> Result<Admis
         &signature,
         &payloads,
         || {
+            super::database::config_snapshot::save_checked(&snapshot)?;
             super::web_backup::save(
                 Path::new(WEB_BACKUP_ROOT),
                 &snapshot,

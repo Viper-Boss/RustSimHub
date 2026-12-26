@@ -1,0 +1,372 @@
+#!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
+# Fixed-input A/B supervisor. No raw disk, radio, SIM, phone number or IP access.
+set -eu -o pipefail
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C
+umask 077
+runtime=/run/rustsimhub/health
+base=/var/lib/rustsimhub
+system=$base/rustsimhub-v1/system
+app=$system/app
+spool=/opt/rustsimhub/web-update
+bind='opt-rustsimhub-web\x2dupdate.mount'
+storage_unit=rustsimhub-ab-storage.service
+mmc=/sys/class/block/mmcblk0
+marker=/run/initramfs/rustsimhub-ab-boot
+
+# Only emit enumerated wait classes. PID 1 may already be unable to service D-Bus.
+watch_shutdown() {
+    local until=$((SECONDS+420)) wait state
+    while (( SECONDS < until )); do
+        sleep 5
+        wait=$(cat /proc/1/wchan 2>/dev/null || :)
+        case "$wait" in
+            *tty*|*uart*|*console*) state=console ;;
+            *poll*|*epoll*) state=poll ;;
+            *io_schedule*|*page*|*fsync*) state=io ;;
+            *futex*|*mutex*) state=lock ;;
+            *)
+                # wchan can be withheld by the kernel. Do not request ptrace.
+                wait=$(awk '/^State:/{print $2; exit}' /proc/1/status 2>/dev/null || :)
+                case "$wait" in
+                    D) state=uninterruptible ;;
+                    S) state=sleeping ;;
+                    R) state=running ;;
+                    *) state=unknown ;;
+                esac ;;
+        esac
+        printf 'shutdown_sample seconds=%d pid1_wait=%s\n' "$SECONDS" "$state"
+    done
+}
+
+# Only read systemd job metadata from the previous boot. No message bodies.
+# The first stop of multi-user/graphical.target or the probe start anchors
+# the measurement. Ignore ordinary mid-boot restarts and arbitrary unit names.
+shutdown_summary() {
+    awk -F= -v details="$runtime/timing.tmp" '
+    function entry(   stopping,stopped,started,anchor,allowed,d) {
+        if (!stamp) return
+        stopping=(event=="de5b426a63be47a7b6ac3eaac82e2f6f")
+        stopped=(event=="9d1aaa27d60140bd96365438aad20286")
+        started=(event=="39f53479d3a045ac8e11786248231fbf")
+        anchor=((stopping||stopped)&&unit~/^(multi-user|graphical)\.target$/) ||
+               (started&&unit=="rustsimhub-shutdown-watch.service") ||
+               event=="98268866d1d54a499c4e98921d93bc40"
+        if (!begin && anchor) begin=stamp
+        if (started && unit~/^(multi-user|graphical)\.target$/) {
+            begin=0; worst=0; name=""; for (i in pending) delete pending[i]
+            for (i in elapsed) delete elapsed[i]
+        }
+        if (!begin || finish) return
+        last=stamp
+        allowed=unit~/^(serial-getty@ttyMSM0|ssh|cron|systemd-logind|systemd-random-seed|NetworkManager|ModemManager|user@0|rustsimhub-(core|edge|media|ab-storage|network-agent|carrier-voice|speech|web-update|forwarder))\.service$/
+        if (allowed && stopping) pending[unit]=stamp
+        if (allowed && stopped && unit in pending) {
+            d=stamp-pending[unit]
+            elapsed[unit]=int(d/1000)
+            if (d>worst) { worst=d; name=unit }
+            delete pending[unit]
+        }
+        if (started && unit~/^(reboot|poweroff|halt|kexec)\.target$/) finish=stamp
+    }
+    /^__MONOTONIC_TIMESTAMP=[0-9]+$/ { stamp=$2+0 }
+    /^MESSAGE_ID=/ { event=$2 }
+    /^UNIT=/ { unit=$2 }
+    /^$/ { entry(); stamp=0; unit=event="" }
+    END {
+        entry()
+        if (!begin || last<begin) { print "unknown 0 unknown"; exit }
+        for(i in pending) if (last-pending[i]>worst) { worst=last-pending[i]; name=i }
+        secs=int((last-begin)/1000000)
+        if (secs>604800) { print "unknown 0 unknown"; exit }
+        for (i in elapsed)
+            printf "%s %d stopped\n",i,elapsed[i] > details
+        for (i in pending)
+            printf "%s %d incomplete\n",i,int((last-pending[i])/1000) > details
+        result=(!finish?"incomplete":(secs>=30?"slow":"normal"))
+        print result,secs,(worst>=5000000 && name!=""?name:"unknown")
+    }'
+}
+
+last_shutdown() {
+    local result
+    if [[ ! -f $runtime/previous ]]; then
+        : > "$runtime/timing.tmp"
+        result=$(timeout 6 journalctl --no-pager -b -1 _PID=1 -n 1000 -o export \
+                 --output-fields=MESSAGE_ID,UNIT 2>/dev/null | shutdown_summary) ||
+            result="unknown 0 unknown"
+        # Retain only allowlisted service timings and PID 1 wait classes
+        # for local root diagnostics. The wire report never includes traces.
+        mv -fT "$runtime/timing.tmp" "$runtime/shutdown-ms"
+        timeout 3 journalctl --no-pager -b -1 _SYSTEMD_UNIT=rustsimhub-shutdown-watch.service \
+                _UID=0 -n 90 -o cat 2>/dev/null |
+            awk '/^shutdown_sample seconds=[0-9]+ pid1_wait=(console|poll|io|lock|uninterruptible|sleeping|running|unknown)$/ && length < 64' \
+                > "$runtime/wait.tmp" || :
+        mv -fT "$runtime/wait.tmp" "$runtime/shutdown-wait"
+        printf '%s\n' "$result" > "$runtime/previous.tmp"
+        mv -fT "$runtime/previous.tmp" "$runtime/previous"
+    fi
+    read -r previous duration blocked < "$runtime/previous"
+    [[ $previous =~ ^(normal|slow|incomplete|unknown)$ && $duration =~ ^[0-9]{1,6}$ &&
+       $blocked =~ ^[a-zA-Z0-9@.-]{1,64}$ ]]
+}
+
+byte_value() {
+    if [[ $1 =~ ^0x[0-9A-Fa-f]{2}$ ]] && (( $1 <= $2 )); then
+        printf '%d' "$1"
+    else
+        printf 0
+    fi
+}
+
+sample_emmc() {
+    local a= b= e= sectors=
+    read -r a b _ 2>/dev/null < "$mmc/device/life_time" || :
+    read -r e _ 2>/dev/null < "$mmc/device/pre_eol_info" || :
+    life_a=$(byte_value "$a" 11)
+    life_b=$(byte_value "$b" 11)
+    eol=$(byte_value "$e" 3)
+    read -r _ _ _ _ _ _ sectors _ 2>/dev/null < "$mmc/stat" || :
+    write_mb=0
+    if [[ $sectors =~ ^[0-9]{1,18}$ ]]; then write_mb=$((10#$sectors / 2048)); fi
+}
+
+# Validate actual partition numbers and filesystem options in the kernel.
+# The service's private devices hide LABEL links. ProtectSystem=strict also
+# makes the sandbox VFS read-only, so check FS-OPTIONS, not VFS-OPTIONS.
+mounted() {
+    local label=$1 dir=$2 part=$3 dev fs opts counters err bytes blocks
+    [[ -d $dir && ! -L $dir ]] || return 1
+    read -r dev fs opts < <(findmnt -rn -M "$dir" -o MAJ:MIN,FSTYPE,FS-OPTIONS) || return 1
+    [[ $fs == ext4 && $dev == "$(cat "$part/dev")" ]] || return 1
+    case ",$opts," in
+        *,ro,*) read_only=true ;;
+        *,rw,*) ;;
+        *) return 1 ;;
+    esac
+    counters=/sys/fs/ext4/${part##*/}/errors_count
+    if [[ -r $counters ]]; then
+        read -r err < "$counters" || return 1
+        [[ $err =~ ^[0-9]{1,10}$ ]] || return 1
+        errors=$((errors+10#$err))
+        if (( errors > 4294967295 )); then errors=4294967295; fi
+    fi
+    read -r bytes blocks < <(stat -f -c '%S %a' -- "$dir") || return 1
+    [[ $bytes =~ ^[0-9]{1,6}$ && $blocks =~ ^[0-9]{1,10}$ ]] || return 1
+    local mb=$((bytes*blocks/1048576))
+    if [[ $label == RSH_CONFIG || $label == RSH_APPS ]]; then free_mb=$mb; fi
+    if (( mb < 2 )); then space=critical
+    elif (( mb < 6 )) && [[ $space != critical ]]; then space=warning; fi
+}
+
+mount_health() {
+    # Resolve only the expected labels once, without spawning a process per
+    # eMMC partition on every tick. Never open a block device.
+    local label dir part slot generation status extra line
+    local -A partitions=()
+    for part in "$mmc"/mmcblk0p*; do
+        [[ -r $part/uevent ]] || return 1
+        while IFS= read -r line; do
+            case "$line" in
+                PARTNAME=RSH_A|PARTNAME=RSH_B|PARTNAME=RSH_CONFIG|PARTNAME=RSH_RECORDS|PARTNAME=RSH_APPS|PARTNAME=RSH_AUDIO|PARTNAME=RSH_ABUSE|PARTNAME=RSH_KEYS)
+                    label=${line#PARTNAME=}
+                    [[ ! -v partitions[$label] ]] || return 1
+                    partitions[$label]=$part ;;
+            esac
+        done < "$part/uevent"
+    done
+    [[ -f $marker && ! -L $marker && $(stat -c %u:%g:%a:%h "$marker") == 0:0:600:1 ]] || return 1
+    read -r slot generation status extra < "$marker" || return 1
+    [[ $slot =~ ^[AB]$ && $generation =~ ^[0-9]+$ && $status =~ ^(trial|stable)$ && -z $extra ]] || return 1
+    stable=$status
+    for label in "RSH_$slot" RSH_CONFIG RSH_APPS RSH_RECORDS RSH_KEYS RSH_ABUSE RSH_AUDIO; do
+        case "$label" in
+            RSH_A|RSH_B) dir=/ ;;
+            RSH_CONFIG) dir=$base ;;
+            RSH_APPS) dir=$app ;;
+            RSH_RECORDS) dir=$base/rustsimhub-v1/core/state ;;
+            RSH_KEYS) dir=$base/rustsimhub-v1/keys ;;
+            RSH_ABUSE) dir=$base/rustsimhub-v1/abuse ;;
+            RSH_AUDIO) dir=$base/rustsimhub-v1/recordings ;;
+        esac
+        if [[ -v partitions[$label] ]]; then
+            mounted "$label" "$dir" "${partitions[$label]}" || return 1
+        else
+            [[ $label == RSH_APPS || $label == RSH_AUDIO ]] || return 1
+            if [[ $label == RSH_APPS ]]; then
+                [[ $(stat -c %d "$app") == "$(stat -c %d "$base")" ]] || return 1
+            fi
+            if mountpoint -q "$dir"; then return 1; fi
+        fi
+    done
+    [[ ! -L $app && -d $app/versions && ! -L $app/versions &&
+       ! -L /opt/rustsimhub/versions && $app/versions -ef /opt/rustsimhub/versions ]] || return 1
+}
+
+classify_storage() {
+    if [[ $read_only == true || $errors -gt 0 || $eol -eq 3 ||
+          $life_a -eq 11 || $life_b -eq 11 || $space == critical ]]; then
+        storage=critical
+    elif [[ $eol -eq 2 || $life_a -ge 9 || $life_b -ge 9 || $space == warning ]]; then
+        storage=warning
+    elif [[ $mounted_ok == no || ( $eol -eq 0 && $life_a -eq 0 && $life_b -eq 0 ) ]]; then
+        storage=unknown
+    else
+        storage=ok
+    fi
+}
+
+ctl() { timeout 3 systemctl "$@" 2>/dev/null; }
+active() { ctl is-active --quiet "$1"; }
+failed() { [[ $(ctl show -p ActiveState --value "$1") == failed ]]; }
+inactive() { [[ $(ctl show -p ActiveState --value "$1") == inactive ]]; }
+depends() {
+    local values
+    values=$(ctl show -p "$2" --value "$1") || return 1
+    [[ " $values " == *" $3 "* ]]
+}
+
+boot_checks() {
+    [[ $mounted_ok == yes && $read_only == false ]] || return 1
+    active "$storage_unit" && active rustsimhub-firstboot.service || return 1
+    [[ $(ctl show -p DefaultDependencies --value "$storage_unit") == no ]] || return 1
+    depends "$storage_unit" Before local-fs.target || return 1
+    if [[ -e /etc/systemd/system/$bind || -e /etc/tmpfiles.d/rustsimhub-web-update.conf ]]; then
+        active "$bind" && depends "$bind" Requires "$storage_unit" &&
+            depends "$bind" After "$storage_unit" || return 1
+        [[ ! -L $spool && ! -L $app/web-upload-spool &&
+           $spool -ef $app/web-upload-spool &&
+           -d $spool/inbox && ! -L $spool/inbox &&
+           -d $spool/backup && ! -L $spool/backup &&
+           $(stat -c %u:%g:%a "$spool/inbox") == 986:986:700 &&
+           $(stat -c %u:%g:%a "$spool/backup") == 0:0:700 ]] || return 1
+    fi
+}
+
+# Only start an already failed, enabled sidecar. Core, Edge and media recovery
+# remain under the existing trial-aware app-recover owner. Never reboot, start
+# an inactive (intentionally stopped) unit, switch an APN or bounce a link.
+candidate() {
+    local unit
+    for unit in rustsimhub-status-led.service rustsimhub-mdns.service rustsimhub-usb-dhcp.service; do
+        if failed "$unit" && ctl is-enabled --quiet "$unit"; then
+            printf '%s' "$unit"
+            return
+        fi
+    done
+}
+
+allowed() {
+    local running calls trial=/run/rustsimhub-app/.web-trial.lock
+    # Serialize the final recheck with live patching and active web trials.
+    exec 7</etc/systemd/system || return 1
+    flock -sn 7 || return 1
+    if [[ -e $trial || -L $trial ]]; then
+        [[ -f $trial && ! -L $trial && $(stat -c %u:%g:%a:%h "$trial") == 0:0:600:1 ]] || return 1
+        exec 6<"$trial" || return 1
+        flock -sn 6 || return 1
+    fi
+    [[ $stable == stable && $storage != critical && $boot == ok &&
+       ! -e /run/rustsimhub/maintenance && ! -L /run/rustsimhub/maintenance &&
+       ! -e /run/rustsimhub-app/recovery.used && ! -L /run/rustsimhub-app/recovery.used ]] || return 1
+    running=$(ctl is-system-running || :)
+    [[ $running == running || $running == degraded ]] || return 1
+    inactive rustsimhub-web-update.service && inactive rustsimhub-app-recover.service &&
+        inactive rustsimhub-ab-health.service || return 1
+    if [[ $1 == rustsimhub-usb-dhcp.service ]]; then
+        active rustsimhub-usb.service && [[ -d /sys/class/net/usb0 ]] || return 1
+    fi
+    # Fail closed on missing or ambiguous modem state. Nothing from mmcli
+    # is recorded, even when a call is active.
+    calls=$(timeout 5 mmcli --timeout=3 -m any --voice-list-calls 2>/dev/null) || return 1
+    [[ $calls == 'No calls were found' || $calls == 'No calls were found.' ]] || return 1
+    failed "$1" && ctl is-enabled --quiet "$1"
+}
+
+save_budget() {
+    printf '%s %d %d %d\n' "$@" > "$runtime/budget.tmp"
+    mv -fT "$runtime/budget.tmp" "$runtime/budget"
+}
+
+recover() {
+    local now=$1 unit last=- due=0 seen=0 total=0
+    local file=$runtime/budget
+    recovery=idle
+    if [[ -f $file ]]; then
+        read -r last seen due total < "$file" || return 1
+        [[ $seen =~ ^[0-2]$ && $due =~ ^[0-9]{1,12}$ && $total =~ ^[0-3]$ ]] || return 1
+    fi
+    unit=$(candidate)
+    if [[ -z $unit ]]; then
+        last=-
+        seen=0
+        if [[ $boot != ok ]]; then recovery=blocked; fi
+    elif (( total >= 3 || now < due )); then
+        recovery=backoff
+    elif [[ $last != "$unit" || $seen == 0 ]]; then
+        last=$unit
+        seen=1
+        recovery=waiting
+    elif (( now < 90 )) || ! allowed "$unit"; then
+        recovery=blocked
+    else
+        # Reserve before dispatch in case of a lost D-Bus reply.
+        total=$((total+1))
+        due=$((now+120*(1<<(total-1))))
+        seen=0
+        save_budget "$last" "$seen" "$due" "$total"
+        if ctl start --no-block --job-mode=fail "$unit"; then
+            if [[ $unit == rustsimhub-status-led.service ]]; then recovery=service; else recovery=network; fi
+        else
+            recovery=blocked
+        fi
+    fi
+    attempts=$total
+    save_budget "$last" "$seen" "$due" "$total"
+}
+
+sample() {
+    local uptime rest path
+    [[ $(realpath -e "$runtime") == "$runtime" ]]
+    for path in "$runtime" "${runtime%/*}"; do
+        [[ -d $path && $(stat -c %u:%g:%a "$path") == 0:0:755 ]]
+    done
+    exec 8<"$runtime"
+    flock -n 8 || exit 0
+    # Only root can mutate this directory. Reject stale linked or foreign
+    # entries before any redirection, including leftovers after interruption.
+    for path in "$runtime"/{budget,budget.tmp,timing.tmp,wait.tmp,previous,previous.tmp,status.tmp,status.json,shutdown-ms,shutdown-wait}; do
+        [[ ! -L $path ]] || exit 1
+        if [[ -e $path ]]; then
+            [[ -f $path && $(stat -c %u:%g:%a:%h "$path") =~ ^0:0:(600|644):1$ ]] || exit 1
+        fi
+    done
+    last_shutdown
+    sample_emmc
+    stable=unknown mounted_ok=no read_only=false free_mb=0 errors=0 space=ok
+    if mount_health; then mounted_ok=yes; fi
+    classify_storage
+    if ! boot_checks; then
+        boot=critical
+    elif [[ ! -f $system/installation.complete ]]; then
+        boot=unknown
+    elif active rustsimhub-app.target && active rustsimhub-core.service && active rustsimhub-edge.service; then
+        boot=ok
+    else
+        boot=degraded
+    fi
+    read -r uptime rest < /proc/uptime
+    recover "${uptime%%.*}"
+    cat > "$runtime/status.tmp" <<JSON
+{"schema":1,"boot":"$boot","storage":"$storage","life_time_a":$life_a,"life_time_b":$life_b,"pre_eol":$eol,"free_mb":$free_mb,"write_mb":$write_mb,"read_only":$read_only,"io_errors":$errors,"last_shutdown":"$previous","shutdown_seconds":$duration,"blocked_unit":"$blocked","recovery":"$recovery","attempts":$attempts}
+JSON
+    chmod 0644 "$runtime/status.tmp"
+    mv -fT "$runtime/status.tmp" "$runtime/status.json"
+}
+
+[[ $# == 1 && $EUID == 0 && -f /usr/share/rustsimhub/ab-system.json ]]
+case "$1" in
+    shutdown) watch_shutdown ;;
+    sample) sample ;;
+    *) exit 2 ;;
+esac

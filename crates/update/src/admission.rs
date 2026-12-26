@@ -22,6 +22,7 @@ mod systemd;
 mod web_backup;
 mod web_trial;
 mod web_upload;
+pub use database::config_snapshot::{config_snapshot_command, save_config_snapshot};
 use database::Database;
 pub use programs::{
     admit_stage, Admission, SignedPrograms, SignedVersionCheck, SignedVersionReport,

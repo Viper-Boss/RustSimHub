@@ -476,6 +476,12 @@ export class ForwardingPanel {
    actions.append(pressed('编辑',event=>this.edit('rule',r,event.currentTarget)),
     pressed('复制',event=>this.edit('rule',r,event.currentTarget,true)));return row;
   }));
+  if(this.sample?.restore_rules_available===true && this.sample.enabled===false && this.view){
+   this.$('forwarding-rules').append(pressed('恢复备份规则',()=>this.action(async g=>{
+    if(!this.confirm('用本机维护快照替换现有转发规则？通道凭据保持不变，总开关保持关闭。'))return;
+    await this.mutate(g,'configure',{op:'forwarding_configure',policy:{restore_snapshot:true}},'规则已恢复，请检查规则后手动开启转发。');
+   })));
+  }
   for(const [key,rows] of [['target',channels],['rule',rules]]){
    this.$('forwarding-'+key+'-count').textContent=this.view?String(rows.length):'';
    this.$('forwarding-'+key+'-empty').hidden=!this.view||rows.length>0;

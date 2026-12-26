@@ -98,3 +98,12 @@ for (const value of [null,{},{schema:2},{schema:1,checks:[],notices:[]},{schema:
   assert.equal(CHARTS.flatMap(chart => chart.series).length,9);
 }
 console.log('device health web checks passed');
+
+{
+  const report={schema:1,age_seconds:5,last_shutdown:'incomplete',shutdown_seconds:308,life_time_a:0,life_time_b:2,pre_eol:0,blocked_unit:'private marker'};
+  const view=checkedHealth(reply(v=>{v.system_health=report;v.checks.push({id:'shutdown',area:'device',reason:'incomplete',level:'warning',value:308});}));
+  assert.match(view.storageFacts,/未知 .*10–20%.*308/);
+  assert.doesNotMatch(view.storageFacts,/private marker/);
+  assert.match(view.checks.find(c=>c.id==='shutdown').text,/308/);
+  assert.equal(checkedHealth(reply(v=>{v.system_health={...report,age_seconds:151}})).storageFacts,'');
+}

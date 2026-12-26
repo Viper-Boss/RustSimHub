@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+[Unit]
+Description=Sample PID 1 wait class during slow shutdown (diagnostics only)
+DefaultDependencies=no
+ConditionPathExists=/usr/share/rustsimhub/ab-system.json
+Before=shutdown.target
+
+[Service]
+# Do not hold up shutdown waiting for a sample. No control-bus calls or disk files.
+Type=exec
+ExecStart=/usr/local/libexec/rustsimhub-device-health shutdown
+StandardOutput=journal
+TimeoutStartSec=3
+TimeoutStopSec=1
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=12M
+TasksMax=4
+LimitCORE=0
+
+[Install]
+WantedBy=shutdown.target

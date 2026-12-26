@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+[启动健康、关机诊断和受限自愈](deliveries/device-health.md)、[A/B 回退与系统签名补丁](deliveries/ab-health-system-patch.md)、[本地配置快照与分项恢复](deliveries/device-config-snapshot.md) 已接入。NAS 状态只传脱敏字段。系统隔离测试 277 项通过。尚未在实体设备刷写、断电、回读及验收慢关机，固定里程碑 81.5%。
+
 [A/B 启动与网页升级安装](deliveries/2026-12-25-web-retention.md) 已统一存储依赖，增加双槽构建检查和旧空目录保护。Linux 系统测试 267 项通过。完整镜像实机安装和回读待验收，固定里程碑 81.5%。
 
 [家庭 SIP 座机](deliveries/console-sip-phones.md) 已实现 1 至 3 台直连、同时响铃、先接听者通话、外呼与双向语音桥接。独立 SIPp 注册、模拟三机抢接和三种宽度网页验证通过，ARM64 已构建。未部署，待实物座机和蜂窝通话验收。固定里程碑 81.5%。
