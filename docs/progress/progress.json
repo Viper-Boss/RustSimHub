@@ -7020,6 +7020,18 @@
       "evidence": [
         "docs/deliveries/console-sip-phones.md"
       ]
+    },
+    {
+      "at": "2026-12-26T07:43:54.344759+00:00",
+      "type": "state",
+      "title": "CALL-07 · 下一关卡：长通话与质量采样",
+      "detail": "已补充单路语音承载和编码观测，尚待受控通话与长时质量验收。",
+      "task_ids": [
+        "CALL-07"
+      ],
+      "evidence": [
+        "docs/deliveries/ims-observer.md"
+      ]
     }
   ],
   "team": {

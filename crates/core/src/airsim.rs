@@ -204,6 +204,50 @@ fn nas_sim(body: &mut Value, observed: Option<(u64, LineStatus)>) {
     };
 }
 
+// Only the dedicated observer can publish this file. Do not substitute IMS
+// readiness, the PCM sample rate, or the browser codec for call evidence.
+fn nas_speech(active: &mut Value) {
+    if active["state"] != "active" {
+        return;
+    }
+    let Ok(raw) = std::fs::read_to_string("/run/rustsimhub-speech/current") else {
+        return;
+    };
+    let values: Vec<_> = raw.split_whitespace().collect();
+    let [stamp, dir, mode, code] = values.as_slice() else {
+        return;
+    };
+    let Some(at) = stamp.parse::<i64>().ok().and_then(|s| s.checked_mul(1000)) else {
+        return;
+    };
+    if !(0..=5000).contains(&now_ms().saturating_sub(at)) {
+        return;
+    }
+    if !matches!(
+        (*dir, active["direction"].as_str()),
+        ("1", Some("outgoing")) | ("2", Some("incoming"))
+    ) {
+        return;
+    }
+    let bearer = match *mode {
+        "4" => "volte",
+        "7" => "vowifi",
+        "2" => "gsm",
+        "1" | "3" | "5" => "cs",
+        _ => return,
+    };
+    let codec = match *code {
+        "6" => "AMR-NB",
+        "7" => "AMR-WB",
+        "8" => "GSM-EFR",
+        "9" => "GSM-FR",
+        "10" => "GSM-HR",
+        "2" => "EVRC",
+        "4" => "EVRC-WB",
+        _ => "",
+    };
+    active["speech"] = json!({"at":at,"bearer":bearer,"codec":codec});
+}
 fn now_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -1429,11 +1473,31 @@ impl Controller {
                 );
                 let reply = match outcome {
                     Outcome::Done(mut response) => {
-                        if self.single_peer && target == "/api/status" && response.status == 200 {
+                        if self.single_peer
+                            && response.status == 200
+                            && (target == "/api/status" || target.starts_with("/api/status?ims="))
+                        {
                             response.body["pcm_rate"] = json!(pcm_rate);
                             nas_sim(&mut response.body, core.observed_sim);
                             nas_radio(&mut response.body, self.metrics.as_ref());
                             response.body["read_sync"] = json!(1);
+                            if let Some((epoch, LineStatus::Ready)) = core.observed_sim {
+                                if response.body["cellular_state"] == "registered"
+                                    && response.body["line_epoch"] == epoch
+                                {
+                                    if let Some(stats) =
+                                        self.metrics.as_ref().and_then(|m| m.lock().ok())
+                                    {
+                                        let line = rustsimhub_domain::LineEpoch(epoch);
+                                        if stats.radio(line).is_some() {
+                                            response.body["ims"] = json!(stats.ims.get(
+                                                line,
+                                                target == format!("/api/status?ims={epoch}")
+                                            ));
+                                        }
+                                    }
+                                }
+                            }
                             if let Some((epoch, LineStatus::Ready)) = core.observed_sim {
                                 if response.body["phone_number"]
                                     .as_str()
@@ -1471,6 +1535,14 @@ impl Controller {
                                 "app_storage_free_bytes",
                             ] {
                                 response.body[key] = sample[key].clone();
+                            }
+                        }
+                        if self.single_peer
+                            && response.status == 200
+                            && target == "/api/calls/status?observe=1&history=1"
+                        {
+                            if let Some(active) = response.body.get_mut("active") {
+                                nas_speech(active);
                             }
                         }
                         json!({"status": response.status, "body": response.body})

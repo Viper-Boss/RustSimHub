@@ -3159,6 +3159,15 @@ export class DeviceIntegration {
       el.classList.toggle('success',registered);
       el.classList.toggle('neutral',!registered);
     }
+    const ims = ready && registered && this.line?.ims;
+    const labelIMS = {volte:'VoLTE',vowifi:'VoWiFi',registering:'注册中',unregistered:'未注册',
+      no_imsa:'设备未提供 IMS 接口',error:'检测异常',unavailable:'已注册，语音待确认',checking:'检测中'};
+    const imsEl = $('simIms');
+    if (imsEl) {
+      const stamp = ims && ims.result !== 'checking' && Number.isFinite(ims.age_secs)
+        ? ' · ' + new Date(Date.now()-ims.age_secs*1000).toLocaleTimeString() : '';
+      imsEl.textContent = 'IMS · ' + (ims && labelIMS[ims.result] || (registered?'等待检测':'未驻网')) + stamp;
+    }
     const smsOnly = ['home-sms-only','roaming-sms-only'].includes(radio.registration);
     $('phoneLineState').textContent = roaming && !smsOnly ? '漫游中 · 通话可能收费' :
       registered && !smsOnly ? 'SIM 已注册' : label;
