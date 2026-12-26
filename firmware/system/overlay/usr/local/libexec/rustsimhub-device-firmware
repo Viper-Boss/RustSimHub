@@ -5,14 +5,31 @@
 set -eu
 LC_ALL=C
 export LC_ALL
-case ${1:-} in '') check=no;; --check) check=yes;; *) exit 2;; esac
+test "$#" -le 1 || exit 2
+case ${1:-} in
+ '') check=no;;
+ --check) check=yes;;
+ --check-installed) check=installed;;
+ *) exit 2;;
+esac
 base=$(/usr/local/libexec/rustsimhub-firmware-cache-path)
 dest=/usr/lib/firmware
-if [ ! -e "$base" ]; then
+if [ "$check" = installed ]; then
+ # Maintenance of an already provisioned slot must never fall back to
+ # extraction, populate a destination or accept a missing owner bundle.
+ /usr/local/libexec/rustsimhub-state-check --read-only
+ test "$base" = /var/cache/rustsimhub/device-firmware
+ test "$(realpath -e "$base")" = "$base"
+ test "$(realpath -e "$dest")" = "$dest"
+ request=/var/lib/rustsimhub/rustsimhub-v1/system/generic-provision.request
+ test "$(realpath -e "$request")" = "$request"
+ test "$(stat -c '%u:%g:%a:%h' "$request")" = 0:0:600:1
+ test "$(cat "$request")" = RustSimHub.GenericProvision.v1
+elif [ ! -e "$base" ]; then
  echo 'device firmware: no owner-supplied bundle; modem/Wi-Fi not provisioned'
  exit 0
 fi
-/usr/local/libexec/rustsimhub-state-check
+if [ "$check" != installed ]; then /usr/local/libexec/rustsimhub-state-check; fi
 test -d "$base"
 test ! -L "$base"
 test "$(stat -c '%u:%a' "$base")" = 0:700
@@ -21,11 +38,15 @@ test ! -L "$base/SHA256SUMS"
 test "$(stat -c '%u:%a' "$base/SHA256SUMS")" = 0:600
 # Validate EVERY name before sha256sum opens anything. Neither arbitrary paths
 # nor executable/configuration files can be smuggled into this firmware bundle.
-awk '
+awk -v mode="$check" '
+ mode == "installed" && $0 != ($1 "  " $2) { exit 1 }
  NF != 2 || length($1) != 64 || $1 ~ /[^0-9a-f]/ { exit 1 }
  $2 !~ /^(modem\.b[0-9][0-9]|modem\.mdt|mba\.mbn|wcnss\.b[0-9][0-9]|wcnss\.mdt|wlan\/prima\/WCNSS_qcom_cfg\.ini|wlan\/prima\/WCNSS_cfg\.dat|wlan\/prima\/WCNSS_qcom_wlan_nv\.bin)$/ { exit 1 }
  seen[$2]++ { exit 1 }
- END { if (!seen["modem.mdt"] || !seen["mba.mbn"] || !seen["wcnss.mdt"]) exit 1 }
+ $2 ~ /^modem\.b/ { modem++ }
+ $2 ~ /^wcnss\.b/ { wlan++ }
+ END { if (mode == "installed" && (!modem || !wlan || !seen["wlan/prima/WCNSS_qcom_wlan_nv.bin"])) exit 1
+       if (!seen["modem.mdt"] || !seen["mba.mbn"] || !seen["wcnss.mdt"]) exit 1 }
 ' "$base/SHA256SUMS"
 for dir in "$base/wlan" "$base/wlan/prima"; do
  if [ -e "$dir" ] || [ -L "$dir" ]; then
@@ -34,12 +55,31 @@ for dir in "$base/wlan" "$base/wlan/prima"; do
   test "$(stat -c '%u:%a' "$dir")" = 0:700
  fi
 done
-while read -r digest relative; do
+if [ "$check" = installed ]; then
+ test "$(stat -c '%u:%g:%a:%h' "$base/SHA256SUMS")" = 0:0:600:1
+ # No silent manifest truncation: all slot files must be accounted for.
+ actual=$(find "$base" -mindepth 1 ! -type d -printf x)
+ test "${#actual}" -eq "$(($(awk 'END { print NR }' "$base/SHA256SUMS") + 1))"
+ test ! -L "$dest/wlan"
+ test ! -L "$dest/wlan/prima"
+fi
+while read -r digest relative || [ -n "$digest" ]; do
+ if [ "$check" = installed ]; then
+  test "$(stat -c '%u:%g:%a:%h' "$base/$relative")" = 0:0:600:1
+  test -f "$dest/$relative"
+  test ! -L "$dest/$relative"
+  test "$(stat -c '%u:%g:%a:%h' "$dest/$relative")" = 0:0:600:1
+ fi
  test -f "$base/$relative"
  test ! -L "$base/$relative"
  test "$(stat -c '%u:%a' "$base/$relative")" = 0:600
 done < "$base/SHA256SUMS"
 (cd "$base" && sha256sum --status -c SHA256SUMS)
+if [ "$check" = installed ]; then
+ (cd "$dest" && sha256sum --strict --status -c "$base/SHA256SUMS")
+ echo 'device firmware: verified installed slot against owner cache; nothing changed'
+ exit 0
+fi
 if [ "$check" = yes ]; then
  echo 'device firmware: owner bundle verified; nothing changed'
  exit 0
