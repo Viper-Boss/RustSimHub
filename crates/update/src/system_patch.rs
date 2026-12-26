@@ -21,6 +21,7 @@ const LIMIT: usize = 256 * 1024;
 const UNITS: &str = "etc/systemd/system";
 const FLOOR: &str = "etc/systemd/system/.rustsimhub-patch-epoch";
 const INBOX: &str = "/run/rustsimhub-system.rshpatch";
+const HEADLESS: &str = "etc/systemd/system.conf.d/85-rustsimhub-headless.conf";
 const ORDER: &str = "etc/systemd/system/rustsimhub-ab-storage.service.d/91-early.conf";
 struct Item {
     path: &'static str,
@@ -39,6 +40,11 @@ macro_rules! overlay {
     };
 }
 const FILES: &[Item] = &[
+    overlay!(
+        "etc/systemd/system.conf.d/85-rustsimhub-headless.conf",
+        0o644,
+        None
+    ),
     Item {
         path: ORDER,
         mode: 0o644,
@@ -179,7 +185,8 @@ fn checked_parent(root: &Path, dest: &Path, create: bool) -> Result<()> {
         if !parent.try_exists().map_err(|_| Error::Io)? {
             // Only the final drop-in or wants directory may be new.
             if parent != dest.parent().ok_or(Error::Denied)?
-                || parent.parent() != Some(root.join(UNITS).as_path())
+                || (parent.parent() != Some(root.join(UNITS).as_path())
+                    && dest != root.join(HEADLESS))
                 || fs::symlink_metadata(&parent).is_ok()
             {
                 return Err(Error::Denied);
@@ -190,7 +197,7 @@ fn checked_parent(root: &Path, dest: &Path, create: bool) -> Result<()> {
             fs::create_dir(&parent).map_err(|_| Error::Io)?;
             fs::set_permissions(&parent, fs::Permissions::from_mode(0o755))
                 .map_err(|_| Error::Io)?;
-            sync(&root.join(UNITS))?;
+            sync(parent.parent().ok_or(Error::Denied)?)?;
         }
         check_dir(&parent)?;
     }
@@ -302,7 +309,7 @@ fn install(
     root: &Path,
     epoch: u64,
     changes: &[Change],
-    reload: impl Fn() -> Result<()>,
+    reload: impl Fn(bool) -> Result<()>,
 ) -> Result<()> {
     let mut applied = 0;
     let result = (|| {
@@ -315,7 +322,7 @@ fn install(
         if !plan(root)?.is_empty() {
             return Err(Error::Integrity);
         }
-        reload()?;
+        reload(true)?;
         // Commit the monotonic receipt last. Retrying an interrupted set is
         // idempotent: each target must be absent, original or exactly current.
         publish(&root.join(FLOOR), &epoch.to_be_bytes(), 0o600)
@@ -330,7 +337,7 @@ fn install(
             failed |= restored.is_err() || change.path.parent().is_none_or(|p| sync(p).is_err());
         }
         if applied > 0 {
-            failed |= reload().is_err();
+            failed |= reload(false).is_err();
         }
         return Err(if failed { Error::Io } else { error });
     }
@@ -441,6 +448,21 @@ fn reload() -> Result<()> {
     ])
 }
 
+// A config drop-in covers future boots. Also quiet the current manager before
+// the first shutdown. Reset the temporary override if the receipt fails.
+fn set_show_status(mode: &str) -> Result<()> {
+    service(&[
+        "/usr/bin/busctl",
+        "call",
+        "org.freedesktop.systemd1",
+        "/org/freedesktop/systemd1",
+        "org.freedesktop.systemd1.Manager",
+        "SetShowStatus",
+        "s",
+        mode,
+    ])
+}
+
 pub fn dispatch(args: &[String]) -> Result<()> {
     if let [command, seed, epoch, out] = args {
         if command != "make-system-patch" {
@@ -472,7 +494,10 @@ pub fn dispatch(args: &[String]) -> Result<()> {
     let changes = plan(root)?;
     if args == ["apply-system-patch"] {
         let _snapshot_lock = rustsimhub_update::admission::save_config_snapshot()?;
-        install(root, epoch, &changes, reload)?;
+        install(root, epoch, &changes, |applying| {
+            reload()?;
+            set_show_status(if applying { "no" } else { "" })
+        })?;
     }
     println!(
         "{}",
@@ -540,15 +565,48 @@ mod tests {
                     .data,
             },
         );
-        assert!(install(root, 7, &changes, || Err(Error::Denied)).is_err());
+        let actions = std::cell::RefCell::new(Vec::new());
+        assert!(install(root, 7, &changes, |apply| {
+            actions.borrow_mut().push(apply);
+            if apply {
+                Err(Error::Denied)
+            } else {
+                Ok(())
+            }
+        })
+        .is_err());
+        assert_eq!(actions.into_inner(), [true, false]);
         assert_eq!(floor(root), Ok(0));
         assert_eq!(fs::read(&old).unwrap(), b"old");
         assert!(!root.join(ORDER).exists());
+        assert!(!root.join(HEADLESS).exists());
         assert!(plan(root).is_err());
-        install(root, 7, &changes, || Ok(())).unwrap();
+        install(root, 7, &changes, |_| Ok(())).unwrap();
         assert_eq!(fs::read(old).unwrap(), saved);
         assert_eq!(floor(root), Ok(7));
         assert!(plan(root).unwrap().is_empty());
+    }
+
+    #[test]
+    fn manager_drop_in_is_narrow_and_preserves_local_policy() {
+        let dir = fixture();
+        let root = dir.path();
+        let file = root.join(HEADLESS);
+        let parent = file.parent().unwrap();
+        fs::remove_dir(parent).unwrap();
+        assert!(checked_parent(root, &parent.join("other.conf"), true).is_err());
+        let changes = plan(root).unwrap();
+        assert!(!parent.exists());
+        install(root, 8, &changes, |_| Ok(())).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"[Manager]\nShowStatus=no\n");
+        assert!(plan(root).unwrap().is_empty());
+        fs::write(&file, "[Manager]\nShowStatus=yes\n").unwrap();
+        assert!(plan(root).is_err());
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(parent).unwrap();
+        symlink(root.join(UNITS), parent).unwrap();
+        assert!(plan(root).is_err());
+        assert_eq!(floor(root), Ok(8));
     }
 
     #[test]

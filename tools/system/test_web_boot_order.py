@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import unittest
 
-from web_boot_order import MOUNT, ORDER, PROFILE, STORAGE, verify_order
+from web_boot_order import HEADLESS, verify_headless, MOUNT, ORDER, PROFILE, STORAGE, verify_order
 
 OVERLAY = PROFILE.parent / "overlay/etc/systemd/system"
 
@@ -92,8 +92,14 @@ findmnt() {
         *) exit 97;;
     esac
 }
+busctl() {
+    test "$*" = "call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager SetShowStatus s no" || exit 92
+    test ! -e fail-manager || return 1
+    touch quiet
+}
 systemctl() {
     case "$*" in
+        "show -p ShowStatus --value") if test -e quiet; then echo no; else echo yes; fi;;
         *DefaultDependencies*) echo no;;
         *Before*) echo local-fs.target;;
         *Requires*|*After*) echo "$storage";;
@@ -118,15 +124,42 @@ verify_units() { test ! -e fail; }
     def test_new_and_existing_are_idempotent_and_image_gate_rejects_drift(self):
         self.run_apply(True)
         verify_order(self.root)
+        verify_headless(self.root)
+        manager = self.root / HEADLESS
+        self.assertEqual(manager.read_bytes(), (PROFILE.parent / "overlay" / HEADLESS).read_bytes())
+        manager_inode = manager.stat().st_ino
         self.assertEqual((self.app/"web-upload-spool/inbox").stat().st_uid, 986)
         inode = self.mount.stat().st_ino
         self.run_apply(True)
         self.assertEqual(self.mount.stat().st_ino, inode)
+        self.assertEqual(manager.stat().st_ino, manager_inode)
+        self.assertTrue((self.root/"quiet").exists())
         self.order.write_text("[Unit]\n")
         with self.assertRaises(ValueError):
             verify_order(self.root)
         self.run_apply(False)
         self.assertEqual(self.order.read_text(), "[Unit]\n")
+
+    def test_manager_conflicts_and_activation_failure(self):
+        manager = self.root / HEADLESS
+        manager.parent.symlink_to(self.root)
+        self.run_apply(False)
+        self.assertFalse((self.root/manager.name).exists())
+        manager.parent.unlink()
+        manager.parent.mkdir()
+        manager.write_text("[Manager]\nShowStatus=yes\n")
+        self.run_apply(False)
+        self.assertIn("ShowStatus=yes", manager.read_text())
+        manager.unlink()
+        manager.symlink_to(self.root / "missing")
+        self.run_apply(False)
+        self.assertTrue(manager.is_symlink())
+        manager.unlink()
+        (self.root/"fail-manager").touch()
+        self.run_apply(False)
+        self.assertFalse(manager.exists())
+        self.assertFalse(self.early.exists())
+        self.assertFalse(self.mount.exists())
 
     def test_check_requires_live_bind_and_preserves_extra_preflight(self):
         self.run_apply(True)
@@ -151,6 +184,7 @@ verify_units() { test ! -e fail; }
         (self.root / "fail").touch()
         self.run_apply(False)
         self.assertTrue(self.mount.is_file())
+        self.assertFalse((self.root/HEADLESS).exists())
         self.assertFalse(self.order.exists())
         self.assertFalse(self.early.exists())
         (self.root / "fail").unlink()
@@ -182,6 +216,10 @@ verify_units() { test ! -e fail; }
                             "-d", str(self.root / "etc"), str(image), "12M"],
                            check=True, capture_output=True, timeout=20)
             subprocess.run(["e2fsck", "-fn", str(image)], check=True, capture_output=True, timeout=20)
+            manager = subprocess.check_output(
+                ["debugfs", "-R", "cat /" + str(HEADLESS.relative_to("etc")), str(image)],
+                stderr=subprocess.DEVNULL, timeout=15)
+            self.assertEqual(manager, (PROFILE.parent / "overlay" / HEADLESS).read_bytes())
             for relative, template in ORDER.items():
                 out = subprocess.run(["debugfs", "-R", "cat /systemd/system/" + relative, str(image)],
                                      check=True, capture_output=True, timeout=15)
