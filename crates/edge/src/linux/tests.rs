@@ -509,6 +509,57 @@ fn additional_origins_are_exact_unique_bounded_and_omitted_when_empty() {
 }
 
 #[tokio::test]
+async fn wifi_authority_follows_only_this_socket_and_expires_with_its_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut a = app(dir.path().join("core.sock"));
+    let dns = "stick.local:8443";
+    let usb = "10.55.0.2:8443";
+    let old = "192.168.7.12:8443";
+    assert!(listeners::daily(dns));
+    assert!(!listeners::daily(usb));
+    a.origins = listeners::fixed_origins(
+        &[dns, usb, old].map(|host| (format!("https://{host}").into(), host.into())),
+    );
+    let base = Router::new()
+        .route("/api/v2", post(|| async { "ok" }))
+        .layer(middleware::from_fn_with_state(a.clone(), boundary))
+        .with_state(a);
+    let check = |router: Router, host: &str, origin: &str| {
+        let req = request(&format!("https://{origin}"), host, vec![]);
+        async move { router.oneshot(req).await.unwrap().status() }
+    };
+    assert_eq!(check(base.clone(), old, old).await, StatusCode::FORBIDDEN);
+    for i in 1..=12 {
+        let new = format!("172.16.{i}.47:8443");
+        let lease = Arc::new(listeners::wifi_origin(new.parse().unwrap()));
+        let router = base.clone().layer(axum::Extension(Arc::downgrade(&lease)));
+        for host in [dns, usb, &new] {
+            assert_eq!(check(router.clone(), host, host).await, StatusCode::OK);
+        }
+        for (host, origin) in [
+            (old, old),
+            (dns, new.as_str()),
+            (&new, dns),
+            (&new, old),
+            ("172.16.1.47:8444", "172.16.1.47:8444"),
+            ("else.local:8443", "else.local:8443"),
+        ] {
+            assert_eq!(
+                check(router.clone(), host, origin).await,
+                StatusCode::FORBIDDEN
+            );
+        }
+        assert_eq!(check(base.clone(), &new, &new).await, StatusCode::FORBIDDEN);
+        drop(lease);
+        assert_eq!(
+            check(router.clone(), &new, &new).await,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(check(router, dns, dns).await, StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
 async fn host_selects_an_accepted_origin_and_the_origin_header_must_match_that_host() {
     let dir = tempfile::tempdir().unwrap();
     let mut a = app(dir.path().join("core.sock"));
