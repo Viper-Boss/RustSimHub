@@ -4,6 +4,9 @@ set -eu
 test "$#" = 0
 if test -f /usr/share/rustsimhub/ab-system.json &&
    test -f /var/lib/rustsimhub/rustsimhub-v1/system/generic-provision.request; then
+    test ! -L /usr/share/rustsimhub/ab-system.json
+    test ! -L /var/lib/rustsimhub/rustsimhub-v1/system/generic-provision.request
+    test ! -L /var/cache/rustsimhub
     printf '%s\n' /var/cache/rustsimhub/device-firmware
 else
     printf '%s\n' /var/lib/rustsimhub/.private-firmware
