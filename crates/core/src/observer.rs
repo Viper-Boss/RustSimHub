@@ -13,11 +13,14 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 #[cfg(test)]
 pub(crate) mod checks;
 pub(crate) mod gnss;
+pub(crate) mod ims;
 mod sources;
 mod watch;
 use sources::Sources;
 #[derive(Default, Clone, serde::Serialize)]
 pub(crate) struct Stats {
+    #[serde(skip)]
+    pub(crate) ims: ims::Cache,
     pub subscriptions: bool,
     pub reconciliations: u64,
     pub signals: u64,
@@ -446,6 +449,7 @@ impl Stable {
 async fn invalidate(store: &Handle, backend: String, metrics: &Metrics) {
     metric(metrics, |stats| {
         stats.own_number = None;
+        stats.ims.clear();
         stats.radio = None;
         stats.gnss_source = None;
     });
@@ -529,6 +533,7 @@ async fn reconcile(
     if !ready {
         metric(metrics, |stats| {
             stats.own_number = None;
+            stats.ims.clear();
             stats.radio = None;
         });
         if let Some(b) = context.bindings {
@@ -700,6 +705,7 @@ async fn reconcile(
                     .as_ref()
                     .is_none_or(|sample| sample.seen <= seen)
             {
+                stats.ims.observe(view.line, &radio);
                 stats.radio = (radio != Radio::default()).then(|| RadioSample {
                     line: view.line,
                     seen,

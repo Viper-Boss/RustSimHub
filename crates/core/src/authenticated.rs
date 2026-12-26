@@ -401,6 +401,7 @@ fn line_status_response(
                 .and_then(|radio| serde_json::to_value(radio).ok())
             {
                 value["radio"] = radio;
+                value["ims"] = serde_json::json!(stats.ims.get(line.line, false));
             }
         }
     }

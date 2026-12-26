@@ -1,0 +1,11 @@
+[Unit]
+Description=RustSimHub local IMS observation
+[Socket]
+ListenStream=/run/rustsimhub-ims.sock
+SocketMode=0660
+SocketGroup=rustsimhub-core
+Accept=yes
+MaxConnections=1
+RemoveOnStop=yes
+[Install]
+WantedBy=sockets.target

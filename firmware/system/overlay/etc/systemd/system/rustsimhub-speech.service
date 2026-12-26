@@ -1,0 +1,19 @@
+[Unit]
+Description=Read-only QMI voice bearer and speech codec observer
+After=ModemManager.service
+[Service]
+Type=simple
+ExecStart=/usr/local/libexec/rustsimhub-speech
+Restart=always
+RestartSec=15
+DynamicUser=yes
+RuntimeDirectory=rustsimhub-speech
+RuntimeDirectoryMode=0755
+NoNewPrivileges=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_QIPCRTR
+CapabilityBoundingSet=
+[Install]
+WantedBy=multi-user.target
