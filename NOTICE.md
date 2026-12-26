@@ -1,5 +1,7 @@
 # 来源与许可
 
+家庭 SIP 座机的协议摘要认证使用 digest_auth 0.3.1（MIT），许可见 licenses/digest_auth-0.3.1-MIT.txt。
+
 RustSimHub 的新增源码使用 AGPL-3.0-only；详见 LICENSE。
 
 2026-10-23 联通语音适配参考 AirSimHub 固定提交

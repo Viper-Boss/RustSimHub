@@ -220,6 +220,11 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
     ...updateRetention(current)};
  }
+ case 'sip_status':return {count:consoleData.sipCount||0,registered:consoleData.sipCount?5:0,address:consoleData.sipCount?'192.168.1.49':null};
+ case 'sip_configure':
+  assert.ok([0,1,2,3].includes(c.count));
+  consoleData.sipCount=c.count;
+  return {count:c.count,passwords:Array.from({length:c.count},(_,i)=>('fixture'+i).repeat(3))};
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};
   return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false,apply_unconfirmed:mode==='usb-guarded'};

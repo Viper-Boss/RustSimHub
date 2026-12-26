@@ -1,0 +1,27 @@
+# 棒子直连家庭 SIP 座机
+
+源码提交 `81645e220be6b3835a4ed9250f161ac617250593`。参考 NasSimHub 的家庭分机和选线方式，棒子直接负责注册、群响、抢接与语音，无需常开 NAS 或单独部署交换机。[话机选型与配置](../SIP-HOME-PHONES.md)
+
+## 本轮实现
+
+- 所有者在「设置 → 家庭座机 · SIP」启用 1 至 3 台座机，分机号 201 至 203。默认关闭，仅在 Wi-Fi 私网地址和直连子网提供 UDP 5060。分机密码独立生成，网页仅在创建时返回。重新生成后旧分机失效。关闭服务会撤销网关授权。
+- SIP Digest 支持 SHA-256 与 MD5，使用带时限的单次质询。注册和外呼均须验证。仅经已注册的来源发起外呼，使用 `9` 或 `*1*` 前缀。内部控制请求不能从网页提交。
+- 来电发给全部已注册分机。首个有效应答竞争现有蜂窝租约，取消其他分机的振铃。对迟到的成功应答发送 ACK 和 BYE。外呼 INVITE 重传不重复拨号。SIP 不占用未接听来电，未取得控制权时不能结束网页或其他客户端的通话。
+- RTP 与 PCM 双向转换，支持 8 kHz G.711 A 律和 μ 律、电话事件去重及媒体租约检查。仅接收获胜分机协商的地址和端口。语音未加密，限可信局域网。单 SIM 单通话，本轮不含内线互拨和转接。
+
+## 验证记录
+
+- `cargo test --locked --offline -p rustsimhub-core -p rustsimhub-edge -p rustsimhub-wire --features rustsimhub-edge/airsim-voble` 通过 535 项，默认忽略 7 项。Core 用模拟调制解调器验证所有者权限、配置重载、抢接、无权发按键和挂机、重置与关闭。
+- `cargo test --locked --offline -p rustsimhub-edge sip_three_udp_phones` 额外连续通过 3 轮。三台回环 UDP 话机分别注册，202 先接、201 迟到，验证 201、203 停响、仅一次接听、双向非静音 PCM/RTP、按键重传去重、跨分机挂机拒绝，以及外呼重传、接通和挂机。此测试使用模拟 Core 与 PCM 工作进程。
+- `cargo test --locked --offline -p rustsimhub-edge sip_sipp_register -- --ignored` 单独运行了默认忽略项中的一项，独立 SIPp 3.7.7 客户端完成注册。未用 SIPp 测试真实呼叫。
+- `cargo fmt --all -- --check`、`cargo check --offline --locked -p rustsimhub-core --no-default-features`、`cargo clippy --workspace --locked --all-targets --all-features --offline -- -D warnings` 通过。依赖 proc-macro-error2 2.0.1 有未来版本兼容提示。
+- `cargo build --locked --offline --release --target aarch64-unknown-linux-gnu --jobs 2 -p rustsimhub-core -p rustsimhub-edge --features rustsimhub-edge/airsim-voble,rustsimhub-core/disable-opensource-notice` 完成，两份 ELF 均为 ARM64。
+- `RSH_WORKSPACE_ONLY=1 RSH_WORKSPACE_WIDTHS=320,390,1440 node tools/test-web-console-browser.mjs` 使用独立 Edge 浏览器和模拟后端，三个宽度均通过开启、注册状态、隐藏密码、关闭及布局检查。
+
+## 未验收
+
+未签名、未写设备、未拨真实号码。下一步用有通话能力的棒子和标准 SIP 话机测试同网段注册、来电轮流抢接、双向听音、语音菜单、多轮挂机重拨、与网页通话互斥和换网重注册。固定里程碑保持 81.5%。
+
+## 同步 IMS 主线后的复查
+
+合入 #361 的 IMS 与语音观测，保留两项功能和各自的交付记录。注册和呼叫均用 digest_auth 0.3.1 计算 SIP 质询响应，保留一次性质询、来源限制、协商算法限制和恒定时间比较。复跑上述三个包的测试通过 536 项，默认忽略 7 项。另行运行独立 SIPp 注册通过，三包全目标严格 Clippy 通过。固件实机安装和话机听音分别记录。

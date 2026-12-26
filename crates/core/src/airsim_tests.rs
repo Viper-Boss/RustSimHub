@@ -1749,3 +1749,75 @@ async fn nas_gets_each_message_once_across_reboots_card_swaps_and_time_offline()
     let both = [undated("u1"), undated("u2")];
     assert_eq!(f.nas_list().await, both);
 }
+
+#[tokio::test]
+async fn sip_owner_rekey_restart_and_first_answer_hold_the_only_lease() {
+    let f = fixture();
+    let open = || sip::Phones::open(&f.state, f.calls.clone()).unwrap();
+    let s = open();
+    let configure = |count| AuthCommand::SipConfigure {
+        token: f.owner.clone(),
+        count,
+    };
+    let req = |generation: &str, extension, action: &str, call: &str, value: &str| {
+        AuthCommand::SipAgent {
+            generation: generation.into(),
+            extension,
+            action: action.into(),
+            call: call.into(),
+            value: value.into(),
+            registered: 7,
+            address: "192.168.1.1".into(),
+        }
+    };
+    assert!(s
+        .run(
+            &f.auth,
+            AuthCommand::SipConfigure {
+                token: "0".repeat(64),
+                count: 3
+            }
+        )
+        .is_err());
+    let first = s.run(&f.auth, configure(3)).unwrap();
+    assert_ne!(first["passwords"][0], first["passwords"][1]);
+    let s = open();
+    let cfg = s.run(&f.auth, req("", 0, "poll", "", "")).unwrap();
+    assert_eq!(first["passwords"], cfg["passwords"]);
+    let g = cfg["generation"].as_str().unwrap();
+    let act = |ext, op| s.run(&f.auth, req(g, ext, op, "call-1", ""));
+    f.calls.ring("call-1");
+    assert!(act(201, "media").is_err());
+    assert!(act(202, "answer").is_ok());
+    assert!(act(201, "answer").is_err());
+    assert!(act(203, "hangup").is_err());
+    assert!(act(203, "media").is_err());
+    assert!(act(202, "media").is_ok());
+    assert!(s.run(&f.auth, configure(0)).is_err());
+    assert!(act(202, "hangup").is_ok());
+    assert!(s.run(&f.auth, req(g, 201, "dial", "", "12345")).is_ok());
+    f.calls.set("call-2", 4);
+    assert!(s.run(&f.auth, req(g, 202, "digit", "call-2", "1")).is_err());
+    assert!(s.run(&f.auth, req(g, 201, "digit", "call-2", "1")).is_ok());
+    assert!(s.run(&f.auth, req(g, 201, "hangup", "call-2", "")).is_ok());
+    assert!(s
+        .run(
+            &f.auth,
+            AuthCommand::SipStatus {
+                token: f.owner.clone()
+            }
+        )
+        .unwrap()
+        .get("passwords")
+        .is_none());
+    assert_ne!(
+        s.run(&f.auth, configure(1)).unwrap()["passwords"][0],
+        first["passwords"][0]
+    );
+    assert!(act(201, "answer").is_err());
+    s.run(&f.auth, configure(0)).unwrap();
+    assert_eq!(
+        open().run(&f.auth, req("", 0, "poll", "", "")).unwrap()["disabled"],
+        true
+    );
+}

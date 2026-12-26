@@ -94,7 +94,7 @@ async fn preface<R: AsyncRead + Unpin>(reader: &mut R) -> Option<String> {
 
 /// Pair averaging for 16→8 kHz; bounded linear interpolation for 8→16 kHz.
 /// 16 kHz is byte-exact passthrough. No allocation depends on remote lengths.
-fn convert(input: &[u8], from: u32, to: u32) -> Option<Vec<u8>> {
+pub(in crate::linux) fn convert(input: &[u8], from: u32, to: u32) -> Option<Vec<u8>> {
     if !matches!(from, 8_000 | 16_000)
         || !matches!(to, 8_000 | 16_000)
         || input.len() != (from as usize / 50) * 2
@@ -596,20 +596,11 @@ async fn write_downlink<W: AsyncWrite + Unpin>(
     }
 }
 
-async fn relay(
+pub(in crate::linux) async fn worker_stream(
     app: &App,
-    mut phone: impl PhoneStream,
     opened: &Value,
-    trace: &mut Trace,
-    local: bool,
-) -> Option<()> {
-    trace.phase = "worker_endpoint";
-    let rate = opened["pcm_rate"]
-        .as_u64()
-        .filter(|r| matches!(r, 8_000 | 16_000))? as u32;
-    let skip = opened["uplink_skip_bytes"]
-        .as_u64()
-        .filter(|n| *n < rate as u64 / 50 * 2)? as usize;
+    mut phase: impl FnMut(&'static str),
+) -> Option<tokio::net::UnixStream> {
     let session = opened["session"].as_str()?;
     if !rustsimhub_media::worker::session_id(session) {
         return None;
@@ -618,7 +609,7 @@ async fn relay(
         serde_json::from_value(opened["credentials"].clone()).ok()?;
     let (path, uid) = app.media.as_ref()?.pcm_endpoint()?;
     super::super::socket_safe(&path, uid).ok()?;
-    trace.phase = "worker_connect";
+    phase("worker_connect");
     let mut media = timeout(Duration::from_secs(1), UnixStream::connect(path))
         .await
         .ok()?
@@ -636,7 +627,7 @@ async fn relay(
     if hello.len() > 2048 {
         return None;
     }
-    trace.phase = "worker_hello";
+    phase("worker_hello");
     timeout(Duration::from_secs(1), async {
         media.write_u32(hello.len() as u32).await?;
         media.write_all(&hello).await?;
@@ -648,6 +639,24 @@ async fn relay(
     .await
     .ok()?
     .ok()?;
+    Some(media)
+}
+
+async fn relay(
+    app: &App,
+    mut phone: impl PhoneStream,
+    opened: &Value,
+    trace: &mut Trace,
+    local: bool,
+) -> Option<()> {
+    trace.phase = "worker_endpoint";
+    let rate = opened["pcm_rate"]
+        .as_u64()
+        .filter(|r| matches!(r, 8_000 | 16_000))? as u32;
+    let skip = opened["uplink_skip_bytes"]
+        .as_u64()
+        .filter(|n| *n < rate as u64 / 50 * 2)? as usize;
+    let media = worker_stream(app, opened, |p| trace.phase = p).await?;
     if local {
         // The sidecar reports ready to iOS only after the real media worker accepted.
         timeout(IO_WAIT, phone.write_all(READY)).await.ok()?.ok()?;

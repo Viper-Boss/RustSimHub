@@ -16,6 +16,69 @@ import { EventSync } from '/event-sync.js';
 import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal, apWifiScanJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
+
+function bindSipPhones({ $, auth, signedIn, busy }) {
+  const state=$('sip-state'), create=$('sip-create'), off=$('sip-off'), count=$('sip-count'), refresh=$('sip-read');
+  let epoch=0, enabled=false, pending=false, timeout;
+  function hide() {
+    clearTimeout(timeout);
+    $('sip-secrets').textContent='';
+    $('sip-keys').hidden=true;
+  }
+  function reset() {
+    epoch++;
+    pending=enabled=false;
+    hide();
+    $('sip-server').textContent=$('sip-phones').textContent='—';
+    state.textContent='登录后读取状态。';
+    count.disabled=create.disabled=refresh.disabled=off.hidden=true;
+    create.textContent='开启并生成账号';
+  }
+  async function load(change) {
+    if (!signedIn() || pending) return;
+    if (change!==undefined) {
+      if (busy()) { state.textContent='请先结束通话。'; return; }
+      if (enabled && !window.confirm(change ? '将更换全部分机密码，原话机需要重新配置。继续吗？' : '关闭后所有分机都会失效。继续吗？')) return;
+      hide();
+    }
+    const current=epoch;
+    pending=true;
+    refresh.disabled=count.disabled=create.disabled=off.disabled=true;
+    state.textContent='正在读取…';
+    try {
+      if (change!==undefined) {
+        const r=await auth({op:'sip_configure',count:change});
+        if (current!==epoch || !signedIn()) return;
+        if (change) {
+          $('sip-secrets').textContent=r.passwords.map((p,i)=>String(201+i)+'  '+p).join('\n');
+          $('sip-keys').hidden=false;
+          timeout=setTimeout(hide,120000);
+        }
+      }
+      const s=await auth({op:'sip_status'});
+      if (current!==epoch || !signedIn()) return;
+      enabled=s.count>0;
+      if (!enabled) hide();
+      if (enabled) count.value=String(s.count);
+      $('sip-server').textContent=s.address ? s.address+':5060' : '—';
+      $('sip-phones').textContent=Array.from({length:s.count},(_,i)=>String(201+i)+((s.registered & (1<<i))?' 已注册':' 离线')).join(' · ') || '未开启';
+      state.textContent=!enabled?'家庭座机已关闭。':s.address?'已开启。配置话机后刷新状态即可查看注册结果。':'等待 Wi-Fi 上的 SIP 服务，稍后请刷新状态。';
+      create.textContent=enabled?'重新生成全部密码':'开启并生成账号';
+      off.hidden=!enabled;
+      off.disabled=create.disabled=count.disabled=false;
+    } catch {
+      if (current===epoch) state.textContent='未确认座机状态。请刷新核对，修改设置需所有者近期登录且无座机通话。';
+    } finally {
+      if (current===epoch) pending=refresh.disabled=false;
+    }
+  }
+  $('sip-hide').addEventListener('click', hide);
+  refresh.addEventListener('click',()=>void load());
+  create.addEventListener('click',()=>void load(Number(count.value)));
+  off.addEventListener('click',()=>void load(0));
+  return {read:()=>load(),reset};
+}
+
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
 import { NknProductPanel, nknJournal } from '/nkn-product.js';
 import { ClientsPanel } from '/clients.js';
@@ -542,6 +605,7 @@ export class DeviceIntegration {
         await this.api.loginApproved();
       }
     });
+    this.sip = bindSipPhones({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, busy:()=>this.phoneBusy() });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
       document, getToken: () => this.api.token, getDevicePin: () => this.real ? this.api.pin : null, request: command => this.api.auth(command),
@@ -969,6 +1033,7 @@ export class DeviceIntegration {
       this.clearPrepaid();
       this.clearSimPin();
       this.resetWifiEntry();
+      this.sip.reset();
       this.usbShare.reset();
       this.smsReview = null;
       this.smsRead.clear();
@@ -2125,8 +2190,9 @@ export class DeviceIntegration {
     if (this.activePage === 'account' && page !== 'account' && this.configurationEnabled) {
       void this.setConfiguration(false);
     }
-    if (this.activePage === 'settings' && page !== 'settings') this.usbShare.suspend();
+    if (this.activePage === 'settings' && page !== 'settings') { this.sip.reset(); this.usbShare.suspend(); }
     if (page === 'settings') {
+      void this.sip.read();
       void this.usbShare.read();
       void this.readPrepaid();
     }
@@ -2189,7 +2255,7 @@ export class DeviceIntegration {
     if (this.activePage === 'forwarding') reads.push(this.forwardPanel.refresh());
     if (this.activePage === 'events') reads.push(this.readDeviceEvents());
     if (this.activePage === 'gnss') reads.push(this.readGnss());
-    if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid());
+    if (this.activePage === 'settings') reads.push(this.usbShare.read(), this.readPrepaid(), this.sip.read());
     if (this.activePage === 'overview') reads.push(this.readPrepaid(), this.readForwardingHealth(true));
     if (this.activePage === 'network') reads.push(this.readSavedWifiCapability());
     if (this.activePage === 'sim') {
