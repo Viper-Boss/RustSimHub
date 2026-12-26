@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T04:50:41.473393+00:00",
+  "updated_at": "2026-12-26T05:29:11.985976+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -6911,6 +6911,18 @@
       ],
       "evidence": [
         "docs/deliveries/2026-12-25-web-retention.md"
+      ]
+    },
+    {
+      "at": "2026-12-26T05:29:11.985976+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "日常控制台保留密码登录，固定 30 天免输入。电话页收起次要操作，首页转发状态遇短暂故障只补查一次。浏览器模拟通过，未部署。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-daily-login-phone.md"
       ]
     }
   ],
