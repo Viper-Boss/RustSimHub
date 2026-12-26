@@ -258,6 +258,7 @@ export class CallRecorder {
     this.closePlayer(false);
     this.playing = {id:row.id,url:this.env.URL.createObjectURL(sound),ready:false};
     const opened = this.playing;
+    this.$('recordingCard').open = true; // Keep resumed playback controls visible after a reload.
     this.$('recordingPlayback').hidden = false;
     this.$('recordingTitle').textContent = `${row.number || '号码未知'} · ${new Date(row.started).toLocaleString('zh-CN')}`;
     player.src = opened.url;

@@ -537,6 +537,32 @@ console.log('PASS slow refresh cannot override phone state or discard a forwardi
   await ui.readForwardingHealth();
   assert.equal(state(),'读取失败');
   assert.doesNotMatch(detail(),/private/);
+  const flushRetry=async pending=>{
+    await new Promise(resolve=>setImmediate(resolve));
+    const retry=[...timers].find(([,item])=>item.ms===750);
+    assert.ok(retry);
+    timers.delete(retry[0]); retry[1].cb();
+    await pending;
+  };
+  let tries=0;
+  ui.api.auth=async ({op})=>{
+    assert.equal(op,'forwarding_status');
+    if (++tries===1) throw Object.assign(Error(),{coreCode:'busy'});
+    return good;
+  };
+  await flushRetry(ui.readForwardingHealth());
+  assert.equal(tries,2); assert.equal(state(),'运行中');
+  ui.api.auth=async ()=>{tries++;throw Object.assign(Error(),{status:503});};
+  await flushRetry(ui.readForwardingHealth());
+  assert.equal(tries,4); assert.equal(state(),'暂未更新'); assert.ok(!healthy());
+  const interrupted=ui.readForwardingHealth();
+  await new Promise(resolve=>setImmediate(resolve));
+  ui.resetForwardingHealth();
+  await flushRetry(interrupted);
+  assert.equal(tries,5); assert.equal(state(),'待刷新');
+  ui.api.auth=async ()=>{tries++;throw Object.assign(Error(),{coreCode:'denied'});};
+  await ui.readForwardingHealth();
+  assert.equal(tries,6); assert.match(detail(),/权限/);
 }
 console.log('PASS manual forwarding check distinguishes verified service, unknown receipts and expiry');
 

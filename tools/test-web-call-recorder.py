@@ -24,7 +24,7 @@ def part(pattern):
 
 PAGE = '<!doctype html><meta charset="utf-8"><title>t</title><main>' + ''.join((
     part(r'<button[^>]*id="recordToggle".*?</button>'), part(r'<p id="recordState".*?</p>'),
-    part(r'<article[^>]*id="recordingCard".*?</article>'))) + '</main><script type="module" src="/boot.js"></script>'
+    part(r'<details[^>]*id="recordingCard".*?</details>'))) + '</main><script type="module" src="/boot.js"></script>'
 BOOT = r'''
 import {CallRecorder} from '/call-recorder.js';
 import {AudioLink} from '/media.js';
@@ -57,6 +57,10 @@ def serve(route):
 def boot(page):
     page.goto(ORIGIN + '/')
     page.wait_for_function('()=>window.booted')
+    card = page.locator('#recordingCard')
+    assert not card.evaluate('node=>node.open')
+    card.locator('summary').click()
+    assert card.evaluate('node=>node.open')
 
 
 def record(page, seconds, end='hangup()'):
@@ -125,6 +129,7 @@ def main():
         page.wait_for_function('()=>window.booted')
         page.wait_for_function('at=>!recordingPlayer.paused&&recordingPlayer.currentTime>at', arg=at)
         assert player.evaluate('e=>e.currentTime') < at + 3
+        expect(page.locator('#recordingClose')).to_be_visible()
         page.locator('#recordingClose').click()
         page.reload()
         page.wait_for_function('()=>window.booted')

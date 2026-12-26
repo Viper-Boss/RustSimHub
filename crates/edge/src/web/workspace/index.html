@@ -75,19 +75,12 @@
       <label class="field-label" for="loginUsername">用户名<input name="username" id="loginUsername" autocapitalize="off" spellcheck="false" autocomplete="username" maxlength="32" required></label>
       <label class="field-label" for="loginPassword">密码<input name="password" id="loginPassword" type="password" autocomplete="current-password" maxlength="64" required></label>
       <button class="button primary full-width" id="passwordLogin" type="submit" disabled>登录设备</button>
+      <p class="muted-copy">此浏览器 30 天内免登录，主动退出后失效。</p>
     </form>
-    <button class="button secondary full-width" type="button" id="browserLogin" disabled>使用已批准浏览器登录</button>
     <p id="firstOwnerUsb" hidden>请在可信的 <a href="http://10.55.0.2/">USB 首次设置</a>中创建所有者并连接 Wi-Fi。</p>
     <details class="login-advanced" id="firstOwnerDetails" hidden><summary>使用临时设置码</summary><form id="ownerSetupForm">
       <label class="field-label">临时设置码<input id="setupCode" type="password" autocomplete="off" maxlength="64" required></label>
       <button class="button secondary full-width" id="setupOwner" disabled>初始化第一个所有者</button></form></details>
-    <details class="login-advanced" id="browserPairDetails" hidden><summary>申请客户端配对</summary>
-      <p>请从设备所有者、可信 USB 或 CLI 获取设备公钥。提交后由所有者在“访问与安全”中批准。</p>
-      <form id="browserPairForm"><label class="field-label">已核对的设备公钥<input id="pairPin" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
-        <label class="check-label"><input type="checkbox" id="pairWriteScope">同时申请短信发送、通话控制和音频权限</label>
-        <button class="button secondary full-width" id="requestPairing" disabled>提交配对申请</button></form>
-      <p id="pairResult" role="status"></p><details><summary>显示此浏览器公钥</summary><pre id="pairBrowserKey" class="raw-output">—</pre></details>
-    </details>
   </section>
 </main>
 <div class="app-shell" hidden>
@@ -491,49 +484,51 @@
 
     <!-- PHONE -->
     <section class="page" id="page-phone">
-      <div class="page-heading"><div><h1>电话</h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" id="phone-refresh">刷新电话</button></div></div>
-      <aside id="quickContacts" class="card" aria-label="常用联系人">
-        <div class="card-head"><h3>常用联系人</h3><button type="button" id="editContact" class="text-link" aria-expanded="false">管理联系人</button></div>
-        <div id="favoriteContacts"></div>
-        <div id="contactEditor" hidden>
-          <p class="muted-copy">仅保存在此浏览器，按设备区分。共用电脑请谨慎保存。点击联系人只填入号码。</p>
-          <div class="contact-editor"><input id="contactName" maxlength="24" placeholder="联系人姓名" aria-label="联系人姓名" autocomplete="off">
-          <input id="contactTel" type="tel" maxlength="32" placeholder="电话号码（可带区号）" aria-label="联系人号码" autocomplete="off">
-          <button type="button" id="saveFavorite" class="button primary">保存并收藏</button></div>
-          <div id="contactRows"></div>
-        </div>
-      </aside>
+      <div class="page-heading"><div><h1>电话</h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" id="phone-refresh">刷新</button></div></div>
       <div class="phone-layout">
-        <article class="card dialer-card">
-          <label class="dialer-display" for="phone-number">
-            <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
-            <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
-          </label>
-          <p id="dialRegion" class="muted-copy" hidden></p>
-          <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘" role="group">
-            <div class="dialer-keys">
-              <button type="button" data-key="1">1</button><button type="button" data-key="2">2<small aria-hidden="true">ABC</small></button><button type="button" data-key="3">3<small aria-hidden="true">DEF</small></button>
-              <button type="button" data-key="4">4<small aria-hidden="true">GHI</small></button><button type="button" data-key="5">5<small aria-hidden="true">JKL</small></button><button type="button" data-key="6">6<small aria-hidden="true">MNO</small></button>
-              <button type="button" data-key="7">7<small aria-hidden="true">PQRS</small></button><button type="button" data-key="8">8<small aria-hidden="true">TUV</small></button><button type="button" data-key="9">9<small aria-hidden="true">WXYZ</small></button>
-              <button type="button" data-key="*">*</button><button type="button" data-key="0">0</button><button type="button" data-key="#">#</button>
-            </div>
-            <div class="dialer-tones" aria-label="扩展通话按键" role="group">
-              <button class="dtmf-extra" type="button" data-key="A">A</button><button class="dtmf-extra" type="button" data-key="B">B</button><button class="dtmf-extra" type="button" data-key="C">C</button><button class="dtmf-extra" type="button" data-key="D">D</button>
-            </div>
-            <div class="dialer-actions">
-              <button class="dial-secondary dial-plus" type="button" data-key="+" aria-label="添加国际区号加号">+</button>
-              <div class="dialer-primary">
-                <button class="call-button" id="phone-dial" type="button" aria-label="拨号"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>拨号</button>
+        <div class="phone-dial-stack">
+          <article class="card dialer-card">
+            <label class="dialer-display" for="phone-number">
+              <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
+              <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
+            </label>
+            <p id="dialRegion" class="muted-copy" hidden></p>
+            <div class="dialer-grid" id="c-ph-keys" aria-label="拨号键盘" role="group">
+              <div class="dialer-keys">
+                <button type="button" data-key="1">1</button><button type="button" data-key="2">2<small aria-hidden="true">ABC</small></button><button type="button" data-key="3">3<small aria-hidden="true">DEF</small></button>
+                <button type="button" data-key="4">4<small aria-hidden="true">GHI</small></button><button type="button" data-key="5">5<small aria-hidden="true">JKL</small></button><button type="button" data-key="6">6<small aria-hidden="true">MNO</small></button>
+                <button type="button" data-key="7">7<small aria-hidden="true">PQRS</small></button><button type="button" data-key="8">8<small aria-hidden="true">TUV</small></button><button type="button" data-key="9">9<small aria-hidden="true">WXYZ</small></button>
+                <button type="button" data-key="*">*</button><button type="button" data-key="0">0</button><button type="button" data-key="#">#</button>
               </div>
-              <button class="dial-secondary" id="c-ph-back" type="button" aria-label="删除一位" title="删除一位"><svg class="i" aria-hidden="true"><use href="#i-backspace"/></svg></button>
-              <button class="dial-secondary" id="dialClear" type="button" aria-label="清空" title="清空"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+              <div class="dialer-tones" aria-label="扩展通话按键" role="group">
+                <button class="dtmf-extra" type="button" data-key="A">A</button><button class="dtmf-extra" type="button" data-key="B">B</button><button class="dtmf-extra" type="button" data-key="C">C</button><button class="dtmf-extra" type="button" data-key="D">D</button>
+              </div>
+              <div class="dialer-actions">
+                <button class="dial-secondary dial-plus" type="button" data-key="+" aria-label="添加国际区号加号">+</button>
+                <div class="dialer-primary">
+                  <button class="call-button" id="phone-dial" type="button" aria-label="拨号"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>拨号</button>
+                </div>
+                <button class="dial-secondary" id="c-ph-back" type="button" aria-label="删除一位" title="删除一位"><svg class="i" aria-hidden="true"><use href="#i-backspace"/></svg></button>
+                <button class="dial-secondary" id="dialClear" type="button" aria-label="清空" title="清空"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+              </div>
             </div>
-          </div>
-          <p id="phone-media" class="dialer-note">正在读取设备音频能力</p>
-        </article>
+            <p id="phone-media" class="dialer-note">正在读取设备音频能力</p>
+          </article>
+          <aside id="quickContacts" class="card phone-contacts" aria-label="常用联系人">
+            <div class="card-head"><h3>常用联系人</h3><button type="button" id="editContact" class="text-link" aria-expanded="false">管理联系人</button></div>
+            <div id="favoriteContacts"></div>
+            <div id="contactEditor" hidden>
+              <p class="muted-copy">仅保存在此浏览器，按设备区分。共用电脑请谨慎保存。点击联系人只填入号码。</p>
+              <div class="contact-editor"><input id="contactName" maxlength="24" placeholder="联系人姓名" aria-label="联系人姓名" autocomplete="off">
+              <input id="contactTel" type="tel" maxlength="32" placeholder="电话号码（可带区号）" aria-label="联系人号码" autocomplete="off">
+              <button type="button" id="saveFavorite" class="button primary">保存并收藏</button></div>
+              <div id="contactRows"></div>
+            </div>
+          </aside>
+        </div>
         <div class="phone-side">
           <article class="card live-phone-card" tabindex="-1" aria-label="通话控制">
-            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>通话控制</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知设置</a></div>
+            <div class="card-head"><div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg></span><h3>当前通话</h3></div><a class="text-link" id="phoneCallNotifyLink" href="#forwarding">通话通知</a></div>
             <p id="audioQuality" class="muted-copy" hidden></p>
             <div class="voice-readiness" id="voiceReadiness" role="status" hidden></div>
             <div class="phone-call-meta" id="phoneCallMeta" hidden>
@@ -550,7 +545,7 @@
                 <span id="phoneMetaAudio"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg><span id="phoneAudioUp"></span><span id="phoneAudioDown"></span></span>
               </div>
             </div>
-            <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>暂无通话信息</p>
+            <div id="phone-live"></div><p class="phone-idle"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>当前没有通话</p>
             <div class="phone-audio-actions">
               <label class="phone-mute"><input type="checkbox" id="phone-muted" aria-label="麦克风静音"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg><span>静音</span></label>
               <button class="button secondary" id="phone-connect" type="button"><svg class="i" aria-hidden="true"><use href="#i-volume"/></svg>连接声音</button>
@@ -575,7 +570,7 @@
               <div class="inline-actions phone-tone phone-tool-body"><label class="field-label">通话按键<input id="phone-tone" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="1" placeholder="0–9、*、#、A–D"></label><button class="button secondary" id="phone-tone-send" type="button">发送按键</button></div>
             </details>
             <details class="phone-disclosure phone-manual">
-              <summary>手动准备通话操作<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+              <summary>高级通话操作<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
               <div class="phone-tool-body">
                 <div class="phone-manual-fields"><label class="field-label">操作<select id="phone-manual-kind">
                   <option value="dial">拨号</option><option value="accept">接听</option><option value="reject">拒接</option><option value="hangup">挂断</option><option value="dtmf">发送按键</option>
@@ -594,23 +589,26 @@
               <div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg></span><h3>最近通话</h3></div>
               <button class="text-link" id="allCalls" type="button">全部记录 <svg class="i" aria-hidden="true"><use href="#i-chevron"/></svg></button>
             </div>
-            <div class="record-toolbar inline-actions">
-              <button class="button secondary" id="callSelect" type="button">选择多条</button>
-              <button class="button secondary" id="callAllShown" type="button" hidden>选择当前列表</button><button class="button secondary" id="callBatch" type="button" hidden>删除所选</button>
-              <button class="button secondary danger-text" id="callClear" type="button">清除已结束记录</button>
-              <button class="button secondary" id="callReconcile" type="button" hidden>刷新核对</button>
-            </div>
             <p class="record-state" id="callRecordsState" role="status"></p>
             <section id="callDetailCard" hidden><div class="inline-actions"><h4>通话详情</h4><button class="button secondary" id="callDetailClose" type="button">关闭</button></div><pre class="raw-output" id="callDetailOutput" role="status"></pre></section>
             <div id="callHistory"></div>
             <div class="inline-actions phone-history-actions">
-              <button class="button secondary list-more" id="moreCalls" type="button" hidden>加载更多通话</button><button class="button secondary" id="phone-missed-ack" type="button">确认未接来电</button>
+              <button class="button secondary list-more" id="moreCalls" type="button" hidden>加载更多通话</button>
             </div>
+            <details class="phone-disclosure phone-manage" id="phoneRecordTools">
+              <summary>管理记录<svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+            <div class="record-toolbar inline-actions">
+              <button class="button secondary" id="phone-missed-ack" type="button">确认未接来电</button>
+              <button class="button secondary" id="callSelect" type="button">选择多条</button>
+              <button class="button secondary" id="callAllShown" type="button" hidden>选择当前列表</button><button class="button secondary" id="callBatch" type="button" hidden>删除所选</button>
+              <button class="button secondary danger-text" id="callClear" type="button">清除已结束记录</button>
+              <button class="button secondary" id="callReconcile" type="button" hidden>刷新核对</button>
+              <a class="button secondary" href="#history">导入的历史记录</a>
+            </div>
+            </details>
           </article>
-          <article class="card recording-card" id="recordingCard" hidden>
-            <div class="card-head">
-              <div class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span><h3>通话录音</h3></div>
-            </div>
+          <details class="card recording-card phone-library" id="recordingCard" hidden>
+            <summary><span class="phone-panel-title"><span class="phone-panel-icon"><svg class="i" aria-hidden="true"><use href="#i-mic"/></svg></span>通话录音</span><svg class="i disclosure-arrow" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
             <p class="muted-copy">在通话中点击“开始录音”。录音只保存在此浏览器，清除网站数据会一并删除，重要内容请下载留存。</p>
             <!-- Kept outside the list, so refreshing the list never touches playback. -->
             <div id="recordingPlayback" hidden>
@@ -620,10 +618,10 @@
             </div>
             <ul id="recordingList"></ul>
             <p class="muted-copy" id="recordingEmpty"></p>
-          </article>
+          </details>
         </div>
       </div>
-      <div class="workspace-maintenance"><a class="button secondary" href="#history">导入的历史记录</a></div>
+
     </section>
 
     <!-- NETWORK -->
