@@ -4,7 +4,7 @@
 
 **把 SIM 卡留在 4G 棒子里，在浏览器里收短信、接电话。**
 
-[English](README.en.md)　·　[连接设备](#连接设备)　·　[配对 NAS](#接入-nassimhub)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
+[English](README.en.md)　·　[连接设备](#连接设备)　·　[家庭座机](docs/SIP-HOME-PHONES.md)　·　[配对 NAS](#接入-nassimhub)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
 
 [![Rust CI](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/AGPL--3.0--only-006b62.svg)](LICENSE)

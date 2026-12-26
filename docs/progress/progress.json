@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T07:08:36.545555+00:00",
+  "updated_at": "2026-12-26T07:41:50.996086+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7008,12 +7008,24 @@
       "evidence": [
         "docs/deliveries/console-public-identity.md"
       ]
+    },
+    {
+      "at": "2026-12-26T07:41:07.915686+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "家庭 SIP 座机可独立注册一至三台。三机模拟抢接、双向音频、SIPp 注册及三个宽度的设置页面验证通过，实物电话待验。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-sip-phones.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "5c5fdbe0979304572ec87618e9ba3b8c8bb47fac",
-    "generated_at": "2026-11-03T08:21:58.017633+00:00",
+    "source_revision": "7b1b6e46972e2d2d85e9768a3d16b2f643c43668",
+    "generated_at": "2026-12-26T07:41:50.996086+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7032,15 +7044,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 57099,
-            "tests": 40527,
-            "tooling": 10114,
-            "firmware": 1180
+            "product": 96706,
+            "tests": 57526,
+            "tooling": 11409,
+            "firmware": 1501
           },
-          "commits": 503,
-          "code_commits": 320,
-          "added": 115340,
-          "deleted": 3297
+          "commits": 830,
+          "code_commits": 541,
+          "added": 183786,
+          "deleted": 10435
         },
         "work": {
           "assigned_steps": 0,
@@ -7266,12 +7278,12 @@
             {
               "pr": 52,
               "head": "ce478c70b15784f043a865299c74cac7300b97ff",
-              "state": "OPEN"
+              "state": "CLOSED"
             },
             {
               "pr": 53,
               "head": "9a95b239ee5adf3eb5c7a7f9e87b72b1f1dc6efb",
-              "state": "OPEN"
+              "state": "CLOSED"
             },
             {
               "pr": 54,
@@ -7286,7 +7298,7 @@
             {
               "pr": 56,
               "head": "31ec213840566c8715b741bcb318943169f8196a",
-              "state": "OPEN"
+              "state": "CLOSED"
             },
             {
               "pr": 57,
@@ -7351,7 +7363,7 @@
             {
               "pr": 69,
               "head": "803501e2dca59dc388446426010ddaed3201dcd1",
-              "state": "OPEN"
+              "state": "CLOSED"
             },
             {
               "pr": 70,
@@ -7522,6 +7534,411 @@
               "pr": 192,
               "head": "e05ca7ec91df39c5a2d59df5c8853ce0a36411b7",
               "state": "MERGED"
+            },
+            {
+              "pr": 198,
+              "head": "32d340f9701cb73d36fbdc443bfcf6ef7c08ff6a",
+              "state": "MERGED"
+            },
+            {
+              "pr": 201,
+              "head": "14584500bebb11e93fd3d02526e4b6657deda93a",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 205,
+              "head": "c3a67120cb91f8c6095579a89764466a101d9433",
+              "state": "MERGED"
+            },
+            {
+              "pr": 208,
+              "head": "66b2cfff2a57566efc36a0ea894af7f04d4a91a3",
+              "state": "MERGED"
+            },
+            {
+              "pr": 214,
+              "head": "ccd128d19ecd83931f53f5bb68fa6c01ad62bf88",
+              "state": "MERGED"
+            },
+            {
+              "pr": 217,
+              "head": "d6905e775d624d28b9b7db150f5f8bbd74a03bd0",
+              "state": "MERGED"
+            },
+            {
+              "pr": 218,
+              "head": "ee379410ef81ba4102504db6e7425e4438e21d37",
+              "state": "MERGED"
+            },
+            {
+              "pr": 219,
+              "head": "f2940a8926f958d94ca5e23e3802dbf92dc68899",
+              "state": "MERGED"
+            },
+            {
+              "pr": 220,
+              "head": "377f33da8d0c970bcc07f8c8ab0f5babe2c63e81",
+              "state": "MERGED"
+            },
+            {
+              "pr": 221,
+              "head": "1e3de57b6864aa44d1ba9fe1a0db342efe075663",
+              "state": "MERGED"
+            },
+            {
+              "pr": 222,
+              "head": "798f238f6e9464aa6521a8d4a063061db25791f5",
+              "state": "MERGED"
+            },
+            {
+              "pr": 225,
+              "head": "b82b25f779ddab8399d514ce02d5ab4681c163cb",
+              "state": "MERGED"
+            },
+            {
+              "pr": 228,
+              "head": "85aa039536c5ff373ea1b68f35bc5ecbc79f7ebe",
+              "state": "MERGED"
+            },
+            {
+              "pr": 229,
+              "head": "4ba13534ede693bf5c45b265ef33dcdaa9865dc8",
+              "state": "MERGED"
+            },
+            {
+              "pr": 230,
+              "head": "de6a74cd0c571953a2410f3143362501f5a9911e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 231,
+              "head": "190c6b90dd42bf286e285e7eac3b7ccf35c6fb3a",
+              "state": "MERGED"
+            },
+            {
+              "pr": 232,
+              "head": "1018e1860b25ce148553d9c1de21081c97ddb75c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 233,
+              "head": "de072aee61cb40d049ad54d55115d5c674dc8e82",
+              "state": "MERGED"
+            },
+            {
+              "pr": 234,
+              "head": "1f515d86f550a671b3d69d0df3fd92a323093aef",
+              "state": "MERGED"
+            },
+            {
+              "pr": 235,
+              "head": "23ea7c1d31c99b805d100a7b6654635f3c72f9f2",
+              "state": "MERGED"
+            },
+            {
+              "pr": 236,
+              "head": "1f1ec580de235f3a8b1378c45d28b470840b1b2d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 237,
+              "head": "26477569b4b40206f0d4d3c6aa9f02cd0195a6bf",
+              "state": "MERGED"
+            },
+            {
+              "pr": 238,
+              "head": "5dcce7e7ec6fd4fe4ac8c930a017046f02b052b5",
+              "state": "MERGED"
+            },
+            {
+              "pr": 239,
+              "head": "1935ed29ab6d99619c42fffc59cab86c095f59d1",
+              "state": "MERGED"
+            },
+            {
+              "pr": 240,
+              "head": "6166822c63109d9bac31d568da822ba50d384e3c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 241,
+              "head": "96b552d9a24d8d9fef22cfeba4e9871753068fd7",
+              "state": "MERGED"
+            },
+            {
+              "pr": 242,
+              "head": "bb4fb0b5d84789b6750817c5c250493df2dc23fa",
+              "state": "MERGED"
+            },
+            {
+              "pr": 243,
+              "head": "fab91e1d495f3a5ef48190dbc457484d05cf77af",
+              "state": "MERGED"
+            },
+            {
+              "pr": 244,
+              "head": "4d6c8cb01afcbb0853655aef4c68f0143e779c42",
+              "state": "MERGED"
+            },
+            {
+              "pr": 245,
+              "head": "0d3dd86a54288fe076c7b1c6a0b839dcdea6d407",
+              "state": "MERGED"
+            },
+            {
+              "pr": 246,
+              "head": "ea8ab36f544bb5aa8b27f3a30fe27a35889484fc",
+              "state": "MERGED"
+            },
+            {
+              "pr": 247,
+              "head": "3b3c051f4913613edce7933aa3a1956081768b67",
+              "state": "MERGED"
+            },
+            {
+              "pr": 248,
+              "head": "18cc18521a4e57a31ab5dde584b5016ca21d5378",
+              "state": "MERGED"
+            },
+            {
+              "pr": 249,
+              "head": "e854353c8cc1fbaf867db6fde6c8fc268a1e014d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 251,
+              "head": "ed4c8d7e9d0b0720480e42a5fc32bd1396c353ec",
+              "state": "MERGED"
+            },
+            {
+              "pr": 252,
+              "head": "03c27e4d7b8049bac642ef5af006bbf4efa26b34",
+              "state": "MERGED"
+            },
+            {
+              "pr": 253,
+              "head": "044272dca10a9542b48aca590adb235dcc39a5f3",
+              "state": "MERGED"
+            },
+            {
+              "pr": 254,
+              "head": "21746c6e6edd4e915d1e14bf779ee14544da406f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 260,
+              "head": "977c91d85a9ecfa910a4c47386d21cd373ecddca",
+              "state": "MERGED"
+            },
+            {
+              "pr": 261,
+              "head": "f41db288e66c9903afe38e50f14a389891dafe6c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 269,
+              "head": "26747f32fdda6f855bc5df9179ffa058b0593abc",
+              "state": "MERGED"
+            },
+            {
+              "pr": 285,
+              "head": "75f050e1af1eab2469e714e3f94add9bf81c9e9e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 304,
+              "head": "4a841f148448bbecfa1ea4e243e52836d8b2bb1f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 309,
+              "head": "5016486e17e77d18944d3c0d1116a1a1003b8a7d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 312,
+              "head": "4bf66535fb74499080c08fd36148910f3c20d30e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 313,
+              "head": "764ceebb18cfe377452bb8afe8a04bf70f6604c7",
+              "state": "MERGED"
+            },
+            {
+              "pr": 314,
+              "head": "18efab15391544003e03a78935d42e3eb4ada670",
+              "state": "MERGED"
+            },
+            {
+              "pr": 315,
+              "head": "cc1647dc01167b7cf0e011f269ef6c429d4edb9e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 320,
+              "head": "3570185712151dada0467c171764845af80c1b44",
+              "state": "MERGED"
+            },
+            {
+              "pr": 321,
+              "head": "bfa0f55e3f2bab24efb2d57bc3ed4c64a208ef9b",
+              "state": "MERGED"
+            },
+            {
+              "pr": 322,
+              "head": "71fd083b51220557bf7bf9cd7278c3ed72d5e917",
+              "state": "MERGED"
+            },
+            {
+              "pr": 323,
+              "head": "8a2cd4a9cbe8ae04f6dd6a4e6d00a03e35cebd91",
+              "state": "MERGED"
+            },
+            {
+              "pr": 324,
+              "head": "5837e86d3bcac07f400515cf9401f642c5b955aa",
+              "state": "MERGED"
+            },
+            {
+              "pr": 325,
+              "head": "f3b72c6fe724f85a6090b40e3cc4e48e8c184ffe",
+              "state": "MERGED"
+            },
+            {
+              "pr": 326,
+              "head": "8fb96487c94150b89450c234b1e69e1255d1629f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 327,
+              "head": "69e0e557ba0e2fbfc01f461f1608f7117f11bce0",
+              "state": "MERGED"
+            },
+            {
+              "pr": 328,
+              "head": "f9e9c0b7bae7ba1485af50022baaac00cd86916f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 329,
+              "head": "a3cc356764a122bea54f4bb8d0492b5c1756324e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 330,
+              "head": "6d335ccf18574cef83c64e993c0c9c5a96b0cff0",
+              "state": "MERGED"
+            },
+            {
+              "pr": 331,
+              "head": "835b0ca7b935d72a53d6655922b1b2f3f40e7f8c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 332,
+              "head": "3a03154ae353334b4db71867f0c912305034fd35",
+              "state": "MERGED"
+            },
+            {
+              "pr": 333,
+              "head": "f214a95ebdab6922294433c71be1b26d980dd1b7",
+              "state": "MERGED"
+            },
+            {
+              "pr": 334,
+              "head": "a3d2c3c3c47a9fe62a076eae0de8ec687186f63f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 335,
+              "head": "6d2af91406038fefbe33da3d89c5797fc4fda7d3",
+              "state": "MERGED"
+            },
+            {
+              "pr": 337,
+              "head": "f3e885efaba69aab0aff2e1bb5f014594d3368c7",
+              "state": "MERGED"
+            },
+            {
+              "pr": 339,
+              "head": "7b140a6ec60ee2843a347b607cbb541103fea2d3",
+              "state": "MERGED"
+            },
+            {
+              "pr": 340,
+              "head": "ece889d6602a9f3e9649f62e79ce46a1f8e30a23",
+              "state": "MERGED"
+            },
+            {
+              "pr": 341,
+              "head": "e1ddea3195eb19c00617deb21defa1dd97e1c4bc",
+              "state": "MERGED"
+            },
+            {
+              "pr": 342,
+              "head": "f6f1e23db10f3ad657453183a45d5ca8152e9e03",
+              "state": "MERGED"
+            },
+            {
+              "pr": 345,
+              "head": "331103156019ce10190b825b70d4a8f918a6d486",
+              "state": "MERGED"
+            },
+            {
+              "pr": 346,
+              "head": "458da8012e239b157fa8bd6ce1025c60c0a96350",
+              "state": "MERGED"
+            },
+            {
+              "pr": 349,
+              "head": "c6be1b51d302eeb017161ae0602b50076bc34b18",
+              "state": "MERGED"
+            },
+            {
+              "pr": 350,
+              "head": "9dca30db44529d40f1e9d424781e9876fbcac617",
+              "state": "MERGED"
+            },
+            {
+              "pr": 351,
+              "head": "4dde7f3d9cea4d19de381e037c7461791f654bf1",
+              "state": "MERGED"
+            },
+            {
+              "pr": 352,
+              "head": "544a20e7ba3ce61aa42612e1551120efaa20141d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 353,
+              "head": "4052e6662ce609bc3f7e8a37ad02939d64e7047d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 354,
+              "head": "cbf4bf66a80acf9b53c3f53ed7ba5ba73ea6d5db",
+              "state": "MERGED"
+            },
+            {
+              "pr": 356,
+              "head": "445494fc6820a9d5779f18a2faf75cc1569c9067",
+              "state": "MERGED"
+            },
+            {
+              "pr": 357,
+              "head": "690a43283a2e9130d712f157c22ff76dc54794f0",
+              "state": "MERGED"
+            },
+            {
+              "pr": 358,
+              "head": "99c35c2fddc3dbe91a1aad88f1e96f945f9df939",
+              "state": "MERGED"
+            },
+            {
+              "pr": 359,
+              "head": "126e912a9bbe658202d3e48c71dfbf2b9217181b",
+              "state": "MERGED"
             }
           ]
         }
@@ -7559,6 +7976,51 @@
             {
               "pr": 41,
               "head": "295c47655af1d69d2eb0568eda09023c4599c16b",
+              "state": "MERGED"
+            },
+            {
+              "pr": 216,
+              "head": "35375a5afbada0c947eaffb2cd1b9ea6a7127cf2",
+              "state": "MERGED"
+            },
+            {
+              "pr": 270,
+              "head": "e4e566e84cab5d15dd36db0a9d9ed17bb17abb10",
+              "state": "MERGED"
+            },
+            {
+              "pr": 271,
+              "head": "cf3456efc29e1c1343936df26d02fb6b40126544",
+              "state": "MERGED"
+            },
+            {
+              "pr": 278,
+              "head": "2df2e81157d13081d68fd86439d1478ef72723bb",
+              "state": "MERGED"
+            },
+            {
+              "pr": 279,
+              "head": "2f2fe2aed726fc21b9221ef8a4e22adf932d2d03",
+              "state": "MERGED"
+            },
+            {
+              "pr": 280,
+              "head": "fbb378d30c75090d0e50bb78e03cd42af24db768",
+              "state": "MERGED"
+            },
+            {
+              "pr": 281,
+              "head": "da3fd37aa98b7459afdb124cf5a8d59decc2d2b1",
+              "state": "MERGED"
+            },
+            {
+              "pr": 282,
+              "head": "eb1e5b0df09c591454f02fe0243bee474fe89cbe",
+              "state": "MERGED"
+            },
+            {
+              "pr": 283,
+              "head": "dbea8d99a9eb200541c99f064107902a21431ae0",
               "state": "MERGED"
             }
           ]
@@ -7715,15 +8177,15 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 15337,
-            "tests": 9364,
-            "tooling": 3847,
-            "firmware": 1
+            "product": 24002,
+            "tests": 13534,
+            "tooling": 5708,
+            "firmware": 167
           },
-          "commits": 116,
-          "code_commits": 53,
-          "added": 29450,
-          "deleted": 436
+          "commits": 233,
+          "code_commits": 126,
+          "added": 52715,
+          "deleted": 3326
         },
         "work": {
           "assigned_steps": 68,
@@ -8124,7 +8586,7 @@
             {
               "pr": 190,
               "head": "1d6c9bf258fbde3ea90c6d9436fcb1f6fe0a323c",
-              "state": "OPEN"
+              "state": "MERGED"
             },
             {
               "pr": 191,
@@ -8135,6 +8597,131 @@
               "pr": 193,
               "head": "3adf8f000c0dfe4f80d44639fe5384679c698cef",
               "state": "MERGED"
+            },
+            {
+              "pr": 194,
+              "head": "10949e41f885fd6679df1c7284cb337891bd4bbd",
+              "state": "MERGED"
+            },
+            {
+              "pr": 195,
+              "head": "6787addaf4ca0e79f8b8455cbb3175372c9c318c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 196,
+              "head": "395a07eea72a074f3126466d03a2b899787ac9eb",
+              "state": "MERGED"
+            },
+            {
+              "pr": 197,
+              "head": "ecfb9fe7d8c4b7f940db82cd9ea52b1ebb71b810",
+              "state": "MERGED"
+            },
+            {
+              "pr": 199,
+              "head": "fb77eaf63a7ef50a8da229664fe37129a9a0bd6f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 200,
+              "head": "a690213cec950b273632f595b96a0bea8f8e5e64",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 202,
+              "head": "ff848793f79981b5bdd796002634f12db65e7d55",
+              "state": "MERGED"
+            },
+            {
+              "pr": 203,
+              "head": "56a1055d583c1f7f7d7d21f1b081f07a54dd3e85",
+              "state": "MERGED"
+            },
+            {
+              "pr": 204,
+              "head": "b671aaf1828583aa65a16329c31538e53096f229",
+              "state": "MERGED"
+            },
+            {
+              "pr": 206,
+              "head": "fe65bf3e1fd02375ed6fcd38a595271c33180caa",
+              "state": "MERGED"
+            },
+            {
+              "pr": 207,
+              "head": "6099846b54e8853d2759fd49d9961ae440bf5e97",
+              "state": "MERGED"
+            },
+            {
+              "pr": 209,
+              "head": "42dca70ff82b405b787616def708903bb126bad5",
+              "state": "MERGED"
+            },
+            {
+              "pr": 210,
+              "head": "19f9844fd76ff1597b69a694b2e86dff3561989b",
+              "state": "MERGED"
+            },
+            {
+              "pr": 211,
+              "head": "77b2baf88bc7409c72c31b5b08ea6b2aa8bf7ba9",
+              "state": "MERGED"
+            },
+            {
+              "pr": 212,
+              "head": "a148e670f8b6a38c0d7acfe4f9636b32a7eeff8b",
+              "state": "MERGED"
+            },
+            {
+              "pr": 213,
+              "head": "28c38c0bcb5c802c1f223787fa27efc957410ebd",
+              "state": "MERGED"
+            },
+            {
+              "pr": 215,
+              "head": "610d7fa63b1a0f129a3f146c0595171868f8e059",
+              "state": "MERGED"
+            },
+            {
+              "pr": 223,
+              "head": "665f485f768d3d0fc71cd94dc6c3022f18b5336c",
+              "state": "MERGED"
+            },
+            {
+              "pr": 224,
+              "head": "ab36b762bce521d58567931c6b575fbb3cc06c30",
+              "state": "MERGED"
+            },
+            {
+              "pr": 226,
+              "head": "8fa52815056b1da01727ff3161d20b81b6c56302",
+              "state": "MERGED"
+            },
+            {
+              "pr": 227,
+              "head": "2e8023e858ac8b40184acf2217cb8e91b9421cbd",
+              "state": "MERGED"
+            },
+            {
+              "pr": 250,
+              "head": "d576a0fd2c53a353174569cb3450a32ecf529b76",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 259,
+              "head": "a3538f73bae9686f7d7bbd4fa1bb1ae11bbed887",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 262,
+              "head": "5f0a3d5f419bef6ef86a0735fb855b731b38f2e2",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 276,
+              "head": "526cf7816a51d27128d7b5f57e4edbd76483b5da",
+              "state": "CLOSED"
             }
           ]
         }
@@ -8190,15 +8777,15 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 1164,
-            "tests": 4654,
-            "tooling": 945,
+            "product": 4130,
+            "tests": 9713,
+            "tooling": 1743,
             "firmware": 0
           },
-          "commits": 43,
-          "code_commits": 16,
-          "added": 7115,
-          "deleted": 186
+          "commits": 81,
+          "code_commits": 33,
+          "added": 16239,
+          "deleted": 351
         },
         "work": {
           "assigned_steps": 24,
@@ -8233,6 +8820,51 @@
             {
               "pr": 13,
               "head": "e782f985dc5995a076e83e8482b73a693f687ea1",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 255,
+              "head": "fc5493d0b912db259c4770b1ab406a502889e20e",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 256,
+              "head": "0bb53817478e390b8407e2a31780edfe47fa3d21",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 257,
+              "head": "58b0b18da56b50d0e83fc5def1bfb3aea40b1713",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 258,
+              "head": "ce09ff8430776d00ffbb8ce2abdf7910b9b023a2",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 263,
+              "head": "9d3aed7cc3ae658a17c8841b93132b49151d488f",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 264,
+              "head": "e12ea2fba2255f75dd311ab70c756e8b670059f3",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 265,
+              "head": "89a4b5c95958bc25a64d8ee61fa55eb8ad584939",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 266,
+              "head": "83ab91a557f1fe8bfd7827f527436ae54c724137",
+              "state": "offline_accepted"
+            },
+            {
+              "pr": 267,
+              "head": "5a79e6119925f63323dab6ee7a2a72ec9064af62",
               "state": "offline_accepted"
             }
           ],
@@ -8311,6 +8943,81 @@
               "pr": 180,
               "head": "52b483c1a4b7565c6daa3453eaf4dc0e708d0d84",
               "state": "MERGED"
+            },
+            {
+              "pr": 255,
+              "head": "fc5493d0b912db259c4770b1ab406a502889e20e",
+              "state": "MERGED"
+            },
+            {
+              "pr": 256,
+              "head": "0bb53817478e390b8407e2a31780edfe47fa3d21",
+              "state": "MERGED"
+            },
+            {
+              "pr": 257,
+              "head": "58b0b18da56b50d0e83fc5def1bfb3aea40b1713",
+              "state": "MERGED"
+            },
+            {
+              "pr": 258,
+              "head": "ce09ff8430776d00ffbb8ce2abdf7910b9b023a2",
+              "state": "MERGED"
+            },
+            {
+              "pr": 263,
+              "head": "9d3aed7cc3ae658a17c8841b93132b49151d488f",
+              "state": "MERGED"
+            },
+            {
+              "pr": 264,
+              "head": "e12ea2fba2255f75dd311ab70c756e8b670059f3",
+              "state": "MERGED"
+            },
+            {
+              "pr": 265,
+              "head": "89a4b5c95958bc25a64d8ee61fa55eb8ad584939",
+              "state": "MERGED"
+            },
+            {
+              "pr": 266,
+              "head": "83ab91a557f1fe8bfd7827f527436ae54c724137",
+              "state": "MERGED"
+            },
+            {
+              "pr": 267,
+              "head": "5a79e6119925f63323dab6ee7a2a72ec9064af62",
+              "state": "MERGED"
+            },
+            {
+              "pr": 268,
+              "head": "30dd2a0fd6f5fe445056d33ac1b10f5ca33457ec",
+              "state": "CLOSED"
+            },
+            {
+              "pr": 272,
+              "head": "fd3358ef1cee1bc2305ca96d13f55ff1ac3fc4ae",
+              "state": "MERGED"
+            },
+            {
+              "pr": 273,
+              "head": "c2a60903edb30a4bf4f3efb4dffa244da58d1cef",
+              "state": "MERGED"
+            },
+            {
+              "pr": 274,
+              "head": "43652dbc257011c76f796746d87e896d5e11ffde",
+              "state": "MERGED"
+            },
+            {
+              "pr": 275,
+              "head": "94200bbf10a262b4e160526707a3cbb82ded2ee2",
+              "state": "MERGED"
+            },
+            {
+              "pr": 277,
+              "head": "161f639b4966415bf59dbc6b927678f02b1cf423",
+              "state": "MERGED"
             }
           ]
         }
@@ -8378,15 +9085,15 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 11120,
-            "tests": 15467,
-            "tooling": 126,
-            "firmware": 8
+            "product": 22336,
+            "tests": 23201,
+            "tooling": 3115,
+            "firmware": 131
           },
-          "commits": 109,
-          "code_commits": 53,
-          "added": 27382,
-          "deleted": 410
+          "commits": 212,
+          "code_commits": 129,
+          "added": 51100,
+          "deleted": 1351
         },
         "work": {
           "assigned_steps": 26,
@@ -8399,21 +9106,21 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 1504,
-        "tests": 1297,
-        "tooling": 0,
-        "firmware": 0
+        "product": 18779,
+        "tests": 15071,
+        "tooling": 2630,
+        "firmware": 17
       },
-      "commits": 3,
-      "code_commits": 1,
-      "added": 3017,
-      "deleted": 0
+      "commits": 144,
+      "code_commits": 118,
+      "added": 40352,
+      "deleted": 2630
     },
     "totals": {
-      "product": 86224,
-      "tests": 71309,
-      "tooling": 15032,
-      "firmware": 1189
+      "product": 165953,
+      "tests": 119045,
+      "tooling": 24605,
+      "firmware": 1816
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {
