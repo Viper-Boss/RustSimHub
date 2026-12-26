@@ -475,6 +475,9 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   assert.deepEqual(consoleData.hiddenCalls,[30]);consoleData.hiddenCalls.push(31);
   return {changed:1};
  case 'call_detail':
+  // Match the synthetic history below when the recent calls panel loads details.
+  if(c.call_id==='ended-fixture')return {id:c.call_id,direction:1,state:'ended',availability:'reconciling'};
+  if(c.call_id==='unknown-fixture')return {id:c.call_id,direction:99,state:'unknown'};
   if(mode.startsWith('records')||mode.startsWith('comms-summary')){
    assert.equal(c.call_id,fwId(30));return {id:c.call_id,number:'0100000000',direction:1,state:'ended'};
   }

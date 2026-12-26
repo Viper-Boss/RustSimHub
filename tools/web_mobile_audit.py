@@ -87,7 +87,7 @@ def audit(browser, origin, fixture, expect):
 
         def check(where):
             shots = os.getenv('RSH_MOBILE_SHOTS')
-            for theme in ('porcelain', 'dark'):
+            for theme in ('porcelain', 'dark', 'arctic', 'ember', 'violet', 'rose'):
                 page.evaluate('theme=>{document.documentElement.dataset.theme=theme;}', theme)
                 if shots:
                     page.screenshot(path=f'{shots}/{where}-{width}-{theme}.png', full_page=True)
@@ -99,14 +99,53 @@ def audit(browser, origin, fixture, expect):
         check('login')
         page.locator('#loginUsername').fill('fixture-owner')
         page.locator('#loginPassword').fill('fixture-password')
+        reveal = page.locator('#revealLoginPassword')
+        reveal.tap()
+        expect(page.locator('#loginPassword')).to_have_attribute('type', 'text')
+        expect(reveal).to_have_accessible_name('隐藏密码')
         page.locator('#passwordLogin').click()
+        expect(page.locator('#loginPassword')).to_have_attribute('type', 'password')
         page.locator('#page-overview.active .device-hero').wait_for()
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
+        # Use real choices here. Direct theme changes in check() only sample contrast.
+        page.set_viewport_size(dict(width=width, height=568))
+        page.locator('#themeButton').tap()
+        for choice in page.locator('[data-theme-choice]').all():
+            choice.tap()
+            expect(choice).to_have_attribute('aria-pressed', 'true')
+            expect(page.locator('#themeCurrent')).to_contain_text(choice.locator('strong').inner_text())
+            assert page.locator('.theme-footer button').evaluate('''button => {
+              const r=button.getBoundingClientRect();
+              return r.bottom<=innerHeight && document.elementFromPoint(r.x+10,r.y+10)===button;
+            }'''),width
+        page.set_viewport_size(dict(width=568, height=320))
+        for label in page.locator('.theme-meta strong').all():
+            assert label.evaluate('''e => {
+              const r=e.getBoundingClientRect(), box=e.closest('button').getBoundingClientRect();
+              return r.top>=box.top && r.bottom<=box.bottom && r.bottom<innerHeight;
+            }'''), 'theme label clipped in landscape'
+        page.locator('.theme-footer button').tap()
+        page.set_viewport_size(dict(width=width, height=760))
         for name in PAGES:
             page.evaluate('name=>{location.hash=name;}', name)
             page.wait_for_function("name=>document.querySelector('.page.active')?.id==='page-'+name", arg=name)
             page.evaluate("()=>document.querySelectorAll('.page.active details').forEach(d=>{d.open=true;})")
             page.wait_for_timeout(120)
+            if name == 'network':
+                rates = page.locator('.network-summary .small-stat')
+                sizes = rates.evaluate_all('(cards)=>cards.map(c=>c.getBoundingClientRect().width)')
+                assert len(sizes)==2 and abs(sizes[0]-sizes[1]) < 1, (width,sizes)
+                expect(page.locator('.network-primary .pill')).to_be_visible()
+                expect(page.locator('#wifiEmptyText')).to_contain_text('扫描网络')
+                fixture('wifi-catalogue-failed')
+                page.locator('#scanWifi').tap()
+                expect(page.locator('#wifiEmptyText')).to_contain_text('无法读取')
+                fixture('ready')
+                page.locator('#scanWifi').tap()
+                expect(page.locator('#wifiEmpty')).to_be_hidden()
+                expect(page.locator('#wifiList')).to_contain_text('Fixture-Open')
+                expect(page.locator('#toastContainer')).not_to_contain_text('无法读取 Wi-Fi')
+                assert page.locator('.wifi-row').filter(has_text='Fixture-Open').locator('use[href="#i-lock"]').count()==0
             check(name)
         keyboard(page, expect, width)
         ctx.close()
