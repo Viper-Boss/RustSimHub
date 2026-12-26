@@ -382,7 +382,8 @@ export class UpdatePackage {
       : !backups.length ? '暂无备用固件。'
       : !canDelete ? '请以所有者身份登录后删除备用固件。' : '备用固件';
     this.scopeLine.textContent = !this.cleanup ? '设备未报告自动清理范围。'
-      : (reclaimable.length ? '可自动清理：' + names(reclaimable.map(slot => slot.version)) + '。' : '没有待自动清理的固件。')
+      : '自动保留当前版本和最近两个已确认的回退版本。'
+        + (reclaimable.length ? '可自动清理：' + names(reclaimable.map(slot => slot.version)) + '。' : '没有待自动清理的固件。')
         + (this.cleanup.omitted ? '另有 ' + this.cleanup.omitted + ' 个目录未列出。' : '');
     this.unlistedState.hidden = this.unlistedList.hidden = !unlisted.length;
     this.unlistedState.textContent = '以下旧固件不在自动清理范围内，会一直保留。确认不再需要后可逐个删除。';

@@ -98,10 +98,10 @@ def private(path, text):
     part.rename(path)
 
 
-def names():
+def names(address):
     """The router's name service: knows the relay and nothing else."""
     service = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    service.bind(('0.0.0.0', 53))
+    service.bind((address, 53))
     known = b''.join(bytes([len(x)]) + x.encode() for x in NAME.split('.')) + b'\0'
     while True:
         query, sender = service.recvfrom(512)
@@ -120,7 +120,6 @@ class Networks:
         run('mount', '-t', 'tmpfs', 'tmpfs', '/run')
         (base / 'resolv').write_text('nameserver 10.20.0.1\nnameserver 10.21.0.1\n')
         run('mount', '--bind', base / 'resolv', '/etc/resolv.conf')
-        threading.Thread(target=names, daemon=True).start()
         Path('/run/netns').mkdir()
         for space in ('dev', 'browser', 'relay'):
             run('ip', 'netns', 'add', space)
@@ -129,6 +128,9 @@ class Networks:
         self.link('todev', 'dev', 'wlan0', '192.168.50')
         self.link('tohome', 'browser', 'eth0', '10.20.0')
         self.link('tomobile', 'browser', 'eth1', '10.21.0', up=False)
+        # Both interfaces now exist. Keep the test resolver off all other links.
+        for address in ('10.20.0.1', '10.21.0.1'):
+            threading.Thread(target=names, args=(address,), daemon=True).start()
         self.link('torelay', 'relay', 'eth0', '172.31.0' if cloud else '9.9.9', None if cloud else '9')
         Path('/proc/sys/net/ipv4/ip_forward').write_text('1')
         run('iptables', '-t', 'nat', '-A', 'POSTROUTING', '-o', 'todev', '-j', 'MASQUERADE')

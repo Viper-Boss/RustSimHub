@@ -73,6 +73,24 @@ fn public_v4(ip: IpAddr) -> bool {
         || (a == 203 && b == 0 && c == 113))
 }
 impl Registration {
+    pub(crate) fn validate_endpoint(address: SocketAddr, hostname: &str) -> Result<(), Error> {
+        if !public_v4(address.ip()) || !matches!(address.port(), 443 | 1024..) {
+            return Err(Error::Configuration);
+        }
+        Self::server_name(hostname).map(|_| ())
+    }
+    fn server_name(hostname: &str) -> Result<ServerName<'static>, Error> {
+        if hostname.is_empty()
+            || hostname.len() > 253
+            || hostname.parse::<IpAddr>().is_ok()
+            || hostname
+                .bytes()
+                .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'.' | b'-'))
+        {
+            return Err(Error::Configuration);
+        }
+        ServerName::try_from(hostname.to_owned()).map_err(|_| Error::Configuration)
+    }
     /// `address` must be one of the addresses independently resolved/approved
     /// by the installed registration. There is no DNS retry/fallback here.
     pub fn from_installed(
@@ -83,9 +101,7 @@ impl Registration {
         password: String,
         until: Instant,
     ) -> Result<Self, Error> {
-        if !public_v4(address.ip()) || !matches!(address.port(), 443 | 1024..) {
-            return Err(Error::Configuration);
-        }
+        Self::validate_endpoint(address, hostname)?;
         let mut registration =
             Self::build(address, hostname, roots, username, password, until, false)?;
         registration.interface = Some("wlan0");
@@ -103,13 +119,7 @@ impl Registration {
         let remaining = until
             .checked_duration_since(Instant::now())
             .ok_or(Error::Configuration)?;
-        if hostname.is_empty()
-            || hostname.len() > 253
-            || hostname.parse::<IpAddr>().is_ok()
-            || hostname
-                .bytes()
-                .any(|c| !c.is_ascii_alphanumeric() && !matches!(c, b'.' | b'-'))
-            || username.is_empty()
+        if username.is_empty()
             || username.len() > 512
             || password.is_empty()
             || password.len() > 512
@@ -118,7 +128,7 @@ impl Registration {
         {
             return Err(Error::Configuration);
         }
-        let name = ServerName::try_from(hostname.to_owned()).map_err(|_| Error::Configuration)?;
+        let name = Self::server_name(hostname)?;
         Ok(Self {
             address,
             name,

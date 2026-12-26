@@ -124,7 +124,8 @@ fn lasting(bytes: &[u8]) -> Result<Registry> {
         }
     };
     // Validate immediately, before creating any control socket. No DNS or network I/O.
-    register("check".into(), "check".into())?;
+    crate::remote::Registration::validate_endpoint(address, &hostname)
+        .map_err(|_| Failure::Denied)?;
     let shared = secret.clone();
     Ok(Registry {
         register: Arc::new(move |handle| {

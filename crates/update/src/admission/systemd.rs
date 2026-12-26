@@ -26,7 +26,7 @@ impl MaintenanceSnapshot {
         if self.product_qualified {
             return effective_product(self);
         }
-        effective_qualified(&show()?, self.root_mode, false, self.web_health_ap)?;
+        effective_qualified(&show()?, self.root_mode, false, self.web_health)?;
         self.revalidate()
     }
 }
@@ -43,12 +43,7 @@ pub(super) fn effective_product(snapshot: &MaintenanceSnapshot) -> Result<()> {
     effective_qualified(&show()?, snapshot.root_mode, present, false)?;
     snapshot.revalidate()
 }
-fn effective_qualified(
-    output: &[u8],
-    mode: Mode,
-    product: bool,
-    web_health_ap: bool,
-) -> Result<()> {
+fn effective_qualified(output: &[u8], mode: Mode, product: bool, web_health: bool) -> Result<()> {
     let text = std::str::from_utf8(output).map_err(|_| Error::Integrity)?;
     let mut values = BTreeMap::new();
     for line in text.lines() {
@@ -66,7 +61,7 @@ fn effective_qualified(
         Mode::SetupAp => &["30-forwarding.conf", "50-setup-ap.conf"],
     };
     let mut expected = expected.to_vec();
-    if web_health_ap {
+    if web_health {
         expected.push(super::WEB_HEALTH_DROP_NAME);
     }
     if product {

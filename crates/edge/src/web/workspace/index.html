@@ -1317,7 +1317,8 @@
  </div>
  <details class="auto-update-options" id="auto-update-options" hidden>
   <summary>自动更新设置</summary>
-  <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>只在 Wi-Fi 下载，安装始终由你点击。</small></span></label>
+  <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>仅在 Wi-Fi 下下载，默认手动安装。</small></span></label>
+  <label class="update-option"><input type="checkbox" autocomplete="off" id="auto-update-once"><span>下一次自动安装<small>先开启自动下载。保持本页在前台，验签通过后提交一次，设备空闲时安装。刷新、退出或更改设置即取消。</small></span></label>
   <label class="update-option"><input type="checkbox" id="auto-update-p2p"><span>BT 网络互传<small>GitHub 太慢或连不上时从其他用户下载，并分享验证过的升级包（上传限速 128 KB/s）。其他节点会看到你的公网 IP。</small></span></label>
   <label class="update-option"><input type="checkbox" id="auto-update-beta"><span>接收测试版</span></label>
   <small id="auto-update-share"></small>

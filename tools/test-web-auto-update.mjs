@@ -156,3 +156,47 @@ console.log('PASS: failures are named, malformed or refused answers stay hidden.
   assert.equal(get('-install').hidden,false);
 }
 console.log('PASS: concurrent clicks, pending receipts and restored versions cannot submit twice.');
+
+{
+  const {panel,state,get,document} = fixture(downloading);
+  await wait();
+  assert.equal(get('-once').checked,false);
+  get('-once').checked = true;
+  get('-once').onchange();
+  await wait();
+  document.hidden = true;
+  state.status = ready;
+  await panel.poll();
+  document.hidden = false;
+  state.offline = true;
+  await panel.poll();
+  assert.equal(state.installs.length,0);
+  state.offline = false;
+  await Promise.all([panel.poll(),panel.poll()]);
+  assert.equal(state.installs.length,1);
+  assert.equal(get('-once').checked,false);
+  state.waiting = false;
+  state.status = {...ready,epoch:211};
+  await panel.poll();
+  assert.equal(state.installs.length,1);
+}
+console.log('PASS: only a fresh verified response in the visible owner session can consume a single install request.');
+
+for (const reason of ['owner','reset','cancel','version','beta','wifi','error']) {
+  const {panel,state,get} = fixture(downloading);
+  await wait();
+  get('-once').checked = true;
+  get('-once').onchange();
+  await wait();
+  state.status = {...ready};
+  if (reason === 'owner') state.token='c'.repeat(64);
+  if (reason === 'reset') panel.reset();
+  if (reason === 'cancel') { get('-once').checked=false; get('-once').onchange(); }
+  if (reason === 'version') state.status.epoch++;
+  if (reason === 'beta') state.status.settings={...ready.settings,beta:true};
+  if (reason === 'wifi') state.status.wifi=false;
+  if (reason === 'error') state.status.phase='error';
+  await panel.poll();
+  assert.equal(state.installs.length,0,reason);
+}
+console.log('PASS: changed session, release, settings, cancellation, errors and non-Wi-Fi cannot trigger an armed install.');

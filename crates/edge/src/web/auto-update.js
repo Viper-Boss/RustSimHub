@@ -39,7 +39,7 @@ function describe(status) {
   return status.checked ? '已是最新版本。' : '开机后会自动检查更新。';
 }
 
-/** Shows the background download as a ring and installs only after a click. */
+/** An owner can arm one installation for this visible session only. */
 export class AutoUpdate {
   constructor({
     document, getToken, installer, open = () => {},
@@ -53,6 +53,16 @@ export class AutoUpdate {
     this.title = find('-title');
     this.state = find('-state');
     this.installButton = find('-install');
+    // A cached pre-upgrade page only supports manual installation.
+    this.once = find('-once') || {};
+    this.once.onchange = () => {
+      this.arm = this.once.checked && !this.once.disabled && this.token() ? {
+        owner: this.token(), current: this.status.current, epoch: this.status.epoch,
+        beta: this.status.settings.beta
+      } : null;
+      this.render();
+      if (this.arm) void this.poll();
+    };
     this.checkButton = find('-check');
     this.share = find('-share');
     // The classic console has a second header for phones.
@@ -73,6 +83,7 @@ export class AutoUpdate {
 
   /** Forget everything of the previous session and start again when signed in. */
   reset() {
+    this.arm = null;
     this.generation++;
     this.cancel(this.timer);
     this.status = null;
@@ -89,6 +100,13 @@ export class AutoUpdate {
   render() {
     const status = this.status;
     const visible = !!status && !!this.token();
+    if (!visible || this.arm && (this.arm.owner !== this.token() ||
+        this.arm.current !== status.current || this.arm.beta !== status.settings?.beta ||
+        !status.settings?.auto || status.phase === 'error' ||
+        this.arm.epoch && status.epoch && this.arm.epoch !== status.epoch)) this.arm = null;
+    this.once.checked = !!this.arm;
+    this.once.disabled = !visible || this.working || this.installer.waiting() ||
+      !status.settings?.auto || !count(status.current) || !status.current;
     this.panel.hidden = this.options.hidden = !visible;
     const installing = visible && this.installer.waiting();
     const downloading = visible && ['downloading', 'verifying'].includes(status.phase);
@@ -152,7 +170,17 @@ export class AutoUpdate {
     this.cancel(this.timer);
     if (!this.token() || this.working) return;
     try {
-      if (!this.document.hidden) await this.call({action: 'status'});
+      if (!this.document.hidden) {
+        const seq = (this.sequence ?? 0) + 1;
+        await this.call({action: 'status'});
+        if (generation !== this.generation || seq !== this.sequence) return;
+        this.render();
+        if (this.arm && this.status.epoch && !this.arm.epoch) this.arm.epoch = this.status.epoch;
+        if (this.arm && !this.document.hidden && !this.working && !this.installer.waiting() &&
+            this.status.phase === 'ready' && this.status.wifi === true && !this.alreadyAttempted()) {
+          return this.install();
+        }
+      }
     } catch (error) {
       if (generation !== this.generation) return;
       // Only the owner can update. Anything else may be a restart: keep trying.
@@ -187,6 +215,7 @@ export class AutoUpdate {
   }
 
   save() {
+    this.arm = null;
     const settings = Object.fromEntries(Object.entries(this.switches).map(([key, input]) => [key, input.checked === true]));
     return this.act({action: 'settings', settings});
   }
@@ -196,6 +225,7 @@ export class AutoUpdate {
         this.status?.phase !== 'ready' || this.alreadyAttempted()) return;
     const generation = this.generation;
     const {epoch, manifest_sha256, schema_min, schema_max} = this.status;
+    this.arm = null;
     this.working = true;
     this.message = '';
     this.render();
