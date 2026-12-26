@@ -1,6 +1,8 @@
 # RustSimHub 当前接手入口
 
-[启动健康、关机诊断和受限自愈](deliveries/device-health.md)、[A/B 回退与系统签名补丁](deliveries/ab-health-system-patch.md)、[本地配置快照与分项恢复](deliveries/device-config-snapshot.md) 已接入。NAS 状态只传脱敏字段。系统隔离测试 277 项通过。尚未在实体设备刷写、断电、回读及验收慢关机，固定里程碑 81.5%。
+[正常重启与串口状态输出](deliveries/headless-reboot.md) 已接入通用镜像、A/B 镜像、维护安装脚本和签名系统补丁。单台设备使用相同配置完成一次正常重启，关机记录为 2 秒，IMS 语音恢复。新镜像整机刷写、双板型长时间运行后的重复重启仍待验收。固定里程碑 81.5%。
+
+[启动健康、关机诊断和受限自愈](deliveries/device-health.md)、[A/B 回退与系统签名补丁](deliveries/ab-health-system-patch.md)、[本地配置快照与分项恢复](deliveries/device-config-snapshot.md) 已接入。NAS 状态只传脱敏字段。系统隔离测试 277 项通过。当时尚未在实体设备刷写、断电、回读及验收慢关机，固定里程碑 81.5%。
 
 [A/B 启动与网页升级安装](deliveries/2026-12-25-web-retention.md) 已统一存储依赖，增加双槽构建检查和旧空目录保护。Linux 系统测试 267 项通过。完整镜像实机安装和回读待验收，固定里程碑 81.5%。
 

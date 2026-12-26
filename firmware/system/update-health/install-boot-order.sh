@@ -16,6 +16,11 @@ fd1bf474d1fe2ad9884ef2e989f50364f9334f2c04b69ed17ec77b4ff4404bc1  web-spool-orde
 b6e49fd8ed71be4278e4531ddd231a7f0f3b9033693de553ec76fdf2c6d42717  web-spool.mount.in
 SUMS
 units=/etc/systemd/system
+manager_dir="$(dirname "$units")/system.conf.d"
+manager="$manager_dir/85-rustsimhub-headless.conf"
+# Keep the standalone maintenance kit self-contained. Tests compare these
+# exact bytes to the rootfs overlay embedded in the signed patch.
+manager_config() { printf '[Manager]\nShowStatus=no\n'; }
 app=/var/lib/rustsimhub/rustsimhub-v1/system/app
 target=/opt/rustsimhub/web-update
 storage=rustsimhub-ab-storage.service
@@ -37,6 +42,12 @@ trusted_file() {
 }
 check_inputs() {
     trusted_dir "$units"
+    trusted_dir "$(dirname "$units")"
+    if present "$manager_dir"; then trusted_dir "$manager_dir"; fi
+    if present "$manager"; then
+        trusted_file "$manager"
+        manager_config | cmp - "$manager"
+    fi
     trusted_dir /opt/rustsimhub
     trusted_dir "$app"
     trusted_dir "$app/versions"
@@ -106,6 +117,8 @@ check_spool() {
 }
 check_inputs
 if test "$1" = --check; then
+    trusted_file "$manager"
+    test "$(systemctl show -p ShowStatus --value)" = no
     trusted_file "$unit"
     trusted_file "$order"
     trusted_file "$early"
@@ -132,18 +145,27 @@ same_if_present ab-storage-order.conf "$early"
 same_if_present web-spool-order.conf "$order"
 same_if_present web-spool.mount.in "$unit"
 stage=$(mktemp -d "$units/.web-order.XXXXXXXX")
+set_status() {
+    busctl call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+        org.freedesktop.systemd1.Manager SetShowStatus s "$1"
+}
+status_changed=no
 finish() {
     rc=$?
     trap - EXIT
-    for dest in "$unit" "$order" "$early"; do
+    for dest in "$unit" "$order" "$early" "$manager"; do
         tmp="$stage/$(basename "$(dirname "$dest")")"
         if test -f "$tmp"; then
             if test "$rc" != 0 && test "$tmp" -ef "$dest"; then unlink "$dest"; fi
             unlink "$tmp"
         fi
     done
+    if test -f "$stage/template"; then unlink "$stage/template"; fi
     rmdir "$stage"
-    if test "$rc" != 0; then systemctl daemon-reload; fi
+    if test "$rc" != 0; then
+        systemctl daemon-reload
+        if test "$status_changed" = yes; then set_status ""; fi
+    fi
     exit "$rc"
 }
 trap finish EXIT
@@ -166,9 +188,19 @@ if ! mountpoint -q "$target"; then
     if ! present "$src/backup"; then mkdir -m 0700 "$src/backup"; fi
     check_spool
 fi
+manager_config >"$stage/template"
+publish "$stage/template" "$manager"
 publish ab-storage-order.conf "$early"
 publish web-spool-order.conf "$order"
 publish web-spool.mount.in "$unit"
 systemctl daemon-reload
 verify
 sync -f "$units"
+# Apply to the first shutdown too, without restarting PID 1 or the serial login.
+status=$(systemctl show -p ShowStatus --value)
+if test "$status" != no; then
+    test "$status" = yes
+    set_status no
+    status_changed=yes
+    test "$(systemctl show -p ShowStatus --value)" = no
+fi

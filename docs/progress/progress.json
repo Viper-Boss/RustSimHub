@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T15:14:08.278630+00:00",
+  "updated_at": "2026-12-26T17:30:48.644384+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7055,6 +7055,18 @@
       ],
       "evidence": [
         "docs/deliveries/device-health.md"
+      ]
+    },
+    {
+      "at": "2026-12-26T17:30:48.644384+00:00",
+      "type": "state",
+      "title": "UPD-09 · 状态更新：最终镜像安装与全回读",
+      "detail": "开关机串口输出设置已覆盖新镜像、A/B 安装与签名补丁。279 项系统测试通过，同配置单机正常重启一次，完整镜像安装与双槽回读待验收。",
+      "task_ids": [
+        "UPD-09"
+      ],
+      "evidence": [
+        "docs/deliveries/headless-reboot.md"
       ]
     }
   ],
