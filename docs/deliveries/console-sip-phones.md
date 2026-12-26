@@ -18,10 +18,19 @@
 - `cargo build --locked --offline --release --target aarch64-unknown-linux-gnu --jobs 2 -p rustsimhub-core -p rustsimhub-edge --features rustsimhub-edge/airsim-voble,rustsimhub-core/disable-opensource-notice` 完成，两份 ELF 均为 ARM64。
 - `RSH_WORKSPACE_ONLY=1 RSH_WORKSPACE_WIDTHS=320,390,1440 node tools/test-web-console-browser.mjs` 使用独立 Edge 浏览器和模拟后端，三个宽度均通过开启、注册状态、隐藏密码、关闭及布局检查。
 
-## 未验收
+## 首轮离线验证边界
 
 未签名、未写设备、未拨真实号码。下一步用有通话能力的棒子和标准 SIP 话机测试同网段注册、来电轮流抢接、双向听音、语音菜单、多轮挂机重拨、与网页通话互斥和换网重注册。固定里程碑保持 81.5%。
 
 ## 同步 IMS 主线后的复查
 
 合入 #361 的 IMS 与语音观测，保留两项功能和各自的交付记录。注册和呼叫均用 digest_auth 0.3.1 计算 SIP 质询响应，保留一次性质询、来源限制、协商算法限制和恒定时间比较。复跑上述三个包的测试通过 536 项，默认忽略 7 项。另行运行独立 SIPp 注册通过，三包全目标严格 Clippy 通过。固件实机安装和话机听音分别记录。
+
+## 1.232 单机安装与复核
+
+[PR #360](https://github.com/Viper-Boss/RustSimHub/pull/360) 的提交 `d2246d1e33fcdb1fd3c354a6b5926c2a4a70e9a1` 通过 17 项 GitHub 检查，publish、deploy 跳过。合并提交 `dfb371eb7d879bb7df52a46fa7d788c20c3c0368` 与构建输入的 Git 树均为 `0703fa302671e650d2f265e79d7dacded74b3d15`。
+
+- ARM64 家用版六个文件经 `sha256sum -c SHA256SUMS` 核对。使用 `tools/product-release/signed_release.py` 和 QEMU 运行目标板验签、异板拒绝及签名负例。安装前核对空闲状态和数据库副本。
+- 一台 UFI001C 试运行健康确认后，新连接回读确认版本及最低版本号均为 232，无待确认候选，可回退到 231 和 228。试运行和确认后均比对了 46 个网页资源。
+- 局域网 IP、设备名和 USB 三个入口各复核两次，设备身份一致，错误来源被拒绝。核心、网页服务重启计数为零，IMS 和语音服务正常。SIP 默认关闭，未监听 UDP 5060。
+- 未生成真实分机凭据，未拨号。真机注册、蜂窝来电多机抢接、双向通话与语音菜单仍待话机验证。其余设备未升级，固定里程碑保持 81.5%。

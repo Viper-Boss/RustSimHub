@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T07:41:50.996086+00:00",
+  "updated_at": "2026-12-26T08:31:40.363335+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7032,12 +7032,24 @@
       "evidence": [
         "docs/deliveries/ims-observer.md"
       ]
+    },
+    {
+      "at": "2026-12-26T08:31:40.363335+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "家庭座机 SIP 随 #360 合并，固件 1.232 已在一台 UFI001C 上确认。46 个网页资源和三个入口复核通过，实物话机与蜂窝通话待验。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-sip-phones.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "7b1b6e46972e2d2d85e9768a3d16b2f643c43668",
-    "generated_at": "2026-12-26T07:41:50.996086+00:00",
+    "source_revision": "dfb371eb7d879bb7df52a46fa7d788c20c3c0368",
+    "generated_at": "2026-12-26T08:30:49.193969+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7056,15 +7068,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 96706,
-            "tests": 57526,
+            "product": 98609,
+            "tests": 58005,
             "tooling": 11409,
-            "firmware": 1501
+            "firmware": 1539
           },
-          "commits": 830,
-          "code_commits": 541,
-          "added": 183786,
-          "deleted": 10435
+          "commits": 836,
+          "code_commits": 545,
+          "added": 186273,
+          "deleted": 10492
         },
         "work": {
           "assigned_steps": 0,
@@ -7951,6 +7963,16 @@
               "pr": 359,
               "head": "126e912a9bbe658202d3e48c71dfbf2b9217181b",
               "state": "MERGED"
+            },
+            {
+              "pr": 360,
+              "head": "d2246d1e33fcdb1fd3c354a6b5926c2a4a70e9a1",
+              "state": "MERGED"
+            },
+            {
+              "pr": 361,
+              "head": "e6ec4a9be3a3b78b608b3bc71efe93cd37dbdd07",
+              "state": "MERGED"
             }
           ]
         }
@@ -8189,7 +8211,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 24002,
+            "product": 23997,
             "tests": 13534,
             "tooling": 5708,
             "firmware": 167
@@ -9129,10 +9151,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 165953,
-      "tests": 119045,
+      "product": 167851,
+      "tests": 119524,
       "tooling": 24605,
-      "firmware": 1816
+      "firmware": 1854
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {
