@@ -341,49 +341,64 @@
   gap: clamp(.85rem,2vw,1.4rem);
 }
 
-.content:has(#page-phone.active) {
-  max-width: 128rem;
-}
 
 #page-phone { container: phone / inline-size; }
 .phone-idle .i { display: none; }
 
-/* Use the space available after the sidebar and page gutters. */
-@container phone (min-width: 76rem) {
-  .phone-layout {
-    grid-template-columns: minmax(22rem,.92fr) minmax(22rem,1fr) minmax(0,1.21fr);
-  }
-  .phone-layout > .phone-side { display: contents; }
-  .phone-layout .dialer-keys button {
-    min-height: clamp(3.9rem, 3.8cqi, 4.75rem);
-    font-size: 1.6rem;
-  }
-  .phone-layout .dialer-keys small { font-size: var(--font-caption); }
-  .live-phone-card .phone-idle {
-    display: grid;
-    justify-items: center;
-    align-content: center;
-    min-height: clamp(10rem, 13cqi, 16rem);
-    gap: 1rem;
-    background: linear-gradient(135deg,var(--surface-2),var(--lime-dim));
-    font-size: var(--font-body);
-  }
-  .live-phone-card .phone-idle .i {
-    display: block;
-    width: 3.6rem;
-    height: 3.6rem;
-    padding: .95rem;
-    color: var(--lime);
-    border-radius: 50%;
-    background: var(--surface);
-    box-shadow: 0 0 0 .45rem var(--lime-dim);
-  }
-  .phone-history-card #callHistory {
-    max-height: clamp(20rem, 50dvh, 39rem);
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-  }
+/* Keep one predictable column for dialing and one for the current line. */
+.content:has(#page-phone.active) { max-width: 96rem; }
+#page-phone .page-heading { margin-bottom: 1rem; }
+#page-phone .page-heading h1 { font-size: clamp(1.45rem, 3cqi, 1.9rem); }
+#page-phone .phone-layout { gap: 1rem; }
+.phone-dial-stack { display:grid; min-width:0; gap:1rem; }
+#page-phone #quickContacts { margin:0; padding:1rem 1.15rem; }
+#page-phone #quickContacts .card-head { flex-wrap:wrap; gap:.5rem; }
+#page-phone .phone-library { padding-block:.55rem; }
+#page-phone .phone-history-actions:not(:has(button:not([hidden]))) { display:none; }
+#page-phone .phone-history-card .record-state:empty { display:none; }
+#page-phone .phone-history-card .record-toolbar { padding:0; border:0; }
+#page-phone .phone-history-card .phone-manage { border-top:1px solid var(--border-soft); margin-top:.65rem; }
+#page-phone .phone-manage summary { color:var(--text-2); }
+#page-phone .phone-manual { border:0; border-top:1px solid var(--border-soft); border-radius:0; margin-top:.75rem; }
+#page-phone .phone-manual summary { color:var(--text-2); padding-inline:0; min-height:2.75rem; font-size:.875rem; }
+@media (max-width: 912px) {
+  .main:has(#page-phone.active) .topbar .topbar-insights { display:none; }
+  #page-phone .phone-layout[data-active-call="true"] #quickContacts { display:none; }
 }
+@container phone (min-width: 43rem) {
+  #page-phone .phone-layout { grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr); }
+  .phone-history-card #callHistory { max-height: clamp(16rem, 40dvh, 32rem); overflow-y: auto; }
+}
+@container phone (max-width: 42.99rem) {
+  #page-phone .phone-layout { grid-template-columns: minmax(0, 1fr); }
+  .phone-layout[data-active-call="true"] > .phone-side { display: contents; }
+  .phone-layout[data-active-call="true"] .live-phone-card { order: -1; }
+}
+#page-phone .phone-side > .card { padding: 1rem 1.15rem; }
+#page-phone .phone-panel-icon { width: 2rem; height: 2rem; }
+#page-phone .phone-side .card-head { margin-bottom: .6rem; flex-wrap: wrap; }
+#page-phone .phone-contacts .card-head { margin: 0; }
+#page-phone #quickContacts:has(#favoriteContacts[hidden]) { padding-block: .5rem; }
+#favoriteContacts:not([hidden]):not(:empty) { display:flex; gap:.45rem; flex-wrap:wrap; margin-top:.65rem; }
+#favoriteContacts button { max-width:100%; overflow-wrap:anywhere; border-radius:2rem; }
+#contactEditor:not([hidden]) { margin-top: .8rem; }
+#page-phone .phone-library summary { display:flex; justify-content:space-between; align-items:center; cursor:pointer; font-weight:650; min-height:2.75rem; }
+.phone-library[open] > summary { margin-bottom:.8rem; }
+.phone-library[open] .disclosure-arrow { transform:rotate(90deg); }
+#page-phone .phone-manage { margin: 0; border:0; padding:0; background:none; }
+#page-phone .phone-manage summary { min-height:2.75rem; padding:0; font-size:.875rem; }
+#page-phone #callHistory > .muted-copy { text-align:center; padding:1.2rem .5rem; }
+#page-phone .phone-history-actions { justify-content:space-between; }
+#page-phone #phone-missed-ack { background:transparent; color:var(--text-2); font-size:.85rem; }
+#page-phone .dialer-display { padding:.5rem .85rem; border:0; background:transparent; text-align:center; }
+#page-phone .dialer-display input { text-align:center; }
+#page-phone .dialer-grid { margin-top:.65rem; }
+#page-phone .dialer-keys { gap:.6rem; }
+#page-phone .dialer-keys button { min-height:clamp(2.85rem,6.5svh,3.9rem); border-radius:1.2rem; }
+#page-phone .dialer-note { text-align:center; }
+#page-phone .phone-idle { display:none; }
+#page-phone .live-phone-card:has(.phone-call-meta[hidden]):has(#phone-live:empty) .phone-manual:not([open]) { margin-bottom:0; }
+#page-phone .voice-readiness { margin-block:.5rem; }
 
 .dialer-card,
 .phone-side > .card {

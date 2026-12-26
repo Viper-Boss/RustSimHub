@@ -555,6 +555,7 @@ def verify_bulk_records(page):
     first.click()
     page.locator('#callDetailOutput').get_by_text('0100000000',exact=False).wait_for()
     page.locator('#callDetailClose').click()
+    page.locator('#phoneRecordTools').evaluate('el => el.open=true')
     page.locator('#callSelect').click()
     assert page.locator('[data-call-select]').count()==2
     page.locator('[data-call-select]').first.check()
@@ -712,7 +713,7 @@ def verify_password_reconnect(page):
     page.reload()
     page.get_by_text('请使用用户名和密码重新登录。',exact=True).wait_for()
     assert page.locator('#passwordLogin').is_enabled()
-    assert page.locator('#browserLogin').is_disabled()
+    assert page.locator('#browserLogin').count()==0
 
     fixture('deny-login')
     sign_in()
@@ -730,10 +731,12 @@ def verify_password_reconnect(page):
 def verify_phone_layout(page, width):
     # Positions are read one by one, so the page must have finished sliding in.
     page.wait_for_function("()=>document.querySelector('#page-phone').getAnimations().every(a=>a.playState==='finished')")
-    if page.locator('.phone-layout').bounding_box()['width'] >= 1216:
-        tops = [page.locator(sel).bounding_box()['y'] for sel in
-                ('.dialer-card', '.live-phone-card', '.phone-history-card')]
-        assert max(tops) - min(tops) <= 1, (width, tops)
+    if width >= 960:
+        dial = page.locator('.dialer-card').bounding_box()
+        live = page.locator('.live-phone-card').bounding_box()
+        history = page.locator('.phone-history-card').bounding_box()
+        assert abs(dial['y']-live['y'])<=1 and live['x']>dial['x'] and history['y']>live['y'], (width,dial,live,history)
+    assert page.locator('#recordingCard').get_attribute('open') is None
     keypad = page.locator('#c-ph-keys')
     keys = keypad.locator('.dialer-keys button')
     assert keys.count()==12
@@ -1611,6 +1614,7 @@ def verify_reauthenticate_call_clear(page):
         dialog.accept()
 
     page.once('dialog', accept)
+    page.locator('#phoneRecordTools').evaluate('el => el.open=true')
     page.locator('#callClear').click()
     expect(page.locator('#callRecordsState')).to_contain_text('已删除 1')
     assert confirmation == ['删除全部 1 条已结束的通话记录？']
@@ -1621,6 +1625,47 @@ def verify_reauthenticate_call_clear(page):
     expect(remaining).to_have_count(1)
     assert remaining.get_attribute('data-call-detail').endswith('032')
     print('PASS stale owner automatically verified before confirmed call-history cleanup')
+
+
+def verify_daily_console(page,ctx,width):
+    out = Path('.local/workspace-console')
+    out.mkdir(parents=True,exist_ok=True)
+    assert page.locator('#browserLogin,#browserPairDetails,#pairBrowserKey').count()==0
+    page.wait_for_function("() => !document.querySelector('#passwordLogin').disabled")
+    page.evaluate("document.documentElement.dataset.theme='violet'")
+    page.locator('#loginPage').screenshot(path=str(out/f'login-{width}.png'),animations='disabled')
+    page.locator('#loginUsername').fill('fixture-owner')
+    page.locator('#loginPassword').fill('fixture-password')
+    page.locator('#passwordLogin').click()
+    page.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
+    page.evaluate("location.hash='phone'")
+    page.locator('#page-phone.active').wait_for()
+    page.wait_for_function("() => !document.querySelector('#phone-refresh').disabled")
+    page.evaluate("document.documentElement.dataset.theme='violet'")
+    chrome = page.locator('.topbar, .mobile-nav')
+    previous = chrome.evaluate_all('els=>els.map(el=>{ const h=el.hidden; el.hidden=true; return h; })')
+    page.locator('#page-phone').screenshot(path=str(out/f'dial-{width}.png'),animations='disabled')
+    chrome.evaluate_all('(els,prev)=>els.forEach((el,k)=>el.hidden=prev[k])',previous)
+    verify_phone_layout(page,width)
+    page.evaluate("location.hash='account'")
+    page.locator('#accountLogout').wait_for()
+    def revisit(days):
+        tab=ctx.new_page()
+        tab.set_default_timeout(8000)
+        tab.add_init_script(f"const realNow=Date.now;Date.now=()=>realNow()+{days}*86400000")
+        tab.goto(origin+'/#account')
+        return tab
+    day29 = revisit(29)
+    day29.locator('#accountLogout').wait_for()
+    day29.close()
+    day30 = revisit(30)
+    day30.wait_for_function("() => !document.querySelector('#passwordLogin').disabled")
+    assert day30.locator('#loginPage').is_visible()
+    day30.close()
+    page.reload()
+    page.wait_for_function("() => !document.querySelector('#passwordLogin').disabled")
+    assert page.locator('#loginPage').is_visible()
+    print(f'PASS {width}px login and phone, automatic proof on day 29, fixed expiration on day 30')
 
 
 def verify_workspace(browser):
@@ -1639,8 +1684,15 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_DAILY_CONSOLE_ONLY') == '1':
+            verify_daily_console(page,ctx,width)
+            assert not errors, (width,errors)
+            ctx.close()
+            continue
         if topbar_only:
-            page.locator('#browserLogin').click()
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
             page.locator('#page-overview.active .device-hero').wait_for()
             page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
             verify_topbar_device(page,width)
@@ -1648,17 +1700,8 @@ def verify_workspace(browser):
             assert page.evaluate('window.cspErrors') == [], width
             ctx.close()
             continue
-        if width == 390:
-            page.locator('#browserPairDetails > summary').click()
-            page.locator('#pairPin').fill('0'*64)
-            page.locator('#requestPairing').click()
-            page.wait_for_function("() => document.querySelector('#pairResult').textContent.includes('不一致')")
-            assert not any(c['op']=='pair_challenge' for c in fixture()['calls'])
-            page.locator('#pairPin').fill(bytes(fixture()['device']).hex())
-            page.locator('#requestPairing').click()
-            page.wait_for_function("() => document.querySelector('#pairResult').textContent.includes('申请编号')")
-            assert sum(c['op']=='pair_proof' for c in fixture()['calls'])==1
-            assert page.locator('.app-shell').is_hidden()
+        assert page.locator('#browserPairDetails,#browserLogin,#browserPairForm,#pairBrowserKey').count()==0
+        assert not any(c['op']=='pair_challenge' for c in fixture()['calls'])
         page.goto(origin + '/#settings')
         page.wait_for_url('**/#login?next=settings')
         page.reload()
@@ -1667,7 +1710,9 @@ def verify_workspace(browser):
         assert not page.locator('#page-settings').is_visible()
         if width == 390:
             fixture('count-retry')
-        page.locator('#browserLogin').click()
+        page.locator('#loginUsername').fill('fixture-owner')
+        page.locator('#loginPassword').fill('fixture-password')
+        page.locator('#passwordLogin').click()
         page.wait_for_url('**/#settings')
         if width == 390:
             page.wait_for_function("() => document.querySelector('#nknTopbarCounts [data-status]').textContent.includes('5 秒')")
@@ -2666,6 +2711,12 @@ def verify_workspace(browser):
         assert page.locator('html').get_attribute('data-theme') == 'porcelain'
         assert page.evaluate('window.cspErrors') == [], width
         page.evaluate("location.hash = 'account'")
+        if width == 390:
+            # A new tab with empty sessionStorage needs a fresh owner proof.
+            other = ctx.new_page()
+            other.goto(origin+'/#account')
+            other.wait_for_function("() => document.documentElement.dataset.session==='signed-in'")
+            other.close()
         page.locator('#accountLogout').click()
         page.wait_for_url('**/#login?next=account')
         page.reload()
@@ -2675,6 +2726,14 @@ def verify_workspace(browser):
         assert page.locator('#topbarDataRates').is_hidden()
         if width==390:
             verify_password_reconnect(page)
+            # A fresh tab exactly at the 30-day boundary must not sign in.
+            expired = ctx.new_page()
+            expired.add_init_script("const clock=Date.now;Date.now=()=>clock()+30*86400000")
+            expired.goto(origin)
+            expired.wait_for_function("() => !document.querySelector('#passwordLogin').disabled")
+            assert expired.locator('#loginPage').is_visible()
+            expired.close()
+            print('PASS trusted browser, explicit sign-out, and fixed 30-day expiration')
         assert not errors, (width, errors)
         ctx.close()
         print(f'PASS workspace layout, signed session, lists, tools and legacy access {width}px')
@@ -2807,7 +2866,7 @@ with sync_playwright() as p:
         page.goto(origin+'/#account')
         page.wait_for_url('**/#login?next=account')
         page.locator('#firstOwnerUsb').wait_for()
-        assert page.locator('#deviceLoginForm').is_hidden() and page.locator('#browserPairDetails').is_hidden()
+        assert page.locator('#deviceLoginForm').is_hidden() and page.locator('#browserPairDetails').count()==0
         assert page.locator('#firstOwnerUsb a').get_attribute('href')=='http://10.55.0.2/'
         context.close()
         print('PASS uninitialized HTTPS login directs users to USB setup')

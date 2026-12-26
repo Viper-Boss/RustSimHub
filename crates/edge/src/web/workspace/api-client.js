@@ -7,6 +7,13 @@ import { forgetTabSession, readTabSession, saveTabSession, SessionKeeper } from 
 
 const DB_NAME = 'rustsimhub-client-v1';
 const STORE = 'state';
+const REMEMBERED = 'workspace-password-login-v1';
+const REMEMBER_MS = 30 * 86400000;
+function currentLogin(entry, pin) {
+  const age = Date.now() - entry?.since;
+  return Boolean(entry) && entry.pin === pin && Number.isSafeInteger(entry.since) && age >= 0 && age < REMEMBER_MS &&
+    typeof entry.id === 'string' && entry.key?.privateKey?.extractable === false;
+}
 const idbRequest = request => new Promise((resolve, reject) => {
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(new Error('浏览器存储不可用'));
@@ -84,16 +91,71 @@ export class RustSimHubAPI {
   }
 
   async restoreSession() {
-    if (this.identityChanged) return false;
-    const entry = readTabSession(this.pin, hex(this.publicKey));
-    if (!entry) return false;
-    const health = await this.request({ op:'health', token:entry.token }, false);
-    const remaining = entry.expiresAt - Date.now();
-    if (health?.ok !== true || remaining <= 0) return false;
-    this.session.resume(entry.token, remaining);
-    this.token = entry.token;
-    this.startRenewal();
-    return true;
+    if (this.identityChanged || !this.savedPin || this.identity?.owner_setup_available) return false;
+    // Never persist a bearer token. Only an explicit password login starts the
+    // fixed local window. Reloading and renewing a session cannot extend it.
+    const entry = await this.stored(REMEMBERED);
+    if (!currentLogin(entry, this.pin)) {
+      forgetTabSession();
+      if (entry) await this.forgetLogin(entry.id);
+      return false;
+    }
+    const pin = this.pin, key = entry.key;
+    const publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', key.publicKey));
+    const stillCurrent = async () => {
+      const latest = await this.stored(REMEMBERED);
+      return currentLogin(latest,pin) && latest.id === entry.id && this.pin === pin && !this.identityChanged;
+    };
+    const tab = readTabSession(pin,hex(publicKey));
+    if (tab) {
+      try {
+        const health = await this.request({op:'health',token:tab.token},false);
+        const remaining = tab.expiresAt - Date.now();
+        if (health?.ok === true && remaining > 0 && await stillCurrent()) {
+          this.loginId = entry.id;
+          this.key = key;
+          this.publicKey = publicKey;
+          this.session.resume(tab.token, remaining);
+          this.token = tab.token;
+          this.startRenewal();
+          return true;
+        }
+      } catch (error) {
+        if (![401,403].includes(error.status) && error.coreCode !== 'denied') throw error;
+      }
+      forgetTabSession();
+    }
+    try {
+      const result = await this.requestLogin(key,publicKey,pin,true);
+      if (!await stillCurrent()) return false;
+      this.loginId = entry.id;
+      this.enterSession(result,key,publicKey,pin);
+      return true;
+    } catch (error) {
+      if (![401,403].includes(error.status) && error.coreCode !== 'denied') throw error;
+      await this.forgetLogin(entry.id);
+      return false;
+    }
+  }
+
+  forgetLogin(id) {
+    return new Promise((resolve,reject) => {
+      const tx = this.db.transaction(STORE,'readwrite');
+      const table = tx.objectStore(STORE);
+      const read = table.get(REMEMBERED);
+      read.onsuccess = () => { if (read.result?.id === id) table.delete(REMEMBERED); };
+      tx.oncomplete = resolve;
+      tx.onabort = tx.onerror = () => reject(Error('无法清除本机登录，请清除此站点的数据'));
+    });
+  }
+
+  async signOut() {
+    // logout triggers a page reload. Commit the deletion before navigating.
+    const id = this.loginId;
+    if (id) await this.forgetLogin(id);
+    if (this.loginId !== id) return;
+    this.loginId = null;
+    this.logout();
   }
 
   atomicStored(name, change) {
@@ -162,7 +224,7 @@ export class RustSimHubAPI {
     } catch (error) {
       // Call polling distinguishes transient transport errors from lost authority.
       if (error.name === 'AbortError') throw new DOMException('设备响应超时；请查询原操作，不要重复提交','AbortError');
-      if (error instanceof TypeError) throw new TypeError('无法连接设备；请确认当前页面来自棒子或已配置的维护地址');
+      if (error instanceof TypeError) throw Object.assign(new TypeError('无法连接设备；请确认当前页面来自棒子或已配置的维护地址'),{transportFailure:true});
       throw error;
     } finally { clearTimeout(timer); }
   }
@@ -191,6 +253,7 @@ export class RustSimHubAPI {
   }
 
   async commitPasswordLogin(pin, key, publicKey, previousPin) {
+    const id = crypto.randomUUID();
     const archiveKey = 'device-archive:' + previousPin + ':' + crypto.randomUUID();
     await new Promise((resolve, reject) => {
       const tx = this.db.transaction(STORE, 'readwrite');
@@ -203,7 +266,9 @@ export class RustSimHubAPI {
         }
         const saveIdentity = () => {
           table.put(pin, 'pin');
-          table.put(key, 'key');
+          // Keep the password identity separate from ordinary paired clients.
+          table.put({pin, key, id, since:Date.now()}, REMEMBERED);
+          if (hex(publicKey) === hex(this.publicKey)) table.delete('key');
         };
         if (previousPin && previousPin !== pin) {
           // Keep earlier local records recoverable without presenting their
@@ -218,22 +283,19 @@ export class RustSimHubAPI {
               return;
             }
             if (!String(row.key).startsWith('device-archive:')) {
-              entries.push([row.key,row.value]);
+              if (row.key !== REMEMBERED) entries.push([row.key,row.value]);
               row.delete();
             }
             row.continue();
           };
         } else {
-          const old = table.get('key-before-password');
-          old.onsuccess = () => {
-            if (!old.result && this.key && hex(publicKey)!==hex(this.publicKey)) table.put(this.key,'key-before-password');
-            saveIdentity();
-          };
+          saveIdentity();
         }
       };
       tx.oncomplete = resolve;
       tx.onabort = tx.onerror = () => reject(new Error(conflict ? '另一标签页已更新登录，请刷新后再试' : '浏览器无法保存这次登录'));
     });
+    this.loginId = id;
   }
 
   enterSession(result, key, publicKey, pin) {

@@ -778,9 +778,9 @@ export class DeviceIntegration {
       return this.firmware.query();
     });
     $('deviceLoginForm').addEventListener('submit', event => { event.preventDefault(); void this.loginPassword(); });
-    click('browserLogin', () => this.loginApproved());
+
     $('ownerSetupForm').addEventListener('submit', event => { event.preventDefault(); void this.setupOwner(); });
-    $('browserPairForm').addEventListener('submit', event => { event.preventDefault(); void this.requestPairing(); });
+
     click('moreMessages', () => this.loadMoreMessages());
     click('moreCalls', () => this.loadMoreCalls());
     for (const kind of ['sms','trash','call']) {
@@ -955,6 +955,7 @@ export class DeviceIntegration {
       $('contactEditor').hidden=true;
       $('editContact').setAttribute('aria-expanded','false');
       $('favoriteContacts').replaceChildren();
+      $('phoneRecordTools').open = $('recordingCard').open = false;
       $('contactRows').replaceChildren();
       $('dialRegion').hidden=true;
       $('phone-number').value='';
@@ -1040,20 +1041,20 @@ export class DeviceIntegration {
   renderEnrollment() {
     const setup = this.api.identity.owner_setup_available === true && !this.api.identityChanged;
     $('firstOwnerUsb').hidden = $('firstOwnerDetails').hidden = !setup;
-    $('deviceLoginForm').hidden = $('browserLogin').hidden = $('browserPairDetails').hidden = setup;
+    $('deviceLoginForm').hidden = setup;
     if (setup) $('loginStatus').textContent = '设备尚未初始化所有者。';
   }
   updateLoginButtons(busy) {
     const ready = Boolean(this.api.db && this.api.identity);
     $('passwordLogin').disabled = busy || !ready;
-    for (const id of ['browserLogin','requestPairing','setupOwner']) $(id).disabled = busy || !ready || this.api.identityChanged;
+    $('setupOwner').disabled = busy || !ready || this.api.identityChanged;
   }
   browserKey() {
     return Array.from(this.api.publicKey || [],byte => byte.toString(16).padStart(2,'0')).join('');
   }
   renderBrowserKeys() {
     const value = this.browserKey();
-    for (const id of ['clientPublicKey','accountBrowserKey','pairBrowserKey']) $(id).textContent = value;
+    for (const id of ['clientPublicKey','accountBrowserKey']) $(id).textContent = value;
   }
   renderAccount() {
     const minutes = Math.ceil(this.api.session.remaining() / 60000);
@@ -1119,7 +1120,7 @@ export class DeviceIntegration {
   }
   signOut() {
     if (this.configurationEnabled) void this.configurationIndicator.set(false);
-    this.api.logout();
+    this.api.signOut().catch(error => this.toast(error.message, 'error'));
   }
   syncPrepaidModeFields() {
     const mode = $('prepaidMode')?.value || 'days';
@@ -1554,13 +1555,6 @@ export class DeviceIntegration {
       await this.afterLogin();
     } catch (error) { $('loginStatus').textContent = error.message; }
     finally { this.updateLoginButtons(false); $('passwordLogin').textContent = '登录设备'; }
-  }
-  async loginApproved() {
-    if ($('browserLogin').disabled) return;
-    this.updateLoginButtons(true);
-    try { await this.api.loginApproved(); await this.afterLogin(); }
-    catch (error) { $('loginStatus').textContent = error.message; }
-    finally { this.updateLoginButtons(false); }
   }
   async setupOwner() {
     if ($('setupOwner').disabled) return;
@@ -2027,7 +2021,7 @@ export class DeviceIntegration {
           button('移除',()=>this.contacts(all=>all.filter(r=>r.tel!==tel))));
         list.append(row);
       }
-      if(!favorites.children.length)favorites.textContent='收藏后可快速填入号码';
+      favorites.hidden = !favorites.children.length;
     } catch {if(this.current(epoch))this.toast('浏览器联系人不可用或已达 100 条上限','info');}
   }
   clearSystemReadings() {
@@ -2372,13 +2366,37 @@ export class DeviceIntegration {
     clearTimeout(this.fwExpiry);
     if (!background || first) this.paintForwardingHealth('读取中','正在核对投递服务','loading');
     let status;
-    try { status = await this.api.auth({op:'forwarding_status'},4000); } catch {}
+    let failure;
+    // Only retry a read. Do not retry a refusal, an invalid payload or a write.
+    const transient = error => error?.coreCode === 'busy' || error?.name === 'AbortError' ||
+      error?.transportFailure === true || [408,429,502,503,504].includes(error?.status);
+    for (let attempt=0; attempt<2; attempt++) {
+      try {
+        status = await this.api.auth({op:'forwarding_status'},4000);
+        failure = null;
+        break;
+      } catch (error) {
+        failure = error;
+        if (attempt || !transient(error) || !this.current(epoch) || gen !== this.fwHealthGen) break;
+        await new Promise(resolve => setTimeout(resolve,750));
+        if (!this.current(epoch) || gen !== this.fwHealthGen) return;
+        if (token !== this.api.token || document.hidden || this.phoneBusy() || this.callTest?.running) {
+          this.resetForwardingHealth();
+          return;
+        }
+      }
+    }
     if (!this.current(epoch) || gen !== this.fwHealthGen) return;
     this.fwReading = false;
     if (token !== this.api.token || document.hidden) return this.resetForwardingHealth();
     if (status?.available !== true || status.configuration_api !== true ||
         !Number.isSafeInteger(status.generation) || status.generation < 0 || typeof status.enabled !== 'boolean') {
-      this.paintForwardingHealth('读取失败','请核对登录权限或稍后重试','attention');
+      if (transient(failure)) {
+        this.paintForwardingHealth('暂未更新','设备忙或连接不稳定，稍后自动刷新');
+      } else {
+        const denied = failure?.coreCode === 'denied' || [401,403].includes(failure?.status);
+        this.paintForwardingHealth('读取失败',denied?'请核对当前账号的转发权限':'未取得有效的服务状态，请刷新重试','attention');
+      }
       return;
     }
     // Expire stale evidence even when a call suspends background reads.
@@ -4727,19 +4745,6 @@ export class DeviceIntegration {
     if (this.current(epoch) && this.activePage==='security') await this.readAirsim();
   }
 
-  async requestPairing() {
-    if ($('requestPairing').disabled || this.real) return;
-    const result = $('pairResult'), pin = $('pairPin').value.trim().toLowerCase();
-    const scopes = ['status.read','sms.read','calls.read'];
-    if ($('pairWriteScope').checked) scopes.push('sms.send','calls.control','media.use');
-    this.updateLoginButtons(true);
-    result.textContent = '正在提交配对申请…';
-    try {
-      const receipt = await this.api.pair(scopes,pin);
-      result.textContent = '已提交，请由所有者核对申请编号与浏览器公钥后批准。申请编号 '+receipt.pairing_id;
-    } catch (error) { result.textContent = error.message; }
-    finally { this.updateLoginButtons(false); }
-  }
   async copyClientKey() { await this.copyText($('clientPublicKey').textContent, '浏览器公钥已复制'); }
 
   resetAirsim() {

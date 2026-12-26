@@ -97,7 +97,9 @@ def audit(browser, origin, fixture, expect):
         page.goto(origin)
         page.wait_for_url('**/#login')
         check('login')
-        page.locator('#browserLogin').click()
+        page.locator('#loginUsername').fill('fixture-owner')
+        page.locator('#loginPassword').fill('fixture-password')
+        page.locator('#passwordLogin').click()
         page.locator('#page-overview.active .device-hero').wait_for()
         page.wait_for_function("() => document.documentElement.dataset.session === 'signed-in'")
         for name in PAGES:
