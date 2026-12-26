@@ -34,7 +34,7 @@ class FlashInputsTests(unittest.TestCase):
                 image = binary(root/slot/"rootfs.img", slot.encode()*10)
                 put(root/slot/"SYSTEM-IMAGE.json", {
                     **gate, "kind": "internal-unflashable-system-image", "ab_slot": slot,
-                    "ab_capacity_gb": 4, "filesystem_label": "RSH_"+slot, "ab_boot_sha256": boot["sha256"],
+                    "ab_web_boot_order_verified": True, "ab_capacity_gb": 4, "filesystem_label": "RSH_"+slot, "ab_boot_sha256": boot["sha256"],
                     "ab_selector_sha256": selector, "image_sha256": image["sha256"], "passed": True,
                     "source_tree_unchanged": True, "filesystem_clean_readonly_check": True,
                     "candidate_manifest_sha256": "1"*64, "tree_sha256": "2"*64,
@@ -59,6 +59,15 @@ class FlashInputsTests(unittest.TestCase):
                 self.assertFalse(result["flash_allowed"])
                 report = root/"B"/"SYSTEM-IMAGE.json"
                 saved = report.read_text()
+                for key in ("A", "B"):
+                    current = root/key/"SYSTEM-IMAGE.json"
+                    prior = current.read_text()
+                    legacy = json.loads(prior)
+                    del legacy["ab_web_boot_order_verified"]
+                    put(current, legacy)
+                    with self.assertRaisesRegex(ValueError, f"Slot {key} lacks verified"):
+                        request()
+                    current.write_text(prior)
                 put(report, {**json.loads(saved), "ab_selector_sha256": "e"*64})
                 with self.assertRaisesRegex(ValueError, "different boot candidate"):
                     request()

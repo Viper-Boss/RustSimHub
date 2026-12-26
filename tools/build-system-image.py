@@ -18,6 +18,7 @@ import rootfs_tools
 sys.path.insert(0,str(ROOT/'tools/firstboot-ap'))
 import firstboot_ap
 sys.path.insert(0,str(ROOT/'tools/system'))
+from web_boot_order import verify_order
 from storage_layout import MIB, PROFILES
 
 IMAGE_BYTES=3436183552
@@ -42,6 +43,8 @@ def check_source(source,out):
     tree=source/'rootfs'
     require(not tree.is_symlink() and tree.is_dir(),'Missing regular candidate tree')
     require(rootfs_tools.tree_hash(tree)==(candidate['tree_sha256'],candidate['tree_entries']),'Candidate tree changed')
+    if candidate.get('ab_system'):
+        verify_order(tree)
     state=tree/'var/lib/rustsimhub'
     require(state.is_dir() and not state.is_symlink() and not any(state.iterdir()),'Device state must be absent')
     require(bool(candidate.get('firstboot_ap_installed'))==(tree/'usr/share/rustsimhub/firstboot-ap/manifest.json').exists(),'Firstboot layer declaration differs')
@@ -112,6 +115,7 @@ def build(source,out,image_bytes=IMAGE_BYTES,*,ab_slot=None,ab_capacity=None):
             'builder_sha256':rootfs_tools.sha256_file(pathlib.Path(__file__)),
             'builder_revision':revision,'generic_audit_passed':True,
             'bytes':image_bytes,'filesystem_label':label,'ab_capacity_gb':ab_capacity,'ab_slot':ab_slot,
+            'ab_web_boot_order_verified':ab_slot is not None,
             'ab_boot_sha256':candidate.get('ab_system',{}).get('boot_sha256'),
             'ab_selector_sha256':candidate.get('ab_system',{}).get('selector_sha256'),
             'source_date_epoch':epoch,'base_kernel_source_commit':lock['commit'],

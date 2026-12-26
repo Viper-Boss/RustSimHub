@@ -21,6 +21,7 @@ from arm_build_manifest import elf, regular, sha, unique
 sys.path.insert(0,str(ROOT/'tools/firstboot-ap'))
 import firstboot_ap
 sys.path.insert(0,str(ROOT/'tools/system'))
+import web_boot_order
 from build_ab_boot_candidate import BOOT_BYTES, check_arm64_selector
 
 NAMES = ('rustsimhub-core', 'simhubctl', 'rustsimhub-edge', 'rustsimhub-update',
@@ -175,10 +176,15 @@ def install_ab(tree, boot_build, selector, overlay_hashes):
         'rustsimhub-ssh-prepare.service.d/60-ab-keys.conf':
             '[Service]\nReadWritePaths=/var/lib/rustsimhub/rustsimhub-v1/keys\n',
     }
+    # systemd cannot infer the mount performed inside the storage oneshot.
+    # The mount drop-in stays dormant until web uploads are explicitly installed.
+    for relative, source in web_boot_order.ORDER.items():
+        drops[relative] = (web_boot_order.PROFILE / source).read_text()
     for name, content in drops.items():
         relative = 'etc/systemd/system/' + name
         file = destination(tree, relative)
-        file.write_text(content)
+        with file.open("x") as output:
+            output.write(content)
         os.chown(file, 0, 0)
         file.chmod(0o644)
         overlay_hashes[relative] = hashlib.sha256(content.encode()).hexdigest()

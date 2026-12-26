@@ -1,0 +1,13 @@
+[Unit]
+Description=RustSimHub signed web update spool on the application partition
+RequiresMountsFor=/var/lib/rustsimhub/rustsimhub-v1/system/app
+Before=rustsimhub-core.service rustsimhub-web-update.service
+
+[Mount]
+What=/var/lib/rustsimhub/rustsimhub-v1/system/app/web-upload-spool
+Where=/opt/rustsimhub/web-update
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target
