@@ -6,6 +6,7 @@ Usage: python3 tools/test-arm-console-isolated.py PATH_TO_UNPACKED_PROGRAMS
 Requires unprivileged Bubblewrap, qemu-aarch64, /usr/aarch64-linux-gnu and
 /usr/bin/python3. No installed services, development fixtures or saved keys.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import http.client
 import json
@@ -17,6 +18,7 @@ import socket
 import ssl
 import subprocess
 import sys
+from threading import Barrier
 import time
 
 CORE, EDGE, CTL = "rustsimhub-core", "rustsimhub-edge", "simhubctl"
@@ -126,7 +128,7 @@ class Console:
         finally:
             conn.close()
 
-    def rpc(self, op, *, denied=False, **args):
+    def rpc(self, op, *, denied=False, contended=False, **args):
         self.seq += 1
         req = {"protocol": 2, "id": f"arm-{self.seq}", "command": {"op": op, **args}}
         status, data = self.request("/api/v2", req)
@@ -139,6 +141,9 @@ class Console:
         if denied:
             assert result.get("error") in ("denied", "unauthenticated") and "badge" not in result
             return
+        if contended and result.get("error") == "busy":
+            assert op == "set_device_badge" and "badge" not in result
+            return {"outcome": "busy"}
         assert "error" not in result, op
         return result
 
@@ -183,6 +188,47 @@ def serve(root):
             yield client
 
 
+def check_contention(root, left, key, pin, before, revision):
+    right = Console(root)
+    right.login(key, pin)
+    assert left.token != right.token and right.read(before) == revision
+    # Each client sends exactly one edit per round. A late peer may instead
+    # see the winning revision. A busy response is never permission to replay.
+    def write(client, badge, stamp, start):
+        start.wait(timeout=5)
+        response = client.rpc("set_device_badge", token=client.token,
+                              revision=stamp, badge=badge, contended=True)
+        assert response["outcome"] in ("busy", "saved", "stale")
+        return response
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        committed = 0
+        for i in range(8):
+            start = Barrier(2)
+            drafts = [{"name": f"工作间 {i}", "color": "sky"},
+                      {"name": f"客厅 {i}", "color": "teal"}]
+            tasks = [pool.submit(write, client, draft, revision, start)
+                     for client, draft in zip((left, right), drafts)]
+            results = [task.result() for task in tasks]
+            winners = [n for n, r in enumerate(results) if r["outcome"] == "saved"]
+            assert len(winners) <= 1
+            if winners:
+                committed += 1
+                before = drafts[winners[0]]
+                newer = results[winners[0]]["revision"]
+                assert newer != revision
+                revision = newer
+            else:
+                assert all(r["outcome"] == "busy" for r in results)
+            for result in results:
+                if result["outcome"] != "busy":
+                    assert result["revision"] == revision and result["badge"] == before
+            assert left.read(before) == revision == right.read(before)
+        assert committed
+    print("PASS concurrent owner sessions, one winner at most and consistent readback")
+    return before, revision
+
+
 def check():
     os.umask(0o077)
     assert os.getuid() and __debug__ and Path.cwd() == Path("/tmp")
@@ -213,6 +259,7 @@ def check():
         first.save(rev, EMPTY, "stale")
         assert first.read(label) == saved
         print("PASS owner login, badge write, readback and stale edit rejection")
+        label, saved = check_contention(a, first, key, pin_a, label, saved)
     # Same client, same network address, different device and TLS identity.
     with serve(b) as second:
         second.rpc("device_badge_status", token=first.token, denied=True)
