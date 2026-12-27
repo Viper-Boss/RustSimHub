@@ -51,10 +51,10 @@ def dhcp_offer(client):
     for _ in range(4):
         client.sendto(message.ljust(300, b"\0"), ("255.255.255.255", 67))
         try:
-            reply = client.recv(2048)
+            reply, peer = client.recvfrom(2048)
         except TimeoutError:
             continue
-        if reply[4:8] != token or reply[0] != 2:
+        if peer != ("10.55.0.2", 67) or reply[4:8] != token or reply[0] != 2:
             continue
         assert decode(reply[16:20], 4) == ["10.55.0.1"]
         at = 240
@@ -103,7 +103,9 @@ def check(config, expected4, expected6):
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
         client.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"client0\0")
         client.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
-        client.bind(("0.0.0.0", 68))
+        # DISCOVER sets the BOOTP broadcast flag. Listen for broadcasts
+        # on the private client veth and check the offering peer as well.
+        client.bind(("255.255.255.255", 68))
         client.settimeout(1)
         with daemon(config["dhcp"]):
             gateway, servers = dhcp_offer(client)

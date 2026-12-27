@@ -469,11 +469,14 @@ async fn wifi_profiles_real_nm_retains_psk_and_fences_old_revisions() {
     let st = nm.proxy(&owner, LIST, SETTINGS).await.unwrap();
     let initial: Vec<OwnedObjectPath> = st.call("ListConnections", &()).await.unwrap();
     assert!(initial.is_empty());
-    let saved = provision::saved_wifi_fixture(
-        "Lab station",
-        "Temporary-Lab-Only",
-        "fe".repeat(16).as_str(),
-    );
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).unwrap();
+    let password = format!("{:032x}", u128::from_be_bytes(bytes));
+    let retained = |file: &str| {
+        file.lines()
+            .any(|line| line.strip_prefix("psk=") == Some(password.as_str()))
+    };
+    let saved = provision::saved_wifi_fixture("Lab station", &password, &"fe".repeat(16));
     let path: OwnedObjectPath = st.call("AddConnection", &(saved,)).await.unwrap();
     let proxy = fresh(&nm, &owner, path.as_str()).await.unwrap();
     assert!(!proxy.get_property::<bool>("Unsaved").await.unwrap());
@@ -489,12 +492,12 @@ async fn wifi_profiles_real_nm_retains_psk_and_fences_old_revisions() {
     assert_eq!(files.len(), 1);
     let file = files[0].as_ref().unwrap().path();
     let before = fs::read_to_string(&file).unwrap();
-    assert!(before.lines().any(|s| s == "psk=Temporary-Lab-Only"));
+    assert!(retained(&before));
     let stale: Settings = proxy.call("GetSettings", &()).await.unwrap();
     let update = priority_update(settings, version, priority(WifiPreference::Preferred)).unwrap();
     proxy.call::<_, _, Group>("Update2", &update).await.unwrap();
     let after = fs::read_to_string(&file).unwrap();
-    assert!(after.lines().any(|s| s == "psk=Temporary-Lab-Only"));
+    assert!(retained(&after));
     let old = priority_update(stale, version, priority(WifiPreference::Backup)).unwrap();
     let err = proxy
         .call::<_, _, Group>("Update2", &old)
