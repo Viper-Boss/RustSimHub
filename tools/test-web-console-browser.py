@@ -1668,6 +1668,59 @@ def verify_daily_console(page,ctx,width):
     print(f'PASS {width}px login and phone, automatic proof on day 29, fixed expiration on day 30')
 
 
+def verify_wifi_profiles(page,width):
+    out = Path('.local/workspace-console')
+    out.mkdir(parents=True, exist_ok=True)
+    fixture('profiles-ready',consoleData={'book':None})
+    page.locator('#networkDetailsRefresh').click()
+    book = page.locator('#wifiBook')
+    rows = book.locator('li')
+    rows.nth(2).wait_for()
+    assert rows.count()==3 and rows.last.locator('select').count()==0
+    assert rows.first.get_attribute('data-active')=='true'
+    assert '持续重试' in rows.first.inner_text()
+    assert '隐藏网络' in rows.nth(1).inner_text()
+    assert book.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    state = page.locator('#wifiBookState')
+    first = rows.first.locator('select')
+    first.select_option('preferred')
+    rows.first.get_by_text('取消',exact=True).click()
+    assert first.input_value()==''
+    writes=lambda: sum(c['op']=='set_wifi_preference' for c in fixture()['calls'])
+    initial=writes()
+    first.select_option('preferred')
+    assert book.evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+    card=page.locator('.wifi-card')
+    card.evaluate('''e => window.scrollBy({top: e.getBoundingClientRect().top -
+        Math.max(0,document.querySelector('.topbar').getBoundingClientRect().bottom)-8,behavior:'instant'})''')
+    card.screenshot(path=str(out/f'wifi-order-{width}.png'),animations='disabled')
+    fixture('profiles-stale')
+    rows.first.get_by_text('保存',exact=True).click()
+    state.get_by_text('设置已在别处更改',exact=False).wait_for()
+    assert first.input_value()==''
+    fixture('profiles-lost' if width<768 else 'profiles-ready')
+    first.select_option('preferred')
+    rows.first.get_by_text('保存',exact=True).click()
+    state.get_by_text('已核对' if width<768 else '已保存',exact=False).wait_for()
+    assert first.input_value()=='preferred' and writes()==initial+2
+    assert not any(c['op']=='wifi_begin' for c in fixture()['calls'])
+    assert page.locator('#wifiBookList li').first.get_attribute('data-active')=='true'
+    for mode, message in [('profiles-unsafe','<img src=x>'), ('profiles-denied','无权'), ('profiles-invalid','暂时读不到')]:
+        fixture(mode)
+        page.locator('#wifiBookRefresh').click()
+        if mode=='profiles-unsafe':
+            book.locator('bdi').get_by_text(message,exact=False).wait_for()
+            assert book.locator('img').count()==0
+        else:
+            state.get_by_text(message,exact=False).wait_for()
+            assert rows.count()==0
+    fixture('ready')
+    page.locator('#networkDetailsRefresh').click()
+    book.wait_for(state='hidden')
+    assert rows.count()==0 and writes()==initial+2
+    print(f'PASS saved Wi-Fi ordering, conflict, lost reply, read-only and text-only SSID at {width}')
+
+
 def verify_firmware_panel(page, width):
     fixture('update-low-space')
     page.locator('#checkUpdate').click()
@@ -1760,6 +1813,19 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_WIFI_PROFILES_ONLY') == '1':
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.evaluate("theme => document.documentElement.dataset.theme=theme",
+                          'violet' if width >= 768 else 'porcelain')
+            page.evaluate("location.hash='network'")
+            page.locator('#page-network.active').wait_for()
+            verify_wifi_profiles(page,width)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
         if os.getenv('RSH_FIRMWARE_ONLY') == '1':
             page.locator('#loginUsername').fill('fixture-owner')
             page.locator('#loginPassword').fill('fixture-password')
@@ -2241,6 +2307,8 @@ def verify_workspace(browser):
                 assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
             if name == 'network':
                 assert '192.168.1.9' in page.locator('.network-primary p').text_content()
+                if width in (390,1440):
+                    verify_wifi_profiles(page,width)
                 if width==390:
                     page.locator('#savedWifiTest summary').click()
                     check = page.locator('#savedWifiStart')

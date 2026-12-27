@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {webcrypto} from 'node:crypto';
 import vm from 'node:vm';
+import './test-web-wifi-profiles.mjs';
 import {installAppImports,appImports} from './fixtures/web3-web/app-imports.mjs';
 
 const web=new URL('../crates/edge/src/web/',import.meta.url);

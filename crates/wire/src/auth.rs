@@ -16,6 +16,14 @@ pub enum NknOwner {
     Remote,
     Statistics,
 }
+/// Only these three persistent Wi-Fi preferences may cross the owner API.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiPreference {
+    Preferred,
+    Normal,
+    Backup,
+}
 // Deliberately no Debug: requests may contain session tokens.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -593,6 +601,15 @@ pub enum AuthCommand {
     },
     WifiScan {
         token: String,
+    },
+    WifiProfiles {
+        token: String,
+    },
+    SetWifiPreference {
+        token: String,
+        profile_id: String,
+        revision: String,
+        preference: WifiPreference,
     },
     SetupApStatus {
         token: String,
@@ -1804,6 +1821,16 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SetWifiPreference {
+            token,
+            profile_id,
+            revision,
+            ..
+        } => {
+            if token.len() != 64 || !source_valid(profile_id) || !source_valid(revision) {
+                return Err(invalid());
+            }
+        }
         AuthCommand::WifiStatus { token, trial_id }
         | AuthCommand::WifiConfirm { token, trial_id }
         | AuthCommand::WifiCancel { token, trial_id } => {
@@ -2016,6 +2043,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::NetworkStatus { token }
         | AuthCommand::WifiNetworks { token }
         | AuthCommand::WifiScan { token }
+        | AuthCommand::WifiProfiles { token }
         | AuthCommand::SetupApStatus { token }
         | AuthCommand::NetworkDiagnostics { token }
         | AuthCommand::SmsManagementStatus { token }
@@ -2449,6 +2477,38 @@ mod tests {
                 let mut bad = value.clone();
                 bad["command"][key] = extra;
                 assert!(super::parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
+            }
+        }
+    }
+    #[test]
+    fn wifi_preference_binds_one_revision_and_does_not_accept_settings() {
+        let read = serde_json::json!({"protocol":2,"id":"wifi","command":{"op":"wifi_profiles","token":"a".repeat(64)}});
+        let write = serde_json::json!({"protocol":2,"id":"wifi","command":{
+            "op":"set_wifi_preference","token":"a".repeat(64),"profile_id":"c".repeat(64),
+            "revision":"b".repeat(64),"preference":"preferred"}});
+        let parse = |v: &serde_json::Value| {
+            super::parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok()
+        };
+        assert!(parse(&read) && parse(&write));
+        for preference in ["normal", "backup"] {
+            let mut v = write.clone();
+            v["command"]["preference"] = preference.into();
+            assert!(parse(&v));
+        }
+        for v in [&read, &write] {
+            for (key, value) in [
+                ("token", serde_json::json!("short")),
+                ("profile_id", serde_json::json!("/Settings/1")),
+                ("revision", serde_json::json!("F".repeat(64))),
+                ("preference", serde_json::json!(999)),
+                ("preference", serde_json::json!("disable")),
+                ("settings", serde_json::json!({})),
+                ("passphrase", serde_json::json!("not-allowed")),
+                ("activate", serde_json::json!(true)),
+            ] {
+                let mut bad = v.clone();
+                bad["command"][key] = value;
+                assert!(!parse(&bad));
             }
         }
     }

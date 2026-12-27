@@ -1849,3 +1849,63 @@ a.performance-tile:hover { border-color:var(--tone) }
   .firmware-panel .update-option input::before { content: none; }
   .firmware-activity li[aria-current] { outline: 1px solid Highlight; }
 }
+
+/* Wi-Fi is ordered by the station, never by apparent signal strength. */
+.wifi-card { min-width: 0; }
+.wifi-book {
+  --wifi-ink: color-mix(in srgb, var(--teal) 65%, var(--text));
+  --wifi-accent: color-mix(in srgb, var(--lime) 68%, var(--text));
+  margin-bottom: 21px; padding-bottom: 21px; border-bottom: 1px solid var(--border);
+  container: saved / inline-size;
+}
+.wifi-book [hidden], .wifi-book[hidden], #wifiBookList:empty, #wifiBookState:empty, #wifiBookCount:empty { display: none; }
+.wifi-book-heading { display: flex; align-items: center; gap: 10px; }
+.wifi-book-heading h3 { margin: 0; font-size: 1.03rem; color: var(--text); }
+#wifiBookCount { padding: 3px 8px; border-radius: 8px; color: var(--wifi-accent); background: var(--lime-dim); font-size: var(--font-caption); font-weight: 650; white-space: nowrap; }
+#wifiBookRefresh { margin-inline-start: auto; flex: none; }
+.wifi-book-hint, #wifiBookState { color: var(--text-2); font-size: var(--font-secondary); line-height: 1.65; margin: 5px 0 0; }
+#wifiBookState:not(:empty) { margin-top: 10px; border-radius: 10px; padding: 8px 12px; background: var(--surface-2); overflow-wrap: anywhere; unicode-bidi: plaintext; }
+#wifiBookState[data-tone=ok] { background: rgba(var(--teal-rgb),.09); color: var(--wifi-ink); }
+#wifiBookState[data-tone=warn] { background: rgba(var(--orange-rgb),.09); color: color-mix(in srgb, var(--orange) 65%, var(--text)); }
+#wifiBookList {
+  list-style: none; margin: 15px 0 0; padding: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px;
+  max-height: min(420px, 54dvh); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+#wifiBookList li {
+  min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 12px; padding: 13px 14px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface-2);
+}
+#wifiBookList li[data-active=true] {
+  background: linear-gradient(105deg, rgba(var(--teal-rgb),.10), transparent), var(--surface);
+  border-color: color-mix(in srgb, var(--teal) 30%, var(--border));
+}
+.wifi-book-order {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  font: 600 .84rem var(--mono); color: var(--text-2); background: var(--surface);
+  border: 1px solid var(--border); border-radius: 11px;
+}
+.wifi-book-identity { min-width: 0; display: grid; gap: 4px; }
+.wifi-book-identity bdi { font-weight: 640; font-size: var(--font-body); line-height: 1.38; white-space: pre-wrap; overflow-wrap: anywhere; }
+.wifi-book-identity small, .wifi-book-actions small, .wifi-book-fixed { color: var(--text-2); font-size: var(--font-caption); line-height: 1.55; overflow-wrap: anywhere; }
+#wifiBookList [data-active=true] .wifi-book-order { background: rgba(var(--teal-rgb),.12); border-color: transparent; color: var(--wifi-ink); }
+#wifiBookList [data-active=true] .wifi-book-identity small { color: var(--wifi-ink); }
+#wifiBookList [data-active=true] .wifi-book-identity small::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 100%; margin: 0 6px 2px 0; background: var(--teal); }
+#wifiBookList select {
+  min-width: 0; max-width: 100%; min-height: 38px; border-radius: 10px;
+  padding: 6px 10px; background: var(--surface); border: 1px solid var(--border);
+  font: 570 var(--font-secondary) var(--font); color: var(--text); cursor: pointer;
+}
+#wifiBookList select:enabled:hover { border-color: var(--wifi-accent); }
+#wifiBookList select:disabled { opacity: .65; cursor: wait; }
+.wifi-book-actions { display: flex; grid-column: 1 / -1; align-items: center; gap: 8px; flex-wrap: wrap; }
+.wifi-book-actions small { flex: 1 0 140px; }
+.wifi-book-actions button { min-height: 36px; padding: 6px 16px; font-size: var(--font-secondary); }
+@container saved (max-width: 420px) {
+  #wifiBookList li { grid-template-columns: auto minmax(0, 1fr); gap: 8px 10px; padding: 12px; }
+  #wifiBookList select, .wifi-book-fixed { grid-column: 2; width: 100%; min-height: 0; }
+  #wifiBookList select { font-size: 1rem; min-height: 42px; }
+  .wifi-book-actions small { flex-basis: 100%; }
+  .wifi-book-actions button { flex: auto; min-height: 40px; }
+}

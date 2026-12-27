@@ -139,6 +139,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | NetworkStatus { .. }
         | WifiNetworks { .. }
         | WifiScan { .. }
+        | WifiProfiles { .. }
+        | SetWifiPreference { .. }
         | WifiConnectStatus { .. }
         | SetupApStart { .. }
         | SetupApStatus { .. }
@@ -893,6 +895,11 @@ pub(crate) async fn handle(
         crate::network::wifi::scan(auth.clone(), token).await
     } else if matches!(
         request.command,
+        AuthCommand::WifiProfiles { .. } | AuthCommand::SetWifiPreference { .. }
+    ) {
+        crate::network_trial::preferences::authorized(auth.clone(), request.command).await
+    } else if matches!(
+        request.command,
         AuthCommand::SetupApStart { .. }
             | AuthCommand::SetupApScanBegin { .. }
             | AuthCommand::SetupApScanStatus { .. }
@@ -973,6 +980,7 @@ pub(crate) async fn handle(
                 value["saved_wifi_trial_api"] = crate::network_trial::enabled().into();
                 value["wifi_provisioning_api"] = crate::network_trial::provision::enabled().into();
                 value["wifi_request_api"] = crate::network_trial::provision::enabled().into();
+                value["wifi_preferences_api"] = crate::network_trial::provision::enabled().into();
                 value["wifi_hidden_provisioning_api"] =
                     crate::network_trial::provision::enabled().into();
                 value
@@ -1006,6 +1014,7 @@ pub(crate) async fn handle(
                 value["saved_wifi_trial_api"] = crate::network_trial::enabled().into();
                 value["wifi_provisioning_api"] = crate::network_trial::provision::enabled().into();
                 value["wifi_request_api"] = crate::network_trial::provision::enabled().into();
+                value["wifi_preferences_api"] = crate::network_trial::provision::enabled().into();
                 value["wifi_hidden_provisioning_api"] =
                     crate::network_trial::provision::enabled().into();
                 value["history_read_api"] = history_enabled.into();

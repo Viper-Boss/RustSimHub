@@ -284,6 +284,15 @@ async fn wifi_catalogue_rejects_unsigned_session_through_real_ipc_before_bus_acc
         AuthCommand::WifiScan {
             token: "0".repeat(64),
         },
+        AuthCommand::WifiProfiles {
+            token: "0".repeat(64),
+        },
+        AuthCommand::SetWifiPreference {
+            token: "0".repeat(64),
+            profile_id: "1".repeat(64),
+            revision: "b".repeat(64),
+            preference: rustsimhub_wire::WifiPreference::Preferred,
+        },
         AuthCommand::WifiConnectStatus {
             token: "0".repeat(64),
             idempotency_key: "synthetic-request".into(),

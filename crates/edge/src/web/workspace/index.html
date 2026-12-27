@@ -635,7 +635,17 @@
     <section class="page" id="page-network">
       <div class="page-heading"><div><div class="eyebrow">连接管理</div><h1>网络</h1><p>查看实时网速和可用网络。</p></div><div class="heading-actions"><button class="button secondary" id="manualWifi"><svg class="i"><use href="#i-plus"/></svg>配置 Wi-Fi</button><button class="button secondary" id="scanWifi"><svg class="i"><use href="#i-refresh"/></svg>扫描网络</button></div></div>
       <div class="network-summary"><article class="card network-primary"><div class="network-orb"><svg class="i"><use href="#i-wifi"/></svg></div><div><span class="eyebrow">设备 Wi-Fi</span><h2>Wi-Fi</h2><p>等待登录</p></div><span class="pill neutral large-pill">状态未确认</span></article><article class="card small-stat"><span id="networkReceiveLabel">下载</span><strong id="networkReceiveRate">—</strong><div class="bars-mini" id="networkReceiveBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article><article class="card small-stat"><span id="networkSendLabel">上传</span><strong id="networkSendRate">—</strong><div class="bars-mini upload" id="networkSendBars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div></article></div>
-      <div class="network-grid"><article class="card wifi-card"><div class="card-head"><div><h3>Wi-Fi 网络</h3><p id="wifiCapability" role="status">正在读取试连能力…</p></div><span class="pill neutral" role="status">未扫描</span></div><div class="wifi-empty" id="wifiEmpty">
+      <div class="network-grid"><article class="card wifi-card">
+      <section class="wifi-book" id="wifiBook" aria-labelledby="wifiBookTitle" hidden>
+        <div class="wifi-book-heading">
+          <h3 id="wifiBookTitle">已保存的 Wi-Fi</h3><span id="wifiBookCount"></span>
+          <button type="button" class="icon-button" id="wifiBookRefresh" aria-label="刷新已保存网络" title="刷新已保存网络"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+        </div>
+        <p class="wifi-book-hint">按优先级自动回连，同一档优先使用最近连接的网络。调整顺序不会切断当前连接。</p>
+        <ol id="wifiBookList" aria-label="自动回连顺序"></ol>
+        <p id="wifiBookState" role="status"></p>
+      </section>
+      <div class="card-head"><div><h3>附近的 Wi-Fi</h3><p id="wifiCapability" role="status">正在读取试连能力…</p></div><span class="pill neutral" role="status">未扫描</span></div><div class="wifi-empty" id="wifiEmpty">
         <svg class="i" aria-hidden="true"><use href="#i-wifi"/></svg>
         <span id="wifiEmptyText" role="status"></span>
       </div><div id="wifiList"></div></article><div class="network-side"><article class="card"><div class="card-head"><h3>蜂窝数据</h3><span class="pill neutral" id="cellularStatus">状态未确认</span></div><p class="muted-copy">查看设备报告的普通蜂窝数据连接状态。</p><div class="usage-summary"><div><span>本周期已用</span><strong>— <small>GB</small></strong></div><span>—</span></div><div class="progress-track"><i></i></div><button class="button secondary full-width" id="limitButton" disabled>管理流量限额</button><div id="policySummary" class="network-detail-values"></div></article><article class="card path-card"><div class="card-head"><h3>访问路径</h3></div><div class="path-row"><span class="path-icon"><svg class="i"><use href="#i-globe"/></svg></span><div><strong>浏览器连接</strong><small id="networkAccessMode">正在读取</small></div><span class="pill success">使用中</span></div><div class="path-row"><span class="path-icon"><svg class="i"><use href="#i-shield"/></svg></span><div><strong>NKNGuard</strong><small>远程访问扩展</small></div><a class="button secondary" href="#tools" data-open-nkn>查看状态</a></div></article></div></div>

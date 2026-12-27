@@ -5,6 +5,7 @@ import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
+import { WifiProfiles } from './wifi-profiles.js';
 import { CallRecorder } from './call-recorder.js';
 import { DeviceHealth } from './device-health.js';
 import { DailyPhone, checkedCallOperation } from '/phone.js';
@@ -617,6 +618,13 @@ export class DeviceIntegration {
     });
     this.autoUpdate = new AutoUpdate({
       document, getToken: () => this.real ? this.api.token : null, installer: this.firmware, open: () => this.openModal('firmwareModal')
+    });
+    this.wifiBook = new WifiProfiles({
+      document, request: command => this.api.auth(command, 12500),
+      current: () => this.real && this.activePage === 'network',
+      blocked: () => this.testRunning || this.phoneBusy() || this.callTest.running || this.wifiBusy ||
+        this.wifiScanBusy || this.wifiReceipt() || this.savedWifiJob || this.networkTestJob ||
+        this.apWifi.working || this.apWifi.managing || this.firmware.waiting()
     });
     this.api.awaitingUpdate = () => this.firmware.waiting() && Date.now() < this.firmware.watchUntil;
     const forwardingStores = forwardingJournals({
@@ -2215,6 +2223,7 @@ export class DeviceIntegration {
       this.nknPanel.reset();
     }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
+    if (this.activePage === 'network' && page !== 'network') this.wifiBook?.reset();
     if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
     this.showRinging(this.ringing);
@@ -4351,6 +4360,7 @@ export class DeviceIntegration {
     } catch { return null; }
   }
   resetWifiEntry() {
+    this.wifiBook?.reset();
     this.wifiCapabilityRead = this.wifiProvisioning = null;
     this.savedWifiAvailable = false;
     this.closeModal('wifiModal');
@@ -4470,6 +4480,7 @@ export class DeviceIntegration {
       this.wifiTrial = null;
       this.drawWifiEntry(null);
       $('wifiTrialQuery').disabled = true;
+      if (result.state === 'saved') void this.wifiBook?.read();
       return;
     }
     const trial = {trial_id:result.trial_id,state:result.state};
@@ -4704,7 +4715,10 @@ export class DeviceIntegration {
     let health;
     try { health = await this.readSnapshot({op:'health'},current); }
     catch { /* A missing capability must never authorize a new trial. */ }
-    if (current()) update(health);
+    if (current()) {
+      update(health);
+      this.wifiBook?.enter(health?.wifi_preferences_api === true);
+    }
   }
   renderSavedWifiTest(message) {
     let key;

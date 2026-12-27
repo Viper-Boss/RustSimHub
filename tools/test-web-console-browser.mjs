@@ -112,6 +112,27 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return c.entity==='contacts'?{...record,display_name:'模拟联系人',phones:[{label:'模拟',original_number:'000000',is_primary:1}]}:{...record,content:'模拟历史正文'+c.record_id};
  }
  case 'process_list':return {processes:[{pid:170,name:'rustsimhub-edge',state:'R',resident_bytes:4096},{pid:171,name:'worker',state:'S',resident_bytes:8192}],truncated:false};
+ case 'wifi_profiles':case 'set_wifi_preference':{
+  assert(mode.startsWith('profiles-'));
+  const write=c.op==='set_wifi_preference';
+  if(mode==='profiles-denied')return {error:'denied'};
+  const profiles=consoleData.book??=[
+    {profile_id:'a'.repeat(64),revision:'b'.repeat(64),ssid:'Studio · 2.4G',active:true,hidden:false,auto_connect:true,priority:50,retries:0},
+    {profile_id:'c'.repeat(64),revision:'d'.repeat(64),ssid:'Home Office',active:false,hidden:true,auto_connect:true,priority:10,retries:2},
+    {profile_id:'e'.repeat(64),revision:null,ssid:'Lab Guest',active:false,hidden:false,auto_connect:false,priority:0,retries:-1}
+  ];
+  if(mode==='profiles-unsafe')return {schema:1,outcome:'read',profiles:[{...profiles[0],ssid:'<img src=x>测试 & 工作室'}]};
+  if(mode==='profiles-invalid')return {schema:1,outcome:'read',profiles:[profiles[0],profiles[0]]};
+  if(!write)return {schema:1,outcome:'read',profiles};
+  assert.deepEqual(Object.keys(c).sort(),['op','preference','profile_id','revision','token']);
+  assert.equal(c.profile_id,profiles[0].profile_id);
+  assert.equal(c.revision,profiles[0].revision);
+  if(mode==='profiles-stale')return {schema:1,outcome:'stale',profiles};
+  assert.equal(c.preference,'preferred');
+  Object.assign(profiles[0],{revision:'f'.repeat(64),retries:2,priority:100});
+  if(mode==='profiles-lost')return {error:'busy'};
+  return {schema:1,outcome:'saved',profiles};
+ }
  case 'wifi_scan':case 'wifi_networks':{
   const scan=c.op==='wifi_scan';
   if(mode==='wifi-catalogue-failed')return {error:'busy'};
@@ -388,7 +409,7 @@ replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path===
    res.writeHead(202,{'Content-Type':'application/json'});res.end(JSON.stringify(received));return;
   }
   if(path==='/fixture'){`);
-replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),messaging_api:mode!=='sms-readonly',nkn_status_api:mode==='nkn-admin-legacy'?undefined:mode!=='nkn-admin-off',wifi_provisioning_api:mode!=='wifi-readonly',saved_wifi_trial_api:true};");
+replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),messaging_api:mode!=='sms-readonly',nkn_status_api:mode==='nkn-admin-legacy'?undefined:mode!=='nkn-admin-off',wifi_provisioning_api:mode!=='wifi-readonly',saved_wifi_trial_api:true,wifi_preferences_api:mode.startsWith('profiles-')};");
 replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,",
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:mode==='network-samples'?0.34:null,memory_total_bytes:mode==='network-samples'?400000000:null,memory_available_bytes:mode==='network-samples'?300000000:null,");
 replace("case 'system_status':return", "case 'system_status':if(mode==='hardware-failed')return {error:'denied'};return");
