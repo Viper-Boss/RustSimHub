@@ -148,9 +148,12 @@ export function bindFeatureFinder({available, openModal, closeModal, closeSideba
     if (!target || !section.classList.contains('active')) return;
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1;
     target.focus({preventScroll:true});
-    // Account for multi-row sticky headers without hard-coding a mobile breakpoint.
+    // The mobile header is temporarily static until the keyboard retracts.
+    // The hash can change before that resize, even on a scrolled settings page.
     const header = document.querySelector('header.topbar');
-    const offset = ['sticky','fixed'].includes(getComputedStyle(header).position) ? header.getBoundingClientRect().bottom : 0;
+    const rect = header.getBoundingClientRect();
+    const pinned = ['sticky','fixed'].includes(getComputedStyle(header).position);
+    const offset = pinned ? rect.bottom : document.documentElement.classList.contains('keyboard-open') ? rect.height : 0;
     window.scrollBy({top:target.getBoundingClientRect().top - offset - 18, behavior:'instant'});
     highlight = target;
     highlight.classList.add('finder-highlight');

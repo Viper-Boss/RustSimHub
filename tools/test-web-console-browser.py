@@ -1305,6 +1305,29 @@ def verify_device_badge(page, width):
 
 
 def verify_finder(page, width):
+    def keyboard(opened):
+        if width <= 760:
+            # A mobile viewport may stay occluded until *after* hashchange
+            # and focus. Exercise the real resize handler in both states.
+            assert page.evaluate("""opened => {
+                const v = window.visualViewport;
+                if (opened) Object.defineProperty(v, 'height', {
+                    configurable:true, value:innerHeight - 340
+                });
+                else delete v.height;
+                v.dispatchEvent(new Event('resize'));
+                return document.documentElement.classList.contains('keyboard-open') === opened;
+            }""", opened)
+
+    def visible_target(target):
+        target.wait_for()
+        keyboard(False)
+        assert target.evaluate("""e => {
+            const r = e.getBoundingClientRect();
+            return e === document.activeElement && r.top < innerHeight - 48 &&
+              r.top >= document.querySelector('header.topbar').getBoundingClientRect().bottom;
+        }"""), (width, target.bounding_box())
+
     before = len(fixture()['calls'])
     trigger = page.locator('#findFeature')
     dialog = page.locator('#finderModal')
@@ -1337,10 +1360,10 @@ def verify_finder(page, width):
     assert trigger.evaluate("e=>document.activeElement===e") and query.input_value() == ''
     trigger.click()
     query.fill('分机')
+    keyboard(True)
     query.press('Enter')
     sip = page.locator('#page-settings.active .sip-card.finder-highlight')
-    sip.wait_for()
-    assert sip.evaluate("e=>e===document.activeElement && e.getBoundingClientRect().top < innerHeight")
+    visible_target(sip)
     assert not dialog.is_visible() and not page.locator('#sidebar.open').count()
     nav=page.locator('#settingsShortcuts')
     expect(nav.locator('button')).to_have_count(6)
@@ -1360,8 +1383,9 @@ def verify_finder(page, width):
         assert not page.locator('#firmwareModal').is_visible()
     page.keyboard.press('Control+k')
     query.fill('USB 供网')
+    keyboard(True)
     choices.first.click()
-    page.locator('#page-settings.active .usb-share-card.finder-highlight').wait_for()
+    visible_target(page.locator('#page-settings.active .usb-share-card.finder-highlight'))
     page.keyboard.press('Control+k')
     query.fill('拨号')
     query.press('Enter')
