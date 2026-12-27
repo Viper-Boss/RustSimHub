@@ -412,6 +412,7 @@ fn line_status_response(
                 .and_then(|radio| serde_json::to_value(radio).ok())
             {
                 value["radio"] = radio;
+                value["boot_stages"] = serde_json::json!(stats.boot_stages(line.line));
                 value["ims"] = serde_json::json!(stats.ims.get(line.line, false));
             }
         }

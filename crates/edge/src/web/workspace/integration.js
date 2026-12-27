@@ -3142,6 +3142,22 @@ export class DeviceIntegration {
         ? ' · ' + new Date(Date.now()-ims.age_secs*1000).toLocaleTimeString() : '';
       imsEl.textContent = 'IMS · ' + (ims && labelIMS[ims.result] || (registered?'等待检测':'未驻网')) + stamp;
     }
+    const note = $('simImsNote');
+    if (note) {
+      const hints = {
+        volte:'已观察到 LTE 上的 IMS 语音服务，实际承载以通话记录为准。',
+        vowifi:'已观察到无线局域网语音服务，实际承载以通话记录为准。',
+        no_imsa:'未发现本次查询需要的 IMS 接口，无法由此判定运营商是否支持 VoLTE。',
+        unregistered:roaming?'漫游中，IMS 尚未注册。请核对两地运营商的 VoLTE 漫游协议。':'IMS 尚未注册。请核对高清通话业务、网络覆盖及运营商支持。',
+        unavailable:'IMS 已注册，尚未确认语音服务及承载。',
+        error:'本次只读查询未完成，稍后刷新。'
+      };
+      const stages = ready && this.line?.boot_stages;
+      const marks = [['sim','SIM 就绪'],['registered','驻网'],['ims','IMS 注册']].flatMap(([k,label]) =>
+        stages && Number.isSafeInteger(stages[k]) && stages[k]>=0 ? [label+' +'+stages[k]+' 秒'] : []);
+      note.textContent = [ims && Object.hasOwn(hints,ims.result) ? hints[ims.result] : '',
+        marks.length ? '启动后首次观测 · '+marks.join(' / ') : ''].filter(Boolean).join(' ');
+    }
     const smsOnly = ['home-sms-only','roaming-sms-only'].includes(radio.registration);
     $('phoneLineState').textContent = roaming && !smsOnly ? '漫游中 · 通话可能收费' :
       registered && !smsOnly ? 'SIM 已注册' : label;

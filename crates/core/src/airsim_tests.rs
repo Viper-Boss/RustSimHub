@@ -2281,3 +2281,31 @@ async fn sip_rollback_keeps_restricted_lines_off_legacy_gateways() {
     let restored = old_reader();
     assert!(restored.passwords[0] == pass && restored.passwords[1..] == before.passwords[1..]);
 }
+
+#[test]
+fn nas_data_policy_is_current_and_cannot_be_inherited_across_a_swap() {
+    let line = serde_json::json!({"cellular_state":"registered","registration":"roaming","boot_stages":{"sim":10}});
+    let mut snapshot = serde_json::json!({
+        "available":true, "sample_age_seconds":3,
+        "cellular":{"registration":"roaming"},
+        "data_roaming":{"enabled":false,"available":true,"version":"0".repeat(64)}
+    });
+    assert_eq!(super::nas_data_policy(&line, &snapshot, 11), None);
+    assert_eq!(
+        super::nas_data_policy(&line, &snapshot, 40),
+        Some("home_only")
+    );
+    snapshot["data_roaming"]["enabled"] = true.into();
+    assert_eq!(
+        super::nas_data_policy(&line, &snapshot, 40),
+        Some("allowed")
+    );
+    snapshot["cellular"]["registration"] = "home".into();
+    assert_eq!(super::nas_data_policy(&line, &snapshot, 40), None);
+    snapshot["cellular"]["registration"] = "roaming".into();
+    snapshot["sample_age_seconds"] = 16.into();
+    assert_eq!(super::nas_data_policy(&line, &snapshot, 40), None);
+    snapshot["sample_age_seconds"] = 1.into();
+    snapshot["data_roaming"]["version"] = "".into();
+    assert_eq!(super::nas_data_policy(&line, &snapshot, 40), None);
+}

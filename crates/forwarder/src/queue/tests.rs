@@ -128,7 +128,31 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
     assert!(!body.contains("synthetic sender"));
     assert_eq!(q.ingest(&binding(), 1, head(7), Some(&m)).unwrap(), 0);
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, true));
+    assert_eq!(
+        q.sms_delivery_totals(&m.id, 2).unwrap().unwrap().in_flight,
+        1
+    );
+    assert_eq!(q.sms_delivery_totals(&m.id, 3).unwrap(), None);
+    q.conn.execute("INSERT INTO receipt_timing(seq,requeued_at) SELECT seq,unixepoch() FROM jobs WHERE id=?", [&claim.id]).unwrap();
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    let summary = q.sms_delivery_totals(&m.id, 2).unwrap().unwrap();
+    assert_eq!(summary.confirmed, 1);
+    assert!(summary.last_confirmed.is_some());
+    assert!(summary.first_queued.is_some() && summary.last_requeued.is_some());
+    assert_eq!(summary.channel, Some("webhook"));
+    assert_eq!(summary.rule, Some(1));
+    let text = serde_json::to_string(&summary).unwrap();
+    for hidden in [
+        m.id.as_str(),
+        TARGET,
+        RULE,
+        "123456",
+        "synthetic sender",
+        "synthetic-bearer",
+        "example.invalid",
+    ] {
+        assert!(!text.contains(hidden));
+    }
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (true, false));
     assert_eq!(q.confirmed_sms_id(&claim).unwrap().as_ref(), Some(&m.id));
     q.conn
@@ -138,12 +162,31 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
         )
         .unwrap();
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, false));
+    assert_eq!(q.sms_delivery_totals(&m.id, 2).unwrap(), None);
     assert!(q.confirmed_sms_id(&claim).unwrap().is_none());
     assert_eq!(
         q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("call is not an SMS"))
             .unwrap(),
         1
     );
+}
+
+#[test]
+fn paired_sms_trace_respects_hidden_receipts_and_does_not_relabel_history() {
+    let (_d, mut q) = enabled();
+    let m = message();
+    assert_eq!(q.ingest(&binding(), 1, head(6), Some(&m)).unwrap(), 1);
+    let c = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+    q.finish(&binding(), &c, State::Confirmed).unwrap();
+    q.configure(&binding(), 1, &id(), Policy::default(), head(6))
+        .unwrap();
+    let summary = q.sms_delivery_totals(&m.id, 2).unwrap().unwrap();
+    assert_eq!(summary.confirmed, 1);
+    assert!(summary.channel.is_none() && summary.rule.is_none());
+    q.conn
+        .execute("UPDATE receipt_display SET hidden=1", [])
+        .unwrap();
+    assert_eq!(q.sms_delivery_totals(&m.id, 2).unwrap(), None);
 }
 
 #[test]
@@ -1061,7 +1104,9 @@ fn real_filesystem_enospc_preserves_unknown_and_cursor_then_recovers_once() {
     assert!(q.claim(&binding(), 1, LineEpoch(2)).unwrap().is_none());
     assert_eq!(q.status().unwrap().unknown, 1);
     assert_eq!(q.event_cursor().unwrap().seq, "7");
-    println!("BOUNDED_TMPFS_ENOSPC_PASSED capacity={capacity} uid=65534 errno=28 unknown_preserved=true cursor_preserved=true recovery_once=true");
+    println!(
+        "BOUNDED_TMPFS_ENOSPC_PASSED capacity={capacity} uid=65534 errno=28 unknown_preserved=true cursor_preserved=true recovery_once=true"
+    );
 }
 #[test]
 fn rejects_foreign_owner_unsafe_files_and_second_writer() {

@@ -123,6 +123,24 @@ ctl() {
             os.close(fd)
         self.assertEqual(self.sample()["boot"], "ok")
 
+    def test_modem_journal_is_filtered_and_deduplicated(self):
+        (self.root/"radio").write_text("""
+[   11.678] remoteproc remoteproc1: remote processor 4080000.remoteproc is now up
+[   13.001] wlan0: associated
+[   36.002] remoteproc remoteproc0: crash detected in a21b000.wcnss: type fatal error
+[   37.010] qcom-q6v5-mss 4080000.remoteproc: fatal error received: sys_m.c:603 THIS IS INTENTIONAL RESET private
+[   37.010] remoteproc remoteproc1: crash detected in 4080000.remoteproc: type fatal error
+[   41.014] remoteproc remoteproc1: remote processor 4080000.remoteproc is now up
+""")
+        summary = json.loads(self.shell("radio_summary < radio"))
+        self.assertEqual(summary, dict(modem=11, wifi=13, reason="intentional", last=37, recovery=4, resets=1))
+        with (self.root/"radio").open("a") as f:
+            f.write("[   80.120] remoteproc remoteproc1: crash detected in 4080000.remoteproc: type watchdog bite\n")
+        self.assertEqual(json.loads(self.shell("radio_summary < radio")), dict(
+            modem=11, wifi=13, reason="watchdog", last=80, recovery=None, resets=2))
+        (self.root/"radio").write_text("[   37.121] remoteproc remoteproc1: crash detected in unrelated\n")
+        self.assertEqual(self.shell("radio_summary < radio"), "")
+
     def test_nominal_and_unknown_lifetime(self):
         report = self.sample()
         self.assertGreater(report["free_mb"], 0)

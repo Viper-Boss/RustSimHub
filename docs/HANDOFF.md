@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+[通信状态与短信投递证据](deliveries/2026-12-27-communications.md) 已在功能分支接入启动、复位、漫游策略和按卡隔离的转发状态。Rust 离线测试 1,967 项通过、32 项忽略，另有 8 项系统健康测试及网页检查通过。未部署或实机验收，固定里程碑 81.5%。
+
 [1.235 正式版](https://github.com/Viper-Boss/RustSimHub/releases/tag/v1.235) 已发布。两个板型的公开包通过 12 组升级与回退演练，8 件附件已下载复核。实机试用记录对应同源码家庭版。[发布记录](deliveries/console-theme-polish.md)
 
 [控制台六主题细节](deliveries/console-theme-polish.md) 已修正横屏主题选择、手机网络速率卡及扫描反馈，补充登录密码显隐。PR #365 已合并，固件 1.235 已在两台 UFI001C 和两台 UFI003 上确认运行，保留 1.234、1.232 回退。真机触控和弱网体验待复核。固定里程碑 81.5%。

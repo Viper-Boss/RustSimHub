@@ -140,6 +140,27 @@ const replacementStatus = h => ['未知','正常','预警','紧急'][h.pre_eol] 
 const shutdownTime = h => h.last_shutdown === 'unknown' || h.shutdown_seconds === null ? '未记录时长'
   : (h.last_shutdown === 'incomplete' ? '已观察 ' : '用时 ')+h.shutdown_seconds+' 秒';
 
+
+// Only format bounded numbers. Never render raw device log text.
+function radioFacts(report) {
+  if (report?.schema !== 1 || integer(report.age_seconds) === null || report.age_seconds > 150 || report.age_seconds < 0) return [];
+  const facts = [];
+  for (const [key,title] of [['radio_boot','本次启动'],['previous_radio_boot','上次启动']]) {
+    const r = report[key];
+    if (!r) continue;
+    const reasons = {watchdog:'看门狗',intentional:'固件主动复位',fatal:'内部故障'};
+    const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 315360000;
+    const steps = [[r.wifi,'Wi-Fi 关联'],[r.modem,'调制解调器启动']].filter(([n])=>valid(n)).sort((a,b)=>a[0]-b[0])
+      .map(([n,label])=>'+'+n+' 秒 '+label);
+    if (valid(r.resets) && r.resets > 0 && valid(r.last) && Object.hasOwn(reasons,r.reason)) {
+      steps.push('复位 '+r.resets+' 次，最近 +'+r.last+' 秒 · '+reasons[r.reason],
+        valid(r.recovery) ? r.recovery+' 秒后处理器重新启动' : '未观察到处理器恢复');
+    } else if (r.resets === 0) steps.push('日志中未见复位');
+    if (steps.length) facts.push({title,steps});
+  }
+  return facts;
+}
+
 function storageFacts(h) {
   if (!h) return '';
   const writes = h.write_mb === null ? '' : ' · 本次开机写入 '+h.write_mb+' MiB';
@@ -165,15 +186,38 @@ export function systemSummary(health) {
   }));
 }
 
+// Surface the local check ledger separately from the NAS link score.
+function scoreDetails(checks,report) {
+  const observed = checks.filter(item => ['ok','critical','warning'].includes(item.level));
+  if (!observed.length) return null;
+  const loss = observed.filter(item => item.level !== 'ok').map(item => ({name:item.name,points:item.level==='critical'?25:10}));
+  if (report?.schema===1 && bounded(report.age_seconds,150)!==null &&
+    bounded(report.radio_boot?.resets,315360000)>0) loss.push({name:'本次启动调制解调器复位',points:15});
+  const score = Math.max(0,100-loss.reduce((sum,item)=>sum+item.points,0));
+  return {score,count:observed.length,loss};
+}
+
+function scoreText(detail) {
+  if (!detail) return '';
+  const deductions = detail.loss.map(item => item.name+' −'+item.points);
+  return ['本机健康分 '+detail.score+' / 100','已观测 '+detail.count+' 项',...deductions].join(' · ');
+}
+
+export function localScore(checks,report) {
+  return scoreText(scoreDetails(checks,report));
+}
+
 export function checkedHealth(value) {
   if (value?.schema !== 1 || !Array.isArray(value.checks) || !Array.isArray(value.notices)) return null;
   const checks = value.checks.slice(0,64).map(checkedRow).filter(Boolean).sort(order);
   if (!checks.length) return null;
   const system = checkedSystem(value.system_health);
+  const rating = scoreDetails(checks,value.system_health);
   return {
     sampledAt:value.clock_valid === true ? bounded(value.sampled_at,253402300799) : null,
     uptime:bounded(value.uptime_seconds,Number.MAX_SAFE_INTEGER),line:integer(value.line),release:integer(value.firmware_epoch),
     sampleAge:integer(value.last_sample_age_seconds),checks,system,storageFacts:storageFacts(system),
+    radioFacts:radioFacts(value.system_health),rating,score:scoreText(rating),
     notices:value.notices.slice(0,64).map(checkedNotice).filter(Boolean),
     unavailable:Array.isArray(value.notices_unavailable) ? value.notices_unavailable.filter(id=>Object.hasOwn(SOURCES,id)) : [],
     trend:checkedTrend(value.trend)
@@ -400,7 +444,7 @@ export class DeviceHealth {
     const faults = bad.filter(row => ['critical','warning'].includes(row.level)).length;
     const pill = $('deviceHealthState');
     const summary = systemSummary(health);
-    const complete = !!summary && Object.values(summary).every(item => ['ok','info'].includes(item.tone)) &&
+    const complete = !!summary && !health?.rating?.loss.length && Object.values(summary).every(item => ['ok','info'].includes(item.tone)) &&
       !bad.some(row => row.level !== 'info');
     pill.textContent = !health ? '待读取' : faults ? `${faults} 项需处理` : complete ? '正常' : '部分未确认';
     pill.classList.toggle('success',complete);
@@ -430,6 +474,27 @@ export class DeviceHealth {
       field.append(this.node('dt','',name),this.node('dd','',value));
       return field;
     }));
+
+    const score = $('deviceHealthScore'), rating = health?.rating;
+    score.hidden = !rating;
+    if (!rating) score.open = false;
+    $('healthRating').textContent = rating ? String(rating.score) : '';
+    $('healthRatingNote').textContent = rating ? '已观测 '+rating.count+' 项' : '';
+    $('healthRatingAction').textContent = rating?.loss.length ? '扣分明细' : '评分说明';
+    $('healthRatingRows').replaceChildren(...(rating?.loss || []).map(({name,points}) => {
+      const item = this.node('li');
+      item.append(this.node('span','',name),this.node('strong','','−'+points));
+      return item;
+    }));
+    const evidence = $('radioEvidence');
+    if (evidence) {
+      evidence.hidden = !health?.radioFacts?.length;
+      evidence.replaceChildren(...(health?.radioFacts || []).map(({title,steps}) => {
+        const item = this.node('div','');
+        item.append(this.node('strong','',title), ...steps.map(text => this.node('span','',text)));
+        return item;
+      }));
+    }
     $('deviceHealthRows').replaceChildren(...bad.map(row => this.issue(row)));
     const overview = good.length ? good.length+' 项检查正常' : '';
     $('deviceHealthOk').textContent = [overview,health && !summary ? '系统健康报告缺失或已过期，暂时无法确认闪存和启动状态。' : ''].filter(Boolean).join(' · ');

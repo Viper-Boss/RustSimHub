@@ -297,7 +297,7 @@ fn monitor() -> &'static Mutex<Monitor> {
     MONITOR.get_or_init(|| Mutex::new(Monitor::default()))
 }
 
-fn uptime() -> Option<u64> {
+pub(crate) fn uptime() -> Option<u64> {
     std::fs::read_to_string("/proc/uptime")
         .ok()?
         .split('.')

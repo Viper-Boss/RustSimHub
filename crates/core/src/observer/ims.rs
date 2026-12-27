@@ -17,6 +17,7 @@ struct State {
     key: Option<(LineEpoch, Option<String>, bool, Vec<&'static str>)>,
     generation: u64,
     busy: bool,
+    first_registration: Option<u64>,
     sample: Option<(Instant, &'static str)>,
     last: Option<Instant>,
     failures: u8,
@@ -70,6 +71,10 @@ impl State {
             return;
         }
         self.busy = false;
+        if self.first_registration.is_none() && matches!(result, "volte" | "vowifi" | "unavailable")
+        {
+            self.first_registration = crate::device_health::uptime();
+        }
         self.failures = if matches!(result, "volte" | "vowifi" | "unregistered") {
             0
         } else {
@@ -79,6 +84,11 @@ impl State {
     }
 }
 impl Cache {
+    pub(super) fn first_registration(&self, line: LineEpoch) -> Option<u64> {
+        let state = self.0.lock().ok()?;
+        (state.key.as_ref()?.0 == line).then_some(state.first_registration)?
+    }
+
     pub(super) fn clear(&self) {
         if let Ok(mut s) = self.0.lock() {
             s.reset();

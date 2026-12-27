@@ -86,6 +86,27 @@ pub struct Status {
     // Intent alone is never proof that the eventual service has stopped.
     pub process_state_verified: bool,
 }
+/// Only counts, clock evidence and public channel kinds. A rule index
+/// refers to the exact matching configuration generation, never a rule id.
+/// No payload, target, credential or provider reply is sent to NAS.
+#[derive(Debug, Serialize, Default, PartialEq, Eq)]
+pub struct SmsDeliveryTotals {
+    pub queued: u32,
+    pub in_flight: u32,
+    pub confirmed: u32,
+    pub failed: u32,
+    pub unknown: u32,
+    pub cancelled: u32,
+    pub last_confirmed: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_queued: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_requeued: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub channel: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rule: Option<usize>,
+}
 #[derive(Debug, Serialize)]
 pub struct Receipt {
     pub seq: String,
@@ -468,6 +489,71 @@ CREATE INDEX pending ON jobs(state,seq);")?;
     /// The caller already has a locally visible UUID. No payload leaves the queue.
     pub fn confirmed_sms_id(&self, c: &Claim) -> Result<Option<String>> {
         Ok(self.conn.query_row(&format!("SELECT message_id FROM jobs j WHERE j.id=? AND j.attempt_id=? AND j.state='confirmed' AND j.purpose='sms' AND NOT ({IS_NOTICE}) AND NOT EXISTS(SELECT 1 FROM receipt_call n WHERE n.seq=j.seq)"), params![c.id,c.attempt_id],|r|r.get(0)).optional()?)
+    }
+    pub fn sms_delivery_totals(&self, id: &str, epoch: u64) -> Result<Option<SmsDeliveryTotals>> {
+        if Uuid::parse_str(id).is_err() || epoch == 0 || epoch > i64::MAX as u64 {
+            return Err(Error::Invalid);
+        }
+        let mut statement=self.conn.prepare_cached(&format!(
+            "SELECT count(*) FILTER(WHERE j.state='queued'),
+              count(*) FILTER(WHERE j.state='in_flight'),
+              count(*) FILTER(WHERE j.state='confirmed'),
+              count(*) FILTER(WHERE j.state='failed'),
+              count(*) FILTER(WHERE j.state='unknown'),
+              count(*) FILTER(WHERE j.state='cancelled'),
+              max(t.confirmed_at) FILTER(WHERE j.state='confirmed' AND t.confirmed_at BETWEEN 1 AND unixepoch()),
+              min(d.recorded_at) FILTER(WHERE d.recorded_at BETWEEN 1 AND unixepoch()),
+              max(t.requeued_at) FILTER(WHERE t.requeued_at BETWEEN 1 AND unixepoch()),
+              CASE WHEN count(*)=1 THEN min(j.generation) END, min(j.target_id), min(j.rule_id)
+             FROM jobs j LEFT JOIN receipt_timing t ON t.seq=j.seq
+             LEFT JOIN receipt_display d ON d.seq=j.seq
+             WHERE j.message_id=? AND j.line=? AND j.purpose='sms' AND COALESCE(d.hidden,0)=0 AND NOT ({IS_NOTICE})
+             AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)
+             HAVING count(*)>0"
+        ))?;
+        let row = statement
+            .query_row(params![id, epoch as i64], |r| {
+                Ok((
+                    SmsDeliveryTotals {
+                        queued: r.get(0)?,
+                        in_flight: r.get(1)?,
+                        confirmed: r.get(2)?,
+                        failed: r.get(3)?,
+                        unknown: r.get(4)?,
+                        cancelled: r.get(5)?,
+                        last_confirmed: r.get(6)?,
+                        first_queued: r.get(7)?,
+                        last_requeued: r.get(8)?,
+                        ..Default::default()
+                    },
+                    r.get::<_, Option<i64>>(9)?,
+                    r.get::<_, String>(10)?,
+                    r.get::<_, String>(11)?,
+                ))
+            })
+            .optional()?;
+        let Some((mut totals, generation, target, rule)) = row else {
+            return Ok(None);
+        };
+        // Never infer the provider of a mixed delivery or relabel history
+        // from a newer policy that reuses the same target id.
+        if let Some(generation) = generation {
+            let meta = self.meta()?;
+            if generation == meta.generation {
+                let view = meta.policy.view();
+                totals.channel = view
+                    .targets
+                    .iter()
+                    .find(|item| item.id == target)
+                    .map(|item| item.kind);
+                totals.rule = view
+                    .rules
+                    .iter()
+                    .position(|item| item.id == rule)
+                    .map(|i| i + 1);
+            }
+        }
+        Ok(Some(totals))
     }
     pub fn sms_delivery(&self, id: &str) -> Result<(bool, bool)> {
         if Uuid::parse_str(id).is_err() {
@@ -1056,8 +1142,9 @@ CREATE INDEX pending ON jobs(state,seq);")?;
             .ok_or(Error::Stale)?;
         if state == State::Confirmed {
             tx.execute(
-                "INSERT OR REPLACE INTO receipt_timing(seq,confirmed_at)
-                 SELECT seq,unixepoch() FROM jobs WHERE seq=? AND purpose!='test'",
+                "INSERT INTO receipt_timing(seq,confirmed_at)
+                 SELECT seq,unixepoch() FROM jobs WHERE seq=? AND purpose!='test'
+                 ON CONFLICT(seq) DO UPDATE SET confirmed_at=excluded.confirmed_at",
                 [seq],
             )?;
         }

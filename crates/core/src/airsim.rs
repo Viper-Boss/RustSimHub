@@ -158,15 +158,18 @@ fn line_signal(metrics: Option<&crate::observer::Metrics>, line: u64) -> Option<
 // Export only live, line-bound radio facts. An LTE radio is not evidence
 // of IMS registration or a particular voice bearer.
 fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
-    if body["cellular_state"] != "registered" {
-        return;
-    }
     let Some(epoch) = body["line_epoch"].as_u64().filter(|n| *n > 0) else {
         return;
     };
     let Some(stats) = metrics.and_then(|m| m.lock().ok()) else {
         return;
     };
+    // SIM initialization often precedes radio registration. It should
+    // already appear on the timeline while the network is being searched.
+    body["boot_stages"] = json!(stats.boot_stages(rustsimhub_domain::LineEpoch(epoch)));
+    if body["cellular_state"] != "registered" {
+        return;
+    }
     if let Some((_, n)) = stats
         .own_number
         .as_ref()
@@ -184,8 +187,51 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
         body["signal_rsrp"] = json!(rsrp);
     }
     body["access_technologies"] = json!(radio.technologies());
+    body["registration"] = json!(radio.registration());
     body["observer_reconnects"] = json!(stats.reconnects);
     body["observer_storage_errors"] = json!(stats.storage_errors);
+    drop(stats);
+    // This is a policy observation, not an indication of billable traffic
+    // or an ability to change network settings remotely.
+    if let (Ok(network), Some(up)) = (
+        crate::network_diagnostics::snapshot(),
+        crate::device_health::uptime(),
+    ) {
+        if let Some(policy) = nas_data_policy(body, &network, up) {
+            body["data_roaming_policy"] = policy.into();
+        }
+    }
+}
+
+// Never export the SIM-bound profile version or other network fields. The
+// root agent and the modem observer must agree, with a sample taken after
+// this SIM was observed. Absent, old or inconsistent inputs stay unknown.
+fn nas_data_policy(line: &Value, network: &Value, uptime: u64) -> Option<&'static str> {
+    let registration = line["registration"].as_str()?;
+    let age = network["sample_age_seconds"].as_u64()?;
+    let elapsed = uptime.checked_sub(line["boot_stages"]["sim"].as_u64()?)?;
+    let policy = &network["data_roaming"];
+    if line["cellular_state"] != "registered"
+        || !matches!(
+            registration,
+            "home" | "roaming" | "home-csfb-not-preferred" | "roaming-csfb-not-preferred"
+        )
+        || network["available"] != true
+        || network["cellular"]["registration"] != registration
+        || age > 15
+        || elapsed <= age + 2
+        || policy["available"] != true
+        || !policy["version"]
+            .as_str()
+            .is_some_and(|v| v.len() == 64 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return None;
+    }
+    Some(if policy["enabled"].as_bool()? {
+        "allowed"
+    } else {
+        "home_only"
+    })
 }
 
 // The NAS view omits SIM identifiers. Do not infer removal from their absence.
@@ -764,7 +810,7 @@ impl rustsimhub_airsim::Backend for Core<'_> {
                 .filter(|v| *v >= 0)
                 .ok_or_else(|| BackendError::Message(400, "invalid missed cursor".into()))?,
         };
-        let mut value = crate::status_led::sync_read(agent, epoch, body).map_err(storage)?;
+        let mut value = crate::status_led::sync_read(&a, agent, epoch, body).map_err(storage)?;
         if body["include_missed"] == true {
             let (missed, next) = a
                 .nas_missed(&token, epoch, since, before)

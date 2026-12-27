@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-27T05:48:29.628844+00:00",
+  "updated_at": "2026-12-27T09:25:51.854711+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -69,7 +69,7 @@
   "focus": {
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
-    "state": "正在推进",
+    "state": "正在执行；完成后附证据",
     "description": "两种板型的四台设备实装 226，更新定时器均在下一轮自动执行成功。磁盘实测每台只保留 226、225、224。网页跨版本在线安装及断电回退仍待实测，固定里程碑 81.5%。"
   },
   "facts": [
@@ -7128,12 +7128,24 @@
       "evidence": [
         "docs/deliveries/console-theme-polish.md"
       ]
+    },
+    {
+      "at": "2026-12-27T07:46:35.916108+00:00",
+      "type": "state",
+      "title": "NAS-01 · 状态更新：冻结兼容API与状态含义",
+      "detail": "双端兼容字段已覆盖分层连接、启动与复位时间、数据漫游策略和已授权短信投递。离线验证通过，尚未部署或核验实机通话，固定里程碑仍为 81.5%。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-communications.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "b02357ac0b967556573be4834a68886146968ae4",
-    "generated_at": "2026-12-26T19:36:58.330250+00:00",
+    "source_revision": "c75ee20f022d5e220cea686caa81ebfe785c427f",
+    "generated_at": "2026-12-27T09:25:51.854711+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7152,15 +7164,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 100215,
-            "tests": 58646,
+            "product": 100594,
+            "tests": 58745,
             "tooling": 11507,
             "firmware": 1816
           },
-          "commits": 841,
-          "code_commits": 550,
-          "added": 189048,
-          "deleted": 10568
+          "commits": 845,
+          "code_commits": 553,
+          "added": 189572,
+          "deleted": 10600
         },
         "work": {
           "assigned_steps": 0,
@@ -8081,6 +8093,11 @@
             {
               "pr": 366,
               "head": "82b5a8b46f1f9a5b02c77a4b5b00ef4476094fb8",
+              "state": "MERGED"
+            },
+            {
+              "pr": 367,
+              "head": "06f024ea7a84082afed95c79884083e72a454f73",
               "state": "MERGED"
             }
           ]
@@ -9249,7 +9266,7 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18776,
+        "product": 18774,
         "tests": 15070,
         "tooling": 2629,
         "firmware": 17
@@ -9260,8 +9277,8 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 169454,
-      "tests": 120161,
+      "product": 169831,
+      "tests": 120260,
       "tooling": 24701,
       "firmware": 2130
     },

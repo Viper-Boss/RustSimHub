@@ -23,7 +23,9 @@ replace("case 'device_health':return deviceHealth(c.window_minutes);", `case 'de
    const info = deviceHealth(c.window_minutes);
    info.system_health = {schema:1,age_seconds:mode==='health-stale'?151:4,boot:'ok',storage:'ok',
       last_shutdown:'normal',shutdown_seconds:13,recovery:'idle',attempts:0,free_mb:387,write_mb:142,
-      read_only:false,io_errors:0,pre_eol:1,life_time_a:2,life_time_b:0,blocked_unit:'synthetic private marker'};
+      read_only:false,io_errors:0,pre_eol:1,life_time_a:2,life_time_b:0,blocked_unit:'synthetic private marker',
+      radio_boot:{wifi:12,modem:5,last:52,resets:1,reason:'watchdog',recovery:9},
+      previous_radio_boot:{wifi:14,modem:6,resets:0}};
    if(mode==='health-mismatch'&&info.trend)info.trend.window_seconds=1;
    return info;
  }`);
