@@ -325,6 +325,46 @@ recover() {
     save_budget "$last" "$seen" "$due" "$total"
 }
 
+# Fixed current/previous boot only. Keep all raw kernel and Wi-Fi metadata
+# inside the filter. remoteproc numbers are dynamic (the other core is Wi-Fi).
+radio_summary() {
+    awk '
+    function numeric(t) { return t == "" ? "null" : sprintf("%.0f",t) }
+    /^\[[ ]*[0-9]+\.[0-9]+\]/ {
+        stamp=$0; sub(/^\[[ ]*/,"",stamp); sub(/\].*$/,"",stamp)
+        t=int(stamp+0)
+        if (t<0 || t>315360000 || t<prev) next
+        prev=t
+        if ($0~/wlan[0-9]+: associated([ ]|$)/ && wifi=="") wifi=t
+        if ($0!~/4080000\.remoteproc|remoteproc[0-9]+: (crash detected in|remote processor|recovering) (modem|mpss)( |:)/) next
+        seen=1
+        if (/is now up|is running/) {
+            if (start=="") start=t
+            if (open_reset) { recovery=t-last; open_reset=0 }
+        } else if (/fatal error received|crash detected in|watchdog (bark|bite|expired)|THIS IS INTENTIONAL RESET/) {
+            if (!open_reset || t-last>3) {
+                count++; last=t; recovery=""; cause="fatal"; open_reset=1
+            }
+            if (/THIS IS INTENTIONAL RESET/) cause="intentional"
+            else if (/watchdog/ && cause!="intentional") cause="watchdog"
+        }
+    }
+    END {
+        if (!seen && wifi=="") exit
+        printf "{\"wifi\":%s,\"modem\":%s,\"resets\":%s,\"last\":%s,\"reason\":\"%s\",\"recovery\":%s}", numeric(wifi),numeric(start),seen?count+0:"null",numeric(last),cause==""?"none":cause,numeric(recovery)
+    }'
+}
+
+boot_radio() {
+    local values
+    # Report observed events, not an assertion that a rotated journal is complete.
+    if values=$(timeout 3 journalctl -q -k -b "$1" -n 4096 --no-pager -o short-monotonic 2>/dev/null | radio_summary) &&
+       [[ -n $values ]]; then
+        printf ',"%s":%s' "$2" "$values"
+    fi
+    return 0
+}
+
 sample() {
     local uptime rest path
     [[ $(realpath -e "$runtime") == "$runtime" ]]
@@ -358,7 +398,7 @@ sample() {
     read -r uptime rest < /proc/uptime
     recover "${uptime%%.*}"
     cat > "$runtime/status.tmp" <<JSON
-{"schema":1,"boot":"$boot","storage":"$storage","life_time_a":$life_a,"life_time_b":$life_b,"pre_eol":$eol,"free_mb":$free_mb,"write_mb":$write_mb,"read_only":$read_only,"io_errors":$errors,"last_shutdown":"$previous","shutdown_seconds":$duration,"blocked_unit":"$blocked","recovery":"$recovery","attempts":$attempts}
+{"schema":1,"boot":"$boot","storage":"$storage","life_time_a":$life_a,"life_time_b":$life_b,"pre_eol":$eol,"free_mb":$free_mb,"write_mb":$write_mb,"read_only":$read_only,"io_errors":$errors,"last_shutdown":"$previous","shutdown_seconds":$duration,"blocked_unit":"$blocked","recovery":"$recovery","attempts":$attempts$(boot_radio 0 radio_boot)$(boot_radio -1 previous_radio_boot)}
 JSON
     chmod 0644 "$runtime/status.tmp"
     mv -fT "$runtime/status.tmp" "$runtime/status.json"

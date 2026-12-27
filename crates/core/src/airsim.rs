@@ -174,6 +174,7 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
     {
         body["phone_number"] = json!(n);
     }
+    body["boot_stages"] = json!(stats.boot_stages(rustsimhub_domain::LineEpoch(epoch)));
     let Some(radio) = stats.radio(rustsimhub_domain::LineEpoch(epoch)) else {
         return;
     };
@@ -184,6 +185,7 @@ fn nas_radio(body: &mut Value, metrics: Option<&crate::observer::Metrics>) {
         body["signal_rsrp"] = json!(rsrp);
     }
     body["access_technologies"] = json!(radio.technologies());
+    body["registration"] = json!(radio.registration());
     body["observer_reconnects"] = json!(stats.reconnects);
     body["observer_storage_errors"] = json!(stats.storage_errors);
 }

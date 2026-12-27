@@ -21,6 +21,8 @@ use sources::Sources;
 pub(crate) struct Stats {
     #[serde(skip)]
     pub(crate) ims: ims::Cache,
+    #[serde(skip)]
+    boot: Milestones,
     pub subscriptions: bool,
     pub reconciliations: u64,
     pub signals: u64,
@@ -37,7 +39,41 @@ pub(crate) struct Stats {
     #[serde(skip)]
     gnss_source: Option<gnss::Source>,
 }
+// First observations by this Core, measured against the boot clock. A fresh
+// SIM generation cannot inherit the previous registration or IMS timestamp.
+#[derive(Default, Clone)]
+struct Milestones {
+    line: Option<LineEpoch>,
+    sim: Option<u64>,
+    registered: Option<u64>,
+}
+
+impl Milestones {
+    fn observe(&mut self, line: LineEpoch, registered: bool, uptime: Option<u64>) {
+        if self.line != Some(line) {
+            *self = Self {
+                line: Some(line),
+                ..Self::default()
+            };
+        }
+        self.sim = self.sim.or(uptime);
+        if registered {
+            self.registered = self.registered.or(uptime);
+        }
+    }
+}
+
 impl Stats {
+    pub(crate) fn boot_stages(&self, line: LineEpoch) -> Option<serde_json::Value> {
+        if self.boot.line != Some(line) {
+            return None;
+        }
+        Some(serde_json::json!({
+            "sim":self.boot.sim, "registered":self.boot.registered,
+            "ims":self.ims.first_registration(line)
+        }))
+    }
+
     pub(crate) fn radio(&self, line: LineEpoch) -> Option<&Radio> {
         self.radio_with_age(line).map(|(radio, _)| radio)
     }
@@ -50,6 +86,18 @@ impl Stats {
         .then_some((&*sample.value, age))
     }
 }
+#[cfg(test)]
+#[test]
+fn milestones_follow_identity_and_keep_first_sample() {
+    let mut m = Milestones::default();
+    m.observe(LineEpoch(1), false, Some(7));
+    m.observe(LineEpoch(1), true, Some(31));
+    m.observe(LineEpoch(1), true, Some(48));
+    assert_eq!((m.sim, m.registered), (Some(7), Some(31)));
+    m.observe(LineEpoch(2), false, Some(60));
+    assert_eq!((m.sim, m.registered), (Some(60), None));
+}
+
 pub(crate) type Metrics = Arc<Mutex<Stats>>;
 fn metric(m: &Metrics, f: impl FnOnce(&mut Stats)) {
     if let Ok(mut s) = m.lock() {
@@ -78,6 +126,10 @@ pub(crate) struct Radio {
 }
 
 impl Radio {
+    pub(crate) fn registration(&self) -> Option<&'static str> {
+        self.registration
+    }
+
     pub(crate) fn technologies(&self) -> &[&'static str] {
         &self.access_technologies
     }
@@ -541,6 +593,12 @@ async fn reconcile(
         }
         return Ok(false);
     }
+    metric(metrics, |s| {
+        if s.boot.line != Some(view.line) || s.boot.sim.is_none() {
+            s.boot
+                .observe(view.line, false, crate::device_health::uptime());
+        }
+    });
     // A transient failure of Messaging.List must not tear down a healthy
     // voice binding. Identity and storage errors still fail closed below.
     if sources.list_due() {
@@ -705,6 +763,17 @@ async fn reconcile(
                     .as_ref()
                     .is_none_or(|sample| sample.seen <= seen)
             {
+                if stats.boot.line == Some(view.line)
+                    && stats.boot.registered.is_none()
+                    && matches!(
+                        radio.registration,
+                        Some("home" | "roaming" | "home-sms-only" | "roaming-sms-only")
+                    )
+                {
+                    stats
+                        .boot
+                        .observe(view.line, true, crate::device_health::uptime());
+                }
                 stats.ims.observe(view.line, &radio);
                 stats.radio = (radio != Radio::default()).then(|| RadioSample {
                     line: view.line,
