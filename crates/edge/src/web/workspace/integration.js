@@ -757,7 +757,8 @@ export class DeviceIntegration {
     this.health = new DeviceHealth({
       document, storage:localStorage, toast:this.toast,
       read:(command,current) => this.readSnapshot(command,current), current:() => this.real, active:() => this.activePage,
-      copy:(value,message) => this.copyText(value,message), download:(value,name) => this.downloadJson(value,name)
+      copy:(value,message) => this.copyText(value,message), download:(value,name) => this.downloadJson(value,name),
+      exportCsv:(csv,name) => this.downloadText(csv,name,'text/csv;charset=utf-8')
     });
     this.configurationState = new ConfigurationState({document,root:$('workspaceConfiguration'),read:null});
     this.configurationIndicator = new ConfigurationIndicator(command => {
@@ -5460,7 +5461,10 @@ export class DeviceIntegration {
     this.downloadJson($('diagnosticsReport').open ? this.renderDiagnostics() : this.diagnosticsSnapshot(),'rustsimhub-diagnostics.json');
   }
   downloadJson(report, name) {
-    const url = URL.createObjectURL(new Blob([report+'\n'],{type:'application/json'}));
+    this.downloadText(report+'\n',name,'application/json');
+  }
+  downloadText(value, name, type) {
+    const url = URL.createObjectURL(new Blob([value],{type}));
     const link = document.createElement('a');
     link.href = url;
     link.download = name;

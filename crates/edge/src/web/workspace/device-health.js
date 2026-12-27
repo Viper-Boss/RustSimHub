@@ -109,25 +109,71 @@ function checkedNotice(row) {
 const order = (a,b) => LEVELS.indexOf(a.level)-LEVELS.indexOf(b.level);
 const SOURCES = {delivery:'投递记录',missed_call:'未接来电',prepaid:'保号状态'};
 
-// Only format bounded numbers. Never render raw device log text.
+// Mirror the bounded fields in Core's resilience projection. Ignore service
+// names and any unrecognized payload, even when building local downloads.
+const bounded = (n,max) => Number.isSafeInteger(n) && n>=0 && n<=max ? n : null;
+const lifeBand = n => !n ? '未知' : n===11 ? '已超估计寿命' : (n-1)*10+'–'+n*10+'%';
+const statuses = {
+  boot:{ok:['正常','ok'],degraded:['部分未就绪','warning'],critical:['启动异常','critical']},
+  storage:{ok:['正常','ok'],warning:['需留意','warning'],critical:['存在风险','critical']},
+  last_shutdown:{normal:['正常','ok'],slow:['用时过长','warning'],incomplete:['记录不完整','warning']},
+  recovery:{idle:['待命','ok'],blocked:['暂不可用','info'],waiting:['等待复查','info'],
+    backoff:['暂停重试','warning'],service:['已尝试恢复服务','info'],network:['已尝试恢复网络','info']}
+};
+
+function checkedSystem(h) {
+  if (h?.schema !== 1 || bounded(h.age_seconds,150) === null) return null;
+  const system = {age_seconds:h.age_seconds,read_only:typeof h.read_only === 'boolean' ? h.read_only : null};
+  for (const [key,choices] of Object.entries(statuses)) {
+    system[key] = typeof h[key] === 'string' && Object.hasOwn(choices,h[key]) ? h[key] : 'unknown';
+  }
+  for (const [key,max] of Object.entries({life_time_a:11,life_time_b:11,pre_eol:3,free_mb:4294967295,
+    write_mb:2**52,io_errors:4294967295,shutdown_seconds:604800,attempts:3})) system[key] = bounded(h[key],max);
+  if (system.read_only || system.io_errors > 0 || system.pre_eol === 3 ||
+      system.life_time_a === 11 || system.life_time_b === 11) system.storage = 'critical';
+  else if (system.storage !== 'critical' && (system.pre_eol === 2 || system.life_time_a >= 9 || system.life_time_b >= 9)) system.storage = 'warning';
+  else if (system.storage === 'ok' && !system.pre_eol && !system.life_time_a && !system.life_time_b) system.storage = 'unknown';
+  return system;
+}
+
+const replacementStatus = h => ['未知','正常','预警','紧急'][h.pre_eol] || '未知';
+const shutdownTime = h => h.last_shutdown === 'unknown' || h.shutdown_seconds === null ? '未记录时长'
+  : (h.last_shutdown === 'incomplete' ? '已观察 ' : '用时 ')+h.shutdown_seconds+' 秒';
+
 function storageFacts(h) {
-  if (h?.schema !== 1 || integer(h.age_seconds) === null || h.age_seconds > 150) return '';
-  const life = n => Number.isInteger(n) && n>0 && n<=11 ? n===11 ? '已超估计寿命' : (n-1)*10+'–'+n*10+'%' : '未知';
-  const eol = ['未知','正常','预警','紧急'][integer(h.pre_eol)] || '未知';
-  const writes = integer(h.write_mb) === null ? '' : ' · 本次开机写入 '+h.write_mb+' MiB';
-  const stop = ['normal','slow','incomplete'].includes(h.last_shutdown) && integer(h.shutdown_seconds) !== null
-    ? ' · 上次关机'+(h.last_shutdown==='incomplete'?'已观察 ':' ')+h.shutdown_seconds+' 秒' : '';
-  return 'eMMC 估计耗用 A / B '+life(h.life_time_a)+' / '+life(h.life_time_b)+' · 预寿命状态 '+eol+writes+stop;
+  if (!h) return '';
+  const writes = h.write_mb === null ? '' : ' · 本次开机写入 '+h.write_mb+' MiB';
+  const stop = h.last_shutdown === 'unknown' ? '' : ' · 上次关机'+shutdownTime(h);
+  return 'eMMC 估计耗用 A / B '+lifeBand(h.life_time_a)+' / '+lifeBand(h.life_time_b)+' · 预寿命状态 '+replacementStatus(h)+writes+stop;
+}
+
+export function systemSummary(health) {
+  const h = health?.system;
+  if (!h) return null;
+  const detail = {
+    boot:health.uptime === null ? '运行时长未知' : '已运行 '+(health.uptime < 3600 ? minutes(health.uptime)
+      : Math.floor(health.uptime/3600)+' 小时 '+Math.floor(health.uptime/60)%60+' 分钟'),
+    storage:h.read_only ? '分区处于只读状态' : h.io_errors ? 'I/O 错误 '+h.io_errors+' 次'
+      : !h.free_mb && h.storage === 'unknown' ? '未获取完整指标'
+      : h.free_mb === null ? '空间未知' : '固件区可用 '+h.free_mb+' MiB',
+    last_shutdown:shutdownTime(h),
+    recovery:h.attempts === null ? '次数未知' : '已尝试 '+h.attempts+' 次'
+  };
+  return Object.fromEntries(Object.entries(statuses).map(([key,choices]) => {
+    const [label,tone] = choices[h[key]] ?? ['未知','unknown'];
+    return [key,{label,tone,detail:detail[key]}];
+  }));
 }
 
 export function checkedHealth(value) {
   if (value?.schema !== 1 || !Array.isArray(value.checks) || !Array.isArray(value.notices)) return null;
   const checks = value.checks.slice(0,64).map(checkedRow).filter(Boolean).sort(order);
   if (!checks.length) return null;
+  const system = checkedSystem(value.system_health);
   return {
-    sampledAt:value.clock_valid === true ? integer(value.sampled_at) : null,
-    uptime:integer(value.uptime_seconds),line:integer(value.line),release:integer(value.firmware_epoch),
-    sampleAge:integer(value.last_sample_age_seconds),checks,storageFacts:storageFacts(value.system_health),
+    sampledAt:value.clock_valid === true ? bounded(value.sampled_at,253402300799) : null,
+    uptime:bounded(value.uptime_seconds,Number.MAX_SAFE_INTEGER),line:integer(value.line),release:integer(value.firmware_epoch),
+    sampleAge:integer(value.last_sample_age_seconds),checks,system,storageFacts:storageFacts(system),
     notices:value.notices.slice(0,64).map(checkedNotice).filter(Boolean),
     unavailable:Array.isArray(value.notices_unavailable) ? value.notices_unavailable.filter(id=>Object.hasOwn(SOURCES,id)) : [],
     trend:checkedTrend(value.trend)
@@ -167,7 +213,7 @@ export function healthReport(health, now = new Date()) {
   return {
     format:'rustsimhub-diagnosis',version:1,created_at:now.toISOString(),
     device_time:health.sampledAt === null ? null : new Date(health.sampledAt*1000).toISOString(),
-    uptime_seconds:health.uptime,firmware_epoch:health.release,
+    uptime_seconds:health.uptime,firmware_epoch:health.release,system_health:health.system,
     areas:diagnose(health).map(({area,state,conclusion,unread}) => ({area,state,conclusion,incomplete:unread})),
     checks:health.checks.map(({area,id,service,level,reason,value}) => ({area,id,...(service ? {service} : {}),level,reason,...(value === null ? {} : {value})})),
     notices:health.notices.map(({kind,reason,value,line,failure}) => ({kind,reason,count_or_days:value,
@@ -181,21 +227,38 @@ export function healthReport(health, now = new Date()) {
 const FIELDS = ['cpu_percent','memory_percent','temperature_c','system_storage_percent','data_storage_percent',
   'wifi_rx_bytes_per_second','wifi_tx_bytes_per_second','mobile_rx_bytes_per_second','mobile_tx_bytes_per_second'];
 export function checkedTrend(value) {
-  const span = integer(value?.window_seconds);
+  const span = bounded(value?.window_seconds,86400);
   if (!(span > 0) || !Array.isArray(value.points) || !Array.isArray(value.gaps) || !Array.isArray(value.fields)) return null;
   const columns = FIELDS.map(name => value.fields.indexOf(name));
+  const metric = (v,i) => {
+    if (number(v) === null) return null;
+    if (i === 2) return v >= -40 && v <= 180 ? v : null;
+    return v >= 0 && v <= (i < 5 ? 100 : Number.MAX_SAFE_INTEGER) ? v : null;
+  };
   const points = value.points.slice(0,400).map(row => {
     const age = Array.isArray(row) ? integer(row[0]) : null;
     if (age === null || age < 0 || age > span) return null;
-    return {age,values:columns.map(at => {
-      const reading = at < 0 ? null : number(row[at+1]);
-      return reading === null || reading < -40 ? null : reading;
-    })};
+    return {age,values:columns.map((at,i) => at < 0 ? null : metric(row[at+1],i))};
   }).filter(Boolean).sort((a,b) => b.age-a.age);
-  const gaps = value.gaps.filter(row => Array.isArray(row) && integer(row[0]) !== null && integer(row[1]) !== null && row[0] > row[1] && row[1] >= 0)
-    .slice(0,64).map(([from,to]) => [Math.min(from,span),to]);
-  return {span,points,gaps,point:integer(value.point_seconds) ?? 60,samples:integer(value.samples) ?? points.length,
-    peaks:columns.map(at => at < 0 || !Array.isArray(value.peaks) ? null : number(value.peaks[at]))};
+  const gaps = value.gaps.filter(row => Array.isArray(row) && bounded(row[0],span) !== null && bounded(row[1],span) !== null && row[0] > row[1])
+    .slice(0,64).map(([from,to]) => [from,to]);
+  return {span,points,gaps,point:bounded(value.point_seconds,span) || 60,samples:bounded(value.samples,86401) ?? points.length,
+    peaks:columns.map((at,i) => at < 0 || !Array.isArray(value.peaks) ? null : metric(value.peaks[at],i))};
+}
+
+// Fixed columns, numeric cells only. A gap has both boundaries and never
+// becomes a row of zeroes, even if the system clock is unavailable.
+export function trendCsv(health) {
+  const trend = health?.trend;
+  if (!trend?.points.length) return null;
+  const stamp = age => health.sampledAt === null ? '' : new Date((health.sampledAt-age)*1000).toISOString();
+  const header = ['kind','utc','age_seconds','end_age_seconds','point_seconds',...FIELDS];
+  const rows = trend.points.map(({age,values}) => [
+    'sample',stamp(age),age,'',trend.point,...values.map(v=>number(v) ?? '')
+  ]);
+  for (const [from,to] of trend.gaps) rows.push(['gap',stamp(from),from,to,'',...FIELDS.map(()=> '')]);
+  rows.sort((a,b) => b[2]-a[2]);
+  return [header,...rows].map(row => row.join(',')).join('\r\n')+'\r\n';
 }
 
 const rate = value => value === null ? '—' : value < 1000 ? Math.round(value)+' B/s' : value < 1e6 ? (value/1e3).toFixed(1)+' KB/s' : (value/1e6).toFixed(1)+' MB/s';
@@ -227,13 +290,30 @@ export function trendPath(trend, column, max, width = 600, height = 120) {
 }
 
 export class DeviceHealth {
-  constructor({document,read,current,copy,download,toast,active,storage}) {
-    Object.assign(this,{document,read,current,copy,download,toast,active,storage});
+  constructor({document,read,current,copy,download,exportCsv,toast,active,storage}) {
+    Object.assign(this,{document,read,current,copy,download,exportCsv,toast,active,storage});
     this.window = 60; this.at = 0; this.epoch = 0; this.health = null; this.job = null; this.cursor = null;
     const $ = this.$ = id => document.getElementById(id);
     for (const button of $('healthWindows').querySelectorAll('button')) {
-      button.addEventListener('click',() => { this.window = Number(button.dataset.healthWindow); this.cursor = null; void this.refresh(true); });
+      button.addEventListener('click',() => {
+        const next = Number(button.dataset.healthWindow);
+        if (!this.current() || ![60,360,1440].includes(next)) return;
+        this.window = next;
+        this.cursor = null;
+        if (this.health) this.health.trend = null;
+        this.renderTrend();
+        void this.refresh(true);
+      });
     }
+    $('healthRefresh').addEventListener('click',() => {
+      if (this.current() && !this.job) void this.refresh(true);
+    });
+    $('healthExport').addEventListener('click',() => {
+      if (!this.current() || this.active() !== 'hardware' || this.job ||
+          this.health?.trend?.span !== this.window*60) return;
+      const csv = trendCsv(this.health);
+      if (csv) this.exportCsv(csv,'rustsimhub-trend-'+this.window+'min.csv');
+    });
     $('healthCursor').addEventListener('input',event => this.move(Number(event.target.value)));
     $('healthTableBox').addEventListener('toggle',() => this.renderTable());
     $('diagnoseRun').addEventListener('click',() => void this.diagnose());
@@ -263,14 +343,19 @@ export class DeviceHealth {
     if (this.job && !force) return this.job;
     const epoch = ++this.epoch;
     const trend = this.active() === 'hardware';
+    const range = this.window;
+    this.$('healthRefresh').disabled = this.$('healthExport').disabled = true;
     const live = () => epoch === this.epoch && this.current();
-    const job = (async () => {
+    const job = Promise.resolve().then(async () => {
       try {
-        const value = await this.read({op:'device_health',...(trend ? {window_minutes:this.window} : {})},live);
+        if (!live()) return false;
+        const value = await this.read({op:'device_health',...(trend ? {window_minutes:range} : {})},live);
         if (!live()) return false;
         const health = checkedHealth(value);
         if (!health) throw Error('设备返回的检查结果无法识别');
-        if (!health.trend && this.health?.trend) health.trend = this.health.trend;
+        // Relative times are tied to their original snapshot. An old chart
+        // cannot be rebased on a new clock, nor shown under a different range.
+        if (!trend || health.trend?.span !== range*60) health.trend = null;
         this.health = health; this.failure = '';
         return true;
       } catch (error) {
@@ -283,7 +368,7 @@ export class DeviceHealth {
       } finally {
         if (epoch === this.epoch) { this.at = Date.now(); this.job = null; if (this.current()) this.render(); }
       }
-    })();
+    });
     this.job = job;
     return job;
   }
@@ -314,16 +399,45 @@ export class DeviceHealth {
     const rows = health?.checks ?? [], bad = rows.filter(row => row.level !== 'ok'), good = rows.filter(row => row.level === 'ok');
     const faults = bad.filter(row => ['critical','warning'].includes(row.level)).length;
     const pill = $('deviceHealthState');
-    pill.textContent = !health ? '待读取' : faults ? `${faults} 项需处理` : bad.some(row => row.level === 'unknown') ? '部分未读到' : '正常';
-    pill.classList.toggle('success',!!health && !bad.some(row => row.level !== 'info'));
-    pill.classList.toggle('neutral',!health || bad.some(row => row.level !== 'info'));
+    const summary = systemSummary(health);
+    const complete = !!summary && Object.values(summary).every(item => ['ok','info'].includes(item.tone)) &&
+      !bad.some(row => row.level !== 'info');
+    pill.textContent = !health ? '待读取' : faults ? `${faults} 项需处理` : complete ? '正常' : '部分未确认';
+    pill.classList.toggle('success',complete);
+    pill.classList.toggle('neutral',!complete);
+    pill.dataset.fault = faults ? 'true' : 'false';
+    $('healthRefresh').disabled = !this.current() || !!this.job;
     $('deviceHealthTime').textContent = !health ? this.failure || '登录后读取'
       : health.sampledAt === null ? '设备尚未校时' : '检查于 '+new Date(health.sampledAt*1000).toLocaleString('zh-CN',{hour12:false});
+    const signals = $('healthSignals');
+    signals.hidden = !summary;
+    for (const node of signals.querySelectorAll('[data-signal]')) {
+      const signal = summary?.[node.dataset.signal];
+      node.dataset.tone = signal?.tone ?? 'unknown';
+      node.querySelector('strong').textContent = signal?.label ?? '';
+      node.querySelector('small').textContent = signal?.detail ?? '';
+    }
+    const storage = $('healthStorageBox'), h = health?.system;
+    storage.hidden = !h;
+    if (!h) storage.open = false;
+    $('healthStorageData').replaceChildren(...(h ? [
+      ['耗用区间 A',lifeBand(h.life_time_a)],['耗用区间 B',lifeBand(h.life_time_b)],
+      ['寿命预警',replacementStatus(h)],['本次开机写入',h.write_mb === null ? '未知' : h.write_mb+' MiB'],
+      ['I/O 错误',h.io_errors === null ? '未知' : h.io_errors+' 次'],
+      ['报告时间',h.age_seconds+' 秒前']
+    ] : []).map(([name,value]) => {
+      const field = this.node('div');
+      field.append(this.node('dt','',name),this.node('dd','',value));
+      return field;
+    }));
     $('deviceHealthRows').replaceChildren(...bad.map(row => this.issue(row)));
-    $('deviceHealthOk').textContent = [good.length ? '正常：'+good.map(row => row.name).join('、') : '',health?.storageFacts].filter(Boolean).join(' · ');
+    const overview = good.length ? good.length+' 项检查正常' : '';
+    $('deviceHealthOk').textContent = [overview,health && !summary ? '系统健康报告缺失或已过期，暂时无法确认闪存和启动状态。' : ''].filter(Boolean).join(' · ');
   }
   renderTrend() {
     const {$} = this, trend = this.health?.trend ?? null;
+    $('healthExport').disabled = !trend?.points.length || !!this.job || !this.current() || !this.exportCsv;
+    $('healthSampleCount').textContent = trend ? trend.samples+' 次采样 · '+trend.points.length+' 个图表点' : '';
     for (const button of $('healthWindows').querySelectorAll('button')) button.setAttribute('aria-pressed',String(Number(button.dataset.healthWindow) === this.window));
     const cursor = $('healthCursor');
     cursor.disabled = !trend?.points.length;
@@ -331,7 +445,7 @@ export class DeviceHealth {
     this.lines = [];
     if (!trend) {
       $('healthCharts').replaceChildren();
-      $('healthTrendState').textContent = this.failure || (this.health ? '正在读取趋势' : '打开本页后读取');
+      $('healthTrendState').textContent = this.failure || (this.health ? '暂无匹配的趋势数据' : '打开本页后读取');
       $('healthGaps').textContent = '';
       this.renderTable();
       return;
@@ -383,7 +497,8 @@ export class DeviceHealth {
       this.move(best);
     };
     plot.addEventListener('pointermove',point); plot.addEventListener('pointerdown',point);
-    const foot = this.node('small'); foot.append(this.node('span','',this.clock(trend.span)),this.node('span','',empty ? '' : `上限 ${chart.format(top)}`),this.node('span','','现在'));
+    const peak = chart.series.map(([index,label]) => trend.peaks[index] === null ? '' : (label ? label+' ' : '')+chart.format(trend.peaks[index])).filter(Boolean).join(' / ');
+    const foot = this.node('small'); foot.append(this.node('span','',this.clock(trend.span)),this.node('span','',!empty && peak ? '峰值 '+peak : ''),this.node('span','','现在'));
     figure.append(head,plot,foot);
     this.lines.push({values,guide,format:chart.format});
     return figure;

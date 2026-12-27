@@ -1229,6 +1229,28 @@ def verify_device_health(page):
     page.locator('#page-hardware.active').wait_for()
     click(page,'refreshButton')
     expect(page.locator('#deviceHealthState')).to_have_text('2 项需处理')
+    expect(page.locator('#healthSignals [data-signal=storage] small')).to_contain_text('387 MiB')
+    expect(page.locator('#healthSignals [data-signal=last_shutdown] small')).to_contain_text('13 秒')
+    page.locator('#healthStorageBox summary').click()
+    expect(page.locator('#healthStorageData dd')).to_have_text(['10–20%','未知','正常','142 MiB','0 次','4 秒前'])
+    assert 'synthetic private marker' not in page.locator('.device-health-card').inner_text()
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    width=page.viewport_size['width']
+    out=Path('.local/workspace-console')
+    out.mkdir(parents=True,exist_ok=True)
+    def capture_card(selector, name):
+        # Give tall cards room between the two sticky bars without changing
+        # any CSS or obscuring the actual page under test.
+        old=page.viewport_size
+        card=page.locator(selector)
+        try:
+            page.set_viewport_size(dict(width=width,height=max(old['height'],int(card.bounding_box()['height'])+480)))
+            card.evaluate("e=>window.scrollBy({top:e.getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom-12,behavior:'instant'})")
+            card.screenshot(path=str(out/f'{name}-{width}.png'),animations='disabled')
+        finally:
+            page.set_viewport_size(old)
+    capture_card('.device-health-card','health')
+    page.locator('#healthStorageBox summary').click()
     charts=page.locator('#healthCharts .health-chart')
     expect(charts).to_have_count(6)
     expect(page.locator('#healthGaps')).to_contain_text('缺测 2 段')
@@ -1236,6 +1258,15 @@ def verify_device_health(page):
     page.locator('[data-health-window="1440"]').click()
     expect(page.locator('[data-health-window="1440"]')).to_have_attribute('aria-pressed','true')
     page.wait_for_function("()=>+document.querySelector('#healthCursor').max>200")
+    with page.expect_download() as downloaded:
+        page.locator('#healthExport').click()
+    assert downloaded.value.suggested_filename=='rustsimhub-trend-1440min.csv'
+    csv_text=Path(downloaded.value.path()).read_text(encoding='utf-8')
+    assert csv_text.startswith('kind,utc,age_seconds,end_age_seconds,point_seconds,cpu_percent,')
+    assert csv_text.count('gap,')==2 and csv_text.count('sample,')>200 and 'private' not in csv_text
+    assert all(len(row.split(','))==14 for row in csv_text.splitlines())
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    capture_card('.health-trend-card','trends')
     latest=page.locator('#healthTrendState').text_content()
     page.locator('#healthCursor').press('Home')
     assert page.locator('#healthTrendState').text_content()!=latest
@@ -1243,7 +1274,18 @@ def verify_device_health(page):
     # The toggle event arrives after the click returns.
     page.wait_for_function("()=>document.querySelectorAll('#healthTable tr').length>200")
     page.locator('#healthTableBox summary').click()
+    fixture('health-stale')
+    click(page,'healthRefresh')
+    expect(page.locator('#healthSignals')).to_be_hidden()
+    expect(page.locator('#healthStorageData dd')).to_have_count(0)
+    expect(page.locator('#deviceHealthOk')).to_contain_text('已过期')
+    fixture('health-mismatch')
+    click(page,'healthRefresh')
+    expect(page.locator('#healthExport')).to_be_disabled()
+    expect(charts).to_have_count(0)
+    fixture('ready')
     page.locator('[data-health-window="60"]').click()
+    expect(page.locator('#healthExport')).to_be_enabled()
     # The bell groups by line. Reading it here changes nothing on the device.
     expect(page.locator('#notificationCount')).to_have_text('6')
     click(page,'notificationButton')
@@ -1270,6 +1312,8 @@ def verify_device_health(page):
     click(page,'diagnoseRun')
     expect(page.locator('#diagnoseState')).to_have_text('需要所有者账户才能查看')
     expect(page.locator('#diagnoseActions')).to_be_hidden()
+    expect(page.locator('#healthExport')).to_be_disabled()
+    expect(page.locator('#healthSignals')).to_be_hidden()
     expect(page.locator('#notificationCount')).to_be_hidden()
     fixture('ready')
     page.evaluate("location.hash='hardware'")
@@ -1813,6 +1857,17 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_HEALTH_ONLY') == '1':
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.evaluate("theme => document.documentElement.dataset.theme=theme",
+                          'violet' if width in [390,1440] else 'porcelain')
+            verify_device_health(page)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
         if os.getenv('RSH_WIFI_PROFILES_ONLY') == '1':
             page.locator('#loginUsername').fill('fixture-owner')
             page.locator('#loginPassword').fill('fixture-password')

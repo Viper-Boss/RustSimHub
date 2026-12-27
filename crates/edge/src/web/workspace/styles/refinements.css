@@ -1909,3 +1909,78 @@ a.performance-tile:hover { border-color:var(--tone) }
   .wifi-book-actions small { flex-basis: 100%; }
   .wifi-book-actions button { flex: auto; min-height: 40px; }
 }
+
+/* Hardware detail. Field names stay visible on compact and high contrast themes. */
+.device-health-card, .health-trend-card {
+  container: health / inline-size;
+  --health-good: color-mix(in srgb,var(--teal) 68%,var(--text));
+  --health-warn: color-mix(in srgb,var(--orange) 72%,var(--text));
+  --health-error: color-mix(in srgb,var(--red) 72%,var(--text));
+}
+.device-health-card .health-heading, .health-trend-card .card-head,
+.health-actions, .health-trend-tools { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.health-actions { gap:8px; }
+.health-heading p, .health-trend-card .card-head p {
+  margin:5px 0 0; font-size:var(--font-caption); color:var(--text-2); font-variant-numeric:tabular-nums;
+}
+#healthRefresh { min-width:38px; min-height:38px; border:1px solid var(--border-soft); border-radius:12px; }
+#deviceHealthState[data-fault=true] { background:rgba(var(--orange-rgb),.11); color:var(--health-warn); }
+.health-signals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-block:18px 12px; gap:10px; }
+.health-signals article {
+  --signal-color:var(--text-2);
+  display:flex; flex-direction:column; min-width:0; gap:5px; padding:16px;
+  border-radius:16px; border:1px solid var(--border-soft); background:var(--surface-2);
+  background:linear-gradient(130deg,color-mix(in srgb,var(--signal-color) 6%,var(--surface-2)),var(--surface-2) 80%);
+}
+.health-signals [data-tone=critical] { --signal-color:var(--health-error); }
+.health-signals [data-tone=warning] { --signal-color:var(--health-warn); }
+.health-signals [data-tone=ok] { --signal-color:var(--health-good); }
+.health-signals h4 { display:flex; align-items:center; gap:8px; color:var(--text-2); font-size:var(--font-secondary); margin:0 0 8px; font-weight:500; }
+.health-signals .i { width:1.22em; height:1.22em; color:var(--signal-color); }
+.health-signals strong { display:flex; align-items:center; gap:8px; color:var(--text); font-size:clamp(1rem,2cqi,1.25rem); }
+.health-signals strong::before { content:""; width:7px; height:7px; flex:none; border-radius:50%; background:var(--signal-color); }
+.health-signals small, .health-storage, .health-trend-tools {
+  color:var(--text-2); font-size:var(--font-caption); line-height:1.5; font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
+}
+.health-storage { margin-block:6px; }
+.health-storage summary { cursor:pointer; padding:9px 0; color:var(--text-2); }
+.health-storage summary:hover { color:var(--text); }
+.health-storage dl { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:14px; margin:10px 0; }
+.health-storage dd { color:var(--text); margin:4px 0 0; font-weight:600; font-size:var(--font-secondary); }
+.health-storage p { margin:12px 0 0; }
+.device-health-card .health-list:not(:empty) { margin-top:8px; border-top:1px solid var(--border-soft); }
+@container health (min-width:860px) {
+  .device-health-card .health-list { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:32px; }
+  .device-health-card .health-row:last-child { border-bottom:1px solid var(--border-soft); }
+  .device-health-card .health-row:only-child { grid-column:1/-1; }
+}
+#deviceHealthOk { margin:10px 0 0; font-size:var(--font-caption); }
+#deviceHealthOk:empty { display:none; }
+.health-trend-tools { justify-content:space-between; border-bottom:1px solid var(--border-soft); padding-bottom:10px; }
+#healthExport { min-height:36px; display:inline-flex; align-items:center; gap:6px; font-size:var(--font-secondary); }
+#healthExport:disabled { color:var(--text-2); cursor:default; opacity:.58; }
+#healthExport .i { width:16px; height:16px; }
+.health-chart small { gap:4px 9px; flex-wrap:wrap; font-variant-numeric:tabular-nums; }
+.health-chart small span:nth-child(2) { color:var(--text); }
+@container health (max-width:820px) {
+  .health-signals { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .health-storage dl { grid-template-columns:repeat(3,minmax(0,1fr)); }
+}
+@container health (max-width:460px) {
+  .health-signals { gap:8px; }
+  .health-signals article { padding:12px; border-radius:13px; }
+  .health-signals h4 { font-size:var(--font-caption); gap:5px; margin-bottom:4px; }
+  .health-signals strong { gap:5px; }
+  .health-storage dl { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .health-trend-card .resource-window { width:100%; justify-content:space-between; }
+  .health-trend-card .resource-window button { flex:1; white-space:nowrap; }
+  .health-chart small span:nth-child(2) { order:3; flex-basis:100%; }
+  .device-health-card .health-row { gap:6px; }
+  .device-health-card .health-row > a { padding:4px; }
+}
+@container health (max-width:292px) {
+  .health-actions { width:100%; justify-content:space-between; }
+}
+@container health (max-width:244px) {
+  .health-signals { grid-template-columns:1fr; }
+}

@@ -10,7 +10,15 @@ function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture sea
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
 replace("   json(res,{source:'domestic',counts:[1,2,3]});return;",`   if(mode==='count-retry'){res.writeHead(503);res.end();return;}
    json(res,{source:'domestic',counts:[1,2,3]});return;`);
-replace("case 'device_health':return", "case 'device_health':if(mode==='health-denied')return {error:'denied'};return");
+replace("case 'device_health':return deviceHealth(c.window_minutes);", `case 'device_health':{
+   if(mode==='health-denied')return {error:'denied'};
+   const info = deviceHealth(c.window_minutes);
+   info.system_health = {schema:1,age_seconds:mode==='health-stale'?151:4,boot:'ok',storage:'ok',
+      last_shutdown:'normal',shutdown_seconds:13,recovery:'idle',attempts:0,free_mb:387,write_mb:142,
+      read_only:false,io_errors:0,pre_eol:1,life_time_a:2,life_time_b:0,blocked_unit:'synthetic private marker'};
+   if(mode==='health-mismatch'&&info.trend)info.trend.window_seconds=1;
+   return info;
+ }`);
 replace("case 'nkn_status':return report();", "case 'nkn_status':return mode.startsWith('nkn-admin-')?{error:'denied'}:report();\n case 'capabilities':assert.equal(mode,'nkn-admin-legacy');return {schema:1,nkn_status_api:false};");
 const assemblyNetwork = fixture.match(/^ case 'set_network_policy':[^\n]*\n case 'network_diagnostics':\{[\s\S]+?^ \}\n(?= case 'network_status':)/m);
 assert.ok(assemblyNetwork, 'base fixture network policy and diagnostics cases');

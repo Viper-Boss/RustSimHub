@@ -875,7 +875,24 @@
         </article>
       </div>
       <article class="card device-health-card">
-        <div class="card-head"><div><h3>设备健康</h3><p id="deviceHealthTime" role="status">登录后读取</p></div><span class="pill neutral" id="deviceHealthState">待读取</span></div>
+        <div class="card-head health-heading">
+          <div><h3>设备健康</h3><p id="deviceHealthTime" role="status">登录后读取</p></div>
+          <div class="health-actions">
+            <span class="pill neutral" id="deviceHealthState">待读取</span>
+            <button type="button" id="healthRefresh" class="icon-button" aria-label="刷新设备健康与趋势" title="刷新设备健康与趋势"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+          </div>
+        </div>
+        <div class="health-signals" id="healthSignals" hidden>
+          <article data-signal="boot"><h4><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>启动检查</h4><strong></strong><small></small></article>
+          <article data-signal="storage"><h4><svg class="i" aria-hidden="true"><use href="#i-disk"/></svg>闪存与分区</h4><strong></strong><small></small></article>
+          <article data-signal="last_shutdown"><h4><svg class="i" aria-hidden="true"><use href="#i-history"/></svg>上次关机</h4><strong></strong><small></small></article>
+          <article data-signal="recovery"><h4><svg class="i" aria-hidden="true"><use href="#i-tool"/></svg>自动恢复</h4><strong></strong><small></small></article>
+        </div>
+        <details id="healthStorageBox" class="health-storage" hidden>
+          <summary>查看 eMMC 寿命指标和写入量</summary>
+          <dl id="healthStorageData"></dl>
+          <p>耗用区间由芯片报告。A、B 是两类闪存指标，与系统启动槽无关。未报告的项目无法据此估算剩余寿命。</p>
+        </details>
         <ul class="health-list" id="deviceHealthRows"></ul>
         <p class="muted-copy" id="deviceHealthOk"></p>
       </article>
@@ -886,6 +903,10 @@
             <button type="button" data-health-window="360" aria-pressed="false">6 小时</button>
             <button type="button" data-health-window="1440" aria-pressed="false">24 小时</button>
           </div></div>
+        <div class="health-trend-tools">
+          <span id="healthSampleCount"></span>
+          <button type="button" class="text-link" id="healthExport" disabled><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>导出趋势 CSV</button>
+        </div>
         <div class="health-charts" id="healthCharts"></div>
         <input type="range" id="healthCursor" aria-label="选择采样时间" min="0" max="0" value="0" disabled>
         <p class="health-gap-note"><i aria-hidden="true"></i><span id="healthGaps"></span></p>
