@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-26T18:19:41.682637+00:00",
+  "updated_at": "2026-12-27T07:46:35.916108+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -69,7 +69,7 @@
   "focus": {
     "task_id": "NAS-01",
     "title": "冻结兼容API与状态含义",
-    "state": "正在推进",
+    "state": "正在执行；完成后附证据",
     "description": "两种板型的四台设备实装 226，更新定时器均在下一轮自动执行成功。磁盘实测每台只保留 226、225、224。网页跨版本在线安装及断电回退仍待实测，固定里程碑 81.5%。"
   },
   "facts": [
@@ -7091,6 +7091,18 @@
       ],
       "evidence": [
         "docs/deliveries/slot-cache.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T07:46:35.916108+00:00",
+      "type": "state",
+      "title": "NAS-01 · 状态更新：冻结兼容API与状态含义",
+      "detail": "双端兼容字段已覆盖分层连接、启动与复位时间、数据漫游策略和已授权短信投递。离线验证通过，尚未部署或核验实机通话，固定里程碑仍为 81.5%。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-communications.md"
       ]
     }
   ],
