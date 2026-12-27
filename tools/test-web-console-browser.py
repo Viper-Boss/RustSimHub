@@ -1223,6 +1223,77 @@ def verify_read_sync(page):
     fixture('ready',consoleData={'summaryRead':[]})
     click(page,'refreshButton')
 
+def verify_finder(page, width):
+    before = len(fixture()['calls'])
+    trigger = page.locator('#findFeature')
+    dialog = page.locator('#finderModal')
+    query = page.locator('#finderQuery')
+    choices = dialog.get_by_role('option')
+    if width <= 760:
+        page.locator('#menuButton').click()
+    trigger.click()
+    query.wait_for()
+    assert query.evaluate("e=>document.activeElement===e")
+    assert choices.count() >= 30
+    assert dialog.evaluate("e=>e.scrollWidth<=e.clientWidth && e.querySelector('.modal').scrollHeight<=e.querySelector('.modal').clientHeight+1")
+    out = Path('.local/workspace-console')
+    out.mkdir(parents=True,exist_ok=True)
+    dialog.locator('.modal').screenshot(path=str(out/f'finder-{width}.png'))
+    query.fill('固件')
+    query.evaluate("e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,isComposing:true}))")
+    assert query.is_visible()
+    query.fill('本地未匹配123')
+    assert page.locator('#finderEmpty').is_visible() and not choices.count()
+    query.press('Enter')
+    assert query.is_visible() and not query.get_attribute('aria-activedescendant')
+    query.fill('网络')
+    assert choices.count() > 1
+    query.press('ArrowUp')
+    assert choices.last.get_attribute('aria-selected') == 'true'
+    query.press('ArrowDown')
+    assert query.get_attribute('aria-activedescendant') == choices.first.get_attribute('id')
+    query.press('Escape')
+    assert trigger.evaluate("e=>document.activeElement===e") and query.input_value() == ''
+    trigger.click()
+    query.fill('分机')
+    query.press('Enter')
+    sip = page.locator('#page-settings.active .sip-card.finder-highlight')
+    sip.wait_for()
+    assert sip.evaluate("e=>e===document.activeElement && e.getBoundingClientRect().top < innerHeight")
+    assert not dialog.is_visible() and not page.locator('#sidebar.open').count()
+    page.keyboard.press('Control+k')
+    query.fill('USB 供网')
+    choices.first.click()
+    page.locator('#page-settings.active .usb-share-card.finder-highlight').wait_for()
+    page.keyboard.press('Control+k')
+    query.fill('拨号')
+    query.press('Enter')
+    page.locator('#page-phone.active').wait_for()
+    number = page.locator('#phone-number')
+    number.fill('123')
+    assert number.evaluate("e=>e.dispatchEvent(new KeyboardEvent('keydown',{key:'k',ctrlKey:true,bubbles:true,cancelable:true}))")
+    assert not dialog.is_visible()
+    number.evaluate("e=>e.blur()")
+    page.keyboard.press('Control+k')
+    query.fill('主题')
+    query.press('Enter')
+    page.locator('#themeModal.open').wait_for()
+    assert not dialog.is_visible()
+    page.keyboard.press('Escape')
+    assert number.input_value() == '123'
+    number.fill('')
+    number.evaluate("e=>e.blur()")
+    page.keyboard.press('Control+k')
+    query.fill('回滚')
+    query.press('Enter')
+    page.locator('#page-settings.active .finder-highlight #checkUpdate').wait_for()
+    assert not page.locator('#firmwareModal').is_visible()
+    assert '本地未匹配' not in page.url
+    assert not any(c['op'] in ['sip_configure','sip_set_lines','call_dial','call_dtmf','usb_share_set','update_install']
+                   for c in fixture()['calls'][before:])
+    print('PASS finder routes, focus, theme, keyboard, no action or query replay', width)
+
+
 def verify_sip_phones(page,width):
     fixture('ready')
     card=page.locator('.sip-card')
@@ -1951,6 +2022,18 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_FIND_ONLY') == '1':
+            assert not page.locator('#findFeature').is_visible()
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.evaluate("theme => document.documentElement.dataset.theme=theme",
+                          'violet' if width in [390,1440] else 'porcelain')
+            verify_finder(page,width)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
         if os.getenv('RSH_SIP_ONLY') == '1':
             page.locator('#loginUsername').fill('fixture-owner')
             page.locator('#loginPassword').fill('fixture-password')
@@ -2920,6 +3003,8 @@ def verify_workspace(browser):
                 assert stats.locator('[data-count]').all_text_contents() == ['1','2','3']
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
         verify_sip_phones(page,width)
+        if width in [390,1440]:
+            verify_finder(page,width)
         if width==390:
             download_diagnostics(page,'diagnosticsButton')
             assert page.locator('#page-settings').is_visible()

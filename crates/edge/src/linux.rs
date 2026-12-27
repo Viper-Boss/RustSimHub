@@ -636,6 +636,10 @@ async fn workspace_asset(axum::extract::Path(asset): axum::extract::Path<String>
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/sip-phones.js"),
         ),
+        "feature-finder.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/feature-finder.js"),
+        ),
         "device-health.js" => (
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/device-health.js"),

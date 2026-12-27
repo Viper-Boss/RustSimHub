@@ -8,6 +8,7 @@ import {fileURLToPath} from 'node:url';
 import './test-web-wifi-profiles.mjs';
 import './test-web-sip-phones.mjs';
 import './test-web-device-health.mjs';
+import './test-web-feature-finder.mjs';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}

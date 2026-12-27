@@ -962,6 +962,7 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.closeModal('finderModal');
       this.showRinging(null);
       $('contactName').value=$('contactTel').value='';
       $('contactEditor').hidden=true;

@@ -104,7 +104,9 @@
     <div><strong>RustSimHub 设备</strong><span id="workspaceDeviceState"><i class="status-dot"></i>等待登录</span></div>
     <svg class="i muted"><use href="#i-chevron"/></svg>
   </a>
-  <div class="nav-label">工作空间</div>
+  <button type="button" id="findFeature" aria-haspopup="dialog" aria-controls="finderModal" aria-keyshortcuts="Control+k Meta+k">
+    <svg class="i" aria-hidden="true"><use href="#i-search"/></svg><span>查找功能</span><kbd aria-hidden="true">Ctrl K</kbd>
+  </button>
   <nav class="main-nav" aria-label="主导航">
     <a href="#overview" class="nav-item active" data-page="overview"><svg class="i"><use href="#i-grid"/></svg><span>总览</span><span class="nav-indicator"></span></a>
     <a href="#messages" class="nav-item" data-page="messages"><svg class="i"><use href="#i-message"/></svg><span>短信</span><span class="nav-count" hidden>0</span></a>
@@ -1309,7 +1311,7 @@
           </article>
         </div>
         <div>
-          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>签名应用包</h3><p id="settingsVersion">登录后读取当前版本。</p></div>
+          <article class="card update-card"><span class="update-icon"><svg class="i"><use href="#i-download"/></svg></span><div><span class="eyebrow">固件更新</span><h3>固件版本与恢复</h3><p id="settingsVersion">登录后读取当前版本。</p></div>
             <div class="app-space" id="appSpace" hidden>
               <div><span>应用区可用</span><strong id="appSpaceFree"></strong></div>
               <div class="app-space-meter" aria-hidden="true"><i id="appSpaceUsage"></i><i id="appSpaceReserved"></i></div>
@@ -1371,7 +1373,22 @@
 </aside>
 <nav hidden class="mobile-nav" aria-label="移动端导航"><a href="#overview" class="active" data-page="overview"><svg class="i"><use href="#i-grid"/></svg><span>总览</span></a><a href="#messages" data-page="messages"><svg class="i"><use href="#i-message"/></svg><span>短信</span></a><a href="#phone" data-page="phone"><svg class="i"><use href="#i-phone"/></svg><span>电话</span></a><a href="#network" data-page="network"><svg class="i"><use href="#i-wifi"/></svg><span>网络</span></a><a href="#settings" data-page="settings"><svg class="i"><use href="#i-settings"/></svg><span>设置</span></a></nav>
 
-<!-- Device login -->
+<div class="modal-backdrop" id="finderModal" role="dialog" aria-modal="true" aria-label="查找功能">
+  <div class="modal feature-finder">
+    <div class="finder-field">
+      <svg class="i" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="finderQuery" role="combobox" aria-label="查找功能" aria-expanded="true" aria-autocomplete="list"
+        aria-controls="finderResults" placeholder="查找功能，如 Wi-Fi、座机、升级" autocomplete="off" spellcheck="false" maxlength="64">
+      <button type="button" class="icon-button" data-close="finderModal" aria-label="关闭查找"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="finder-count" id="finderCount" role="status"></div>
+    <div role="listbox" aria-label="功能列表" id="finderResults"></div>
+    <div class="finder-empty" hidden id="finderEmpty"><svg class="i" aria-hidden="true"><use href="#i-search"/></svg><strong>没有找到相关功能</strong><span>试试“短信”“流量”或“固件”</span></div>
+    <div class="finder-foot"><span>仅查找功能名称和关键词</span><span aria-hidden="true"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>Enter</kbd> 打开</span></div>
+  </div>
+</div>
+
+<!-- Theme picker -->
 <div class="modal-backdrop theme-backdrop" id="themeModal" role="dialog" aria-modal="true" aria-labelledby="themeTitle"><div class="modal theme-modal"><div class="modal-head"><div><h2 id="themeTitle">配色主题</h2><p class="theme-subtitle" id="themeCurrent" role="status"></p></div><button class="icon-button" data-close="themeModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><div class="theme-grid">
 <button class="theme-choice" data-theme-choice="dark" aria-pressed="false"><span class="theme-preview preview-dark"><i></i><b></b><em></em></span><span class="theme-meta"><strong>酸性青柠</strong><small>Graphite / Acid</small></span><span class="theme-check" aria-hidden="true">✓</span></button>
 <button class="theme-choice" data-theme-choice="arctic" aria-pressed="false"><span class="theme-preview preview-arctic"><i></i><b></b><em></em></span><span class="theme-meta"><strong>极地冰蓝</strong><small>Midnight / Ice</small></span><span class="theme-check" aria-hidden="true">✓</span></button>

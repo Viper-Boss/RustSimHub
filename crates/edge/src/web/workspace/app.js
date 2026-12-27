@@ -1,4 +1,5 @@
 import { RustSimHubAPI } from './api-client.js';
+import { bindFeatureFinder } from './feature-finder.js';
 import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from './integration.js';
 
 (async () => {
@@ -245,6 +246,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (page !== 'messages') $('#messagesWorkspace').classList.remove('show-detail');
     if (refresh) integration.onPage(page);
     if (page === 'phone' && !$('#phoneActivity').hidden) integration.revealCallControls();
+    finder.arrive(page);
   }
 
   // An anchor pointing to the current route produces no hashchange.
@@ -320,7 +322,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
-    if (id === 'mobileDataModal') overlay.dispatchEvent(new Event('dismiss'));
+    if (id === 'mobileDataModal' || id === 'finderModal') overlay.dispatchEvent(new Event('dismiss'));
     if (id === 'composeModal') composerGeneration++;
     if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
@@ -374,7 +376,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       keepTabWithin(e, sidebar);
       return;
     }
-    if (e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.isComposing || (e.key === 'Enter' && e.repeat) ||
+        e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!$('#page-phone').classList.contains('active')) return;
     if (/^[0-9ABCD*#+]$/i.test(e.key)) { e.preventDefault(); pressDialKey(e.key.toUpperCase()); }
     else if (e.key === 'Backspace') { e.preventDefault(); $('#c-ph-back').click(); }
@@ -600,6 +603,10 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (link.hash === location.hash) closeSidebar(true);
   });
 
+  const finder = bindFeatureFinder({
+    available: () => integration.real && !topOverlay() && !document.querySelector('dialog[open]'),
+    openModal, closeModal, closeSidebar, icon
+  });
   function renderEventsSafe(){ integration.renderEvents(); }
   renderMessages(); renderCalls(); renderWifi(); renderEventsSafe(); navigate();
   await integration.init();
