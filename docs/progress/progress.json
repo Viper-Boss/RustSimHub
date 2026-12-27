@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-27T09:44:32.187828+00:00",
+  "updated_at": "2026-12-27T09:56:38.426300+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7232,6 +7232,18 @@
       "detail": "座机分机权限、媒体退出恢复和控制台状态已在隔离环境验证。尚未签发或安装。下一步用备用设备验收回退、群振与双向声音，再核对主备网络和 USB 续租。",
       "task_ids": [
         "CALL-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:56:38.426300+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "PR 368 首轮反馈后修正手机提示重叠与跨页复制提示。保留错误回执，增加延迟网络检查。维护命令单行错误输出复验 18 个场景通过。",
+      "task_ids": [
+        "WEB-03"
       ],
       "evidence": [
         "docs/deliveries/2026-12-27-reliable-console.md"
