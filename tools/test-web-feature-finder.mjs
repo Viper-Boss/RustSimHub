@@ -5,8 +5,14 @@ import {readFile} from 'node:fs/promises';
 const web = new URL('../crates/edge/src/web/workspace/', import.meta.url);
 const html = await readFile(new URL('index.html',web), 'utf8');
 const code = await readFile(new URL('feature-finder.js',web),'utf8');
-const {findFeatures} = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
+const {findFeatures, shortcuts} = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const all = findFeatures('');
+assert.ok(html.includes('id="settingsShortcuts"'));
+assert.equal(new Set(shortcuts.map(({item})=>item.selector)).size,6);
+for (const {item,label} of shortcuts) {
+  assert.ok(all.includes(item) && item.page==='settings' && item.selector.startsWith('#'));
+  assert.ok(label.length<=6);
+}
 assert.equal(all.length, new Set(all.map(item => item.title)).size);
 for (const {page, selector, title, glyph} of all) {
   const section = html.split('id="page-' + page + '"')[1]?.split('id="page-')[0];

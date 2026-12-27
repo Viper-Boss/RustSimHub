@@ -29,7 +29,7 @@ const catalogue = [
   ['sim', '数据漫游', '#roaming-heading', 'roaming 国外 出国', 'globe'],
   ['settings', '预付费卡到期提醒', '#prepaidSettingsCard', '激活 倒计时 充值 保号', 'clock'],
   ['settings', '系统资源与设备信息', '#settingsResourceTitle', '型号 温度 CPU 内存 磁盘', 'cpu'],
-  ['settings', '维护与诊断', '#diagnosticsButton', '诊断 脱敏 下载'],
+  ['settings', '维护与诊断', '#diagnosticsButton', '诊断 脱敏 下载', 'tool'],
   ['overview', '配色主题', '@theme', '外观 深色 浅色 颜色 夜间 皮肤 theme', 'sun'],
   ['overview', '设备总览', '', '首页 仪表盘 仪表板'],
   ['phone', '常用联系人', '#quickContacts', '通讯录 收藏'],
@@ -61,6 +61,15 @@ const features = catalogue.map(([page, title, selector, keywords, customIcon], i
   return { page, title, selector, glyph, group, index, name: fold(title),
     tags: keywords.split(' ').map(fold), category: fold(group) };
 });
+
+// Use the same landmarks and focus logic for touch shortcuts and search.
+// The first card (system resources) already sits directly below the shortcuts.
+export const shortcuts = [
+  ['#badgeCard', '设备标识'], ['#prepaidSettingsCard', '到期提醒'], ['#checkUpdate', '固件更新'],
+  ['#sip-title', '家庭座机'], ['#usb-share-heading', 'USB 供网'], ['#diagnosticsButton', '维护诊断']
+].map(([selector, label]) => ({
+  item: features.find(f => f.page === 'settings' && f.selector === selector), label
+}));
 
 export function findFeatures(text) {
   const terms = text.slice(0, 64).trim().split(/\s+/u).map(fold).filter(Boolean);
@@ -146,6 +155,22 @@ export function bindFeatureFinder({available, openModal, closeModal, closeSideba
     highlight = target;
     highlight.classList.add('finder-highlight');
     timer = setTimeout(clearMark, 2100);
+  }
+
+  const nav = byId('settingsShortcuts');
+  for (const {item, label} of shortcuts) {
+    if (!nav || !item) continue;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.innerHTML = icon(item.glyph) + '<span></span>';
+    button.lastElementChild.textContent = label;
+    button.title = item.title;
+    button.addEventListener('click', () => {
+      if (!available() || !byId('page-settings').classList.contains('active')) return;
+      pending = item;
+      arrive('settings');
+    });
+    nav.append(button);
   }
 
   function visit(index) {

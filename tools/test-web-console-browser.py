@@ -1323,6 +1323,22 @@ def verify_finder(page, width):
     sip.wait_for()
     assert sip.evaluate("e=>e===document.activeElement && e.getBoundingClientRect().top < innerHeight")
     assert not dialog.is_visible() and not page.locator('#sidebar.open').count()
+    nav=page.locator('#settingsShortcuts')
+    expect(nav.locator('button')).to_have_count(6)
+    page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+    assert nav.evaluate("el=>el.scrollWidth<=el.clientWidth+1 && [...el.children].every(b=>b.scrollWidth<=b.clientWidth+1 && b.getBoundingClientRect().height>=44)")
+    page.screenshot(path=str(out/f'settings-{width}.png'), animations='disabled')
+    for label,selector in [('设备标识','#badgeCard'),('到期提醒','#prepaidSettingsCard'),('固件更新','.update-card'),
+                           ('家庭座机','.sip-card'),('USB 供网','.usb-share-card'),('维护诊断','#diagnosticsButton')]:
+        nav.get_by_role('button',name=label,exact=True).click()
+        target=page.locator('#page-settings.active '+selector)
+        assert target.evaluate("""e=>{
+            const card=e.closest('.card'), r=card.getBoundingClientRect();
+            return document.activeElement===card && card.classList.contains('finder-highlight') &&
+              r.top>=document.querySelector('header.topbar').getBoundingClientRect().bottom &&
+              r.top<innerHeight-70;
+        }"""), label
+        assert not page.locator('#firmwareModal').is_visible()
     page.keyboard.press('Control+k')
     query.fill('USB 供网')
     choices.first.click()
@@ -2498,6 +2514,8 @@ def verify_workspace(browser):
             assert settings.locator('.performance-tile').evaluate_all("tiles=>tiles.every(e=>e.scrollWidth<=e.clientWidth+1)")
             assert settings.evaluate("e=>e.getBoundingClientRect().right<=innerWidth")
             settings.screenshot(path=str(out/f'settings-resources-{width}.png'), animations='disabled')
+            page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
+            page.screenshot(path=str(out/f'settings-ready-{width}.png'), animations='disabled')
             if width in (390, 1440):
                 verify_prepaid_settings(page, width)
             if width == 390:

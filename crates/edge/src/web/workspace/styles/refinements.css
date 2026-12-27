@@ -2204,6 +2204,30 @@ a.performance-tile:hover { border-color:var(--tone) }
 .finder-empty strong { color:var(--text); font-size:var(--font-field) }
 .finder-empty .i { width:2rem; height:2rem; margin-bottom:.25rem }
 .finder-highlight { outline:2px solid var(--lime); outline-offset:3px }
+#heroModel { text-wrap:balance }
+#settingsShortcuts {
+  display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.55rem;
+  margin:0 0 1.2rem;
+}
+#settingsShortcuts:empty { display:none }
+#settingsShortcuts button {
+  --ink:var(--lime);
+  min-width:0; min-height:3.4rem; padding:.6rem .2rem; display:flex;
+  align-items:center; justify-content:center; gap:.6rem;
+  color:var(--text); font-weight:650; font-size:.9rem;
+  background:var(--surface); border:1px solid var(--border); border-radius:.85rem;
+}
+#settingsShortcuts button:nth-child(3n+2) { --ink:var(--teal) }
+#settingsShortcuts button:nth-child(3n) { --ink:var(--blue) }
+#settingsShortcuts .i { width:1.22rem; height:1.22rem; color:var(--ink); flex-shrink:0 }
+#settingsShortcuts button:is(:hover,:focus-visible) { background:var(--surface-2); border-color:var(--ink) }
+#settingsShortcuts button:focus-visible { outline:2px solid var(--ink); outline-offset:2px }
+@media (min-width:761px) and (max-width:1120px), (max-width:700px) {
+  #settingsShortcuts { grid-template-columns:repeat(3,minmax(0,1fr)); gap:.45rem }
+}
+@media (max-width:420px) {
+  #settingsShortcuts button { flex-direction:column; gap:.3rem; font-size:.83rem; padding:.65rem .15rem }
+}
 @media (max-width:520px) {
   #findFeature kbd, .finder-foot span + span { display:none }
   .finder-field { padding:.5rem .6rem .5rem .85rem; gap:.5rem }
