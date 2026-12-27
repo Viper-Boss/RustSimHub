@@ -158,6 +158,14 @@ fn acquire_snapshot<T>(mut observe: impl FnMut() -> Result<T>) -> Result<T> {
     observe()
 }
 
+impl MaintenanceSnapshot {
+    /// Only retry read-only acquisition. Never replay an update, a backup,
+    /// or a post-admission check when its original fence has changed.
+    pub fn observe_for_upgrade() -> Result<Self> {
+        acquire_snapshot(Self::observe)
+    }
+}
+
 pub fn admit_web_upload(request_id: &str, manifest_sha256: &str) -> Result<Admission> {
     if !UpdateUpload::valid_reference(request_id, manifest_sha256) {
         return Err(Error::Invalid);
@@ -168,7 +176,8 @@ pub fn admit_web_upload(request_id: &str, manifest_sha256: &str) -> Result<Admis
     let (record, bytes) = load(Path::new(WEB_INBOX), CORE_UID, request_id, manifest_sha256)?;
     // Finish reading and hashing the upload before observing volatile parents.
     // The only retryable step is acquiring the initial read-only writer fence.
-    let snapshot = acquire_snapshot(MaintenanceSnapshot::observe)?;
+    let _sampling = SamplingGuard::acquire()?;
+    let snapshot = MaintenanceSnapshot::observe_for_upgrade()?;
     let authorization_binding = snapshot.business.web_update_owner_proof(&record.binding)?;
     let key = read_root_release_key()?;
     let schema = u32::try_from(snapshot.business.version.format).map_err(|_| Error::Schema)?;
@@ -254,6 +263,18 @@ mod tests {
         });
         assert_eq!(got, Err(Error::Denied));
         assert_eq!(n, 3);
+        let got: Result<()> = acquire_snapshot(|| {
+            n += 1;
+            Err(Error::Busy)
+        });
+        assert_eq!(got, Err(Error::Busy));
+        assert_eq!(n, 7);
+        let got: Result<()> = acquire_snapshot(|| {
+            n += 1;
+            Err(Error::Integrity)
+        });
+        assert_eq!(got, Err(Error::Integrity));
+        assert_eq!(n, 8);
     }
     #[test]
     fn web_upload_spool_requires_the_slot_filesystem_and_private_directories() {

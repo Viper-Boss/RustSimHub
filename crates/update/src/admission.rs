@@ -18,6 +18,7 @@ mod programs;
 pub(crate) mod recovery;
 pub(crate) mod retained;
 pub(crate) mod running;
+mod sampling;
 mod systemd;
 mod web_backup;
 mod web_trial;
@@ -27,6 +28,7 @@ use database::Database;
 pub use programs::{
     admit_stage, Admission, SignedPrograms, SignedVersionCheck, SignedVersionReport,
 };
+pub use sampling::SamplingGuard;
 pub use web_trial::{process_web_upload, run_web_trial};
 pub use web_upload::{admit_web_upload, check_web_baseline, reject_web_trial};
 
@@ -116,6 +118,18 @@ impl Observation {
     }
     fn revalidate(&self) -> Result<()> {
         if Self::capture(&self.path)?.stamp != self.stamp {
+            // Only log coarse categories. Never print a spool filename, token
+            // or caller-supplied path from the maintenance process.
+            let scope = if self.path.starts_with("/run") {
+                "runtime"
+            } else if self.path.starts_with("/etc") {
+                "configuration"
+            } else if self.path.starts_with("/var/lib") {
+                "state"
+            } else {
+                "system"
+            };
+            eprintln!("update fence changed: {scope}");
             return Err(Error::Busy);
         }
         Ok(())
