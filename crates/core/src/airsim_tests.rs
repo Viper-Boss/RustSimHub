@@ -2152,3 +2152,132 @@ async fn sip_legacy_without_policy_is_read_without_rewrite_and_null_or_corrupt_p
     std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
     assert!(open().is_err());
 }
+
+#[tokio::test]
+async fn sip_rollback_keeps_restricted_lines_off_legacy_gateways() {
+    // Exactly the fields that 1.235 deserializes and passes to its SIP agent.
+    #[derive(serde::Deserialize)]
+    struct Legacy {
+        seed: [u8; 32],
+        generation: String,
+        passwords: Vec<String>,
+    }
+    let f = fixture();
+    let open = || sip::Phones::open(&f.state, f.calls.clone());
+    let file = f.state.join("sip.json");
+    let old_reader = || {
+        let value: Option<Legacy> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        let old = value.unwrap();
+        assert_eq!(old.generation.len(), 32);
+        assert!((1..=3).contains(&old.passwords.len()));
+        assert!(old.passwords.iter().all(|p| p.len() == 24));
+        old
+    };
+    let status = || AuthCommand::SipStatus {
+        token: f.owner.clone(),
+    };
+    let set = |state: &sip::Phones, lines| {
+        let before = state.run(&f.auth, status()).unwrap();
+        state
+            .run(
+                &f.auth,
+                AuthCommand::SipSetLines {
+                    token: f.owner.clone(),
+                    revision: before["policy"]["revision"].as_str().unwrap().into(),
+                    lines,
+                },
+            )
+            .unwrap()
+    };
+    let agent = || AuthCommand::SipAgent {
+        generation: String::new(),
+        address: String::new(),
+        registered: 0,
+        extension: 0,
+        action: "poll".into(),
+        call: String::new(),
+        value: "lines-v1".into(),
+    };
+    let s = open().unwrap();
+    s.run(
+        &f.auth,
+        AuthCommand::SipConfigure {
+            token: f.owner.clone(),
+            count: 3,
+        },
+    )
+    .unwrap();
+    let before = old_reader();
+    let unrestricted: Vec<rustsimhub_wire::SipLine> =
+        serde_json::from_value(s.run(&f.auth, status()).unwrap()["policy"]["lines"].clone())
+            .unwrap();
+    let mut policy = unrestricted.clone();
+    policy[0].outbound = false;
+    policy[2].ring = false;
+    set(&s, policy);
+    let after = old_reader();
+    assert!(after.seed == before.seed && after.generation == before.generation);
+    for (i, pass) in before.passwords.iter().enumerate() {
+        assert_eq!(
+            pass == &after.passwords[i],
+            i == 1,
+            "legacy account {}",
+            201 + i
+        );
+    }
+    let snapshot = std::fs::read(&file).unwrap();
+    // A missing, misassigned or stray credential must never be attached to
+    // another phone or mistaken for a pre-policy installation.
+    for corruption in 0..6 {
+        let mut data: Value = serde_json::from_slice(&snapshot).unwrap();
+        match corruption {
+            0 => {
+                data.as_object_mut().unwrap().remove("restricted_passwords");
+            }
+            1 => data["restricted_passwords"][0][0] = json!(202),
+            2 => data["restricted_passwords"][1][1] = data["passwords"][2].clone(),
+            3 => data["restricted_passwords"][1][1] = json!(""),
+            4 => {
+                data.as_object_mut().unwrap().remove("policy");
+            }
+            _ => data["restricted_passwords"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!([203, "invalid"])),
+        }
+        std::fs::write(&file, serde_json::to_vec(&data).unwrap()).unwrap();
+        assert!(open().is_err(), "invalid SIP storage case {corruption}");
+    }
+    std::fs::write(&file, &snapshot).unwrap();
+    let reopened = open().unwrap();
+    let current = reopened.run(&f.auth, agent()).unwrap();
+    assert!(current["passwords"] == json!(before.passwords));
+    assert!(current["ring"] == 3 && current["outbound"] == 6);
+    let rev = reopened.run(&f.auth, status()).unwrap()["policy"]["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reply = reopened
+        .run(
+            &f.auth,
+            AuthCommand::SipEditAccounts {
+                token: f.owner.clone(),
+                revision: rev,
+                change: rustsimhub_wire::SipAccountChange::ResetPassword { extension: 201 },
+            },
+        )
+        .unwrap();
+    let pass = reply["issued"][0]["password"].as_str().unwrap();
+    let updated = old_reader();
+    assert!(updated.passwords[0] != pass && updated.passwords[0] != before.passwords[0]);
+    assert!(
+        updated.passwords[1] == before.passwords[1] && updated.passwords[2] != before.passwords[2]
+    );
+    let new = open().unwrap();
+    assert!(new.run(&f.auth, agent()).unwrap()["passwords"][0] == pass);
+    let public = new.run(&f.auth, status()).unwrap().to_string();
+    assert!(!public.contains(pass) && !public.contains("passwords"));
+    set(&new, unrestricted);
+    let restored = old_reader();
+    assert!(restored.passwords[0] == pass && restored.passwords[1..] == before.passwords[1..]);
+}

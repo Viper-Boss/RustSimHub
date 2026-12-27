@@ -3,8 +3,9 @@ use super::*;
 use rustsimhub_airsim::Backend;
 use rustsimhub_wire::{SipAccountChange, SipLine};
 use std::time::Instant;
+use zeroize::Zeroize;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     // Independent from the private SIP agent generation and all credentials.
@@ -45,13 +46,109 @@ fn policy_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Policy>
     Policy::deserialize(d).map(Some)
 }
 
+// Keep the 1.235 reader bootable without silently expanding phone access on
+// automatic rollback. Only an unrestricted line may authenticate without policy.
+// The extra field is private credential material, never part of SipStatus.
 #[derive(Serialize, Deserialize)]
-struct Config {
+#[serde(deny_unknown_fields)]
+struct StoredConfig {
     seed: [u8; 32],
     generation: String,
     passwords: Vec<String>,
     #[serde(default, deserialize_with = "policy_field")]
     policy: Option<Policy>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    restricted_passwords: Vec<(u16, String)>,
+}
+
+struct Config {
+    seed: [u8; 32],
+    generation: String,
+    passwords: Vec<String>,
+    policy: Policy,
+}
+
+impl Drop for StoredConfig {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+        self.passwords.zeroize();
+        for (_, value) in &mut self.restricted_passwords {
+            value.zeroize();
+        }
+    }
+}
+
+impl Drop for Config {
+    fn drop(&mut self) {
+        self.seed.zeroize();
+        self.passwords.zeroize();
+    }
+}
+
+impl StoredConfig {
+    fn read(mut self) -> Result<Config, Error> {
+        let count = self.passwords.len();
+        if !(1..=3).contains(&count)
+            || self.generation.len() != 32
+            || self.passwords.iter().any(|p| p.len() != 24)
+        {
+            return Err(Error::Storage);
+        }
+        let policy = match self.policy.take() {
+            Some(p) if SipLine::valid_set(&p.lines, &p.revision) && p.lines.len() == count => p,
+            Some(_) => return Err(Error::Storage),
+            // A genuine legacy file has no policy or restricted credentials.
+            // Upgrading never rewrites it or invalidates an existing phone.
+            None => Policy::provision(count as u8, None)?,
+        };
+        let mut restricted = self.restricted_passwords.iter_mut();
+        for (line, legacy) in policy.lines.iter().zip(&mut self.passwords) {
+            if !line.ring || !line.outbound {
+                let (extension, pass) = restricted.next().ok_or(Error::Storage)?;
+                if *extension != line.extension || pass.len() != 24 || pass == legacy {
+                    return Err(Error::Storage);
+                }
+                std::mem::swap(pass, legacy);
+            }
+        }
+        if restricted.next().is_some() {
+            return Err(Error::Storage);
+        }
+        Ok(Config {
+            seed: self.seed,
+            generation: std::mem::take(&mut self.generation),
+            passwords: std::mem::take(&mut self.passwords),
+            policy,
+        })
+    }
+
+    fn encode(current: Option<&Config>) -> Result<Zeroizing<Vec<u8>>, Error> {
+        let Some(config) = current else {
+            return Ok(Zeroizing::new(b"null".to_vec()));
+        };
+        let mut disk = Self {
+            seed: config.seed,
+            generation: config.generation.clone(),
+            passwords: config.passwords.clone(),
+            policy: Some(config.policy.clone()),
+            restricted_passwords: vec![],
+        };
+        for (line, password) in config.policy.lines.iter().zip(&mut disk.passwords) {
+            if !line.ring || !line.outbound {
+                // Never give a 1.235 registrar the working credential of a
+                // restricted extension. No fallback password is ever issued.
+                let inactive = hex(&random::<12>()?);
+                if config.passwords.contains(&inactive) {
+                    return Err(Error::Storage);
+                }
+                disk.restricted_passwords
+                    .push((line.extension, std::mem::replace(password, inactive)));
+            }
+        }
+        serde_json::to_vec(&disk)
+            .map(Zeroizing::new)
+            .map_err(|_| Error::Storage)
+    }
 }
 enum PasswordEdit {
     Legacy,
@@ -75,32 +172,17 @@ pub(crate) struct Phones {
 impl Phones {
     pub(crate) fn open(dir: &Path, calls: Arc<dyn CallPort>) -> Result<Self, Error> {
         let path = dir.join("sip.json");
-        let mut config: Option<Config> = if path.try_exists().map_err(|_| Error::Io)? {
+        let config = if path.try_exists().map_err(|_| Error::Io)? {
             let b = Zeroizing::new(
                 rustsimhub_auth::read_private(&path, 4096).map_err(|_| Error::Storage)?,
             );
-            serde_json::from_slice(&b).map_err(|_| Error::Storage)?
+            serde_json::from_slice::<Option<StoredConfig>>(&b)
+                .map_err(|_| Error::Storage)?
+                .map(StoredConfig::read)
+                .transpose()?
         } else {
             None
         };
-        if config.as_ref().is_some_and(|c| {
-            !(1..=3).contains(&c.passwords.len())
-                || c.generation.len() != 32
-                || c.passwords.iter().any(|p| p.len() != 24)
-        }) {
-            return Err(Error::Storage);
-        }
-        if let Some(c) = &mut config {
-            if let Some(p) = &c.policy {
-                if !SipLine::valid_set(&p.lines, &p.revision) || p.lines.len() != c.passwords.len()
-                {
-                    return Err(Error::Storage);
-                }
-            } else {
-                // Upgrading never rewrites sip.json or invalidates a phone.
-                c.policy = Some(Policy::provision(c.passwords.len() as u8, None)?);
-            }
-        }
         Ok(Self {
             path,
             calls,
@@ -183,13 +265,10 @@ impl Phones {
                 },
                 generation: hex(&random::<16>()?),
                 passwords,
-                policy: Some(Policy::provision(
-                    count,
-                    previous.and_then(|c| c.policy.as_ref()),
-                )?),
+                policy: Policy::provision(count, previous.map(|c| &c.policy))?,
             })
         };
-        let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Error::Storage)?);
+        let bytes = StoredConfig::encode(next.as_ref())?;
         let mut granted = None;
         if let Some(c) = &next {
             let key = Auth::gateway_public_key(&c.seed);
@@ -216,10 +295,7 @@ impl Phones {
                 a.revoke(token, key)?;
             }
         }
-        let revision = next
-            .as_ref()
-            .and_then(|c| c.policy.as_ref())
-            .map(|p| &p.revision);
+        let revision = next.as_ref().map(|c| &c.policy).map(|p| &p.revision);
         let reply = if matches!(edit, PasswordEdit::Legacy) {
             json!({"count":count,"passwords":next.as_ref().map(|c|&c.passwords),"revision":revision})
         } else {
@@ -260,7 +336,7 @@ impl Phones {
                     .filter(|r| r.0.elapsed() < Duration::from_secs(8));
                 Ok(
                     json!({"account_edits":true,"count":count,"address":report.map(|r|&r.1),"registered":report.map_or(0,|r|r.2),
-                        "policy":state.config.as_ref().and_then(|c|c.policy.as_ref())}),
+                        "policy":state.config.as_ref().map(|c| &c.policy)}),
                 )
             }
             AuthCommand::SipSetLines {
@@ -275,7 +351,7 @@ impl Phones {
                     .map_err(|_| Error::Busy)?
                     .recent_owner(&token)?;
                 let config = state.config.as_mut().ok_or(Error::Forbidden)?;
-                let current = config.policy.as_ref().ok_or(Error::Storage)?;
+                let current = &config.policy;
                 if current.revision != revision {
                     return Ok(json!({"outcome":"stale"}));
                 }
@@ -291,14 +367,16 @@ impl Phones {
                 self.require_idle(&token)?;
                 let mut owner = auth.try_lock().map_err(|_| Error::Busy)?;
                 owner.recent_owner(&token)?;
-                let old = config.policy.replace(Policy {
-                    revision: hex(&random::<16>()?),
-                    lines,
-                });
+                let old = std::mem::replace(
+                    &mut config.policy,
+                    Policy {
+                        revision: hex(&random::<16>()?),
+                        lines,
+                    },
+                );
                 let mut installed = false;
                 let mut persist = || {
-                    let bytes =
-                        Zeroizing::new(serde_json::to_vec(config).map_err(|_| Error::Storage)?);
+                    let bytes = StoredConfig::encode(Some(config))?;
                     replace_private(&self.path, &bytes, || installed = true)
                 };
                 if let Err(e) = persist() {
@@ -325,7 +403,7 @@ impl Phones {
                     .recent_owner(&token)?;
                 let config = state.config.as_ref();
                 let seen = match config {
-                    Some(c) => c.policy.as_ref().ok_or(Error::Storage)?.revision.as_str(),
+                    Some(c) => c.policy.revision.as_str(),
                     None => "",
                 };
                 if revision != seen {
@@ -359,7 +437,7 @@ impl Phones {
                 let Some(cfg) = &state.config else {
                     return Ok(json!({"disabled":true}));
                 };
-                let policy = cfg.policy.as_ref().ok_or(Error::Storage)?;
+                let policy = &cfg.policy;
                 let ring = policy.mask(|line| line.ring);
                 let outbound = policy.mask(|line| line.outbound);
                 if action == "poll" && value != "lines-v1" && policy.lines.iter().any(|l| !l.ring) {
