@@ -348,6 +348,26 @@ impl Gate for Owner {
     }
 }
 
+fn priority_update(
+    mut settings: Settings,
+    version: u64,
+    level: i32,
+) -> Result<(Settings, u32, Group)> {
+    if version == 0 {
+        return Err(Error::Forbidden);
+    }
+    // Only two non-secret settings change. NM preserves stored credentials
+    // when the entire settings dictionary contains no secrets. Do not fetch,
+    // construct or return any credentials, even for a currently active SSID.
+    let conn = settings.get_mut("connection").ok_or(Error::Forbidden)?;
+    conn.insert("autoconnect-priority".into(), level.into());
+    conn.insert("autoconnect-retries".into(), RETRIES.into());
+    // TO_DISK | NO_REAPPLY. No disconnect, activation, checkpoint creation or
+    // fallback to an unversioned write on older NetworkManager versions.
+    let args = HashMap::from([("version-id".to_owned(), OwnedValue::from(version))]);
+    Ok((settings, 0x41, args))
+}
+
 async fn change(
     nm: &NetworkManager,
     gate: &impl Gate,
@@ -374,24 +394,11 @@ async fn change(
     if station(nm, &before.owner).await? != before.active || nm.owner(NM).await? != before.owner {
         return Err(Error::Busy);
     }
-    let mut entry = before.entries.swap_remove(index);
+    let entry = before.entries.swap_remove(index);
     let proxy = fresh(nm, &before.owner, entry.path.as_str()).await?;
-    // Only two non-secret settings change. NM preserves stored credentials
-    // when the entire settings dictionary contains no secrets. Do not fetch,
-    // construct or return any credentials, even for a currently active SSID.
-    let conn = entry
-        .settings
-        .get_mut("connection")
-        .ok_or(Error::Forbidden)?;
-    conn.insert("autoconnect-priority".into(), level.into());
-    conn.insert("autoconnect-retries".into(), RETRIES.into());
-    // TO_DISK | NO_REAPPLY. No disconnect, activation, checkpoint creation or
-    // fallback to an unversioned write on older NetworkManager versions.
-    let args = HashMap::from([("version-id", OwnedValue::from(entry.version))]);
+    let update = priority_update(entry.settings, entry.version, level)?;
     gate.check().await?;
-    let reply = proxy
-        .call::<_, _, Group>("Update2", &(entry.settings, 0x41u32, args))
-        .await;
+    let reply = proxy.call::<_, _, Group>("Update2", &update).await;
     drop(proxy);
     // A timeout is ambiguous. Only reconcile by reading; do not replay.
     gate.check().await?;

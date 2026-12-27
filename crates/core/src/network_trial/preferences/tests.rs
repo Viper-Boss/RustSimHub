@@ -434,3 +434,83 @@ async fn private_bus_fences_calls_concurrent_edits_and_revoked_permissions() {
     assert_eq!(b.edit(&old).await.unwrap()["outcome"], "stale");
     assert_eq!(b.state.writes.load(Ordering::Acquire), 0);
 }
+
+/// Exercise the same Rust profile writer, parser and Update2 payload against
+/// NetworkManager itself. The outer test only starts the namespace helper.
+/// The inner test knows one sandbox-only socket and never opens the host bus.
+#[tokio::test]
+#[ignore = "Requires bubblewrap, private user/network namespaces, dbus-daemon and NetworkManager"]
+async fn wifi_profiles_real_nm_retains_psk_and_fences_old_revisions() {
+    use std::fs;
+    use std::path::Path;
+    let exe = std::env::current_exe().unwrap();
+    if exe != Path::new("/rsh-wifi-check") {
+        let result = Command::new("python3")
+            .arg("-I")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/test-wifi-priority-isolated.py"
+            ))
+            .arg(exe)
+            .status()
+            .unwrap();
+        assert!(result.success());
+        return;
+    }
+    assert_eq!(fs::read_to_string("/run/rsh-wifi-lab").unwrap(), "isolated");
+    assert!(!Path::new("/run/dbus/system_bus_socket").exists());
+    let c = zbus::connection::Builder::address("unix:path=/run/rsh-wifi.bus")
+        .unwrap()
+        .build()
+        .await
+        .unwrap();
+    let nm = NetworkManager { c };
+    let owner = nm.owner(NM).await.unwrap();
+    let st = nm.proxy(&owner, LIST, SETTINGS).await.unwrap();
+    let initial: Vec<OwnedObjectPath> = st.call("ListConnections", &()).await.unwrap();
+    assert!(initial.is_empty());
+    let saved = provision::saved_wifi_fixture(
+        "Lab station",
+        "Temporary-Lab-Only",
+        "fe".repeat(16).as_str(),
+    );
+    let path: OwnedObjectPath = st.call("AddConnection", &(saved,)).await.unwrap();
+    let proxy = fresh(&nm, &owner, path.as_str()).await.unwrap();
+    assert!(!proxy.get_property::<bool>("Unsaved").await.unwrap());
+    assert_eq!(proxy.get_property::<u32>("Flags").await.unwrap(), 0);
+    let version = proxy.get_property::<u64>("VersionId").await.unwrap();
+    let settings: Settings = proxy.call("GetSettings", &()).await.unwrap();
+    assert!(!settings[SECURITY].contains_key("psk"));
+    let current = describe(&settings, &owner, path.as_str(), version, false).unwrap();
+    assert!(current.revision.is_some());
+    assert_eq!((current.priority, current.retries), (50, 0));
+    let dir = "/etc/NetworkManager/system-connections";
+    let files: Vec<_> = fs::read_dir(dir).unwrap().collect();
+    assert_eq!(files.len(), 1);
+    let file = files[0].as_ref().unwrap().path();
+    let before = fs::read_to_string(&file).unwrap();
+    assert!(before.lines().any(|s| s == "psk=Temporary-Lab-Only"));
+    let stale: Settings = proxy.call("GetSettings", &()).await.unwrap();
+    let update = priority_update(settings, version, priority(WifiPreference::Preferred)).unwrap();
+    proxy.call::<_, _, Group>("Update2", &update).await.unwrap();
+    let after = fs::read_to_string(&file).unwrap();
+    assert!(after.lines().any(|s| s == "psk=Temporary-Lab-Only"));
+    let old = priority_update(stale, version, priority(WifiPreference::Backup)).unwrap();
+    let err = proxy
+        .call::<_, _, Group>("Update2", &old)
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(err,zbus::Error::MethodError(name,..) if name.as_str()=="org.freedesktop.NetworkManager.Settings.VersionIdMismatch")
+    );
+    assert!(after == fs::read_to_string(&file).unwrap());
+    let version2 = proxy.get_property::<u64>("VersionId").await.unwrap();
+    assert_ne!(version2, version);
+    let final_map: Settings = proxy.call("GetSettings", &()).await.unwrap();
+    let observed = describe(&final_map, &owner, path.as_str(), version2, false).unwrap();
+    assert_eq!((observed.priority, observed.retries), (100, 2));
+    assert_ne!(current.revision, observed.revision);
+    assert_eq!(current.profile_id, observed.profile_id);
+    assert_eq!(final_map, update.0);
+    fs::write("/run/rsh-wifi-ok", b"passed").unwrap();
+}
