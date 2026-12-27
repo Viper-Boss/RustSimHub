@@ -86,6 +86,18 @@ pub struct Status {
     // Intent alone is never proof that the eventual service has stopped.
     pub process_state_verified: bool,
 }
+/// Per-SMS totals only. No target, message id, rule, payload, credential or
+/// provider response is sent over the NAS receipt channel.
+#[derive(Debug, Serialize, Default, PartialEq, Eq)]
+pub struct SmsDeliveryTotals {
+    pub queued: u32,
+    pub in_flight: u32,
+    pub confirmed: u32,
+    pub failed: u32,
+    pub unknown: u32,
+    pub cancelled: u32,
+    pub last_confirmed: Option<i64>,
+}
 #[derive(Debug, Serialize)]
 pub struct Receipt {
     pub seq: String,
@@ -468,6 +480,37 @@ CREATE INDEX pending ON jobs(state,seq);")?;
     /// The caller already has a locally visible UUID. No payload leaves the queue.
     pub fn confirmed_sms_id(&self, c: &Claim) -> Result<Option<String>> {
         Ok(self.conn.query_row(&format!("SELECT message_id FROM jobs j WHERE j.id=? AND j.attempt_id=? AND j.state='confirmed' AND j.purpose='sms' AND NOT ({IS_NOTICE}) AND NOT EXISTS(SELECT 1 FROM receipt_call n WHERE n.seq=j.seq)"), params![c.id,c.attempt_id],|r|r.get(0)).optional()?)
+    }
+    pub fn sms_delivery_totals(&self, id: &str, epoch: u64) -> Result<Option<SmsDeliveryTotals>> {
+        if Uuid::parse_str(id).is_err() || epoch == 0 || epoch > i64::MAX as u64 {
+            return Err(Error::Invalid);
+        }
+        let mut statement=self.conn.prepare_cached(&format!(
+            "SELECT count(*) FILTER(WHERE j.state='queued'),
+              count(*) FILTER(WHERE j.state='in_flight'),
+              count(*) FILTER(WHERE j.state='confirmed'),
+              count(*) FILTER(WHERE j.state='failed'),
+              count(*) FILTER(WHERE j.state='unknown'),
+              count(*) FILTER(WHERE j.state='cancelled'),
+              max(t.confirmed_at) FILTER(WHERE j.state='confirmed' AND t.confirmed_at BETWEEN 1 AND unixepoch())
+             FROM jobs j LEFT JOIN receipt_timing t ON t.seq=j.seq
+             WHERE j.message_id=? AND j.line=? AND j.purpose='sms' AND NOT ({IS_NOTICE})
+             AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)
+             HAVING count(*)>0"
+        ))?;
+        Ok(statement
+            .query_row(params![id, epoch as i64], |r| {
+                Ok(SmsDeliveryTotals {
+                    queued: r.get(0)?,
+                    in_flight: r.get(1)?,
+                    confirmed: r.get(2)?,
+                    failed: r.get(3)?,
+                    unknown: r.get(4)?,
+                    cancelled: r.get(5)?,
+                    last_confirmed: r.get(6)?,
+                })
+            })
+            .optional()?)
     }
     pub fn sms_delivery(&self, id: &str) -> Result<(bool, bool)> {
         if Uuid::parse_str(id).is_err() {

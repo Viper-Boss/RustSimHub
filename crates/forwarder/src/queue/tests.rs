@@ -128,7 +128,19 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
     assert!(!body.contains("synthetic sender"));
     assert_eq!(q.ingest(&binding(), 1, head(7), Some(&m)).unwrap(), 0);
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, true));
+    assert_eq!(
+        q.sms_delivery_totals(&m.id, 2).unwrap().unwrap().in_flight,
+        1
+    );
+    assert_eq!(q.sms_delivery_totals(&m.id, 3).unwrap(), None);
     q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    let summary = q.sms_delivery_totals(&m.id, 2).unwrap().unwrap();
+    assert_eq!(summary.confirmed, 1);
+    assert!(summary.last_confirmed.is_some());
+    let text = serde_json::to_string(&summary).unwrap();
+    for hidden in [m.id.as_str(), TARGET, RULE, "123456", "synthetic sender"] {
+        assert!(!text.contains(hidden));
+    }
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (true, false));
     assert_eq!(q.confirmed_sms_id(&claim).unwrap().as_ref(), Some(&m.id));
     q.conn
@@ -138,6 +150,7 @@ fn extended_rules_persist_filter_and_enqueue_only_sanitized_immutable_payloads()
         )
         .unwrap();
     assert_eq!(q.sms_delivery(&m.id).unwrap(), (false, false));
+    assert_eq!(q.sms_delivery_totals(&m.id, 2).unwrap(), None);
     assert!(q.confirmed_sms_id(&claim).unwrap().is_none());
     assert_eq!(
         q.prune_terminal(&binding(), 1, i64::MAX, |_| panic!("call is not an SMS"))

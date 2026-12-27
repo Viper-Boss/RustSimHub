@@ -36,6 +36,7 @@ struct State {
     waiting: HashMap<String, Instant>,
     pending: BTreeSet<String>,
     receipt_offset: usize,
+    forward: Option<crate::forwarding::Controller>,
     sms_agent: String,
     sms_index: HashMap<String, String>,
     dirty: bool,
@@ -482,14 +483,41 @@ fn read_batch(
     }
     Ok(out)
 }
+// Use only opaque aliases already on this verified read-sync page. Do not
+// add any local message ids or unrelated delivery/call records to the wire.
+fn trace_page(s: &State, agent: &str, body: &serde_json::Value) -> Vec<(String, String)> {
+    if body["include_delivery"] != true || s.sms_agent != agent {
+        return Vec::new();
+    }
+    body["sms"]
+        .as_object()
+        .into_iter()
+        .flat_map(|rows| rows.keys())
+        .take(32)
+        .filter_map(|alias| {
+            s.sms_index
+                .get(alias)
+                .filter(|id| valid_id(id))
+                .map(|id| (alias.clone(), id.clone()))
+        })
+        .collect()
+}
 pub(crate) fn sync_read(
     agent: &str,
     epoch: u64,
     body: &serde_json::Value,
 ) -> Result<serde_json::Value> {
     let mut s = state().lock().map_err(|_| Error::Busy)?;
-    let result = read_batch(&mut s, agent, epoch, body)?;
+    let mut result = read_batch(&mut s, agent, epoch, body)?;
     flush(&mut s, Path::new(LEDGER))?;
+    let page = trace_page(&s, agent, body);
+    let forward = s.forward.clone();
+    drop(s);
+    if !page.is_empty() {
+        if let Some(counts) = forward.and_then(|queue| queue.nas_delivery(epoch, page)) {
+            result["delivery"] = counts;
+        }
+    }
     Ok(result)
 }
 
@@ -729,6 +757,9 @@ pub async fn run(
     if !enabled() {
         std::future::pending::<()>().await;
         return;
+    }
+    if let Ok(mut s) = state().lock() {
+        s.forward = forward.clone();
     }
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -994,6 +1025,14 @@ mod tests {
         assert!(read_batch(&mut s, "b", 4, &q).unwrap()["sms"][&key].is_null());
         let result = read_batch(&mut s, "a", 4, &q).unwrap();
         assert_eq!(result["sms"][&key], true);
+        assert!(trace_page(&s, "a", &q).is_empty());
+        q["include_delivery"] = true.into();
+        q["sms"]["unknown"] = true.into();
+        assert!(trace_page(&s, "b", &q).is_empty());
+        assert_eq!(
+            trace_page(&s, "a", &q),
+            vec![(key.clone(), SMS.to_string())]
+        );
         assert!(result["calls"][CALL].is_null());
         Arc::get_mut(s.snapshot.as_mut().unwrap()).unwrap().calls[0].2 = 7;
         assert_eq!(read_batch(&mut s, "a", 4, &q).unwrap()["calls"][CALL], true);
