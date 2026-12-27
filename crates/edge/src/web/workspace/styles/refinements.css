@@ -2326,3 +2326,65 @@ a.performance-tile:hover { border-color:var(--tone) }
   .badge-preview { padding:.85rem; gap:.6rem }
   #badgeClear { margin-inline-start:0 }
 }
+
+/* USB sharing: upstream carrier, cable and address settings are independent. */
+.usb-share-card { container-type:inline-size; min-width:0; }
+.usb-share-card .card-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; margin-bottom:16px; }
+#usb-share-heading { display:flex; gap:9px; align-items:center; }
+#usb-share-heading .i { color:var(--lime); }
+#usb-share-read { width:44px; height:44px; border-radius:12px; border:1px solid var(--border-soft); }
+.usb-share-card .card-head p,
+.usb-share-card #usb-dns-hint { color:var(--text-2); font-size:var(--font-control); line-height:1.6; margin:6px 0 0; }
+.usb-flow {
+ display:grid; grid-template-columns:minmax(0,1fr) clamp(40px,21%,100px) minmax(0,1fr);
+ align-items:center; border-radius:18px; padding:18px 12px;
+ background:linear-gradient(112deg,rgba(var(--accent-rgb),.07),rgba(var(--teal-rgb),.045)),var(--surface-2);
+}
+.usb-flow>div { min-width:0; display:grid; justify-items:center; gap:5px; text-align:center; }
+.usb-flow>div .i { width:39px; height:39px; padding:9px; color:var(--text-2); background:var(--surface); border-radius:13px; }
+.usb-flow>div[data-up="true"] .i { color:var(--teal); background:rgba(var(--teal-rgb),.115); }
+.usb-flow>div span { color:var(--text-2); font-size:var(--font-secondary); line-height:1.5; }
+.usb-flow>div strong { font-size:1rem; font-weight:680; }
+.usb-wire { display:flex; align-items:center; gap:4px; color:var(--text-2); }
+.usb-wire .i { width:22px; height:22px; flex-shrink:0; }
+.usb-wire:before,.usb-wire:after { content:""; flex:1; border-top:1px dashed currentColor; opacity:.65; }
+.usb-flow[data-live="true"] .usb-wire { color:var(--teal); }
+.usb-flow[data-live="true"] .usb-wire:before,.usb-flow[data-live="true"] .usb-wire:after { border-top-style:solid; }
+.usb-control { display:flex; align-items:center; flex-wrap:wrap; gap:9px 14px; margin:14px 0; }
+.usb-control #usb-share-state { margin:0; flex:1 1 200px; min-width:0; overflow-wrap:anywhere; }
+.usb-control #usb-share-toggle[role="switch"] {
+ display:inline-flex; align-items:center; justify-content:space-between; gap:12px;
+ background:transparent; color:var(--text); border:0; padding:0; min-height:44px;
+}
+.usb-control #usb-share-toggle[role="switch"]:after {
+ content:""; display:block; width:42px; height:24px; border-radius:14px;
+ background:radial-gradient(circle at 12px center,var(--surface) 8px,transparent 9px) 0 0 / 100% 100%,var(--text-2);
+}
+.usb-control #usb-share-toggle[aria-checked="true"]:after {
+ background:radial-gradient(circle at 30px center,var(--on-accent) 8px,transparent 9px) 0 0 / 100% 100%,var(--lime);
+}
+.usb-gateways { display:grid; gap:9px; padding:14px 0; border-block:1px solid var(--border-soft); }
+.usb-gateways div { display:flex; justify-content:space-between; align-items:baseline; flex-wrap:wrap; gap:6px 12px; font-size:var(--font-control); }
+.usb-gateways span,.usb-dns label { color:var(--text-2); }
+.usb-gateways strong { font-variant-numeric:tabular-nums; font-weight:600; }
+.usb-dns { display:grid; min-width:0; gap:9px; margin-top:18px; }
+.usb-dns label { display:grid; font-size:var(--font-control); gap:7px; min-width:0; }
+.usb-share-card .usb-dns .field-label { color:var(--text); font-weight:600; margin:0; }
+.usb-dns :is(select,input) { display:block; width:100%; min-width:0; min-height:45px; color:var(--text); border:1px solid var(--border); background-color:var(--surface-2); padding:10px 12px; border-radius:12px; font-size:var(--font-control); }
+.usb-dns :is(input,select):focus-visible { border-color:var(--lime); outline:2px solid var(--lime-dim); outline-offset:2px; }
+.usb-dns input[aria-invalid] { border-color:var(--red); }
+.usb-share-card #usb-dns-hint[data-invalid="true"] { color:var(--red); }
+.usb-dns [hidden] { display:none !important; }
+#usb-dns-hint:empty { display:none; }
+#usb-dns-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin:4px 0 0; }
+#usb-dns-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-top:4px; }
+#usb-dns-actions .button { min-height:44px; }
+@container (max-width:415px) {
+ #usb-dns-fields { grid-template-columns:minmax(0,1fr); }
+ .usb-control #usb-share-toggle[role="switch"] { width:100%; }
+ .usb-control { gap:4px; margin:8px 0 14px; }
+ #usb-dns-actions .button { flex:1; padding-inline:10px; }
+}
+@media (max-width:760px) {
+ .usb-dns :is(input,select) { font-size:16px; }
+}

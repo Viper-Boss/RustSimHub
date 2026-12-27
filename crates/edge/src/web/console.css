@@ -1382,3 +1382,14 @@ html[data-page=login] .legacy #account-panel {
 .auto-update-badge:has(.ready){display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:9px 12px;font-size:13px;font-weight:600;white-space:nowrap}
 @keyframes update-turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.update-ring.active{animation:none}.update-ring .arc{transition:none}}
+
+#v-usb-share .usb-dns { margin-block:18px; min-width:0; }
+#v-usb-share .usb-dns :is(input,select) { display:block; width:100%; min-width:0; margin-top:6px; min-height:44px; }
+#v-usb-share .usb-dns [hidden] { display:none!important; }
+#v-usb-share #usb-dns-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr)); gap:14px; margin-top:12px; }
+#v-usb-share #usb-dns-fields label { margin:0; min-width:0; }
+#v-usb-share #usb-dns-hint { font-size:14px; line-height:1.6; }
+#v-usb-share #usb-dns-hint[data-invalid=true] { color:var(--red,#e3747d); }
+#v-usb-share #usb-dns-actions { display:flex; flex-wrap:wrap; gap:10px; }
+#v-usb-share #usb-dns-actions button { min-height:44px; }
+@media(max-width:760px){ #v-usb-share .usb-dns :is(input,select) { font-size:16px; } }

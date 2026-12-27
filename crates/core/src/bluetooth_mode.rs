@@ -69,7 +69,7 @@ pub(crate) fn request_on(
     read_reply(stream)
 }
 
-fn connect(socket: &[u8], timeout: Duration) -> rustsimhub_auth::Result<UnixStream> {
+pub(crate) fn connect(socket: &[u8], timeout: Duration) -> rustsimhub_auth::Result<UnixStream> {
     let unavailable = |_| Error::Busy;
     let address = SocketAddr::from_abstract_name(socket).map_err(unavailable)?;
     let stream = UnixStream::connect_addr(&address).map_err(unavailable)?;
@@ -87,7 +87,7 @@ fn connect(socket: &[u8], timeout: Duration) -> rustsimhub_auth::Result<UnixStre
     Ok(stream)
 }
 
-fn read_reply(stream: UnixStream) -> rustsimhub_auth::Result<Value> {
+pub(crate) fn read_reply(stream: UnixStream) -> rustsimhub_auth::Result<Value> {
     let mut reply = Vec::with_capacity(192);
     stream
         .take(512)

@@ -1387,10 +1387,41 @@
           </details>
           <p class="sip-safety"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>家庭局域网专用。语音未加密，请勿将端口映射到公网。</p>
         </article>
-        <article class="card usb-share-card" aria-labelledby="usb-share-heading"><div class="card-head"><div><h3 id="usb-share-heading">USB 供网</h3><p>通过 USB 共享设备的 Wi-Fi 连接</p></div><button class="button secondary" id="usb-share-read" disabled>刷新状态</button></div>
-        <div class="info-list"><div><span>IPv4 网关</span><strong>10.55.0.2</strong></div><div><span>IPv6</span><strong id="usb-share-ipv6">—</strong></div></div>
-        <label class="field-label">下发 DNS<select id="usb-share-dns" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select></label>
-        <div class="inline-actions"><button class="button secondary" id="usb-share-toggle" aria-describedby="usb-share-state" disabled>供网状态待确认</button><button type="button" class="button secondary" id="usb-share-stop" hidden>直接关闭供网</button></div><p id="usb-share-state" role="status">登录后读取状态。</p></article>
+        <article class="card usb-share-card" aria-labelledby="usb-share-heading">
+          <div class="card-head">
+            <div><h3 id="usb-share-heading"><svg class="i" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 17V3m-3 3 3-3 3 3M5 11v2l7 3m0-3 6-3V8"/><circle cx="5" cy="9" r="1.8"/><rect x="16.5" y="5" width="3" height="3" rx=".5"/><circle cx="12" cy="19" r="2"/></svg>USB 供网</h3><p>仅共享 Wi-Fi，不使用蜂窝流量。</p></div>
+            <button class="icon-button" type="button" id="usb-share-read" title="刷新供网状态" aria-label="刷新供网状态" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+          </div>
+          <div class="usb-flow">
+            <div id="usb-upstream"><svg class="i" aria-hidden="true"><use href="#i-wifi"/></svg><span>Wi-Fi 上游</span><strong id="usb-wifi-text">—</strong></div>
+            <span class="usb-wire" aria-hidden="true"><svg class="i"><use href="#i-arrow"/></svg></span>
+            <div id="usb-downstream"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M12 17v3m-5 0h10"/></svg><span>USB 设备</span><strong id="usb-link-text">—</strong></div>
+          </div>
+          <div class="usb-control">
+            <button class="button secondary" type="button" id="usb-share-toggle" aria-describedby="usb-share-state" disabled>供网状态待确认</button>
+            <button type="button" class="button secondary" id="usb-share-stop" hidden>直接关闭供网</button>
+            <p id="usb-share-state" role="status">登录后读取状态。</p>
+          </div>
+          <div class="usb-gateways">
+            <div><span>IPv4 网关</span><strong>10.55.0.2</strong></div>
+            <div><span>IPv6 供网</span><strong id="usb-share-ipv6">—</strong></div>
+          </div>
+          <div class="usb-dns">
+            <label class="field-label" for="usb-share-dns">下发给 USB 设备的 DNS</label>
+            <select id="usb-share-dns" aria-describedby="usb-dns-hint" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option><option value="custom" id="usb-dns-custom" disabled>自定义 DNS</option></select>
+            <div id="usb-dns-fields" hidden>
+              <label>主 IPv4<input id="usb-dns-primary" type="text" maxlength="15" placeholder="例如 192.168.1.1" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+              <label>备用 IPv4<input id="usb-dns-secondary" type="text" maxlength="15" placeholder="选填" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+              <label>主 IPv6<input id="usb-dns-primary6" type="text" maxlength="39" placeholder="选填" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+              <label>备用 IPv6<input id="usb-dns-secondary6" type="text" maxlength="39" placeholder="选填" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+            </div>
+            <p id="usb-dns-hint" aria-live="polite"></p>
+            <div class="actions" id="usb-dns-actions" hidden>
+              <button type="button" class="button primary" id="usb-dns-save" disabled>保存 DNS</button>
+              <button type="button" class="button secondary" id="usb-dns-cancel" disabled>取消修改</button>
+            </div>
+          </div>
+        </article>
 <article class="card"><div class="card-head"><h3>维护与诊断</h3></div><button class="menu-row" id="diagnosticsButton" type="button"><span class="menu-row-icon"><svg class="i"><use href="#i-code"/></svg></span><div><strong>下载脱敏诊断</strong><small>连接、会话与操作状态</small></div><svg class="i" aria-hidden="true"><use href="#i-download"/></svg></button><button class="menu-row" id="backupButton" hidden><span class="menu-row-icon"><svg class="i"><use href="#i-disk"/></svg></span><div><strong>备份与恢复</strong><small>身份、短信与配置</small></div><svg class="i"><use href="#i-chevron"/></svg></button><button class="menu-row" id="restartButton" hidden><span class="menu-row-icon danger"><svg class="i"><use href="#i-refresh"/></svg></span><div><strong>重启设备</strong><small>所有服务将短暂中断</small></div><svg class="i"><use href="#i-chevron"/></svg></button></article></div></div>
 
       <div class="workspace-maintenance"><a class="button secondary" href="#account">账户与设备身份<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a></div>

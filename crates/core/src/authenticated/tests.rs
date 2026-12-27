@@ -5,6 +5,7 @@ mod a3_sms_views;
 mod device_badge;
 mod legacy_binding;
 mod recovery_grants;
+mod usb_share;
 
 #[tokio::test]
 async fn update_preview_requires_current_owner_even_with_delegated_update_scope() {

@@ -289,20 +289,15 @@ impl UpdateUpload {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsbShareDns {
-    Cloudflare,
-    Quad9,
-}
+pub use rustsimhub_domain::usb_dns::UsbShareDns;
 
-impl UsbShareDns {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cloudflare => "cloudflare",
-            Self::Quad9 => "quad9",
-        }
-    }
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbShareExpected {
+    pub enabled: bool,
+    pub dns: UsbShareDns,
+    #[serde(default)]
+    pub apply_unconfirmed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1010,6 +1005,8 @@ pub enum AuthCommand {
         token: String,
         enabled: bool,
         dns: UsbShareDns,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<UsbShareExpected>,
     },
     BluetoothModeSet {
         token: String,

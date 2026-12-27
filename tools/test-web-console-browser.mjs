@@ -294,8 +294,10 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return mode==='sip-lost'?{error:'busy'}:{outcome:'saved'};
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};
-  return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false,apply_unconfirmed:mode==='usb-guarded'};
- case 'usb_share_set':return {enabled:mode==='usb-change-mismatch'?!c.enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
+  return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',dns_profiles:mode!=='usb-legacy',usb_connected:mode!=='usb-unplugged',wifi_ready:true,ipv6_ready:mode==='usb-dual',apply_unconfirmed:mode==='usb-guarded'};
+ case 'usb_share_set':
+  if(mode==='usb-conflict')return {error:'settings_changed'};
+  return {enabled:mode==='usb-change-mismatch'?!c.enabled:c.enabled,dns:c.dns,dns_profiles:mode!=='usb-legacy',usb_connected:true,wifi_ready:true,ipv6_ready:mode==='usb-dual'};
  case 'prepare_sms':{
   assert.equal(c.line_epoch,consoleData.line);
   if(mode.startsWith('sms-review')){

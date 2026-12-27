@@ -1356,6 +1356,72 @@ def verify_finder(page, width):
     print('PASS finder routes, focus, theme, keyboard, no action or query replay', width)
 
 
+def verify_usb_dns(page,width):
+    card=page.locator('.usb-share-card')
+    dns=page.locator('#usb-share-dns')
+    save=page.locator('#usb-dns-save')
+    primary=page.locator('#usb-dns-primary')
+    secondary=page.locator('#usb-dns-secondary')
+    refresh=page.locator('#usb-share-read')
+    status=page.locator('#usb-share-state')
+    def writes():
+        return sum(c['op']=='usb_share_set' for c in fixture()['calls'])
+    fixture('usb-legacy')
+    refresh.click()
+    expect(dns).to_be_enabled()
+    expect(page.locator('#usb-dns-custom')).to_be_disabled()
+    fixture('usb-unplugged')
+    refresh.click()
+    expect(page.locator('#usb-link-text')).to_have_text('未连接')
+    fixture('usb-dual')
+    refresh.click()
+    expect(page.locator('#usb-share-ipv6')).to_have_text('可自动获取地址和路由')
+    expect(page.locator('#usb-wifi-text')).to_have_text('已就绪')
+    start=writes()
+    dns.select_option('custom')
+    primary.fill('10.55.0.2')
+    expect(save).to_be_disabled()
+    primary.fill('192.168.50.1')
+    secondary.fill('192.168.50.1')
+    expect(save).to_be_disabled()
+    secondary.fill('10.0.0.10')
+    page.locator('#usb-dns-primary6').fill('2606:4700:4700::1111')
+    page.locator('#usb-dns-secondary6').fill('2606:4700:4700::1001')
+    expect(save).to_be_enabled()
+    expect(refresh).to_be_disabled()
+    expect(page.locator('#usb-share-toggle')).to_be_disabled()
+    assert writes()==start
+    assert card.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    out=Path('.local/workspace-console')
+    out.mkdir(parents=True,exist_ok=True)
+    old=page.viewport_size
+    try:
+        page.set_viewport_size(dict(width=width,height=int(card.bounding_box()['height'])+520))
+        card.evaluate("e=>window.scrollBy({top:e.getBoundingClientRect().top-document.querySelector('.topbar').getBoundingClientRect().bottom-10,behavior:'instant'})")
+        card.screenshot(path=str(out/f'usb-dns-{width}.png'),animations='disabled')
+    finally:
+        page.set_viewport_size(old)
+    save.click()
+    expect(status).to_contain_text('DNS 已保存')
+    assert writes()==start+1
+    expect(primary).to_have_value('192.168.50.1')
+    expect(refresh).to_be_enabled()
+    expect(page.locator('#usb-share-toggle')).to_be_enabled()
+    primary.fill('192.168.3.1')
+    page.locator('#usb-dns-cancel').click()
+    expect(primary).to_have_value('192.168.50.1')
+    assert writes()==start+1
+    fixture('usb-conflict')
+    dns.select_option('quad9')
+    save.click()
+    expect(status).to_contain_text('其他页面')
+    expect(page.locator('#usb-share-toggle')).to_be_disabled()
+    fixture('ready')
+    refresh.click()
+    expect(dns).to_have_value('cloudflare')
+    print('PASS USB DNS drafts, unsupported helper, cable state, stale edit, single save',width)
+
+
 def verify_sip_phones(page,width):
     fixture('ready')
     card=page.locator('.sip-card')
@@ -2107,7 +2173,7 @@ def verify_workspace(browser):
             assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
             ctx.close()
             continue
-        if os.getenv('RSH_SIP_ONLY') == '1':
+        if os.getenv('RSH_SIP_ONLY') == '1' or os.getenv('RSH_USB_DNS_ONLY') == '1':
             page.locator('#loginUsername').fill('fixture-owner')
             page.locator('#loginPassword').fill('fixture-password')
             page.locator('#passwordLogin').click()
@@ -2116,7 +2182,10 @@ def verify_workspace(browser):
                           'violet' if width in [390,1440] else 'porcelain')
             page.evaluate("location.hash='settings'")
             page.locator('#page-settings.active').wait_for()
-            verify_sip_phones(page,width)
+            if os.getenv('RSH_USB_DNS_ONLY') == '1':
+                verify_usb_dns(page,width)
+            else:
+                verify_sip_phones(page,width)
             assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
             ctx.close()
             continue
@@ -3076,6 +3145,8 @@ def verify_workspace(browser):
                 assert stats.locator('[data-count]').all_text_contents() == ['1','2','3']
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'true'")
         verify_sip_phones(page,width)
+        if width in [320,390,1440]:
+            verify_usb_dns(page,width)
         if width in [390,1440]:
             verify_finder(page,width)
             verify_device_badge(page,width)
