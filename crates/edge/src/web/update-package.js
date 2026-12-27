@@ -126,7 +126,7 @@ export class UpdatePackage {
     this.queryButton = find('-query');
     this.progress = find('-progress');
     this.receiptLine = find('-receipt');
-    this.activity = document.getElementById('firmwareActivity');
+    this.activity = document.querySelector?.('#firmwareModal #firmwareActivity');
     this.currentVersion = find('-current');
     this.retentionPanel = find('-retention');
     this.retentionState = find('-retention-state');

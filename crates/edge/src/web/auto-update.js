@@ -54,7 +54,7 @@ export class AutoUpdate {
     this.options = find('-options');
     this.title = find('-title');
     this.state = find('-state');
-    this.meter = document.getElementById('firmwareDownload');
+    this.meter = document.querySelector?.('#firmwareModal #firmwareDownload');
     this.installButton = find('-install');
     // A cached pre-upgrade page only supports manual installation.
     this.once = find('-once') || {};
