@@ -503,6 +503,7 @@ fn trace_page(s: &State, agent: &str, body: &serde_json::Value) -> Vec<(String, 
         .collect()
 }
 pub(crate) fn sync_read(
+    auth: &Auth,
     agent: &str,
     epoch: u64,
     body: &serde_json::Value,
@@ -514,7 +515,7 @@ pub(crate) fn sync_read(
     let forward = s.forward.clone();
     drop(s);
     if !page.is_empty() {
-        if let Some(counts) = forward.and_then(|queue| queue.nas_delivery(epoch, page)) {
+        if let Some(counts) = forward.and_then(|queue| queue.nas_delivery(auth, epoch, page)) {
             result["delivery"] = counts;
         }
     }

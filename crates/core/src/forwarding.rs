@@ -64,9 +64,17 @@ impl Controller {
     }
     /// Called only with the current NAS page and verified SIM epoch. A busy
     /// queue means no evidence this round; it cannot block read sync.
-    pub(crate) fn nas_delivery(&self, epoch: u64, ids: Vec<(String, String)>) -> Option<Value> {
+    pub(crate) fn nas_delivery(
+        &self,
+        auth: &Auth,
+        epoch: u64,
+        ids: Vec<(String, String)>,
+    ) -> Option<Value> {
         let state = self.0.try_lock().ok()?;
+        // Never reopen a queue for telemetry. A reopen can recover
+        // in-flight jobs. Nor may a replaced owner inherit prior receipts.
         let q = state.queue.as_ref()?;
+        q.current_binding(auth).ok()?;
         let mut counts = serde_json::Map::new();
         for (alias, id) in ids.into_iter().take(32) {
             if let Ok(Some(result)) = q.sms_delivery_totals(&id, epoch) {

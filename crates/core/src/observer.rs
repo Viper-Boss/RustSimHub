@@ -767,7 +767,14 @@ async fn reconcile(
                     && stats.boot.registered.is_none()
                     && matches!(
                         radio.registration,
-                        Some("home" | "roaming" | "home-sms-only" | "roaming-sms-only")
+                        Some(
+                            "home"
+                                | "roaming"
+                                | "home-sms-only"
+                                | "roaming-sms-only"
+                                | "home-csfb-not-preferred"
+                                | "roaming-csfb-not-preferred"
+                        )
                     )
                 {
                     stats
