@@ -1821,3 +1821,160 @@ async fn sip_owner_rekey_restart_and_first_answer_hold_the_only_lease() {
         true
     );
 }
+
+#[tokio::test]
+async fn sip_room_policy_retains_credentials_and_fences_stale_edits_and_calls() {
+    use rustsimhub_wire::SipLine;
+    let f = fixture();
+    let open = || sip::Phones::open(&f.state, f.calls.clone()).unwrap();
+    let s = open();
+    let configure = |count| AuthCommand::SipConfigure {
+        token: f.owner.clone(),
+        count,
+    };
+    let status = || AuthCommand::SipStatus {
+        token: f.owner.clone(),
+    };
+    let agent = |generation: &str, extension, action: &str, call: &str, value: &str| {
+        AuthCommand::SipAgent {
+            generation: generation.into(),
+            extension,
+            action: action.into(),
+            call: call.into(),
+            value: value.into(),
+            registered: 7,
+            address: "192.0.2.1".into(),
+        }
+    };
+    let original = s.run(&f.auth, configure(3)).unwrap();
+    let old = s.run(&f.auth, status()).unwrap();
+    let oldrev = old["policy"]["revision"].as_str().unwrap();
+    let mut lines: Vec<SipLine> = serde_json::from_value(old["policy"]["lines"].clone()).unwrap();
+    assert!(lines.iter().all(|p| p.ring && p.outbound));
+    lines[0].label = "客厅".into();
+    lines[0].outbound = false;
+    lines[2].ring = false;
+    let edit = |token: &str, revision: &str| AuthCommand::SipSetLines {
+        token: token.into(),
+        revision: revision.into(),
+        lines: lines.clone(),
+    };
+    let private = s
+        .run(&f.auth, agent("", 0, "poll", "", "lines-v1"))
+        .unwrap();
+    let g = private["generation"].as_str().unwrap();
+    assert_ne!(oldrev, g);
+    assert!(s.run(&f.auth, edit(&"0".repeat(64), oldrev)).is_err());
+    f.calls.with(|m| m.unavailable = true);
+    assert!(s.run(&f.auth, edit(&f.owner, oldrev)).is_err());
+    f.calls.with(|m| m.unavailable = false);
+    let blocked = f.state.join("sip.json.new");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(s.run(&f.auth, edit(&f.owner, oldrev)).is_err());
+    assert_eq!(s.run(&f.auth, status()).unwrap()["policy"], old["policy"]);
+    assert_eq!(
+        open().run(&f.auth, status()).unwrap()["policy"],
+        old["policy"]
+    );
+    std::fs::remove_dir(blocked).unwrap();
+    let write = s.run(&f.auth, edit(&f.owner, oldrev)).unwrap();
+    assert_eq!(write, json!({"outcome":"saved"}));
+    assert_eq!(
+        s.run(&f.auth, edit(&f.owner, oldrev)).unwrap()["outcome"],
+        "stale"
+    );
+    let now = s.run(&f.auth, status()).unwrap();
+    let rev = now["policy"]["revision"].as_str().unwrap();
+    assert_ne!(rev, oldrev);
+    assert_eq!(
+        s.run(&f.auth, edit(&f.owner, rev)).unwrap()["outcome"],
+        "unchanged"
+    );
+    assert!(!now.to_string().contains(g));
+    assert!(!now.to_string().contains("passwords"));
+    assert_eq!(now["policy"]["lines"][0]["label"], "客厅");
+    let reopened = open();
+    assert_eq!(
+        reopened.run(&f.auth, status()).unwrap()["policy"],
+        now["policy"]
+    );
+    assert!(reopened.run(&f.auth, agent("", 0, "poll", "", "")).is_err());
+    let fresh = reopened
+        .run(&f.auth, agent("", 0, "poll", "", "lines-v1"))
+        .unwrap();
+    assert_eq!(fresh["passwords"], original["passwords"]);
+    assert_eq!(fresh["generation"], g);
+    assert!(fresh.get("lines").is_none());
+    let poll = reopened
+        .run(&f.auth, agent(g, 0, "poll", "", "lines-v1"))
+        .unwrap();
+    assert_eq!(poll["ring"], 3);
+    assert_eq!(poll["outbound"], 6);
+    assert!(reopened
+        .run(&f.auth, agent(g, 201, "dial", "", "12345"))
+        .is_err());
+    assert!(f.calls.with(|m| m.operations.is_empty()));
+    f.calls.ring("call-1");
+    let loosen = || AuthCommand::SipSetLines {
+        token: f.owner.clone(),
+        revision: rev.into(),
+        lines: serde_json::from_value(old["policy"]["lines"].clone()).unwrap(),
+    };
+    assert!(reopened.run(&f.auth, loosen()).is_err());
+    assert!(reopened
+        .run(&f.auth, agent(g, 203, "answer", "call-1", ""))
+        .is_err());
+    assert!(f.calls.with(|m| m.operations.is_empty()));
+    reopened
+        .run(&f.auth, agent(g, 201, "answer", "call-1", ""))
+        .unwrap();
+    assert!(reopened.run(&f.auth, loosen()).is_err());
+    reopened
+        .run(&f.auth, agent(g, 201, "hangup", "call-1", ""))
+        .unwrap();
+    reopened.run(&f.auth, configure(2)).unwrap();
+    let changed = reopened.run(&f.auth, status()).unwrap();
+    assert_eq!(changed["policy"]["lines"][0]["outbound"], false);
+    assert_eq!(changed["policy"]["lines"].as_array().unwrap().len(), 2);
+    assert_ne!(changed["policy"]["revision"], rev);
+}
+
+#[tokio::test]
+async fn sip_legacy_without_policy_is_read_without_rewrite_and_null_or_corrupt_policy_fails_closed()
+{
+    let f = fixture();
+    let open = || sip::Phones::open(&f.state, f.calls.clone());
+    let s = open().unwrap();
+    s.run(
+        &f.auth,
+        AuthCommand::SipConfigure {
+            token: f.owner.clone(),
+            count: 2,
+        },
+    )
+    .unwrap();
+    let file = f.state.join("sip.json");
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+    let old_policy = v.as_object_mut().unwrap().remove("policy").unwrap();
+    let bytes = serde_json::to_vec(&v).unwrap();
+    std::fs::write(&file, &bytes).unwrap();
+    let legacy = open().unwrap();
+    let status = legacy
+        .run(
+            &f.auth,
+            AuthCommand::SipStatus {
+                token: f.owner.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(status["policy"]["lines"][0]["ring"], true);
+    assert_eq!(status["policy"]["lines"][1]["outbound"], true);
+    assert_eq!(std::fs::read(&file).unwrap(), bytes);
+    v["policy"] = Value::Null;
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(open().is_err());
+    v["policy"] = old_policy;
+    v["policy"]["lines"][1]["extension"] = json!(201);
+    std::fs::write(&file, serde_json::to_vec(&v).unwrap()).unwrap();
+    assert!(open().is_err());
+}

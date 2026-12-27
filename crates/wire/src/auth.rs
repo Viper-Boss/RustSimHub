@@ -24,6 +24,36 @@ pub enum WifiPreference {
     Normal,
     Backup,
 }
+
+/// A desk phone's local display label and two independent call permissions.
+/// Ids are explicit and ordered so an omitted entry cannot renumber phones.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SipLine {
+    pub extension: u16,
+    pub label: String,
+    pub ring: bool,
+    pub outbound: bool,
+}
+
+impl SipLine {
+    pub fn valid_set(lines: &[Self], revision: &str) -> bool {
+        revision.len() == 32
+            && revision
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            && (1..=3).contains(&lines.len())
+            && lines.iter().enumerate().all(|(index, line)| {
+                line.extension == 201 + index as u16
+                    && line.label.trim() == line.label
+                    && line.label.chars().count() <= 12
+                    && line
+                        .label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            })
+    }
+}
 // Deliberately no Debug: requests may contain session tokens.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -952,6 +982,11 @@ pub enum AuthCommand {
     SipConfigure {
         token: String,
         count: u8,
+    },
+    SipSetLines {
+        token: String,
+        revision: String,
+        lines: Vec<SipLine>,
     },
     /// Private local Edge IPC. Never exposed to HTTP or remote transports.
     SipAgent {
@@ -2068,6 +2103,15 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SipSetLines {
+            token,
+            revision,
+            lines,
+        } => {
+            if token.len() != 64 || !SipLine::valid_set(lines, revision) {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SipAgent {
             generation,
             address,
@@ -2480,6 +2524,41 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn sip_lines_are_ordered_bounded_and_never_carry_secrets() {
+        use serde_json::{json, Value};
+        let command = json!({"protocol":2,"id":"sip","command":{
+            "op":"sip_set_lines","token":"a".repeat(64),"revision":"1".repeat(32),
+            "lines":[{"extension":201,"label":"客厅","ring":true,"outbound":false},
+                     {"extension":202,"label":"","ring":false,"outbound":true}]}});
+        let parse = |v: &Value| parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok();
+        assert!(parse(&command));
+        for (key, value) in [
+            ("label", json!("\n")),
+            ("label", json!("a".repeat(13))),
+            ("label", json!("\u{202e}spoof")),
+            ("extension", json!(201)),
+            ("extension", json!(204)),
+            ("ring", json!(1)),
+            ("outbound", json!("true")),
+            ("password", json!("hidden")),
+        ] {
+            let mut bad = command.clone();
+            bad["command"]["lines"][1][key] = value;
+            assert!(!parse(&bad));
+        }
+        for (key, value) in [
+            ("token", json!("bad")),
+            ("revision", json!("Z".repeat(32))),
+            ("lines", json!([])),
+            ("lines", json!(null)),
+        ] {
+            let mut bad = command.clone();
+            bad["command"][key] = value;
+            assert!(!parse(&bad));
+        }
+    }
+
     #[test]
     fn wifi_preference_binds_one_revision_and_does_not_accept_settings() {
         let read = serde_json::json!({"protocol":2,"id":"wifi","command":{"op":"wifi_profiles","token":"a".repeat(64)}});

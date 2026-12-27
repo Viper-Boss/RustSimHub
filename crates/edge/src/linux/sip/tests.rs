@@ -146,9 +146,9 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
             }
             let result = match action.as_str() {
                 "poll" if ring || active => {
-                    json!({"owned":active,"live":[{"id":"test","incoming":ring,"number":"12345","ringing":!active,"active":active}]})
+                    json!({"ring":7,"outbound":7,"owned":active,"live":[{"id":"test","incoming":ring,"number":"12345","ringing":!active,"active":active}]})
                 }
-                "poll" => json!({"live":[]}),
+                "poll" => json!({"ring":7,"outbound":7,"live":[]}),
                 "answer" => {
                     active = true;
                     json!({"ok":true})
@@ -180,7 +180,7 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
         a,
         sock,
         0xff000000,
-        json!({"generation":"a","passwords":["one","two","three"]}),
+        json!({"generation":"a","passwords":["one","two","three"],"ring":7,"outbound":7}),
     )
     .unwrap();
     let service = tokio::spawn(async move { server.run().await });
@@ -326,7 +326,7 @@ async fn sip_sipp_register() {
         app(dir.path().join("unused")),
         sock,
         0xff000000,
-        json!({"generation":"test","passwords":["testpass"]}),
+        json!({"generation":"test","passwords":["testpass"],"ring":1,"outbound":1}),
     )
     .unwrap();
     let mut scenario = String::from("<?xml version=\"1.0\"?>\n<scenario name=\"Register\">");
@@ -389,4 +389,67 @@ Expires: 300
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(server.phones.contains_key(&201))
+}
+
+#[tokio::test]
+async fn sip_profile_policy_suppresses_signalling_and_rejects_outbound_on_local_udp() {
+    for bad in [
+        json!({}),
+        json!({"ring":1,"outbound":4}),
+        json!({"ring":-1,"outbound":3}),
+        json!({"ring":"1","outbound":3}),
+        json!({"ring":1}),
+    ] {
+        assert!(Routes::read(&bad, 2).is_none());
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut server = Server::new(
+        app(dir.path().join("unused")),
+        sock,
+        0xff000000,
+        json!({"generation":"test","passwords":["one","two"],"ring":0,"outbound":2}),
+    )
+    .unwrap();
+    let mut clients = vec![];
+    for i in 0..2 {
+        let client = socket(Ipv4Addr::new(127, 0, 0, i + 2), 0).unwrap();
+        client.connect(addr).await.unwrap();
+        let ext = 201 + u16::from(i);
+        let peer = client.local_addr().unwrap();
+        server.phones.insert(
+            ext,
+            Registration {
+                peer,
+                until: Instant::now() + TIME,
+                uri: format!("sip:{ext}@{peer}"),
+            },
+        );
+        clients.push(client);
+    }
+    server.ring("quiet", "12345").await;
+    assert!(server.call.is_none());
+    assert!(server.last_ring.is_empty());
+    let receive = async {
+        for _ in 0..2 {
+            let packet = read(&server.sock).await;
+            server.packet(packet).await;
+        }
+    };
+    let request = async {
+        login(&clients[0], 201, "one", "INVITE", "").await;
+        assert_eq!(read(&clients[0]).await.code, 403);
+    };
+    tokio::join!(receive, request);
+    assert!(server.call.is_none());
+    server.routes.ring = 1;
+    server.ring("next", "12345").await;
+    assert_eq!(read(&clients[0]).await.method, "INVITE");
+    assert_eq!(server.call.as_ref().unwrap().legs.len(), 1);
+    assert!(
+        timeout(Duration::from_millis(80), clients[1].recv(&mut [0; 1200]))
+            .await
+            .is_err()
+    );
 }

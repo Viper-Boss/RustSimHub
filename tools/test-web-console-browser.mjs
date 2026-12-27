@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,unlink} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+// Check response schemas and late replies before mounting workspace widgets.
+import './test-web-wifi-profiles.mjs';
+import './test-web-sip-phones.mjs';
+import './test-web-device-health.mjs';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
@@ -249,11 +253,28 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
     ...updateRetention(current)};
  }
- case 'sip_status':return {count:consoleData.sipCount||0,registered:consoleData.sipCount?5:0,address:consoleData.sipCount?'192.168.1.49':null};
+ case 'sip_status': {
+  if(mode==='sip-denied')return {error:'denied'};
+  const count=consoleData.sipCount||0, mask=(1<<count)-1;
+  const policy=!count||mode==='sip-legacy'?null:{revision:consoleData.sipRevision,lines:consoleData.sipLines};
+  return {count,registered:5&mask,address:count?'192.168.1.49':null,policy};
+ }
  case 'sip_configure':
   assert.ok([0,1,2,3].includes(c.count));
   consoleData.sipCount=c.count;
-  return {count:c.count,passwords:Array.from({length:c.count},(_,i)=>('fixture'+i).repeat(3))};
+  consoleData.sipRevision='a'.repeat(32);
+  consoleData.sipLines=Array.from({length:c.count},(_,i)=>({extension:201+i,label:'',ring:true,outbound:true}));
+  return {count:c.count,passwords:Array.from({length:c.count},(_,i)=>String(i+1).repeat(24))};
+ case 'sip_set_lines':
+  assert.equal(c.revision,consoleData.sipRevision);
+  assert.deepEqual(c.lines.map(l=>l.extension),[201,202,203]);
+  assert.ok(c.lines.every(l=>Object.keys(l).sort().join(',')==='extension,label,outbound,ring'));
+  if(mode==='sip-busy')return {error:'busy'};
+  if(mode==='sip-denied')return {error:'denied'};
+  consoleData.sipRevision=consoleData.sipRevision[0]==='a'?'b'.repeat(32):'a'.repeat(32);
+  if(mode==='sip-stale')return {outcome:'stale'};
+  consoleData.sipLines=c.lines;
+  return mode==='sip-lost'?{error:'busy'}:{outcome:'saved'};
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};
   return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false,apply_unconfirmed:mode==='usb-guarded'};

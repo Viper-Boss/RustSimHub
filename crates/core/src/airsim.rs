@@ -322,11 +322,18 @@ pub(crate) fn sms_time_ms(text: &str) -> Option<i64> {
 // Never acquire auth, gateway or controller locks inside this section.
 pub(crate) static GATEWAY_DISK: Mutex<()> = Mutex::new(());
 fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    replace_private(path, bytes, || {})
+}
+
+// rename makes the new file visible even if the subsequent directory sync
+// fails. Let callers publish the same state, without reporting durability.
+fn replace_private(path: &Path, bytes: &[u8], installed: impl FnOnce()) -> Result<(), Error> {
     let _disk = GATEWAY_DISK.lock().map_err(|_| Error::Storage)?;
     let temporary = path.with_extension("json.new");
     let _ = std::fs::remove_file(&temporary);
     rustsimhub_auth::write_private_new(&temporary, bytes)?;
     std::fs::rename(&temporary, path).map_err(|_| Error::Io)?;
+    installed();
     if let Some(parent) = path.parent() {
         std::fs::File::open(parent)
             .and_then(|dir| dir.sync_all())

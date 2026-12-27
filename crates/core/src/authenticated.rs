@@ -115,6 +115,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | LegacyRead { .. }
         | SipStatus { .. }
         | SipConfigure { .. }
+        | SipSetLines { .. }
         | SipAgent { .. }
         | AirsimStatus { .. }
         | AirsimConfigure { .. }
@@ -744,6 +745,7 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::SipStatus { .. }
             | AuthCommand::SipConfigure { .. }
+            | AuthCommand::SipSetLines { .. }
             | AuthCommand::SipAgent { .. }
     ) {
         match sip {

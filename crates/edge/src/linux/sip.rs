@@ -154,6 +154,31 @@ struct Cleanup {
     interval: u64,
     until: Instant,
 }
+#[derive(Clone, Copy)]
+struct Routes {
+    ring: u8,
+    outbound: u8,
+}
+impl Routes {
+    fn read(value: &Value, count: usize) -> Option<Self> {
+        if !(1..=3).contains(&count) {
+            return None;
+        }
+        let mask = |key: &str| {
+            value[key]
+                .as_u64()
+                .filter(|n| *n < (1 << count))
+                .map(|n| n as u8)
+        };
+        Some(Self {
+            ring: mask("ring")?,
+            outbound: mask("outbound")?,
+        })
+    }
+    fn allowed(mask: u8, extension: u16) -> bool {
+        (201..=203).contains(&extension) && mask & (1 << (extension - 201)) != 0
+    }
+}
 struct Server {
     app: App,
     sock: UdpSocket,
@@ -161,6 +186,7 @@ struct Server {
     mask: u32,
     generation: String,
     passwords: Vec<String>,
+    routes: Routes,
     phones: HashMap<u16, Registration>,
     challenges: HashMap<(SocketAddr, u16), Challenge>,
     cache: VecDeque<Cached>,
@@ -201,6 +227,7 @@ impl Server {
             sock,
             mask,
             generation: config["generation"].as_str()?.into(),
+            routes: Routes::read(&config, passwords.len())?,
             passwords,
             phones: HashMap::new(),
             challenges: HashMap::new(),
@@ -378,6 +405,7 @@ impl Server {
             .phones
             .get(&x)
             .is_some_and(|r| r.peer == p.peer && r.until > Instant::now())
+            || !Routes::allowed(self.routes.outbound, x)
             || param(&p.from, "tag").is_none()
             || param(&p.to, "tag").is_some()
         {
@@ -431,6 +459,14 @@ impl Server {
     }
 
     async fn ring(&mut self, id: &str, caller: &str) {
+        if !self
+            .phones
+            .keys()
+            .any(|&ext| Routes::allowed(self.routes.ring, ext))
+        {
+            // Do not occupy a call or expose the caller to muted extensions.
+            return;
+        }
         let Some(sock) = self.media_socket() else {
             return;
         };
@@ -445,6 +481,9 @@ impl Server {
                 caller
             };
         for (&ext, r) in &self.phones {
+            if !Routes::allowed(self.routes.ring, ext) {
+                continue;
+            }
             let mut leg = Leg {
                 ext,
                 peer: r.peer,
@@ -673,7 +712,7 @@ impl Server {
             .call
             .as_ref()
             .map_or((0, ""), |c| (c.ext(), c.id.as_str()));
-        let Some(status) = self.rpc(ext, "poll", id, "").await else {
+        let Some(status) = self.rpc(ext, "poll", id, "lines-v1").await else {
             return self.last_ok.elapsed() < Duration::from_secs(2);
         };
         if status["unknown"] == true {
@@ -682,6 +721,10 @@ impl Server {
         if !status["live"].is_array() {
             return false;
         }
+        let Some(routes) = Routes::read(&status, self.passwords.len()) else {
+            return false;
+        };
+        self.routes = routes;
         self.last_ok = Instant::now();
         if let Some(c) = self.call.take() {
             self.step(c, &status).await
@@ -733,7 +776,8 @@ impl Server {
 pub(super) async fn serve(app: App) {
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let Some(config) = airsim::ask(&app, command("", "", 0, 0, "poll", "", "")).await else {
+        let Some(config) = airsim::ask(&app, command("", "", 0, 0, "poll", "", "lines-v1")).await
+        else {
             continue;
         };
         if config["disabled"] == true {

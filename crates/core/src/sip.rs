@@ -1,13 +1,57 @@
 //! Local desk phones share the cellular call arbiter, never an owner bearer.
 use super::*;
 use rustsimhub_airsim::Backend;
+use rustsimhub_wire::SipLine;
 use std::time::Instant;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Policy {
+    // Independent from the private SIP agent generation and all credentials.
+    revision: String,
+    lines: Vec<SipLine>,
+}
+
+impl Policy {
+    fn provision(count: u8, old: Option<&Policy>) -> Result<Self, Error> {
+        let lines = (0..usize::from(count))
+            .map(|i| {
+                old.and_then(|p| p.lines.get(i))
+                    .cloned()
+                    .unwrap_or_else(|| SipLine {
+                        extension: 201 + i as u16,
+                        label: String::new(),
+                        ring: true,
+                        outbound: true,
+                    })
+            })
+            .collect();
+        Ok(Self {
+            revision: hex(&random::<16>()?),
+            lines,
+        })
+    }
+
+    fn mask(&self, enabled: impl Fn(&SipLine) -> bool) -> u8 {
+        self.lines
+            .iter()
+            .enumerate()
+            .fold(0, |bits, (i, line)| bits | (u8::from(enabled(line)) << i))
+    }
+}
+
+fn policy_field<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Policy>, D::Error> {
+    // A missing field is the pre-policy format. An explicit null is invalid.
+    Policy::deserialize(d).map(Some)
+}
 
 #[derive(Serialize, Deserialize)]
 struct Config {
     seed: [u8; 32],
     generation: String,
     passwords: Vec<String>,
+    #[serde(default, deserialize_with = "policy_field")]
+    policy: Option<Policy>,
 }
 #[derive(Default)]
 struct Runtime {
@@ -25,8 +69,10 @@ pub(crate) struct Phones {
 impl Phones {
     pub(crate) fn open(dir: &Path, calls: Arc<dyn CallPort>) -> Result<Self, Error> {
         let path = dir.join("sip.json");
-        let config: Option<Config> = if path.try_exists().map_err(|_| Error::Io)? {
-            let b = rustsimhub_auth::read_private(&path, 4096).map_err(|_| Error::Storage)?;
+        let mut config: Option<Config> = if path.try_exists().map_err(|_| Error::Io)? {
+            let b = Zeroizing::new(
+                rustsimhub_auth::read_private(&path, 4096).map_err(|_| Error::Storage)?,
+            );
             serde_json::from_slice(&b).map_err(|_| Error::Storage)?
         } else {
             None
@@ -37,6 +83,17 @@ impl Phones {
                 || c.passwords.iter().any(|p| p.len() != 24)
         }) {
             return Err(Error::Storage);
+        }
+        if let Some(c) = &mut config {
+            if let Some(p) = &c.policy {
+                if !SipLine::valid_set(&p.lines, &p.revision) || p.lines.len() != c.passwords.len()
+                {
+                    return Err(Error::Storage);
+                }
+            } else {
+                // Upgrading never rewrites sip.json or invalidates a phone.
+                c.policy = Some(Policy::provision(c.passwords.len() as u8, None)?);
+            }
         }
         Ok(Self {
             path,
@@ -65,8 +122,70 @@ impl Phones {
                     .as_ref()
                     .filter(|r| r.0.elapsed() < Duration::from_secs(8));
                 Ok(
-                    json!({"count":count,"address":report.map(|r|&r.1),"registered":report.map_or(0,|r|r.2)}),
+                    json!({"count":count,"address":report.map(|r|&r.1),"registered":report.map_or(0,|r|r.2),
+                        "policy":state.config.as_ref().and_then(|c|c.policy.as_ref())}),
                 )
+            }
+            AuthCommand::SipSetLines {
+                token,
+                revision,
+                lines,
+            } => {
+                if !SipLine::valid_set(&lines, &revision) {
+                    return Err(Error::InvalidInput);
+                }
+                auth.try_lock()
+                    .map_err(|_| Error::Busy)?
+                    .recent_owner(&token)?;
+                let config = state.config.as_mut().ok_or(Error::Forbidden)?;
+                let current = config.policy.as_ref().ok_or(Error::Storage)?;
+                if current.revision != revision {
+                    return Ok(json!({"outcome":"stale"}));
+                }
+                if lines.len() != config.passwords.len() {
+                    return Err(Error::InvalidInput);
+                }
+                if current.lines == lines {
+                    return Ok(json!({"outcome":"unchanged"}));
+                }
+                if state.book.lease.is_some() {
+                    return Err(Error::Busy);
+                }
+                // Do not hold Auth while calling the call controller. Its
+                // catalogue includes incoming calls that have no owner yet.
+                let status = self
+                    .calls
+                    .request(
+                        &tokio::runtime::Handle::current(),
+                        AuthCommand::CallStatus {
+                            token: token.clone(),
+                        },
+                    )
+                    .map_err(|_| Error::Busy)?;
+                if status["available"] != true
+                    || !status["live_calls"].as_array().is_some_and(Vec::is_empty)
+                {
+                    return Err(Error::Busy);
+                }
+                let mut owner = auth.try_lock().map_err(|_| Error::Busy)?;
+                owner.recent_owner(&token)?;
+                let old = config.policy.replace(Policy {
+                    revision: hex(&random::<16>()?),
+                    lines,
+                });
+                let mut installed = false;
+                let mut persist = || {
+                    let bytes =
+                        Zeroizing::new(serde_json::to_vec(config).map_err(|_| Error::Storage)?);
+                    replace_private(&self.path, &bytes, || installed = true)
+                };
+                if let Err(e) = persist() {
+                    if !installed {
+                        config.policy = old;
+                    }
+                    return Err(e);
+                }
+                Ok(json!({"outcome":"saved"}))
             }
             AuthCommand::SipConfigure { token, count } => {
                 if count > 3 {
@@ -87,6 +206,10 @@ impl Phones {
                         seed: state.config.as_ref().map(|c| c.seed).unwrap_or(random()?),
                         generation: hex(&random::<16>()?),
                         passwords,
+                        policy: Some(Policy::provision(
+                            count,
+                            state.config.as_ref().and_then(|c| c.policy.as_ref()),
+                        )?),
                     })
                 };
                 if let Some(c) = &next {
@@ -111,12 +234,14 @@ impl Phones {
                     }
                 }
                 let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Error::Storage)?);
-                write_private(&self.path, &bytes)?;
-                let reply = json!({"count":count,"passwords":next.as_ref().map(|c|&c.passwords)});
-                *state = Runtime {
-                    config: next,
-                    ..Default::default()
-                };
+                let reply = json!({"count":count,"passwords":next.as_ref().map(|c|&c.passwords),
+                    "revision":next.as_ref().and_then(|c|c.policy.as_ref()).map(|p|&p.revision)});
+                replace_private(&self.path, &bytes, || {
+                    *state = Runtime {
+                        config: next,
+                        ..Default::default()
+                    }
+                })?;
                 Ok(reply)
             }
             AuthCommand::SipAgent {
@@ -131,6 +256,13 @@ impl Phones {
                 let Some(cfg) = &state.config else {
                     return Ok(json!({"disabled":true}));
                 };
+                let policy = cfg.policy.as_ref().ok_or(Error::Storage)?;
+                let ring = policy.mask(|line| line.ring);
+                let outbound = policy.mask(|line| line.outbound);
+                if action == "poll" && value != "lines-v1" && policy.lines.iter().any(|l| !l.ring) {
+                    // A legacy agent cannot filter the caller ID or INVITEs.
+                    return Err(Error::Forbidden);
+                }
                 let seed = Zeroizing::new(cfg.seed);
                 let mut core = Core {
                     expected_line: None,
@@ -151,7 +283,9 @@ impl Phones {
                     if action != "poll" {
                         return Err(Error::Forbidden);
                     }
-                    return Ok(json!({"generation":cfg.generation,"passwords":cfg.passwords}));
+                    return Ok(
+                        json!({"generation":cfg.generation,"passwords":cfg.passwords,"ring":ring,"outbound":outbound}),
+                    );
                 }
                 let ext = extension.to_string();
                 if extension != 0 && !(201..=200 + cfg.passwords.len() as u16).contains(&extension)
@@ -166,7 +300,7 @@ impl Phones {
                 if action == "poll" {
                     state.report = Some((Instant::now(), address, registered));
                     if registered == 0 && call.is_empty() && core.book.lease.is_none() {
-                        return Ok(json!({"live":[]}));
+                        return Ok(json!({"live":[],"ring":ring,"outbound":outbound}));
                     }
                     let Ok((live, _)) = core.calls_for(&ext, 0, |l| l.call_id == call) else {
                         return Ok(json!({"unknown":true}));
@@ -180,10 +314,14 @@ impl Phones {
                         core.book.lease = None;
                     }
                     return Ok(
-                        json!({"owned":owned(core.book),"live":live.iter().map(|c|json!({"id":c.id,"number":c.number,"incoming":c.incoming,"ringing":c.phase==Phase::Ringing,"active":c.phase==Phase::Active})).collect::<Vec<_>>()}),
+                        json!({"owned":owned(core.book),"ring":ring,"outbound":outbound,"live":live.iter().map(|c|json!({"id":c.id,"number":c.number,"incoming":c.incoming,"ringing":c.phase==Phase::Ringing,"active":c.phase==Phase::Active})).collect::<Vec<_>>()}),
                     );
                 }
                 if extension == 0 {
+                    return Err(Error::Forbidden);
+                }
+                let line = &policy.lines[usize::from(extension - 201)];
+                if (action == "dial" && !line.outbound) || (action == "answer" && !line.ring) {
                     return Err(Error::Forbidden);
                 }
                 if action == "media" || action == "check" {
