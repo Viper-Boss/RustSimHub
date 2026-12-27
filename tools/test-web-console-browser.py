@@ -1668,6 +1668,82 @@ def verify_daily_console(page,ctx,width):
     print(f'PASS {width}px login and phone, automatic proof on day 29, fixed expiration on day 30')
 
 
+def verify_firmware_panel(page, width):
+    fixture('update-low-space')
+    page.locator('#checkUpdate').click()
+    page.wait_for_function("() => document.querySelector('#update-package-current').textContent === '当前固件 1.143'")
+    assert page.locator('#firmwareModal').is_visible()
+    assert page.locator('#firmwareModal').evaluate("""panel => {
+        const ids=[...panel.querySelectorAll('[id]')].map(el => el.id);
+        return new Set(ids).size === ids.length;
+    }""")
+    assert page.url == origin + '/#settings'
+    page.locator('#update-package').set_input_files(dict(name='fixture.rshapp', mimeType='application/octet-stream', buffer=b'test application'))
+    page.locator('#update-package-state').get_by_text('上传暂存空间还差',exact=False).wait_for()
+    assert '可用' in page.locator('#update-package-space').inner_text()
+    assert page.locator('#update-package-submit').is_disabled()
+    fixture('ready')
+    page.locator('#update-package-query').click()
+    page.wait_for_function("() => !document.querySelector('#update-package-submit').disabled")
+    print('PASS signed update preview reports spool space and unlocks only after it is available')
+    assert page.locator('#update-package-epoch').inner_text() == '固件 1.144'
+    assert page.locator('#update-package-submit').inner_text() == '安装固件 1.144'
+    assert page.locator('#update-package-fallback').inner_text() == '固件 1.143、1.142'
+    assert page.locator('#update-package-cleanup').inner_text() == '固件 1.141，约 9.00 MiB'
+    assert '49.00 MiB' in page.locator('#update-package-free').inner_text()
+    assert '固件 1.138' in page.locator('#update-package-unlisted').inner_text()
+    assert page.locator('#firmwareModal').evaluate('(e) => e.scrollWidth <= e.clientWidth')
+    out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
+    page.locator('#firmwareModal').screenshot(path=str(out/f'update-plan-{width}.png'))
+    activity = page.locator('#firmwareActivity')
+    assert activity.is_visible() and activity.get_attribute('data-phase')=='verified'
+    assert activity.locator('li[data-status=done]').count()==1
+    assert activity.locator('[aria-current]').count()==0
+    panel = page.locator('.firmware-panel')
+    assert panel.evaluate('(e) => e.scrollWidth <= e.clientWidth + 1'), width
+    assert page.locator('#auto-update-options').is_visible()
+    page.locator('#auto-update-options summary').click()
+    assert page.locator('#auto-update-once').is_visible()
+    assert panel.evaluate('(e) => e.scrollWidth <= e.clientWidth + 1'), width
+    page.locator('#auto-update-options summary').click()
+    asked=[]
+    page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
+    page.locator('#update-package-submit').click()
+    assert '清理固件 1.141' in asked[0], asked
+    assert page.locator('#update-package-submit').is_enabled()
+    print('PASS upgrade confirmation names the rollback versions, cleanup and expected space')
+    if width==390:
+        fixture('update-receipt-gap')
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('#update-package-submit').click()
+    if width==390:
+        page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
+        page.reload()
+        page.locator('#page-settings.active').wait_for()
+        page.locator('#checkUpdate').click()
+        page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
+        assert page.locator('#update-package-submit').is_disabled()
+        assert page.locator('#update-package').is_disabled()
+        assert activity.get_attribute('data-phase')=='pending'
+        assert activity.locator('li[data-status=done]').count()==1
+        assert activity.locator('[aria-current=step]').inner_text()=='设备受理'
+        fixture('ready')
+        page.locator('#update-package-query').click()
+        print('PASS missing update receipt after page reload still blocks another installation')
+    page.wait_for_function("() => document.querySelector('#update-package-receipt').textContent.includes('通过健康检查')")
+    assert page.locator('#update-package-submit').is_disabled()
+    assert page.locator('#update-package-current').inner_text() == '当前固件 1.144'
+    assert activity.get_attribute('data-phase')=='confirmed'
+    assert activity.locator('li[data-status=done]').count()==4
+    fixture('no-update-provider')
+    page.locator('#update-package-query').click()
+    page.wait_for_function("() => document.querySelector('#update-package-state').textContent.includes('未启用网页安装服务')")
+    assert page.locator('#update-package-submit').is_disabled()
+    fixture('ready')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    page.keyboard.press('Escape')
+
+
 def verify_workspace(browser):
     widths=tuple(map(int,os.getenv("RSH_WORKSPACE_WIDTHS","320,390,960,1440,1536,2400").split(",")))
     topbar_only = os.getenv('RSH_TOPBAR_ONLY') == '1'
@@ -1684,6 +1760,19 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_FIRMWARE_ONLY') == '1':
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.evaluate("theme => document.documentElement.dataset.theme=theme",
+                          'violet' if width >= 768 else 'porcelain')
+            page.evaluate("location.hash='settings'")
+            page.locator('#page-settings.active').wait_for()
+            verify_firmware_panel(page,width)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
         if os.getenv('RSH_DAILY_CONSOLE_ONLY') == '1':
             verify_daily_console(page,ctx,width)
             assert not errors, (width,errors)
@@ -2653,59 +2742,7 @@ def verify_workspace(browser):
             print('PASS USB incomplete rollback requires an explicit reapply before reporting active')
         page.locator('#usb-share-toggle').click()
         page.wait_for_function("() => document.querySelector('#usb-share-toggle').getAttribute('aria-checked') === 'false'")
-        fixture('update-low-space')
-        page.locator('#checkUpdate').click()
-        page.wait_for_function("() => document.querySelector('#update-package-current').textContent === '当前固件 1.143'")
-        assert page.locator('#firmwareModal').is_visible()
-        assert page.url == origin + '/#settings'
-        page.locator('#update-package').set_input_files(dict(name='fixture.rshapp', mimeType='application/octet-stream', buffer=b'test application'))
-        page.locator('#update-package-state').get_by_text('上传暂存空间还差',exact=False).wait_for()
-        assert '可用' in page.locator('#update-package-space').inner_text()
-        assert page.locator('#update-package-submit').is_disabled()
-        fixture('ready')
-        page.locator('#update-package-query').click()
-        page.wait_for_function("() => !document.querySelector('#update-package-submit').disabled")
-        print('PASS signed update preview reports spool space and unlocks only after it is available')
-        assert page.locator('#update-package-epoch').inner_text() == '固件 1.144'
-        assert page.locator('#update-package-submit').inner_text() == '安装固件 1.144'
-        assert page.locator('#update-package-fallback').inner_text() == '固件 1.143、1.142'
-        assert page.locator('#update-package-cleanup').inner_text() == '固件 1.141，约 9.00 MiB'
-        assert '49.00 MiB' in page.locator('#update-package-free').inner_text()
-        assert '固件 1.138' in page.locator('#update-package-unlisted').inner_text()
-        assert page.locator('#firmwareModal').evaluate('(e) => e.scrollWidth <= e.clientWidth')
-        out=Path('.local/web5-console');out.mkdir(parents=True,exist_ok=True)
-        page.locator('#firmwareModal').screenshot(path=str(out/f'update-plan-{width}.png'))
-        asked=[]
-        page.once('dialog', lambda dialog: (asked.append(dialog.message), dialog.dismiss()))
-        page.locator('#update-package-submit').click()
-        assert '清理固件 1.141' in asked[0], asked
-        assert page.locator('#update-package-submit').is_enabled()
-        print('PASS upgrade confirmation names the rollback versions, cleanup and expected space')
-        if width==390:
-            fixture('update-receipt-gap')
-        page.once('dialog', lambda dialog: dialog.accept())
-        page.locator('#update-package-submit').click()
-        if width==390:
-            page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
-            page.reload()
-            page.locator('#page-settings.active').wait_for()
-            page.locator('#checkUpdate').click()
-            page.get_by_text('尚未收到本次更新的匹配回执',exact=False).wait_for()
-            assert page.locator('#update-package-submit').is_disabled()
-            assert page.locator('#update-package').is_disabled()
-            fixture('ready')
-            page.locator('#update-package-query').click()
-            print('PASS missing update receipt after page reload still blocks another installation')
-        page.wait_for_function("() => document.querySelector('#update-package-receipt').textContent.includes('通过健康检查')")
-        assert page.locator('#update-package-submit').is_disabled()
-        assert page.locator('#update-package-current').inner_text() == '当前固件 1.144'
-        fixture('no-update-provider')
-        page.locator('#update-package-query').click()
-        page.wait_for_function("() => document.querySelector('#update-package-state').textContent.includes('未启用网页安装服务')")
-        assert page.locator('#update-package-submit').is_disabled()
-        fixture('ready')
-        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-        page.keyboard.press('Escape')
+        verify_firmware_panel(page,width)
         page.locator('#page-settings .workspace-maintenance a').click()
         page.wait_for_url('**/#account')
         assert page.locator('#accountOrigin').inner_text()==origin

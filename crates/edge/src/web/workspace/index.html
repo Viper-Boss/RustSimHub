@@ -1329,29 +1329,55 @@
 
 <div class="modal-backdrop" id="firmwareModal" role="dialog" aria-modal="true" aria-labelledby="firmwareTitle">
   <div class="modal firmware-panel">
-    <div class="modal-head"><div><span class="eyebrow">系统设置</span><h2 id="firmwareTitle">固件更新</h2></div><button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div>
- <div class="auto-update" id="auto-update" hidden>
-  <svg class="update-ring" id="auto-update-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg>
-  <div><b id="auto-update-title"></b><small id="auto-update-state" role="status"></small></div>
-  <button class="button primary" type="button" id="auto-update-install" hidden>更新</button>
-  <button class="button secondary" type="button" id="auto-update-check">检查更新</button>
- </div>
- <details class="auto-update-options" id="auto-update-options" hidden>
-  <summary>自动更新设置</summary>
-  <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>仅在 Wi-Fi 下下载，默认手动安装。</small></span></label>
-  <label class="update-option"><input type="checkbox" autocomplete="off" id="auto-update-once"><span>下一次自动安装<small>先开启自动下载。保持本页在前台，验签通过后提交一次，设备空闲时安装。刷新、退出或更改设置即取消。</small></span></label>
-  <label class="update-option"><input type="checkbox" id="auto-update-p2p"><span>BT 网络互传<small>GitHub 太慢或连不上时从其他用户下载，并分享验证过的升级包（上传限速 128 KB/s）。其他节点会看到你的公网 IP。</small></span></label>
-  <label class="update-option"><input type="checkbox" id="auto-update-beta"><span>接收测试版</span></label>
-  <small id="auto-update-share"></small>
- </details>
-    <label class="field-label">选择设备适用的 .rshapp 文件<input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled></label>
-    <p id="update-package-state" role="status"></p>
-    <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>
-    <p id="update-package-receipt" aria-live="polite" hidden></p>
-    <div id="update-package-result" class="info-list" hidden><div><span>包内版本</span><strong id="update-package-epoch"></strong></div><div><span>数据库版本范围</span><strong id="update-package-schema"></strong></div><div><span>升级空间预检</span><strong id="update-package-space"></strong></div><div><span>安装后保留回退</span><strong id="update-package-fallback"></strong></div><div><span>安装后清理</span><strong id="update-package-cleanup"></strong></div><div><span>安装后预计可用</span><strong id="update-package-free"></strong></div></div>
-    <div class="inline-actions"><button class="button primary" id="update-package-submit" disabled>安装更新</button><button class="button secondary" id="update-package-preview" hidden disabled>重新检查</button></div>
-    <div class="card-head"><div><h3>版本与恢复</h3><span class="pill neutral" id="update-package-current" hidden></span></div><button class="button secondary" id="update-package-query" disabled>刷新状态</button></div>
-    <div id="update-package-retention" hidden><p id="update-package-retention-state"></p><ul id="update-package-backups"></ul><p id="update-package-scope"></p><p id="update-package-unlisted-state" hidden></p><ul id="update-package-unlisted" hidden></ul></div>
+    <div class="modal-head firmware-heading">
+      <h2 id="firmwareTitle">固件更新</h2>
+      <span class="pill neutral" id="update-package-current" hidden></span>
+      <button class="icon-button" data-close="firmwareModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button>
+    </div>
+    <div class="firmware-online">
+      <div class="auto-update" id="auto-update" hidden>
+       <svg class="update-ring" id="auto-update-ring" viewBox="0 0 24 24" aria-hidden="true"><circle class="track" cx="12" cy="12" r="9"/><circle class="arc" id="auto-update-arc" cx="12" cy="12" r="9" stroke-dasharray="0 57"/><path d="M12 7.5v8m-3.2-3.2 3.2 3.2 3.2-3.2"/></svg>
+       <div><b id="auto-update-title"></b><small id="auto-update-state" role="status"></small><progress id="firmwareDownload" aria-label="下载进度" hidden></progress></div>
+       <button class="button primary" type="button" id="auto-update-install" hidden>立即安装</button>
+       <button class="button secondary" type="button" id="auto-update-check">检查更新</button>
+      </div>
+      <details class="auto-update-options" id="auto-update-options" hidden>
+       <summary>自动更新设置</summary>
+       <label class="update-option"><input type="checkbox" id="auto-update-auto"><span>自动下载新版本<small>仅在 Wi-Fi 下下载，默认手动安装。</small></span></label>
+       <label class="update-option"><input type="checkbox" autocomplete="off" id="auto-update-once"><span>下一次自动安装<small>先开启自动下载。保持本页在前台，验签通过后提交一次，设备空闲时安装。刷新、退出或更改设置即取消。</small></span></label>
+       <label class="update-option"><input type="checkbox" id="auto-update-p2p"><span>BT 网络互传<small>GitHub 太慢或连不上时从其他用户下载，并分享验证过的升级包（上传限速 128 KB/s）。其他节点会看到你的公网 IP。</small></span></label>
+       <label class="update-option"><input type="checkbox" id="auto-update-beta"><span>接收测试版</span></label>
+       <small id="auto-update-share"></small>
+      </details>
+    </div>
+    <section class="firmware-activity" id="firmwareActivity" hidden aria-label="安装进度">
+      <div><strong id="firmwareTask"></strong><span id="firmwareStage"></span></div>
+      <ol aria-label="设备确认的阶段">
+        <li>签名检查</li><li>设备受理</li><li>试运行</li><li>健康确认</li>
+      </ol>
+      <small id="firmwareAdvice"></small>
+    </section>
+    <div class="firmware-feedback">
+      <p id="update-package-state" role="status"></p>
+      <progress id="update-package-progress" aria-label="更新进行中" hidden></progress>
+      <p id="update-package-receipt" aria-live="polite" hidden></p>
+    </div>
+    <div class="firmware-columns">
+      <section class="firmware-local" aria-labelledby="firmwareLocalHeading">
+        <h3 id="firmwareLocalHeading"><svg class="i" aria-hidden="true"><use href="#i-disk"/></svg>本地更新</h3>
+        <label class="field-label">选择与设备型号匹配的固件包
+          <input id="update-package" type="file" accept=".rshapp,application/octet-stream" disabled aria-describedby="update-package-state">
+        </label>
+        <div id="update-package-result" class="info-list" hidden><div><span>包内版本</span><strong id="update-package-epoch"></strong></div><div><span>数据库版本范围</span><strong id="update-package-schema"></strong></div><div><span>升级空间预检</span><strong id="update-package-space"></strong></div><div><span>安装后保留回退</span><strong id="update-package-fallback"></strong></div><div><span>安装后清理</span><strong id="update-package-cleanup"></strong></div><div><span>安装后预计可用</span><strong id="update-package-free"></strong></div></div>
+        <div class="inline-actions"><button class="button primary" id="update-package-submit" disabled>安装更新</button><button class="button secondary" id="update-package-preview" hidden disabled>重新检查</button></div>
+      </section>
+      <section class="firmware-history" aria-labelledby="firmwareHistoryHeading">
+        <div class="firmware-list-title"><h3 id="firmwareHistoryHeading"><svg class="i" aria-hidden="true"><use href="#i-history"/></svg>版本与恢复</h3>
+          <button class="button secondary" id="update-package-query" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg>刷新状态</button>
+        </div>
+        <div id="update-package-retention" hidden><p id="update-package-retention-state"></p><ul id="update-package-backups"></ul><p id="update-package-scope"></p><p id="update-package-unlisted-state" hidden></p><ul id="update-package-unlisted" hidden></ul></div>
+      </section>
+    </div>
   </div>
 </div>
 

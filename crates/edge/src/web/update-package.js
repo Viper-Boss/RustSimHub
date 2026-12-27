@@ -126,6 +126,7 @@ export class UpdatePackage {
     this.queryButton = find('-query');
     this.progress = find('-progress');
     this.receiptLine = find('-receipt');
+    this.activity = document.getElementById('firmwareActivity');
     this.currentVersion = find('-current');
     this.retentionPanel = find('-retention');
     this.retentionState = find('-retention-state');
@@ -337,7 +338,54 @@ export class UpdatePackage {
     this.renderForecast();
     this.receiptLine.hidden = !signedIn || !this.receipt || !!this.journalError;
     this.receiptLine.textContent = signedIn && this.receipt ? receiptText(this.receipt) : '';
+    if (this.activity) {
+      // Keep errors and feedback visible. Don't repeat a normal preview or
+      // the default polling text when the progress strip already shows it.
+      this.status.hidden = signedIn && !this.journalError && !this.message &&
+        (waiting || !!version && !tooOld && this.canSubmit && !space.message);
+      this.status.dataset.tone = this.journalError || version && space.blocked ? 'warn' : '';
+      this.renderActivity(signedIn, tooOld);
+    }
     this.renderRetention();
+  }
+
+  renderActivity(signedIn, tooOld) {
+    const pending = this.pending;
+    const receipt = pending && !sameUpdate(this.receipt, pending) ? null : this.receipt;
+    const preview = !pending && !this.waiting() && this.candidate && !tooOld;
+    const target = pending || (preview ? this.candidate : receipt);
+    this.activity.hidden = !signedIn || !target || !!this.journalError;
+    const task = this.document.getElementById('firmwareTask');
+    const stage = this.document.getElementById('firmwareStage');
+    const advice = this.document.getElementById('firmwareAdvice');
+    if (this.activity.hidden) {
+      task.textContent = stage.textContent = advice.textContent = '';
+      return;
+    }
+    // A stale receipt from a different update cannot acknowledge this one.
+    if ((pending && !receipt) || preview) this.receiptLine.hidden = true;
+    const finished = !preview && terminal(receipt);
+    const phase = preview ? 'verified' : !receipt ? 'pending' : receipt.phase || 'received';
+    const [done, label, hint] = {
+      verified: [1, '签名有效', '请核对版本和可用空间。点击安装后，设备会再次检查更新条件。'],
+      pending: [1, '等待回执', '正在核对本次请求。即使网页短暂断开，也请勿重复提交。'],
+      received: [2, '等待安装', '请保持供电并结束通话。设备空闲且预检通过后才会开始安装。'],
+      running: [2, '安装中', '设备正在处理更新。服务重启时页面可能断开，请保持供电。'],
+      restored: [2, '已回退', '请在版本与恢复中确认当前固件。可在系统日志查看更新服务的记录。'],
+      confirmed: [4, '已通过', '']
+    }[phase];
+    this.activity.dataset.phase = phase;
+    task.textContent = (finished ? '上次更新 · ' : '目标固件 · ') + firmwareNumber(target.epoch);
+    stage.textContent = label;
+    advice.textContent = hint;
+    advice.hidden = !hint;
+    const steps = this.activity.querySelectorAll('li');
+    steps.forEach((step, index) => {
+      const current = !finished && !preview && done === index;
+      step.dataset.status = index < done ? 'done' : current ? 'current' : 'future';
+      if (current) step.setAttribute('aria-current', 'step');
+      else step.removeAttribute('aria-current');
+    });
   }
 
   setRetention(value) {
@@ -380,7 +428,7 @@ export class UpdatePackage {
     const pending = this.backupDeletion;
     this.retentionState.textContent = pending ? '正在核对固件 ' + firmwareNumber(pending.epoch) + ' 的删除结果。'
       : !backups.length ? '暂无备用固件。'
-      : !canDelete ? '请以所有者身份登录后删除备用固件。' : '备用固件';
+      : !canDelete ? '备用固件 · 当前仅可查看' : '备用固件';
     this.scopeLine.textContent = !this.cleanup ? '设备未报告自动清理范围。'
       : '自动保留当前版本和最近两个已确认的回退版本。'
         + (reclaimable.length ? '可自动清理：' + names(reclaimable.map(slot => slot.version)) + '。' : '没有待自动清理的固件。')
@@ -466,13 +514,18 @@ export class UpdatePackage {
   }
 
   /** Install the package this device downloaded and verified by itself. */
-  async installDownloaded(candidate) {
+  async installDownloaded(candidate, stillAllowed = () => true) {
     const owner = this.token();
     if (!owner || !validVersion(candidate) || this.action || this.waiting()) return;
     await this.query();
     if (owner !== this.token() || !this.canSubmit || this.action || this.lookup || this.waiting() || this.backupDeletion || this.journalError) return;
     const floor = Math.max(this.retention?.current.epoch ?? 0, this.receipt?.epoch ?? 0);
     if (candidate.epoch <= floor) return;
+    if (!stillAllowed()) {
+      this.message = '页面状态已改变，未提交自动安装。请在前台确认更新。';
+      this.render();
+      return;
+    }
     const space = this.capacity(candidate.size);
     if (space.blocked) {
       this.message = space.message;
