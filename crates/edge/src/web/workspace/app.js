@@ -35,17 +35,45 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
   }
 
-  function toast(message, type = 'success') {
+  // The newest result replaces the previous one in the same channel.
+  // Unrelated warnings keep their own lifetime and dismissal control.
+  const notices = new Map();
+  function toast(message, type = 'success', channel = type + ':' + message) {
+    toast.dismiss(channel);
     const container = $('#toastContainer');
-    const item = document.createElement('div');
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.title = '关闭提示';
     item.className = 'toast';
-    item.innerHTML = `${icon(type === 'success' ? 'check' : 'shield')}<span>${escapeHtml(message)}</span>`;
+    item.innerHTML = `${icon(type === 'success' ? 'check' : 'shield')}<span></span>`;
+    $('span',item).textContent = message;
+    let timeout;
+    const remove = () => {
+      clearTimeout(timeout);
+      if (notices.get(channel) === remove) notices.delete(channel);
+      item.remove();
+    };
+    notices.set(channel, remove);
     container.appendChild(item);
-    const close = () => { item.classList.add('removing'); setTimeout(() => item.remove(), 260); };
-    // Long messages stay long enough to be read. A tap closes any of them.
-    setTimeout(close, Math.min(12000, Math.max(3200, 1500 + String(message).length * 120)));
-    item.addEventListener('click', close);
+    const delay = Math.min(12000, Math.max(3200, 1500 + String(message).length * 120));
+    const schedule = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => {
+        item.classList.add('removing');
+        timeout = setTimeout(remove, 260);
+      }, delay);
+    };
+    item.addEventListener('focus', () => {
+      clearTimeout(timeout);
+      item.classList.remove('removing');
+    });
+    item.addEventListener('blur', schedule);
+    item.addEventListener('click', remove);
+    schedule();
   }
+  toast.dismiss = channel => notices.get(channel)?.();
+  toast.clear = () => { for (const remove of notices.values()) remove(); };
+  window.addEventListener('pagehide', toast.clear);
 
   // The on-screen keyboard covers the page without resizing it. Its height is
   // passed on so that dialogs and messages stay above it.

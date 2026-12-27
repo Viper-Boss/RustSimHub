@@ -361,14 +361,16 @@ function bindMobileData(view) {
     toggle.title = pending ? '正在等待设备确认' : !sample ? reason || '当前无法控制蜂窝数据' :
       sample.enabled ? '关闭蜂窝数据' : '开启蜂窝数据';
   }
-  function finish(message) {
+  function finish(message, applied = false) {
     clearTimeout(pending?.timer);
     pending = null;
     paint();
-    if (message) view.toast(message,'info');
+    if (applied) view.toast(message,'success','mobile-status');
+    else if (message) view.toast(message,'info');
   }
   async function submit(enabled, confirmation, version) {
     if (pending || !sample || sample.version !== version || sample.enabled === enabled) return;
+    view.toast.dismiss?.('mobile-status');
     const job = pending = {epoch:view.viewEpoch, enabled};
     cancel();
     paint();
@@ -444,8 +446,9 @@ function bindMobileData(view) {
     if (dialog && (dialog.info ? dialog.info !== reason : sample?.version !== dialog.version || sample.enabled)) cancel();
     if (pending && !view.current(pending.epoch)) finish();
     if (pending?.id && data?.request_id === pending.id && ['applied','rejected','unknown'].includes(data.state)) {
-      finish(data.state === 'applied' && data.enabled === pending.enabled ?
-        (data.enabled ? '蜂窝数据已开启' : '蜂窝数据已关闭') : '操作未确认，请核对当前数据状态');
+      if (data.state === 'applied' && data.enabled === pending.enabled)
+        finish(data.enabled ? '蜂窝数据已开启' : '蜂窝数据已关闭', true);
+      else finish('操作未确认，请核对当前数据状态');
     }
     paint();
   };
@@ -964,6 +967,8 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.copyNotice = null;
+      this.toast?.clear?.();
       this.closeModal('finderModal');
       this.deviceBadge.reset();
       this.showRinging(null);
@@ -1760,6 +1765,8 @@ export class DeviceIntegration {
 
   async afterLogin() {
     const epoch = ++this.viewEpoch;
+    this.copyNotice = null;
+    this.toast?.clear?.();
     this.real = true;
     this.deviceBadge.reset();
     void this.recorder?.load();
@@ -2115,6 +2122,11 @@ export class DeviceIntegration {
   stopPolling() { this.pollGeneration = (this.pollGeneration || 0) + 1; clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
 
   onPage(page) {
+    if (this.activePage !== page) {
+      this.copyNotice = null;
+      this.toast?.dismiss?.('clipboard');
+      this.toast?.dismiss?.('mobile-status');
+    }
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
       this.recordsViewEpoch++;
       this.records.reset();
@@ -5470,5 +5482,16 @@ export class DeviceIntegration {
     return (await this.usageRequest).clone();
   }
 
-  async copyText(value, message) { try { await navigator.clipboard.writeText(value); this.toast(message); } catch { this.toast('复制失败，请手动选择文本', 'info'); } }
+  async copyText(value, message) {
+    const ticket = this.copyNotice = {};
+    this.toast.dismiss?.('clipboard');
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch { /* The browser may require manual selection. */ }
+    if (ticket !== this.copyNotice) return;
+    this.copyNotice = null;
+    this.toast(copied ? message : '复制失败，请手动选择文本', copied ? 'success' : 'info', 'clipboard');
+  }
 }

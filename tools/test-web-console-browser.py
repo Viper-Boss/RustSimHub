@@ -445,11 +445,25 @@ def verify_comms_summary(page):
     page.locator('#page-overview.active').wait_for()
     page.locator('[data-summary="otp"]').click()
     assert page.locator('#recentMessages [data-otp]').text_content()=='482610'
+    # Copy once, then let an older clipboard request finish after changing page.
+    page.evaluate("""() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{
+        writeText:() => window.holdCopy ? new Promise(r => {window.finishCopy=r}) : Promise.resolve()
+    }})""")
+    notice=page.locator('#toastContainer').get_by_text('验证码已复制',exact=True)
+    otp=page.locator('#recentMessages [data-otp]')
+    otp.click()
+    expect(notice).to_be_visible()
+    page.evaluate('window.holdCopy=true')
+    otp.click()
+    page.wait_for_function("() => typeof window.finishCopy === 'function'")
+    assert notice.count()==0
     page.locator('[data-summary="call"]').click()
     assert page.locator('#recentMessages [data-summary-call]').count()==3
     assert page.locator('#summaryLink').get_attribute('href')=='#phone'
     page.locator('#recentMessages [data-summary-call]').first.click()
     page.locator('#page-phone.active').wait_for()
+    page.evaluate('window.finishCopy();delete navigator.clipboard;delete window.holdCopy;delete window.finishCopy')
+    assert notice.count()==0
     page.locator('#callDetailOutput').get_by_text('0100000000',exact=False).wait_for()
     page.locator('#callDetailClose').click()
     page.evaluate("location.hash='messages'")
@@ -624,6 +638,11 @@ def verify_otp_inbox(page, width):
     page.evaluate("() => Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text => {window.copiedOtp=text}}})")
     code.click()
     assert page.evaluate('window.copiedOtp')=='410036'
+    code.click()
+    notice=page.locator('#toastContainer').get_by_role('button',name='验证码已复制',exact=True)
+    expect(notice).to_have_count(1)
+    notice.press('Enter')
+    assert notice.count()==0
     page.evaluate('delete navigator.clipboard; delete window.copiedOtp')
     page.locator('#moreOtpMessages').click()
     page.wait_for_function("()=>document.querySelectorAll('#smsOtpList [data-otp]').length===18")
@@ -1882,10 +1901,18 @@ def verify_topbar_device(page, width):
 
     def refresh(mode, expected):
         fixture(mode)
-        click(page,'refreshButton')
-        page.wait_for_function(
-            "state => document.querySelector('#deviceTopbar').dataset.dataState === state",
-            arg=expected)
+        # A line reply may momentarily reuse the preceding sample. A missing
+        # diagnostics response also clears the bar before the basic reply.
+        # Observe *this* refresh from synchronous start through both reads.
+        assert page.locator('#refreshButton').evaluate("""button => {
+            button.click();
+            return document.querySelector('#syncTime').textContent === '更新中…';
+        }""")
+        page.wait_for_function("""() => {
+            const sync = document.querySelector('#syncTime').textContent;
+            return sync.startsWith('刚刚') || sync.endsWith('更新失败');
+        }""")
+        assert page.locator('#deviceTopbar').get_attribute('data-data-state') == expected, mode
 
     refresh('topbar-active','on')
     expect(number).to_have_text('+12025550123')
@@ -2015,6 +2042,8 @@ def verify_topbar_device(page, width):
     expect(modal).to_be_hidden()
     expect(switch).to_have_attribute('aria-checked','true')
     expect(rates).to_be_visible()
+    notices = page.locator('#toastContainer')
+    expect(notices.get_by_text('蜂窝数据已开启', exact=True)).to_be_visible()
     assert control_ops().count('set_mobile_data') == 1
     assert 'prepare_mobile_data' in control_ops()
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), width
@@ -2024,6 +2053,9 @@ def verify_topbar_device(page, width):
     expect(modal).to_be_hidden()
     expect(switch).to_have_attribute('aria-checked','false')
     expect(rates).to_be_hidden()
+    expect(notices.get_by_text('蜂窝数据已关闭', exact=True)).to_be_visible()
+    # Inspect immediately. Waiting for auto-dismiss would mask the regression.
+    assert not notices.get_by_text('蜂窝数据已开启', exact=True).count()
     assert control_ops()[-2:] == ['set_mobile_data','set_mobile_data']
     fixture('ready')
     click(page,'refreshButton')
@@ -3150,6 +3182,7 @@ def verify_workspace(browser):
                     page.evaluate('window.diagnosticClipboardDenied = true')
                     page.locator('#diagnosticsCopy').click()
                     page.locator('#toastContainer').get_by_text('复制失败，请手动选择文本').wait_for()
+                    assert not page.locator('#toastContainer').get_by_text('脱敏诊断已复制').count()
                     assert preview.is_visible() and json.loads(preview.text_content())==report
                     page.evaluate('delete navigator.clipboard; delete window.diagnosticClipboardDenied; delete window.copiedDiagnostic')
                     page.locator('#diagnosticsReport summary').click()

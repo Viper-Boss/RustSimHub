@@ -49,6 +49,8 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   const devices=[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}];
   if(mode==='topbar-basic-down')devices.push({kind:'cellular',managed:true,state:30,local_ipv4:[]});
   if(mode==='topbar-basic-ambiguous')devices.push({kind:'cellular',managed:true,state:100,local_ipv4:['10.0.0.3']});
+  // Make the intermediate "unknown" state observable before the fallback arrives.
+  if(mode.startsWith('topbar-basic-'))await new Promise(resolve=>setTimeout(resolve,120));
   return {schema:1,control_api:false,hardware_mutations:false,devices};
  }
  case 'sms_management_status':return {available:mode!=='records-otp-expired'&&(mode==='sms-management'||mode.startsWith('records')),otp_folder_api:mode.startsWith('records-otp')};
