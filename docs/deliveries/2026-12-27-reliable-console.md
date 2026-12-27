@@ -72,6 +72,16 @@ python3 -m unittest discover -s tools/progress -p 'test_*.py'
 
 使用上文两条带 `--ignored` 的网络命令重新验证，NetworkManager 的保存与过期版本拒绝测试通过，dnsmasq 四组场景全部通过。没有关闭静态分析规则或跳过测试。
 
+## 手机搜索与同址换机
+
+固件代码最终复验提交为 [8ae4ef17](https://github.com/Viper-Boss/RustSimHub/commit/8ae4ef172f479ff32dedabfeb0d2c5fffa9d45be)。10:14 至 10:26 UTC 增补约 12 分钟的界面检查和两台隔离实例的启动测试。
+
+- 手机输入法遮住部分视口时，导航栏临时随内容滚动。原先选择搜索结果可能比键盘收起更早，卡片停在距离顶部约 18 像素的位置，标题被恢复固定的 63 像素导航栏遮挡。已按实测栏高预留空间。修复前的浏览器断言失败，修改后跨页搜索和同页跳转均通过。复验入口为 `RSH_FIND_ONLY=1 RSH_WORKSPACE_WIDTHS=390,320,760,960,1440,2400 node tools/test-web-console-browser.mjs`。另在本机按 7 组窗口和键盘状态、3 档字号、6 个目标检查 126 次定位，并在 4 种宽度逐项核对 40 个入口。输入法遮挡用浏览器可视区变化模拟。
+- 全量 Rust 2,241 项通过、44 项默认忽略，格式和严格 Clippy 通过。浏览器 142 组通过，重新编译 8 个 ARM64 程序并核对 50 个内嵌 HTML、JS、CSS 资源。重新执行 ARM64 QEMU 检查，96 项通过、5 项默认忽略。
+- 新增 [ARM64 控制台隔离测试](../../tools/test-arm-console-isolated.py)。在普通 Linux 账户下准备 Bubblewrap、QEMU 用户态运行器和 `/usr/aarch64-linux-gnu`。运行 `python3 -IB tools/test-arm-console-isolated.py /path/to/unpacked-programs`，指定目录中应有同一源码摘要的 `rustsimhub-core`、`rustsimhub-edge` 和 `simhubctl` 三个常规文件。使用内置网页源码与当前工作树一致的构建。
+- 工具以只读方式映射指定程序和工作台源码，使用单独的回环网络和临时文件系统。首次生成两套独立的设备身份和临时管理客户端。用真实 CLI 完成挑战登录，验证 HTTPS 证书、首页和其余 18 个工作台资源。A 保存名称后，过期修改被拒绝。B 接替同一地址时拒绝 A 的会话且不继承名称。A 重启后拒绝旧会话，重新登录仍可读回名称并清除。两轮均通过。另用旧 CLI 混入新构建作为负对照，在初始化前正确拒绝。
+- 这里验证的是独立进程和临时客户端。没有加载实体无线设备、接通蜂窝语音、签发升级包或执行整机断电。网页密码输入和主题切换由浏览器模拟接口测试单独覆盖。
+
 ## 下一次实机验收
 
 首轮从 06:16 到 09:43 UTC 约 3 小时 27 分钟，包含合并、开发、并行编译及离线验证。仅在活动记录追加证据，未修改成员分工、既有完成项或里程碑权重。尚未验证以下四项。

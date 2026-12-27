@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-27T10:10:58.506418+00:00",
+  "updated_at": "2026-12-27T10:26:19.816636+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -7256,6 +7256,18 @@
       "detail": "收紧模拟网络的测试条件。随机临时密码保留检查及 USB 主备 DNS 四组下发复验通过。仅隔离测试，实机验收待进行。",
       "task_ids": [
         "NET-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T10:26:19.816636+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "手机键盘收起后保留导航栏高度，已核对 40 个搜索入口。两个临时 ARM64 实例在同一地址先后启动，HTTPS、标识隔离和重启后读回两轮通过。实机验收待进行。",
+      "task_ids": [
+        "WEB-03"
       ],
       "evidence": [
         "docs/deliveries/2026-12-27-reliable-console.md"
