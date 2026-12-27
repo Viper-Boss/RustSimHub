@@ -540,6 +540,88 @@ async fn sip_profile_policy_suppresses_signalling_and_rejects_outbound_on_local_
 }
 
 #[tokio::test]
+async fn sip_account_refresh_keeps_two_registered_phones_and_removes_the_changed_contact() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut config = json!({"generation":"a".repeat(32),"passwords":["1".repeat(24),"2".repeat(24),"3".repeat(24)],"ring":7,"outbound":7});
+    let mut server = Server::new(
+        app(dir.path().join("unused")),
+        sock,
+        0xff000000,
+        config.clone(),
+    )
+    .unwrap();
+    async fn register(
+        server: &mut Server,
+        phone: &UdpSocket,
+        extension: u16,
+        password: &str,
+        code: u16,
+    ) {
+        let receive = async {
+            for _ in 0..2 {
+                let p = read(&server.sock).await;
+                server.packet(p).await;
+            }
+        };
+        let send = async {
+            login(phone, extension, password, "REGISTER", "").await;
+            assert_eq!(read(phone).await.code, code);
+        };
+        tokio::join!(receive, send);
+    }
+    let mut phones = vec![];
+    for i in 0..3u8 {
+        let phone = socket(Ipv4Addr::new(127, 0, 0, i + 2), 0).unwrap();
+        phone.connect(addr).await.unwrap();
+        register(
+            &mut server,
+            &phone,
+            201 + u16::from(i),
+            &(i + 1).to_string().repeat(24),
+            200,
+        )
+        .await;
+        phones.push(phone);
+    }
+    assert_eq!(server.phones.len(), 3);
+    assert!(server.replace_accounts(&config).is_none());
+    config["generation"] = json!("b".repeat(32));
+    config["passwords"][1] = json!("x");
+    assert!(server.replace_accounts(&config).is_none());
+    assert_eq!(server.phones.len(), 3);
+    config["passwords"][1] = json!("4".repeat(24));
+    server.replace_accounts(&config).unwrap();
+    assert_eq!(server.phones.len(), 2);
+    assert!(server.cache.is_empty() && server.challenges.is_empty());
+    assert!(!server.phones.contains_key(&202));
+    register(&mut server, &phones[1], 202, &"2".repeat(24), 401).await;
+    assert!(!server.phones.contains_key(&202));
+    server.ring("ring-kept", "12345").await;
+    assert_eq!(read(&phones[0]).await.method, "INVITE");
+    assert_eq!(read(&phones[2]).await.method, "INVITE");
+    assert_eq!(server.call.as_ref().unwrap().legs.len(), 2);
+    assert!(
+        timeout(Duration::from_millis(80), phones[1].recv(&mut [0; 1200]))
+            .await
+            .is_err()
+    );
+    config["generation"] = json!("c".repeat(32));
+    assert!(server.replace_accounts(&config).is_none());
+    server.call.take();
+    register(&mut server, &phones[1], 202, &"4".repeat(24), 200).await;
+    assert_eq!(server.phones.len(), 3);
+    config["passwords"].as_array_mut().unwrap().truncate(1);
+    config["ring"] = json!(1);
+    config["outbound"] = json!(0);
+    server.replace_accounts(&config).unwrap();
+    assert_eq!(server.phones.len(), 1);
+    assert!(server.phones.contains_key(&201));
+    assert_eq!(server.routes.outbound, 0);
+}
+
+#[tokio::test]
 async fn sip_pcm_exit_keeps_other_registrations_and_sends_one_bye() {
     let dir = tempfile::tempdir().unwrap();
     let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();

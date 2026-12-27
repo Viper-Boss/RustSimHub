@@ -1367,7 +1367,7 @@ def verify_finder(page, width):
     page.locator('#page-settings.active .finder-highlight #checkUpdate').wait_for()
     assert not page.locator('#firmwareModal').is_visible()
     assert '本地未匹配' not in page.url
-    assert not any(c['op'] in ['sip_configure','sip_set_lines','call_dial','call_dtmf','usb_share_set','update_install']
+    assert not any(c['op'] in ['sip_configure','sip_set_lines','sip_edit_accounts','call_dial','call_dtmf','usb_share_set','update_install']
                    for c in fixture()['calls'][before:])
     print('PASS finder routes, focus, theme, keyboard, no action or query replay', width)
 
@@ -1556,6 +1556,69 @@ def verify_sip_phones(page,width):
     expect(page.locator('#sip-phones')).to_have_text('未开启')
     assert operations('sip_configure')==baseline+2
     print('PASS SIP registration, secret removal, permissions, stale edit, lost ACK, busy, legacy and disable',width)
+    fixture('sip-edit')
+    page.locator('#sip-read').click()
+    expect(page.locator('#sip-read')).to_be_enabled()
+    base=operations('sip_edit_accounts')
+    create,reset,choose,number,secret,drawer=[page.locator('#sip-'+x) for x in ('create','reset','target','count','secrets','maintenance')]
+    def open_drawer():
+        if not drawer.evaluate('e=>e.open'):
+            drawer.locator('summary').click()
+    def agree(button):
+        page.once('dialog',lambda d:d.accept())
+        button.click()
+        expect(page.locator('#sip-read')).to_be_enabled()
+    number.select_option('1')
+    agree(create)
+    expect(secret).to_have_text('201  '+'1'*24)
+    expect(lines).to_have_count(1)
+    page.locator('#sip-hide').click()
+    open_drawer()
+    expect(create).to_be_disabled()
+    number.select_option('3')
+    expect(page.locator('#sip-count-note')).to_contain_text('202、203')
+    agree(create)
+    expect(lines).to_have_count(3)
+    expect(secret).to_contain_text('202  '+'2'*24)
+    assert '201' not in secret.text_content()
+    page.locator('#sip-hide').click()
+    open_drawer()
+    expect(reset).to_be_disabled()
+    choose.select_option('202')
+    assert drawer.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    drawer.screenshot(path=str(Path('.local/workspace-console')/f'sip-accounts-{width}.png'),animations='disabled')
+    page.once('dialog',lambda d:d.dismiss())
+    reset.click()
+    assert operations('sip_edit_accounts')==base+2
+    agree(reset)
+    expect(secret).to_have_text('202  '+'2'*24)
+    page.locator('#sip-hide').click()
+    for mode,part in [('sip-edit-stale','其他页面'),('sip-edit-busy','设备正忙'),('sip-edit-lost','不会重复提交')]:
+        fixture(mode)
+        open_drawer()
+        choose.select_option('203')
+        agree(reset)
+        expect(state).to_contain_text(part)
+        assert not secret.text_content()
+    assert operations('sip_edit_accounts')==base+6
+    fixture('sip-edit')
+    open_drawer()
+    number.select_option('2')
+    agree(create)
+    expect(lines).to_have_count(2)
+    assert not secret.text_content()
+    open_drawer()
+    choose.select_option('all')
+    agree(reset)
+    expect(secret).to_contain_text('201  '+'1'*24)
+    assert '203' not in secret.text_content()
+    open_drawer()
+    agree(page.locator('#sip-off'))
+    expect(page.locator('#sip-phones')).to_have_text('未开启')
+    assert not secret.text_content()
+    assert operations('sip_edit_accounts')==base+9 and operations('sip_configure')==baseline+2
+    fixture('ready')
+    print('PASS SIP add/remove, single reset, selective secrets, cancellation and no retransmit',width)
 
 
 def verify_device_health(page):

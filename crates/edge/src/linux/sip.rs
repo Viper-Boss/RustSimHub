@@ -699,6 +699,45 @@ impl Server {
         }
         self.call = Some(c)
     }
+    // Core replaces the private generation on account edits. Accept the
+    // replacement only while idle, and keep a registration only when that
+    // exact extension still has the same credentials.
+    fn replace_accounts(&mut self, config: &Value) -> Option<()> {
+        if self.call.is_some() || config.get("live").is_some() {
+            return None;
+        }
+        let generation = config["generation"].as_str()?;
+        let hex = |s: &str, len| {
+            s.len() == len
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if !hex(generation, 32) || generation == self.generation {
+            return None;
+        }
+        let raw = config["passwords"].as_array()?;
+        let routes = Routes::read(config, raw.len())?;
+        let passwords = raw
+            .iter()
+            .map(|v| v.as_str().filter(|s| hex(s, 24)).map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?;
+        self.phones.retain(|ext, _| {
+            let i = usize::from(ext.saturating_sub(201));
+            (201..=203).contains(ext)
+                && self
+                    .passwords
+                    .get(i)
+                    .is_some_and(|old| passwords.get(i) == Some(old))
+        });
+        self.challenges.clear();
+        self.cache.clear();
+        self.passwords = passwords;
+        self.generation = generation.to_owned();
+        self.routes = routes;
+        self.last_ok = Instant::now();
+        Some(())
+    }
+
     async fn tick(&mut self) -> bool {
         let now = Instant::now();
         self.cleanup.retain(|r| r.until > now);
@@ -725,6 +764,9 @@ impl Server {
         };
         if status["unknown"] == true {
             return self.call.is_none() || self.last_ok.elapsed() < Duration::from_secs(3);
+        }
+        if status.get("generation").is_some() {
+            return self.replace_accounts(&status).is_some();
         }
         if !status["live"].is_array() {
             return false;

@@ -10,6 +10,8 @@ import './test-web-sip-phones.mjs';
 import './test-web-device-health.mjs';
 import './test-web-feature-finder.mjs';
 import './test-web-device-badge.mjs';
+import './test-web-usb-share.mjs';
+import './test-web-auto-update.mjs';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
@@ -274,7 +276,25 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   if(mode==='sip-denied')return {error:'denied'};
   const count=consoleData.sipCount||0, mask=(1<<count)-1;
   const policy=!count||mode==='sip-legacy'?null:{revision:consoleData.sipRevision,lines:consoleData.sipLines};
-  return {count,registered:5&mask,address:count?'192.168.1.49':null,policy};
+  return {count,registered:5&mask,address:count?'192.168.1.49':null,policy,account_edits:mode.startsWith('sip-edit')};
+ }
+ case 'sip_edit_accounts': {
+  assert.ok(mode.startsWith('sip-edit'));
+  const old=consoleData.sipCount||0;
+  assert.equal(c.revision,old?consoleData.sipRevision:'');
+  if (mode==='sip-edit-stale') return {outcome:'stale'};
+  if (mode==='sip-edit-busy') return {error:'busy'};
+  const edit=c.change;
+  const count=edit.action==='set_count'?edit.count:old;
+  assert.ok(Number.isInteger(count) && count>=0 && count<=3);
+  const lines=Array.from({length:count},(_,i)=>consoleData.sipLines?.[i]||{extension:201+i,label:'',ring:true,outbound:true});
+  const issued=lines.filter((line,i)=>i>=old||edit.action==='reset_all'||line.extension===edit.extension)
+    .map(l=>({extension:l.extension,password:String(l.extension-200).repeat(24)}));
+  consoleData.sipLines=lines;
+  consoleData.sipCount=count;
+  consoleData.sipRevision=count?(c.revision[0]==='d'?'e':'d').repeat(32):null;
+  if (mode==='sip-edit-lost') return {error:'busy'};
+  return {outcome:'saved',revision:consoleData.sipRevision,issued,count};
  }
  case 'sip_configure':
   assert.ok([0,1,2,3].includes(c.count));

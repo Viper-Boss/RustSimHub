@@ -2049,6 +2049,19 @@ a.performance-tile:hover { border-color:var(--tone) }
 .sip-configure label { flex:1 0 150px; margin:0; min-width:0; }
 .sip-configure select { width:100%; min-height:44px; }
 .sip-configure .button { min-height:44px; }
+#sip-rotate { margin:.85rem 0 1rem; padding-bottom:.9rem; border-bottom:1px solid var(--border) }
+#sip-rotate .sip-configure { margin-bottom:.5rem }
+#sip-rotate p, #sip-count-note { margin:0; font-size:.83rem; line-height:1.55; color:var(--text-2) }
+#sip-maintenance #sip-target { text-overflow:ellipsis; min-width:0; max-width:100% }
+#sip-maintenance select { max-width:100% }
+#sip-maintenance .field-label { max-width:none }
+#sip-rotate .sip-configure { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:end }
+#sip-rotate .button { padding-inline:1rem }
+@container desk-phones (max-width:380px) {
+  #sip-rotate .sip-configure { grid-template-columns:minmax(0,1fr) }
+}
+#sip-keys { scroll-margin-block:5rem }
+#sip-keys:focus-visible { outline:2px solid var(--lime); outline-offset:3px }
 #sip-off { color:var(--red); }
 .sip-card .sip-safety { display:flex; gap:7px; align-items:flex-start; font-size:var(--font-caption); margin-bottom:0; }
 .sip-safety .i { width:16px; height:16px; flex:none; margin-top:2px; }

@@ -1940,6 +1940,180 @@ async fn sip_room_policy_retains_credentials_and_fences_stale_edits_and_calls() 
 }
 
 #[tokio::test]
+async fn sip_password_updates_cannot_restore_a_revoked_gateway() {
+    use rustsimhub_wire::SipAccountChange::{ResetPassword, SetCount};
+    let f = fixture();
+    let s = sip::Phones::open(&f.state, f.calls.clone()).unwrap();
+    let edit = |revision: &str, change| AuthCommand::SipEditAccounts {
+        token: f.owner.clone(),
+        revision: revision.into(),
+        change,
+    };
+    let initialized = s.run(&f.auth, edit("", SetCount { count: 2 })).unwrap();
+    let rev = initialized["revision"].as_str().unwrap();
+    let config = f.state.join("sip.json");
+    let original = std::fs::read(&config).unwrap();
+    let state: Value = serde_json::from_slice(&original).unwrap();
+    let seed: [u8; 32] = serde_json::from_value(state["seed"].clone()).unwrap();
+    let key = Auth::gateway_public_key(&seed);
+    f.auth.lock().unwrap().revoke(&f.owner, key).unwrap();
+    assert!(s
+        .run(&f.auth, edit(rev, ResetPassword { extension: 201 }))
+        .is_err());
+    assert!(s.run(&f.auth, edit(rev, SetCount { count: 3 })).is_err());
+    assert!(s
+        .run(
+            &f.auth,
+            AuthCommand::SipConfigure {
+                token: f.owner.clone(),
+                count: 1
+            }
+        )
+        .is_err());
+    assert!(f.auth.lock().unwrap().current_principal(key).is_err());
+    assert!(std::fs::read(&config).unwrap() == original);
+    let disabled = s.run(&f.auth, edit(rev, SetCount { count: 0 })).unwrap();
+    assert_eq!(disabled["count"], 0);
+    let reopened = sip::Phones::open(&f.state, f.calls.clone()).unwrap();
+    let status = reopened
+        .run(
+            &f.auth,
+            AuthCommand::SipStatus {
+                token: f.owner.clone(),
+            },
+        )
+        .unwrap();
+    assert_eq!(status["count"], 0);
+    assert!(reopened
+        .run(&f.auth, edit("", SetCount { count: 1 }))
+        .is_ok());
+    assert!(f.auth.lock().unwrap().current_principal(key).is_err());
+}
+
+#[tokio::test]
+async fn sip_edit_accounts_returns_only_new_credentials_and_fences_late_edits() {
+    use rustsimhub_wire::SipAccountChange::{ResetAll, ResetPassword, SetCount};
+    let f = fixture();
+    let open = || sip::Phones::open(&f.state, f.calls.clone()).unwrap();
+    let s = open();
+    let edit = |revision: &str, change| AuthCommand::SipEditAccounts {
+        token: f.owner.clone(),
+        revision: revision.into(),
+        change,
+    };
+    let status = || AuthCommand::SipStatus {
+        token: f.owner.clone(),
+    };
+    let poll = || AuthCommand::SipAgent {
+        generation: String::new(),
+        address: String::new(),
+        registered: 0,
+        extension: 0,
+        action: "poll".into(),
+        call: String::new(),
+        value: "lines-v1".into(),
+    };
+    let blocked = f.state.join("sip.json.new");
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(s.run(&f.auth, edit("", SetCount { count: 1 })).is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    assert_eq!(s.run(&f.auth, status()).unwrap()["count"], 0);
+    let first = s.run(&f.auth, edit("", SetCount { count: 1 })).unwrap();
+    assert_eq!(first["issued"].as_array().unwrap().len(), 1);
+    let password = first["issued"][0]["password"].as_str().unwrap();
+    assert_eq!(password.len(), 24);
+    let rev = first["revision"].as_str().unwrap();
+    assert!(s
+        .run(&f.auth, edit(rev, ResetPassword { extension: 202 }))
+        .is_err());
+    assert_eq!(
+        s.run(&f.auth, edit("", SetCount { count: 2 })).unwrap(),
+        json!({"outcome":"stale"})
+    );
+    let lines = vec![rustsimhub_wire::SipLine {
+        extension: 201,
+        label: "客厅".into(),
+        ring: true,
+        outbound: false,
+    }];
+    s.run(
+        &f.auth,
+        AuthCommand::SipSetLines {
+            token: f.owner.clone(),
+            revision: rev.to_owned(),
+            lines: lines.clone(),
+        },
+    )
+    .unwrap();
+    let observed = s.run(&f.auth, status()).unwrap();
+    let rev = observed["policy"]["revision"].as_str().unwrap();
+    assert!(observed["account_edits"] == true && !observed.to_string().contains(password));
+    let added = s.run(&f.auth, edit(rev, SetCount { count: 3 })).unwrap();
+    assert!(!added.to_string().contains(password) && added.get("passwords").is_none());
+    let new = added["issued"].as_array().unwrap();
+    assert_eq!(new.len(), 2);
+    assert_eq!(new[0]["extension"], 202);
+    assert_eq!(new[1]["extension"], 203);
+    let before = s.run(&f.auth, poll()).unwrap();
+    let version = added["revision"].as_str().unwrap();
+    let reset = || edit(version, ResetPassword { extension: 202 });
+    let mut denied = reset();
+    if let AuthCommand::SipEditAccounts { token, .. } = &mut denied {
+        *token = "0".repeat(64)
+    }
+    assert!(s.run(&f.auth, denied).is_err());
+    f.calls.with(|m| m.unavailable = true);
+    assert!(s.run(&f.auth, reset()).is_err());
+    f.calls.with(|m| m.unavailable = false);
+    std::fs::create_dir(&blocked).unwrap();
+    assert!(s.run(&f.auth, reset()).is_err());
+    std::fs::remove_dir(&blocked).unwrap();
+    assert!(s.run(&f.auth, poll()).unwrap() == before);
+    let result = s.run(&f.auth, reset()).unwrap();
+    assert_eq!(result["issued"].as_array().unwrap().len(), 1);
+    assert_eq!(result["issued"][0]["extension"], 202);
+    assert_eq!(s.run(&f.auth, reset()).unwrap(), json!({"outcome":"stale"}));
+    let s = open();
+    let after = s.run(&f.auth, poll()).unwrap();
+    assert!(before["generation"] != after["generation"]);
+    for i in 0..3 {
+        assert!(!result
+            .to_string()
+            .contains(before["passwords"][i].as_str().unwrap()));
+        assert_eq!(before["passwords"][i] == after["passwords"][i], i != 1);
+    }
+    assert!(after["passwords"][1] == result["issued"][0]["password"]);
+    assert!(after["passwords"][0] == password);
+    let v = result["revision"].as_str().unwrap();
+    assert_eq!(
+        s.run(&f.auth, edit(v, SetCount { count: 3 })).unwrap(),
+        json!({"outcome":"unchanged"})
+    );
+    let fewer = s.run(&f.auth, edit(v, SetCount { count: 1 })).unwrap();
+    assert_eq!(fewer["issued"], json!([]));
+    assert_eq!(
+        s.run(&f.auth, status()).unwrap()["policy"]["lines"],
+        json!(lines)
+    );
+    let rotated = s
+        .run(
+            &f.auth,
+            edit(fewer["revision"].as_str().unwrap(), ResetAll {}),
+        )
+        .unwrap();
+    assert_eq!(rotated["issued"].as_array().unwrap().len(), 1);
+    assert!(rotated["issued"][0]["password"] != password);
+    let v = rotated["revision"].as_str().unwrap();
+    f.calls.ring("call-1");
+    assert!(s.run(&f.auth, edit(v, SetCount { count: 0 })).is_err());
+    assert!(s.run(&f.auth, edit(v, ResetAll {})).is_err());
+    assert!(s
+        .run(&f.auth, edit(v, ResetPassword { extension: 201 }))
+        .is_err());
+    assert_eq!(s.run(&f.auth, status()).unwrap()["policy"]["revision"], v);
+}
+
+#[tokio::test]
 async fn sip_legacy_without_policy_is_read_without_rewrite_and_null_or_corrupt_policy_fails_closed()
 {
     let f = fixture();

@@ -1,7 +1,7 @@
 //! Local desk phones share the cellular call arbiter, never an owner bearer.
 use super::*;
 use rustsimhub_airsim::Backend;
-use rustsimhub_wire::SipLine;
+use rustsimhub_wire::{SipAccountChange, SipLine};
 use std::time::Instant;
 
 #[derive(Serialize, Deserialize)]
@@ -52,6 +52,12 @@ struct Config {
     passwords: Vec<String>,
     #[serde(default, deserialize_with = "policy_field")]
     policy: Option<Policy>,
+}
+enum PasswordEdit {
+    Legacy,
+    NewOnly,
+    One(u16),
+    All,
 }
 #[derive(Default)]
 struct Runtime {
@@ -104,6 +110,137 @@ impl Phones {
             })),
         })
     }
+    fn require_idle(&self, token: &str) -> Result<(), Error> {
+        // Do not hold Auth while calling the call controller. Its catalogue
+        // includes incoming calls that have not yet acquired a lease.
+        let status = self
+            .calls
+            .request(
+                &tokio::runtime::Handle::current(),
+                AuthCommand::CallStatus {
+                    token: token.to_owned(),
+                },
+            )
+            .map_err(|_| Error::Busy)?;
+        if status["available"] != true
+            || !status["live_calls"].as_array().is_some_and(Vec::is_empty)
+        {
+            return Err(Error::Busy);
+        }
+        Ok(())
+    }
+
+    fn provision(
+        &self,
+        auth: &Arc<Mutex<Auth>>,
+        state: &mut Runtime,
+        token: &str,
+        count: u8,
+        edit: PasswordEdit,
+    ) -> Result<Value, Error> {
+        if count > 3 {
+            return Err(Error::InvalidInput);
+        }
+        auth.try_lock()
+            .map_err(|_| Error::Busy)?
+            .recent_owner(token)?;
+        if state.book.lease.is_some() {
+            return Err(Error::Busy);
+        }
+        let previous = state.config.as_ref();
+        if previous.is_some() {
+            self.require_idle(token)?;
+        }
+        let mut a = auth.try_lock().map_err(|_| Error::Busy)?;
+        a.recent_owner(token)?;
+        let mut issued = Vec::new();
+        let next = if count == 0 {
+            None
+        } else {
+            let mut passwords = Vec::with_capacity(count.into());
+            for i in 0..usize::from(count) {
+                let extension = 201 + i as u16;
+                let keep = match edit {
+                    PasswordEdit::NewOnly => true,
+                    PasswordEdit::One(id) => id != extension,
+                    PasswordEdit::All | PasswordEdit::Legacy => false,
+                };
+                if let Some(old) = previous.and_then(|c| c.passwords.get(i)).filter(|_| keep) {
+                    passwords.push(old.clone());
+                } else {
+                    let password = hex(&random::<12>()?);
+                    if !matches!(edit, PasswordEdit::Legacy) {
+                        issued.push(json!({"extension":extension,"password":password}));
+                    }
+                    passwords.push(password);
+                }
+            }
+            Some(Config {
+                seed: if let Some(old) = previous {
+                    old.seed
+                } else {
+                    random()?
+                },
+                generation: hex(&random::<16>()?),
+                passwords,
+                policy: Some(Policy::provision(
+                    count,
+                    previous.and_then(|c| c.policy.as_ref()),
+                )?),
+            })
+        };
+        let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Error::Storage)?);
+        let mut granted = None;
+        if let Some(c) = &next {
+            let key = Auth::gateway_public_key(&c.seed);
+            if a.current_principal(key).is_err() {
+                // Changing a password must not undo an explicit revocation.
+                if previous.is_some() {
+                    return Err(Error::Forbidden);
+                }
+                a.approve_gateway_client(
+                    token,
+                    &c.seed,
+                    &[
+                        Scope::StatusRead,
+                        Scope::CallsRead,
+                        Scope::CallsControl,
+                        Scope::MediaUse,
+                    ],
+                )?;
+                granted = Some(key);
+            }
+        } else if let Some(c) = previous {
+            let key = Auth::gateway_public_key(&c.seed);
+            if a.current_principal(key).is_ok() {
+                a.revoke(token, key)?;
+            }
+        }
+        let revision = next
+            .as_ref()
+            .and_then(|c| c.policy.as_ref())
+            .map(|p| &p.revision);
+        let reply = if matches!(edit, PasswordEdit::Legacy) {
+            json!({"count":count,"passwords":next.as_ref().map(|c|&c.passwords),"revision":revision})
+        } else {
+            json!({"outcome":"saved","count":count,"issued":issued,"revision":revision})
+        };
+        let mut installed = false;
+        let result = replace_private(&self.path, &bytes, || {
+            installed = true;
+            *state = Runtime {
+                config: next,
+                ..Default::default()
+            }
+        });
+        if !installed {
+            if let Some(key) = granted {
+                a.revoke(token, key)?;
+            }
+        }
+        result?;
+        Ok(reply)
+    }
     pub(crate) fn run(
         &self,
         auth: &Arc<Mutex<Auth>>,
@@ -122,7 +259,7 @@ impl Phones {
                     .as_ref()
                     .filter(|r| r.0.elapsed() < Duration::from_secs(8));
                 Ok(
-                    json!({"count":count,"address":report.map(|r|&r.1),"registered":report.map_or(0,|r|r.2),
+                    json!({"account_edits":true,"count":count,"address":report.map(|r|&r.1),"registered":report.map_or(0,|r|r.2),
                         "policy":state.config.as_ref().and_then(|c|c.policy.as_ref())}),
                 )
             }
@@ -151,22 +288,7 @@ impl Phones {
                 if state.book.lease.is_some() {
                     return Err(Error::Busy);
                 }
-                // Do not hold Auth while calling the call controller. Its
-                // catalogue includes incoming calls that have no owner yet.
-                let status = self
-                    .calls
-                    .request(
-                        &tokio::runtime::Handle::current(),
-                        AuthCommand::CallStatus {
-                            token: token.clone(),
-                        },
-                    )
-                    .map_err(|_| Error::Busy)?;
-                if status["available"] != true
-                    || !status["live_calls"].as_array().is_some_and(Vec::is_empty)
-                {
-                    return Err(Error::Busy);
-                }
+                self.require_idle(&token)?;
                 let mut owner = auth.try_lock().map_err(|_| Error::Busy)?;
                 owner.recent_owner(&token)?;
                 let old = config.policy.replace(Policy {
@@ -188,61 +310,42 @@ impl Phones {
                 Ok(json!({"outcome":"saved"}))
             }
             AuthCommand::SipConfigure { token, count } => {
-                if count > 3 {
+                self.provision(auth, state, &token, count, PasswordEdit::Legacy)
+            }
+            AuthCommand::SipEditAccounts {
+                token,
+                revision,
+                change,
+            } => {
+                if !change.valid(&revision) {
                     return Err(Error::InvalidInput);
                 }
-                let mut a = auth.try_lock().map_err(|_| Error::Busy)?;
-                a.recent_owner(&token)?;
-                if state.book.lease.is_some() {
-                    return Err(Error::Busy);
-                }
-                let next = if count == 0 {
-                    None
-                } else {
-                    let passwords = (0..count)
-                        .map(|_| random::<12>().map(|b| hex(&b)))
-                        .collect::<Result<Vec<_>, _>>()?;
-                    Some(Config {
-                        seed: state.config.as_ref().map(|c| c.seed).unwrap_or(random()?),
-                        generation: hex(&random::<16>()?),
-                        passwords,
-                        policy: Some(Policy::provision(
-                            count,
-                            state.config.as_ref().and_then(|c| c.policy.as_ref()),
-                        )?),
-                    })
+                auth.try_lock()
+                    .map_err(|_| Error::Busy)?
+                    .recent_owner(&token)?;
+                let config = state.config.as_ref();
+                let seen = match config {
+                    Some(c) => c.policy.as_ref().ok_or(Error::Storage)?.revision.as_str(),
+                    None => "",
                 };
-                if let Some(c) = &next {
-                    if a.current_principal(Auth::gateway_public_key(&c.seed))
-                        .is_err()
-                    {
-                        a.approve_gateway_client(
-                            &token,
-                            &c.seed,
-                            &[
-                                Scope::StatusRead,
-                                Scope::CallsRead,
-                                Scope::CallsControl,
-                                Scope::MediaUse,
-                            ],
-                        )?;
-                    }
-                } else if let Some(c) = &state.config {
-                    let key = Auth::gateway_public_key(&c.seed);
-                    if a.current_principal(key).is_ok() {
-                        a.revoke(&token, key)?;
-                    }
+                if revision != seen {
+                    return Ok(json!({"outcome":"stale"}));
                 }
-                let bytes = Zeroizing::new(serde_json::to_vec(&next).map_err(|_| Error::Storage)?);
-                let reply = json!({"count":count,"passwords":next.as_ref().map(|c|&c.passwords),
-                    "revision":next.as_ref().and_then(|c|c.policy.as_ref()).map(|p|&p.revision)});
-                replace_private(&self.path, &bytes, || {
-                    *state = Runtime {
-                        config: next,
-                        ..Default::default()
+                let n = config.map_or(0, |c| c.passwords.len() as u8);
+                let (count, edit) = match change {
+                    SipAccountChange::SetCount { count } if count == n => {
+                        return Ok(json!({"outcome":"unchanged"}))
                     }
-                })?;
-                Ok(reply)
+                    SipAccountChange::SetCount { count } => (count, PasswordEdit::NewOnly),
+                    SipAccountChange::ResetPassword { extension }
+                        if extension <= 200 + u16::from(n) =>
+                    {
+                        (n, PasswordEdit::One(extension))
+                    }
+                    SipAccountChange::ResetPassword { .. } => return Err(Error::InvalidInput),
+                    SipAccountChange::ResetAll {} => (n, PasswordEdit::All),
+                };
+                self.provision(auth, state, &token, count, edit)
             }
             AuthCommand::SipAgent {
                 generation,

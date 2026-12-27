@@ -13,6 +13,11 @@ export function checkedSipStatus(value) {
       !Number.isInteger(registered) || registered < 0 || registered >= (1 << count) ||
       !(address === null || addressOk(address)) || (registered && !address)) throw Error();
   const result = {count,registered,address,policy:null};
+  if (value.account_edits !== undefined && typeof value.account_edits !== 'boolean') throw Error();
+  if (value.account_edits) {
+    if (count && !policy) throw Error();
+    result.account_edits = true;
+  }
   if (policy == null) return result; // Classic firmware still supports account management.
   if (!count || typeof policy.revision !== 'string' || !/^[0-9a-f]{32}$/.test(policy.revision) ||
       !Array.isArray(policy.lines) || policy.lines.length !== count) throw Error();
@@ -31,10 +36,22 @@ function secretText(reply, count) {
   return reply.passwords.map((p,i)=>String(201+i)+'  '+p).join('\n');
 }
 
+export function issuedText(reply, count, ids) {
+  if (reply?.outcome !== 'saved' || reply.count !== count ||
+      (count ? typeof reply.revision !== 'string' || !/^[0-9a-f]{32}$/.test(reply.revision) : reply.revision !== null) ||
+      !Array.isArray(reply.issued) || reply.issued.length !== ids.length) throw Error();
+  return reply.issued.map((row,i) => {
+    if (row?.extension !== ids[i] || typeof row.password !== 'string' || !/^[0-9a-f]{24}$/.test(row.password)) throw Error();
+    return ids[i]+'  '+row.password;
+  }).join('\n');
+}
+
 export function bindSipPhones({ $, auth, signedIn, busy }) {
   const el = name => $('sip-'+name);
   const state = el('state'), create = el('create'), off = el('off'), count = el('count');
   const refresh = el('read'), list = el('lines'), save = el('save'), maintenance = el('maintenance');
+  const target=el('target'), rotate=el('reset'), note=el('count-note');
+  let secretRevision;
   let epoch = 0, snapshot = null, pending = false, dirty = false, draft = [], timeout;
   function tell(text, tone='') {
     state.textContent = text;
@@ -42,14 +59,39 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
   }
   function hide() {
     clearTimeout(timeout);
+    secretRevision=undefined;
     el('secrets').textContent = '';
     el('keys').hidden = true;
+  }
+  function reveal(text, revision) {
+    hide();
+    if (!text) return;
+    secretRevision=revision;
+    el('secrets').textContent=text;
+    const box=el('keys');
+    box.hidden=false;
+    timeout=setTimeout(hide,120000);
+    box.focus?.({preventScroll:true});
+    box.scrollIntoView?.({block:'center',behavior:'instant'});
   }
   function controls() {
     const valid = draft.every(line=>labelOk(line.label));
     dirty = !!snapshot?.policy && !sameLines(snapshot.policy.lines,draft);
     refresh.disabled = !signedIn() || pending || dirty;
     count.disabled = create.disabled = off.disabled = pending || !snapshot || dirty;
+    const modern=!!snapshot?.account_edits && snapshot.count>0;
+    el('rotate').hidden=note.hidden=!modern;
+    target.disabled=!modern || pending || dirty;
+    rotate.disabled=target.disabled || !target.value;
+    if (modern) {
+      const n=Number(count.value), old=snapshot.count;
+      const extra=n-old;
+      create.disabled ||= extra===0;
+      create.textContent=extra>0?'添加分机':extra<0?'移除分机':'调整数量';
+      note.textContent=extra>0 ? '新增 '+ids(old,n).join('、')+'，原分机的密码不变。'
+        : extra<0 ? '将移除 '+ids(n,old).join('、')+'，保留其余分机的密码和设置。'
+        : '新增时按分机号顺序分配，减少时从末尾移除。';
+    }
     save.disabled = pending || !dirty || !valid;
     el('cancel').disabled = pending;
     el('actions').hidden = !dirty;
@@ -68,6 +110,8 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
     snapshot = null;
     draft = [];
     list.replaceChildren();
+    target.replaceChildren();
+    note.textContent='';
     el('routing').hidden = true;
     el('summary').textContent = el('hint').textContent = '';
     el('server').textContent = el('phones').textContent = '—';
@@ -107,23 +151,33 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
     label.append(node('span','',title),input);
     return label;
   }
+  function ids(start,end) {
+    return Array.from({length:end-start},(_,i)=>201+i+start);
+  }
   function panel(status) {
-    if (snapshot?.policy && snapshot.policy.revision !== status.policy?.revision) hide();
+    if ((secretRevision && secretRevision !== status.policy?.revision) ||
+        (snapshot?.policy && snapshot.policy.revision !== status.policy?.revision)) hide();
     snapshot = status;
     const {address,registered,count:n,policy} = status;
     if (!n) hide();
     if (n) count.value = String(n);
     el('server').textContent = !n ? '未开启' : address ? address+':5060' : '等待 Wi-Fi';
-    const ids = Array.from({length:n},(_,i)=>201+i);
+    const extensions = ids(0,n);
     const online = index => !!(registered & (1<<index));
     el('phones').textContent = !n ? '未开启' : policy
-      ? ids.filter((_,i)=>online(i)).length+' / '+n+' 已注册'
-      : ids.map((id,i)=>id+(online(i)?' 已注册':' 离线')).join(' · ');
+      ? extensions.filter((_,i)=>online(i)).length+' / '+n+' 已注册'
+      : extensions.map((id,i)=>id+(online(i)?' 已注册':' 离线')).join(' · ');
     off.hidden = !n;
     create.textContent = n ? '重新生成全部密码' : '开启并生成账号';
     maintenance.open = !n;
     maintenance.querySelector('summary').textContent = n ? '调整数量、重置密码或关闭座机' : '设置座机账号';
     draft = policy?.lines.map(l=>({...l})) ?? [];
+    target.replaceChildren();
+    if (status.account_edits && policy) {
+      const option=(key,label)=>{const entry=node('option','',label); entry.value=key; return entry;};
+      target.append(option('','选择要重置的分机'), ...draft.map(l=>option(String(l.extension),l.extension+(l.label?' · '+l.label:''))));
+      if (n>1) target.append(option('all','全部分机'));
+    }
     el('routing').hidden = !policy;
     list.replaceChildren(...draft.map((line,i)=>{
       const row = node('div','sip-line'), badge = node('div','sip-line-id');
@@ -157,6 +211,80 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
     if (!signedIn()) reset();
     else controls();
   }
+  function unreadAfterIssue() {
+    snapshot = null;
+    draft = [];
+    list.replaceChildren();
+    target.replaceChildren();
+    el('routing').hidden = true;
+    el('phones').textContent = el('server').textContent = '—';
+    tell('密码已生成，请先保存密码。注册状态暂未读到，请稍后刷新。','warn');
+  }
+  async function editAccounts(resetTarget='', requested=Number(count.value)) {
+    if (!signedIn() || pending || dirty || !snapshot?.account_edits) return;
+    if (busy()) { tell('请先结束通话。','warn'); return; }
+    const old=snapshot.count, revision=snapshot.policy?.revision ?? '';
+    const resetAll=resetTarget==='all', resetOne=!!resetTarget && !resetAll;
+    const n=resetTarget ? old : requested;
+    if (resetTarget && (!old || (resetOne && !ids(0,old).map(String).includes(resetTarget)))) return;
+    if (![0,1,2,3].includes(n) || (!resetTarget && n===old)) return;
+    const change=resetAll ? {action:'reset_all'} : resetOne ? {action:'reset_password',extension:Number(resetTarget)}
+      : {action:'set_count',count:n};
+    const expected=resetAll ? ids(0,n) : resetOne ? [Number(resetTarget)] : n>old ? ids(old,n) : [];
+    const question=resetAll ? '更换全部分机密码？每台座机都需要重新配置。'
+      : resetOne ? '重置 '+resetTarget+' 的密码？原密码将立即失效，其他分机不变。'
+      : !n ? '关闭家庭座机？将清除全部座机账号和分机设置。'
+      : n<old ? '移除分机 '+ids(n,old).join('、')+'？对应的密码和设置将被清除。'
+      : '新增分机 '+expected.join('、')+'？新分机默认响铃并允许使用 SIM 卡拨打外线，通话按套餐计费。';
+    if (!window.confirm(question)) return;
+    hide();
+    const stamp=epoch;
+    pending=true;
+    controls();
+    tell('正在更新座机账号…');
+    let outcome, savedRevision, issued=false;
+    try {
+      try {
+        const r=await auth({op:'sip_edit_accounts',revision,change});
+        if (!live(stamp)) return;
+        if (r?.outcome==='stale') outcome='stale';
+        else {
+          const text=issuedText(r,n,expected);
+          if (n && r.revision===revision) throw Error();
+          savedRevision=r.revision;
+          outcome='saved';
+          issued=!!text;
+          snapshot=null;
+          reveal(text,savedRevision);
+        }
+      } catch (e) {
+        if (denied(e)) throw e;
+        if (e?.coreCode==='busy') outcome='busy';
+      }
+      if (!live(stamp)) return;
+      const s=await read();
+      if (!live(stamp)) return;
+      panel(s);
+      if (outcome==='saved' && n===s.count && savedRevision===(s.policy?.revision??null)) {
+        tell(!n ? '家庭座机已关闭。' : !issued ? '已移除末尾分机，其余分机设置不变。'
+          : !old || resetAll ? '请保存上方各分机的新密码。' : '请保存上方新密码。其他分机的密码不变。','ok');
+      } else if (outcome==='busy' && revision===(s.policy?.revision??'')) {
+        tell('通话中或设备正忙，账号未更改。请在空闲时操作。','warn');
+      } else if (outcome==='stale' || outcome==='saved') {
+        hide();
+        tell('座机账号已在其他页面更改，请核对当前设置。','warn');
+      } else {
+        tell('未收到完整回执，已读取当前设置，不会重复提交。'+(expected.length ? '若新密码未显示，可单独重置对应分机。' : ''),'warn');
+      }
+    } catch (e) {
+      if (!live(stamp)) return;
+      if (issued && !denied(e)) unreadAfterIssue();
+      else {
+        clear();
+        tell(denied(e) ? '当前会话无权管理座机。' : '账号变更结果待核对，请刷新状态。不会重复提交。','warn');
+      }
+    } finally { finish(stamp); }
+  }
   async function load(change) {
     if (!signedIn() || pending || dirty) return;
     if (change !== undefined) {
@@ -177,10 +305,8 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
         if (r?.count !== change) throw Error();
         if (change) {
           newRevision = r.revision;
-          el('secrets').textContent = secretText(r,change);
-          el('keys').hidden = false;
+          reveal(secretText(r,change),newRevision);
           snapshot = null;
-          timeout = setTimeout(hide,120000);
         }
         changed = true;
       }
@@ -203,11 +329,7 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
       } else if (changed && change) {
         // A successful account creation is the sole opportunity to see the
         // new credentials. Never replay it because the follow-up read failed.
-        snapshot = null;
-        list.replaceChildren();
-        el('routing').hidden = true;
-        el('phones').textContent = el('server').textContent = '—';
-        tell('账号已生成，请先保存密码。注册状态暂未读到，请稍后刷新。','warn');
+        unreadAfterIssue();
       } else {
         clear();
         tell(change === undefined ? '暂时读不到座机状态，请刷新。' : '账号变更结果待核对，请刷新状态。不会重复提交。','warn');
@@ -255,8 +377,13 @@ export function bindSipPhones({ $, auth, signedIn, busy }) {
   save.onclick = saveLines;
   el('hide').onclick = hide;
   refresh.onclick = () => load();
-  create.onclick = () => load(Number(count.value));
-  off.onclick = () => load(0);
+  count.onchange=target.onchange=controls;
+  rotate.onclick=()=>target.value && editAccounts(target.value);
+  create.onclick = () => snapshot?.account_edits ? editAccounts() : load(Number(count.value));
+  off.onclick = () => {
+    if (!snapshot?.account_edits) return load(0);
+    return editAccounts('',0);
+  };
   reset();
   return {read:()=>load(),reset};
 }

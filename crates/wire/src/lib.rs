@@ -10,13 +10,14 @@ mod recovery_grant_tests;
 pub mod update_health;
 pub use auth::{
     parse_auth_request, parse_legacy_query, wifi_credentials_valid, AuthCommand, AuthRequest,
-    DeviceBadge, LegacyBindingExpectation, LegacyQuery, NknOwner, SipLine, UpdateBackup,
-    UpdateBackupDeletion, UpdateBackups, UpdateCleanup, UpdateRunPhase, UpdateRunRecord,
-    UpdateSettings, UpdateSlot, UpdateUpload, UpdateUploadBinding, UpdateUploadRecord, UsbShareDns,
-    UsbShareExpected, WifiPreference, AIRSIM_MAX_BODY, AUTH_PROTOCOL, LEGACY_QUERY_MAX_BYTES,
-    UPDATE_BACKUPS_PATH, UPDATE_BUNDLE_LIMIT, UPDATE_CLEANUP_LIMIT, UPDATE_CLEANUP_PATH,
-    UPDATE_DELETE_BACKUP, UPDATE_INBOX_ACCEPTED, UPDATE_INBOX_HEADER_LIMIT, UPDATE_INBOX_NAME,
-    UPDATE_MANAGE_SCOPE, UPDATE_RUN_LIMIT, UPDATE_RUN_PATH,
+    DeviceBadge, LegacyBindingExpectation, LegacyQuery, NknOwner, SipAccountChange, SipLine,
+    UpdateBackup, UpdateBackupDeletion, UpdateBackups, UpdateCleanup, UpdateRunPhase,
+    UpdateRunRecord, UpdateSettings, UpdateSlot, UpdateUpload, UpdateUploadBinding,
+    UpdateUploadRecord, UsbShareDns, UsbShareExpected, WifiPreference, AIRSIM_MAX_BODY,
+    AUTH_PROTOCOL, LEGACY_QUERY_MAX_BYTES, UPDATE_BACKUPS_PATH, UPDATE_BUNDLE_LIMIT,
+    UPDATE_CLEANUP_LIMIT, UPDATE_CLEANUP_PATH, UPDATE_DELETE_BACKUP, UPDATE_INBOX_ACCEPTED,
+    UPDATE_INBOX_HEADER_LIMIT, UPDATE_INBOX_NAME, UPDATE_MANAGE_SCOPE, UPDATE_RUN_LIMIT,
+    UPDATE_RUN_PATH,
 };
 pub use rustsimhub_domain::{InboxCursor, NasEntity};
 

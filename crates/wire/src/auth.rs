@@ -57,6 +57,29 @@ impl DeviceBadge {
     }
 }
 
+/// Only the device generates SIP passwords. An empty revision is valid
+/// exclusively for enabling a previously disabled switchboard.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SipAccountChange {
+    SetCount { count: u8 },
+    ResetPassword { extension: u16 },
+    ResetAll {},
+}
+impl SipAccountChange {
+    pub fn valid(self, revision: &str) -> bool {
+        if revision.is_empty() {
+            return matches!(self, Self::SetCount { count: 1..=3 });
+        }
+        SipLine::valid_revision(revision)
+            && match self {
+                Self::SetCount { count } => count <= 3,
+                Self::ResetPassword { extension } => (201..=203).contains(&extension),
+                Self::ResetAll {} => true,
+            }
+    }
+}
+
 /// A desk phone's local display label and two independent call permissions.
 /// Ids are explicit and ordered so an omitted entry cannot renumber phones.
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -69,11 +92,14 @@ pub struct SipLine {
 }
 
 impl SipLine {
-    pub fn valid_set(lines: &[Self], revision: &str) -> bool {
+    fn valid_revision(revision: &str) -> bool {
         revision.len() == 32
             && revision
                 .bytes()
                 .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
+    pub fn valid_set(lines: &[Self], revision: &str) -> bool {
+        Self::valid_revision(revision)
             && (1..=3).contains(&lines.len())
             && lines.iter().enumerate().all(|(index, line)| {
                 line.extension == 201 + index as u16
@@ -1019,6 +1045,11 @@ pub enum AuthCommand {
     SipConfigure {
         token: String,
         count: u8,
+    },
+    SipEditAccounts {
+        token: String,
+        revision: String,
+        change: SipAccountChange,
     },
     SipSetLines {
         token: String,
@@ -2150,6 +2181,15 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SipEditAccounts {
+            token,
+            revision,
+            change,
+        } => {
+            if token.len() != 64 || !change.valid(revision) {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SipSetLines {
             token,
             revision,
@@ -2569,6 +2609,39 @@ mod tests {
                 bad["command"][key] = extra;
                 assert!(super::parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
             }
+        }
+    }
+    #[test]
+    fn sip_account_edits_are_bounded_and_reject_supplied_passwords() {
+        use serde_json::{json, Value};
+        let parse = |revision: &str, change: Value| {
+            let request = json!({"protocol":2,"id":"sip","command":{"op":"sip_edit_accounts",
+                "token":"a".repeat(64),"revision":revision,"change":change}});
+            parse_auth_request(&serde_json::to_vec(&request).unwrap()).is_ok()
+        };
+        let rev = &"1".repeat(32);
+        for count in 0..=3 {
+            assert!(parse(rev, json!({"action":"set_count","count":count})));
+            assert_eq!(
+                parse("", json!({"action":"set_count","count":count})),
+                count != 0
+            );
+        }
+        for extension in 201..=203 {
+            let edit = json!({"action":"reset_password","extension":extension});
+            assert!(parse(rev, edit.clone()));
+            assert!(!parse("", edit));
+        }
+        assert!(parse(rev, json!({"action":"reset_all"})));
+        assert!(!parse("X", json!({"action":"reset_all"})));
+        for bad in [
+            json!({"action":"set_count","count":4}),
+            json!({"action":"reset_password","extension":200}),
+            json!({"action":"reset_password","extension":204}),
+            json!({"action":"reset_all","extension":202}),
+            json!({"action":"reset_password","extension":201,"password":"bad"}),
+        ] {
+            assert!(!parse(rev, bad));
         }
     }
     #[test]

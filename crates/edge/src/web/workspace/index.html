@@ -1360,7 +1360,7 @@
             <div><span>注册服务器 · UDP</span><strong id="sip-server">—</strong></div>
             <div><span>分机状态</span><strong id="sip-phones">—</strong></div>
           </div>
-          <div id="sip-keys" hidden><strong>请将密码保存到各台座机，2 分钟后自动隐藏。</strong>
+          <div id="sip-keys" tabindex="-1" hidden><strong>请将新密码填到对应座机，2 分钟后自动隐藏。</strong>
             <pre id="sip-secrets"></pre><button class="button secondary" type="button" id="sip-hide">已保存，隐藏密码</button></div>
           <section id="sip-routing" aria-label="分机设置" hidden>
             <div class="sip-route-heading"><h4>分机设置</h4><span id="sip-summary" aria-live="polite"></span></div>
@@ -1374,11 +1374,19 @@
           <p id="sip-state" role="status">登录后读取状态。</p>
           <details id="sip-maintenance" open>
             <summary>设置座机账号</summary>
+            <div id="sip-rotate" hidden>
+              <div class="sip-configure">
+                <label class="field-label">更换话机<select id="sip-target" disabled></select></label>
+                <button class="button secondary" type="button" id="sip-reset" disabled>重置密码</button>
+              </div>
+              <p>只更新选中分机的密码。其他分机无需重新配置。</p>
+            </div>
             <div class="sip-configure">
               <label class="field-label">座机数量<select id="sip-count" disabled><option value="1">1 台 · 201</option><option value="2">2 台 · 201、202</option><option value="3" selected>3 台 · 201 至 203</option></select></label>
               <button class="button primary" type="button" id="sip-create" disabled>开启并生成账号</button>
               <button class="button secondary" type="button" id="sip-off" hidden>关闭座机</button>
             </div>
+            <p id="sip-count-note" hidden></p>
           </details>
           <details class="sip-guide">
             <summary>座机接入与拨号说明</summary>
