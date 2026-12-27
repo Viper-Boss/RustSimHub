@@ -21,15 +21,24 @@ python3 tools/mainline-checks/run.py --group ordinary --check offline-delivery -
 报告、每阶段原始日志及环境版本均留在该私有目录，不自动上传或发布。
 公开报告应人工提炼合成结果，不复制整份 JSON、原始环境、真实数据或凭据。
 
+需要单独检查家庭控制台时，可在 Linux 上使用以下命令。测试在本地构造数据，不需要话机、蜂窝网络或 USB 设备。
+
+```sh
+python3 tools/mainline-checks/run.py --group ordinary \
+  --check web-device-health --check web-device-badge --check web-feature-finder \
+  --check web-sip-phones --check web-wifi-profiles --check web-usb-share \
+  --check web-auto-update --check web-update-package --output .local/home-console/report.json
+```
+
 ## 固定组与能力
 
 | 组 | 内容 | 前置 |
 |---|---|---|
-| ordinary | fmt、全仓严格 Clippy、工作区 default/all-features 各一次、production check、CI 普通 Python/shell 语法、27 组 Node 网页、4 组 configurator、Go 默认离线测试、实际生产兼容 CLI | Linux、Git、Rust/Cargo 1.98.0 rustfmt/clippy、Node、Python、Go（环境为 1.27.3）、C/C++、OpenSSL、已有夹具的 cryptography |
+| ordinary | fmt、全仓严格 Clippy、工作区 default/all-features 各一次、production check、CI 普通 Python/shell 语法、46 组 Node 网页、4 组 configurator、Go 默认离线测试、实际生产兼容 CLI | Linux、Git、Rust/Cargo 1.98.0 rustfmt/clippy、Node、Python、Go（环境为 1.27.3）、C/C++、OpenSSL、已有夹具的 cryptography |
 | native-audio | 原独立 manifest 默认/turn-relay测试及各自严格Clippy，分别记数 | ALSA/Opus 开发库与 pkg-config；不执行test=false的私有中继驱动 |
 | root | 原 Board helper、AP 单元解析、材料 CLI、启动器和 chroot | 以真实 EUID 0 运行本运行器；board 还需私有 mount namespace、ext4/loop/udev 等原夹具前置 |
 | root-netns | 原 tmpfs ENOSPC、更新状态、元数据进程、维护、签名格式、worker IPC/真实进程 | 以真实 EUID 0 运行本运行器、真实 netns；ENOSPC 另需 mount namespace |
-| root-systemd | 原线程耗尽、转发主管/managed 与四个 OFF 时点 | 以真实 EUID 0 运行本运行器、真实 PID1 systemd/cgroup、netns/mount、managed 另需 polkit |
+| root-systemd | 线程耗尽（先用 `install -s -m 0555` 在本次私有输出目录准备独立副本，保留单链接与 64 MiB 检查）、转发主管/managed 与四个 OFF 时点 | 以真实 EUID 0 运行本运行器、真实 PID1 systemd/cgroup、netns/mount、managed 另需 polkit |
 | runner | 合成小进程和临时 Git 仓库单测 | 仅证明运行器，不计入产品通过数 |
 
 不自动安装依赖。先按仓库环境说明准备工具；本云环境每个 shell 先加载

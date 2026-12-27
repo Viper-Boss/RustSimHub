@@ -101,7 +101,8 @@ for name, script, kind in [
     requires = ('pycrypto', 'openssl') if name in ('development-packager', 'ap-package', 'ap-install') else ()
     add(name, 'ordinary', ['python3', script], files=(script,), kind=kind, requires=requires)
 add('arm-manifest-optimized', 'ordinary', ['python3', '-O', 'tools/test-arm-build-manifest.py'], files=('tools/test-arm-build-manifest.py',), kind='unittest')
-# 27 explicit synthetic Node scripts; browser-only recovery interop is deferred below.
+# Explicit synthetic Node scripts only. Browser-only and fixed-log entry points
+# stay separate, as does the other project's scoped AirSIM job.
 WEB = (
     'ap-wifi', 'call-test', 'clients', 'configuration-state', 'daily-phone', 'phone-regressions-292',
     'daily-sms', 'deadlines', 'diagnostics', 'event-sync', 'forwarding-history',
@@ -109,6 +110,10 @@ WEB = (
     'network', 'nkn-status', 'operation-receipt', 'password', 'proof',
     'session', 'setup', 'sms-management',
     'test-center-component', 'test-center', 'usage-stats', 'wifi',
+    'ap-scan-fence', 'app-imports', 'auto-update', 'bluetooth-mode', 'console-fencing',
+    'console', 'device-badge', 'device-health', 'feature-finder', 'history',
+    'network-policy', 'pr293-regressions', 'process-filters', 'sip-phones',
+    'update-package', 'usb-share', 'wifi-profiles', 'workspace-events', 'workspace-state',
 )
 for name in WEB:
     script = 'tools/test-web-' + name + '.mjs'
@@ -175,7 +180,8 @@ WORKER = ('--core', 'target/debug/rustsimhub-core', '--worker', 'target/debug/ru
 add('worker-ipc', 'root-netns', ['sudo', '-n', 'python3', 'tools/test-forwarding-worker-ipc.py', '--core', 'target/debug/rustsimhub-core'], requires=('root', 'netns'), depends=('ipc-core-build',))
 add('worker-process', 'root-netns', ['sudo', '-n', 'unshare', '--net', 'python3', 'tools/test-forwarding-worker-process.py', *WORKER], requires=('root', 'netns'), depends=('ipc-core-build', 'worker-build'))
 add('indicator-build', 'root-systemd', ['cargo', 'build', '-p', 'rustsimhub-update', '--example', 'indicator-resource', '--locked'], requires=('root', 'systemd', 'mount'), timeout=1800)
-add('indicator-resource', 'root-systemd', ['sudo', '-n', 'python3', 'tools/test-update-indicator-resource.py', '--fixture', 'target/debug/examples/indicator-resource'], requires=('root', 'systemd', 'mount'), depends=('indicator-build',))
+add('indicator-stage', 'root-systemd', ['install', '-s', '-m', '0555', 'target/debug/examples/indicator-resource', '{run}/indicator-resource'], requires=('root', 'systemd', 'mount'), depends=('indicator-build',))
+add('indicator-resource', 'root-systemd', ['sudo', '-n', 'python3', 'tools/test-update-indicator-resource.py', '--fixture', '{run}/indicator-resource'], requires=('root', 'systemd', 'mount'), depends=('indicator-stage',))
 add('supervisor-core-build', 'root-systemd', ['cargo', 'build', '-p', 'rustsimhub-core', '--features', 'dev-fixtures', '--locked'], requires=('root', 'systemd', 'netns'), timeout=1800)
 add('supervisor-worker-build', 'root-systemd', ['cargo', 'build', '-p', 'rustsimhub-forwarder', '--features', 'dev-fixtures', '--locked'], requires=('root', 'systemd', 'netns'), timeout=1800)
 for name, args in [('unmanaged', []), ('managed', ['--managed']), *[(p, ['--managed', '--close-at', p]) for p in ('dns', 'tls', 'http', 'late_ack')]]:
