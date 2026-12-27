@@ -13,6 +13,18 @@ const {checkedHealth,allNotices,diagnose,healthReport,trendPath,CHARTS} = await 
 const reply = change => { const value = deviceHealth(60); change?.(value); return value; };
 const area = (health,name) => diagnose(health).find(row => row.area === name);
 
+{
+  const report = {schema:1,age_seconds:4,radio_boot:{wifi:12,modem:5,last:37,resets:1,reason:'intentional',recovery:8},previous_radio_boot:{wifi:10,resets:0}};
+  const read = () => checkedHealth(reply(v => { v.system_health = report; })).radioFacts;
+  assert.equal(read().length,2);
+  assert.match(checkedHealth(reply(v=>{v.system_health=report})).score,/复位.*15/);
+  assert.match(read()[0].steps.join(' '),/调制解调器.*Wi-Fi.*37 秒.*主动复位.*8 秒/);
+  report.radio_boot.reason='<img>';
+  assert.ok(!JSON.stringify(read()).includes('<img>'));
+  report.age_seconds = 151;
+  assert.deepEqual(read(),[]);
+}
+
 // Every reason the device can send has wording, and nothing is left undefined.
 const core = await readFile(new URL('../crates/core/src/device_health.rs',import.meta.url),'utf8');
 const pairs = [...core.matchAll(/(?:network|delivery)\(\s*"(\w+)",\s*"(critical|warning|info)",\s*"(\w+)"\s*\)/g)].map(m => [m[1],m[2],m[3]]);

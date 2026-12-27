@@ -110,6 +110,25 @@ const order = (a,b) => LEVELS.indexOf(a.level)-LEVELS.indexOf(b.level);
 const SOURCES = {delivery:'投递记录',missed_call:'未接来电',prepaid:'保号状态'};
 
 // Only format bounded numbers. Never render raw device log text.
+function radioFacts(report) {
+  if (report?.schema !== 1 || integer(report.age_seconds) === null || report.age_seconds > 150 || report.age_seconds < 0) return [];
+  const facts = [];
+  for (const [key,title] of [['radio_boot','本次启动'],['previous_radio_boot','上次启动']]) {
+    const r = report[key];
+    if (!r) continue;
+    const reasons = {watchdog:'看门狗',intentional:'固件主动复位',fatal:'内部故障'};
+    const valid = n => Number.isSafeInteger(n) && n >= 0 && n <= 315360000;
+    const steps = [[r.wifi,'Wi-Fi 关联'],[r.modem,'调制解调器启动']].filter(([n])=>valid(n)).sort((a,b)=>a[0]-b[0])
+      .map(([n,label])=>'+'+n+' 秒 '+label);
+    if (valid(r.resets) && r.resets > 0 && valid(r.last) && Object.hasOwn(reasons,r.reason)) {
+      steps.push('复位 '+r.resets+' 次，最近 +'+r.last+' 秒 · '+reasons[r.reason],
+        valid(r.recovery) ? r.recovery+' 秒后处理器重新启动' : '未观察到处理器恢复');
+    } else if (r.resets === 0) steps.push('日志中未见复位');
+    if (steps.length) facts.push({title,steps});
+  }
+  return facts;
+}
+
 function storageFacts(h) {
   if (h?.schema !== 1 || integer(h.age_seconds) === null || h.age_seconds > 150) return '';
   const life = n => Number.isInteger(n) && n>0 && n<=11 ? n===11 ? '已超估计寿命' : (n-1)*10+'–'+n*10+'%' : '未知';
@@ -120,6 +139,18 @@ function storageFacts(h) {
   return 'eMMC 估计耗用 A / B '+life(h.life_time_a)+' / '+life(h.life_time_b)+' · 预寿命状态 '+eol+writes+stop;
 }
 
+// Surface the local check ledger separately from the NAS link score.
+export function localScore(checks,report) {
+  const observed = checks.filter(item => ['ok','critical','warning'].includes(item.level));
+  if (!observed.length) return '';
+  const loss = observed.filter(item => item.level !== 'ok').map(item => ({name:item.name,points:item.level==='critical'?25:10}));
+  if (report?.schema===1 && integer(report.age_seconds)!==null && report.age_seconds>=0 && report.age_seconds<=150 &&
+    integer(report.radio_boot?.resets)>0) loss.push({name:'本次启动调制解调器复位',points:15});
+  const deductions = loss.map(item => item.name+' −'+item.points);
+  const score = Math.max(0,100-loss.reduce((sum,item)=>sum+item.points,0));
+  return ['本机健康分 '+score+' / 100','已观测 '+observed.length+' 项',...deductions].join(' · ');
+}
+
 export function checkedHealth(value) {
   if (value?.schema !== 1 || !Array.isArray(value.checks) || !Array.isArray(value.notices)) return null;
   const checks = value.checks.slice(0,64).map(checkedRow).filter(Boolean).sort(order);
@@ -127,7 +158,7 @@ export function checkedHealth(value) {
   return {
     sampledAt:value.clock_valid === true ? integer(value.sampled_at) : null,
     uptime:integer(value.uptime_seconds),line:integer(value.line),release:integer(value.firmware_epoch),
-    sampleAge:integer(value.last_sample_age_seconds),checks,storageFacts:storageFacts(value.system_health),
+    sampleAge:integer(value.last_sample_age_seconds),checks,storageFacts:storageFacts(value.system_health),radioFacts:radioFacts(value.system_health),score:localScore(checks,value.system_health),
     notices:value.notices.slice(0,64).map(checkedNotice).filter(Boolean),
     unavailable:Array.isArray(value.notices_unavailable) ? value.notices_unavailable.filter(id=>Object.hasOwn(SOURCES,id)) : [],
     trend:checkedTrend(value.trend)
@@ -319,6 +350,17 @@ export class DeviceHealth {
     pill.classList.toggle('neutral',!health || bad.some(row => row.level !== 'info'));
     $('deviceHealthTime').textContent = !health ? this.failure || '登录后读取'
       : health.sampledAt === null ? '设备尚未校时' : '检查于 '+new Date(health.sampledAt*1000).toLocaleString('zh-CN',{hour12:false});
+    const score = $('deviceHealthScore');
+    if (score) score.textContent = health?.score || '';
+    const evidence = $('radioEvidence');
+    if (evidence) {
+      evidence.hidden = !health?.radioFacts?.length;
+      evidence.replaceChildren(...(health?.radioFacts || []).map(({title,steps}) => {
+        const item = this.node('div','');
+        item.append(this.node('strong','',title), ...steps.map(text => this.node('span','',text)));
+        return item;
+      }));
+    }
     $('deviceHealthRows').replaceChildren(...bad.map(row => this.issue(row)));
     $('deviceHealthOk').textContent = [good.length ? '正常：'+good.map(row => row.name).join('、') : '',health?.storageFacts].filter(Boolean).join(' · ');
   }

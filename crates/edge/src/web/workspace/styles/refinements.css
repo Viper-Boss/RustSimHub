@@ -1726,3 +1726,8 @@ a.performance-tile:hover { border-color:var(--tone) }
 .auto-update-badge:has(.ready){display:inline-flex;align-items:center;gap:5px;width:auto;padding-inline:9px 12px;font-size:13px;font-weight:600;white-space:nowrap}
 @keyframes update-turn{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){.update-ring.active{animation:none}.update-ring .arc{transition:none}}
+
+.radio-evidence:not([hidden]) { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr)); gap:12px; margin-top:14px }
+.radio-evidence > div { padding:14px; border:1px solid var(--line, #7894af55); border-radius:14px; font-size:.84rem }
+.radio-evidence span { display:block; margin-top:6px; padding-inline-start:10px; border-inline-start:2px solid var(--accent, #49acd8); line-height:1.6; font-variant-numeric:tabular-nums }
+.ims-help:not(:empty) { display:block; margin-block-start:8px; line-height:1.6; overflow-wrap:anywhere }

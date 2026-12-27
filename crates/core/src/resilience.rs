@@ -7,6 +7,30 @@ use std::{fs::File, io::Read, os::unix::fs::MetadataExt, path::Path, time::Syste
 const REPORT: &str = "/run/rustsimhub/health/status.json";
 const MAX: u64 = 2048;
 
+// Treat radio observations independently. A malformed optional field cannot
+// suppress the verified storage report or inject text into an authorized API.
+fn radio(v: &Value) -> Option<Value> {
+    let mut out = json!({});
+    for key in ["wifi", "modem", "last", "recovery", "resets"] {
+        let value = v.get(key)?;
+        if !value.is_null() && value.as_u64()? > 315_360_000 {
+            return None;
+        }
+        out[key] = value.clone();
+    }
+    let reason = v["reason"].as_str()?;
+    let reset = out["resets"].as_u64().unwrap_or(0) > 0;
+    if !matches!(reason, "none" | "intentional" | "fatal" | "watchdog")
+        || reset != (reason != "none")
+        || reset != out["last"].is_number()
+        || (!reset && !out["recovery"].is_null())
+    {
+        return None;
+    }
+    out["reason"] = json!(reason);
+    Some(out)
+}
+
 fn project(v: &Value, age: u64) -> Option<Value> {
     if age > 150 || v["schema"].as_u64() != Some(1) {
         return None;
@@ -66,6 +90,11 @@ fn project(v: &Value, age: u64) -> Option<Value> {
         }
         out[key] = json!(n);
     }
+    for key in ["radio_boot", "previous_radio_boot"] {
+        if let Some(r) = radio(&v[key]) {
+            out[key] = r;
+        }
+    }
     Some(out)
 }
 
@@ -106,6 +135,21 @@ pub(crate) fn current() -> Option<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn bounded_radio_evidence() {
+        let mut v = json!({"wifi":21,"modem":17,"resets":1,"reason":"intentional",
+            "last":37,"recovery":4,"unknown":"secret"});
+        assert!(radio(&v).unwrap().get("unknown").is_none());
+        v["last"] = json!(null);
+        assert!(radio(&v).is_none());
+        v["last"] = json!(37);
+        v["reason"] = json!("private");
+        assert!(radio(&v).is_none());
+        v["reason"] = json!("watchdog");
+        v["wifi"] = json!(-2);
+        assert!(radio(&v).is_none());
+    }
+
     #[test]
     fn strict_and_minimal() {
         let sample = json!({"schema":1,"boot":"ok","storage":"unknown","life_time_a":0,"life_time_b":0,
