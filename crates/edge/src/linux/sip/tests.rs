@@ -67,6 +67,26 @@ async fn read(sock: &UdpSocket) -> Packet {
 async fn put(sock: &UdpSocket, text: &str) {
     sock.send(text.as_bytes()).await.unwrap();
 }
+fn in_dialog(p: &Packet, method: &str, seq: u32, body: &str) -> String {
+    let (from, to) = if p.code == 0 {
+        (&p.to, &p.from)
+    } else {
+        (&p.from, &p.to)
+    };
+    let ty = if body.is_empty() {
+        ""
+    } else {
+        "Content-Type: application/dtmf-relay\r\n"
+    };
+    format!("{method} sip:sim@{} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bK{}\r\nFrom: {from}\r\nTo: {to}\r\nCall-ID: {}\r\nCSeq: {seq} {method}\r\n{ty}Content-Length: {}\r\n\r\n{body}",p.peer,random(),p.id,body.len())
+}
+async fn exchange(sock: &UdpSocket, msg: &str, code: u16) {
+    put(sock, msg).await;
+    let reply = read(sock).await;
+    assert_eq!(reply.code, code);
+    assert_eq!(reply.method, "INFO");
+    assert!(reply.body.is_empty());
+}
 async fn login(sock: &UdpSocket, x: u16, pass: &str, method: &str, body: &str) -> String {
     let local = sock.local_addr().unwrap();
     let host = sock.peer_addr().unwrap();
@@ -103,9 +123,15 @@ async fn login(sock: &UdpSocket, x: u16, pass: &str, method: &str, body: &str) -
     put(sock, &signed).await;
     signed
 }
-#[tokio::test]
-async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial() {
-    let dir = tempfile::tempdir().unwrap();
+type Events = Arc<Mutex<Vec<(u16, String, String)>>>;
+struct Station {
+    addr: SocketAddr,
+    pcm: UnixListener,
+    log: Events,
+    core: JoinHandle<()>,
+    service: JoinHandle<()>,
+}
+fn station(dir: &tempfile::TempDir) -> Station {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let mut a = app(dir.path().join("core.sock"));
     let listener = UnixListener::bind(a.socket.as_ref()).unwrap();
@@ -135,11 +161,15 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
             else {
                 panic!()
             };
+            let lose_reply = action == "digit" && value == "*";
             if action != "poll" && action != "check" {
                 events
                     .lock()
                     .unwrap()
                     .push((extension, action.clone(), value))
+            }
+            if lose_reply {
+                continue;
             }
             if registered == 7 && !done {
                 ring = true
@@ -184,6 +214,24 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
     )
     .unwrap();
     let service = tokio::spawn(async move { server.run().await });
+    Station {
+        addr,
+        pcm,
+        log,
+        core,
+        service,
+    }
+}
+#[tokio::test]
+async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial() {
+    let dir = tempfile::tempdir().unwrap();
+    let Station {
+        addr,
+        pcm,
+        log,
+        core,
+        service,
+    } = station(&dir);
     let mut clients = vec![];
     for (i, password) in ["one", "two", "three"].into_iter().enumerate() {
         let client = socket(Ipv4Addr::new(127, 0, 0, 2 + i as u8), 0).unwrap();
@@ -222,7 +270,9 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
     )
     .await;
     assert_eq!(read(&clients[0]).await.method, "ACK");
-    assert_eq!(read(&clients[0]).await.method, "BYE");
+    let late_bye = read(&clients[0]).await;
+    assert_eq!(late_bye.method, "BYE");
+    put(&clients[0], &late_bye.reply("200 OK", "", "")).await;
     put(winner, &answer).await;
     assert_eq!(read(winner).await.method, "ACK");
     let (mut media, _) = timeout(TIME, pcm.accept()).await.unwrap().unwrap();
@@ -256,10 +306,12 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
         frame[3] = seq;
         voice.send(&frame[..16]).await.unwrap();
     }
-    let bye=format!("BYE sip:sim@{addr} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bKbye\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: 2 BYE\r\n\r\n",ack.to,ack.from,ack.id);
+    let bye = in_dialog(&ack, "BYE", 3, "");
     put(&clients[0], &bye).await;
     assert_eq!(read(&clients[0]).await.code, 481);
     tokio::time::sleep(Duration::from_millis(100)).await;
+    // A handset configured to send both RTP and INFO must not press twice.
+    exchange(winner, &in_dialog(&ack, "INFO", 2, "Signal=5\r\n"), 488).await;
     put(winner, &bye).await;
     assert_eq!(read(winner).await.code, 200);
     let invite = login(
@@ -281,20 +333,45 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
     let success = read(winner).await;
     assert_eq!(success.code, 200);
     assert!(Audio::offered(&success.body, addr.ip()).is_some());
-    for method in ["ACK", "BYE"] {
-        let seq = if method == "ACK" { 2 } else { 3 };
-        put(
-            winner,
-            &format!(
-                "{method} sip:sim@{addr} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bK{method}\r\nFrom: {}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {seq} {method}\r\n\r\n",
-                success.from, success.to, success.id
-            ),
-        )
-        .await;
-    }
+    let info = |seq, body: &str| in_dialog(&success, "INFO", seq, body);
+    exchange(winner, &info(3, "Signal=0"), 488).await; // before ACK
+    put(winner, &in_dialog(&success, "ACK", 2, "")).await;
+    exchange(winner, &info(2, "Signal=0"), 500).await;
+    let press = info(4, "Signal=#\r\nDuration=240\r\n");
+    exchange(&clients[0], &press, 481).await;
+    exchange(
+        winner,
+        &press.replace(&success.to, "<sip:sim@test>;tag=wrong"),
+        481,
+    )
+    .await;
+    exchange(winner, &press.replace(&success.id, "other"), 481).await;
+    exchange(winner, &press, 200).await;
+    exchange(winner, &press, 200).await; // exact retransmission
+    exchange(winner, &info(4, "Signal=1"), 500).await; // different transaction
+    exchange(winner, &info(5, "Signal=#\nSignal=#"), 400).await;
+    exchange(
+        winner,
+        &info(6, "Signal=#").replace("application/dtmf-relay", "text/plain"),
+        415,
+    )
+    .await;
+    exchange(
+        winner,
+        &info(7, "Signal=#").replace("Content-Type:", "Info-Package: test\r\nContent-Type:"),
+        469,
+    )
+    .await;
+    exchange(winner, &info(8, "Signal=#"), 200).await; // intentional repeat
+    let lost = info(9, "Signal=*");
+    exchange(winner, &lost, 500).await;
+    exchange(winner, &lost, 500).await;
+    exchange(winner, &info(9, "Signal=*"), 500).await;
+    put(winner, &in_dialog(&success, "BYE", 10, "")).await;
     assert_eq!(read(winner).await.code, 200);
+    exchange(winner, &info(11, "Signal=*"), 481).await;
     timeout(TIME, async {
-        while log.lock().unwrap().len() < 7 {
+        while log.lock().unwrap().len() < 10 {
             tokio::task::yield_now().await
         }
     })
@@ -309,6 +386,9 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
             (202, "hangup".into(), "".into()),
             (202, "dial".into(), "12345".into()),
             (202, "media".into(), "".into()),
+            (202, "digit".into(), "#".into()),
+            (202, "digit".into(), "#".into()),
+            (202, "digit".into(), "*".into()),
             (202, "hangup".into(), "".into())
         ]
     );
@@ -316,23 +396,11 @@ async fn sip_three_udp_phones_race_one_answer_pcm_both_ways_digits_and_no_redial
     core.abort()
 }
 
-#[tokio::test]
-#[ignore = "optional independent SIPp registration, requires sipp with Digest support"]
-async fn sip_sipp_register() {
-    let dir = tempfile::tempdir().unwrap();
-    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
-    let addr = sock.local_addr().unwrap();
-    let mut server = Server::new(
-        app(dir.path().join("unused")),
-        sock,
-        0xff000000,
-        json!({"generation":"test","passwords":["testpass"],"ring":1,"outbound":1}),
-    )
-    .unwrap();
+fn registration_scenario() -> String {
     let mut scenario = String::from("<?xml version=\"1.0\"?>\n<scenario name=\"Register\">");
     for seq in 1..=2 {
         let auth = if seq == 2 {
-            "[authentication username=201 password=testpass]\n"
+            "[authentication username=201 password=one]\n"
         } else {
             ""
         };
@@ -357,6 +425,23 @@ Expires: 300
         };
     }
     scenario += "</scenario>";
+    scenario
+}
+
+#[tokio::test]
+#[ignore = "optional independent SIPp registration, requires sipp with Digest support"]
+async fn sip_sipp_register() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut server = Server::new(
+        app(dir.path().join("unused")),
+        sock,
+        0xff000000,
+        json!({"generation":"test","passwords":["one"],"ring":1,"outbound":1}),
+    )
+    .unwrap();
+    let scenario = registration_scenario();
     let file = dir.path().join("register.xml");
     std::fs::write(&file, scenario).unwrap();
     let client = tokio::task::spawn_blocking(move || {
@@ -516,4 +601,93 @@ async fn sip_pcm_exit_keeps_other_registrations_and_sends_one_bye() {
         assert_ne!(next.id, winner.id);
         assert_ne!(next.id, other.id);
     }
+}
+
+#[tokio::test]
+#[ignore = "independent loopback SIPp handset and mock Core, requires SIPp with Digest"]
+async fn sip_sipp_outbound_info_digits_and_bye() {
+    let dir = tempfile::tempdir().unwrap();
+    let Station {
+        addr,
+        pcm,
+        log,
+        core,
+        service,
+    } = station(&dir);
+    let worker = tokio::spawn(async move {
+        let (mut stream, _) = pcm.accept().await.unwrap();
+        let mut hello = vec![0; stream.read_u32().await.unwrap() as usize];
+        stream.read_exact(&mut hello).await.unwrap();
+        stream.write_u8(1).await.unwrap();
+        let mut buf = [0; 640];
+        while stream.read_exact(&mut buf).await.is_ok() {}
+    });
+    std::fs::write(
+        dir.path().join("test-handset.xml"),
+        include_str!("test-handset.xml"),
+    )
+    .unwrap();
+    std::fs::write(dir.path().join("register.xml"), registration_scenario()).unwrap();
+    let local = socket(Ipv4Addr::new(127, 0, 0, 2), 0)
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    let path = dir.path().to_owned();
+    // SIPp uses one Digest URI for the process. Run both scenarios at the same
+    // UDP endpoint and set the outgoing call's full URI for the second one.
+    tokio::task::spawn_blocking(move || {
+        for file in ["register.xml", "test-handset.xml"] {
+            let mut run = std::process::Command::new("sipp");
+            run.current_dir(&path).args([
+                &addr.to_string(),
+                "-i",
+                "127.0.0.2",
+                "-p",
+                &local.port().to_string(),
+                "-mi",
+                "127.0.0.2",
+                "-s",
+                "912345",
+                "-m",
+                "1",
+                "-timeout",
+                "8s",
+                "-timeout_error",
+                "-sf",
+                file,
+                "-nostdin",
+            ]);
+            if file == "test-handset.xml" {
+                run.args(["-auth_uri", &format!("912345@{addr}")]);
+            }
+            let out = run.output().unwrap();
+            assert!(
+                out.status.success(),
+                "SIPp {file}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+    })
+    .await
+    .unwrap();
+    timeout(TIME, async {
+        while log.lock().unwrap().len() < 5 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        *log.lock().unwrap(),
+        [
+            (201, "dial".into(), "12345".into()),
+            (201, "media".into(), "".into()),
+            (201, "digit".into(), "8".into()),
+            (201, "digit".into(), "8".into()),
+            (201, "hangup".into(), "".into())
+        ]
+    );
+    worker.abort();
+    service.abort();
+    core.abort();
 }

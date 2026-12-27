@@ -43,6 +43,7 @@ pub(super) struct Packet {
     pub contact: String,
     pub auth: String,
     pub expires: u32,
+    pub info: Option<info::Digit>,
     pub body: String,
 }
 impl Packet {
@@ -72,13 +73,24 @@ impl Packet {
                 "v" => "via",
                 "i" => "call-id",
                 "l" => "content-length",
+                "c" => "content-type",
+                "e" => "content-encoding",
                 "m" => "contact",
                 x => x,
             };
             if h.insert(k.to_owned(), v.trim()).is_some()
                 && matches!(
                     k,
-                    "via" | "call-id" | "from" | "to" | "cseq" | "authorization" | "content-length"
+                    "via"
+                        | "call-id"
+                        | "from"
+                        | "to"
+                        | "cseq"
+                        | "authorization"
+                        | "content-length"
+                        | "content-type"
+                        | "content-encoding"
+                        | "info-package"
                 )
             {
                 return None;
@@ -90,9 +102,14 @@ impl Packet {
             }
         }
         let mut c = h.get("cseq")?.split_whitespace();
-        let seq = c.next()?.parse().ok()?;
+        let serial = c.next()?;
+        let seq = serial.parse::<u32>().ok()?;
         let method = c.next()?;
-        if code == 0 && a != method {
+        if (code == 0 && a != method)
+            || c.next().is_some()
+            || !serial.bytes().all(|b| b.is_ascii_digit())
+            || seq > i32::MAX as u32
+        {
             return None;
         }
         let via = h.get("via")?.to_string();
@@ -117,7 +134,12 @@ impl Packet {
             contact: contact.to_owned(),
             auth: h.get("authorization").copied().unwrap_or("").to_owned(),
             expires,
-            body: body.to_owned(),
+            info: (code == 0 && method == "INFO").then(|| info::parse(&h, body)),
+            body: if method == "INFO" {
+                String::new()
+            } else {
+                body.to_owned()
+            },
         })
     }
     pub fn reply(&self, status: &str, extra: &str, body: &str) -> String {

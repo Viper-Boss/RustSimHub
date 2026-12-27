@@ -1,5 +1,6 @@
 //! Standalone WLAN SIP gateway. A single event loop serialises election of
 //! the answering extension. Cellular ownership is always decided by Core.
+mod info;
 mod protocol;
 mod rtp;
 #[cfg(test)]
@@ -71,9 +72,9 @@ impl Leg {
             self.branch.clone()
         };
         let ty = if body.is_empty() {
-            ""
+            String::new()
         } else {
-            "Content-Type: application/sdp\r\n"
+            format!("{}Content-Type: application/sdp\r\n", info::ALLOW)
         };
         let reason = if method == "CANCEL" {
             "Reason: SIP;cause=200;text=\"Call completed elsewhere\"\r\n"
@@ -105,6 +106,7 @@ struct Call {
     audio: Option<Audio>,
     media: Option<JoinHandle<Option<()>>>,
     digits: mpsc::Receiver<char>,
+    keys: info::Keys,
     start: Instant,
     retry: Instant,
     wait: u64,
@@ -129,6 +131,7 @@ impl Call {
             audio: None,
             media: None,
             digits: mpsc::channel(1).1,
+            keys: info::Keys::default(),
             start,
             retry: start + Duration::from_millis(500),
             wait: 500,
@@ -216,7 +219,15 @@ fn command(
     }
 }
 fn key(p: &Packet) -> String {
-    format!("{}\n{}\n{}\n{}\n{}", p.method, p.seq, p.id, p.from, p.via)
+    let target = if p.method == "INFO" {
+        p.to.as_str()
+    } else {
+        ""
+    };
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{target}",
+        p.method, p.seq, p.id, p.from, p.via
+    )
 }
 impl Server {
     fn new(app: App, sock: UdpSocket, mask: u32, config: Value) -> Option<Self> {
@@ -304,15 +315,11 @@ impl Server {
             return;
         }
         if p.method == "OPTIONS" {
-            self.send(
-                p.peer,
-                &p.reply(
-                    "200 OK",
-                    "Allow: INVITE, ACK, CANCEL, BYE, REGISTER, OPTIONS\r\n",
-                    "",
-                ),
-            )
-            .await;
+            self.send(p.peer, &p.reply("200 OK", info::ALLOW, "")).await;
+            return;
+        }
+        if p.method == "INFO" {
+            self.info(&p).await;
             return;
         }
         if matches!(p.method.as_str(), "ACK" | "BYE" | "CANCEL") {
@@ -626,8 +633,9 @@ impl Server {
             let answer = p.reply(
                 "200 OK",
                 &format!(
-                    "Contact: <sip:sim@{}>\r\nContent-Type: application/sdp\r\n",
-                    self.addr
+                    "Contact: <sip:sim@{}>\r\n{}Content-Type: application/sdp\r\n",
+                    self.addr,
+                    info::ALLOW
                 ),
                 &body,
             );
@@ -757,8 +765,11 @@ impl Server {
                     if !self.tick().await{break}
                 }
                 d=async{match self.call.as_mut().filter(|c|c.media.is_some()){Some(c)=>c.digits.recv().await,None=>std::future::pending().await}}=>{
-                    if let (Some(ch),Some(c))=(d,&self.call) {
-                        let _=self.rpc(c.ext(),"digit",&c.id,&ch.to_string()).await;
+                    if let (Some(ch),Some(c))=(d,&mut self.call) {
+                        if c.accept_rtp_key() {
+                            let (ext,id)=(c.ext(),c.id.clone());
+                            let _=self.rpc(ext,"digit",&id,&ch.to_string()).await;
+                        }
                     } else if let Some(c)=self.call.take() {
                         // PCM ending independently must release only this call. Keep
                         // registrations, pending BYEs and late-answer handling alive.

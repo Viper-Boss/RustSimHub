@@ -1352,7 +1352,7 @@
             <button class="button secondary full-width" id="checkUpdate">管理固件更新</button></article>
         <article class="card sip-card" aria-labelledby="sip-title">
           <div class="card-head">
-            <div><h3 id="sip-title"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>家庭座机 · SIP</h3><p>来电时各分机同时响铃，第一台接起后，其余分机停响。</p></div>
+            <div><h3 id="sip-title"><svg class="i" aria-hidden="true"><use href="#i-phone"/></svg>家庭座机 · SIP</h3><p>开启响铃的分机同时响，第一台接起后，其余分机停响。</p></div>
             <button class="icon-button" type="button" id="sip-read" title="刷新座机状态" aria-label="刷新座机状态" disabled><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
           </div>
           <div class="sip-endpoint">
@@ -1382,7 +1382,8 @@
           <details class="sip-guide">
             <summary>座机接入与拨号说明</summary>
             <p>座机与棒子需在同一局域网。用户名和认证 ID 都填分机号。服务器使用上方地址，端口 5060，传输选 UDP。</p>
-            <p>语音选 G.711 A 律或 μ 律，按键选 RFC 2833。拨外线先按 9，再拨号码。外呼使用棒子的 SIM 卡并按套餐计费。</p>
+            <p>语音选 G.711 A 律或 μ 律。拨外线先按 9，再拨号码。外呼使用棒子的 SIM 卡并按套餐计费。</p>
+            <p>语音菜单按键（DTMF）首选 RFC 2833 / 4733。话机也可单选 SIP INFO（dtmf-relay）。切换方式后请重新拨号。</p>
           </details>
           <p class="sip-safety"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>家庭局域网专用。语音未加密，请勿将端口映射到公网。</p>
         </article>
