@@ -1,5 +1,7 @@
 # RustSimHub 当前接手入口
 
+[1.235 正式版](https://github.com/Viper-Boss/RustSimHub/releases/tag/v1.235) 已发布。两个板型的公开包通过 12 组升级与回退演练，8 件附件已下载复核。实机试用记录对应同源码家庭版。[发布记录](deliveries/console-theme-polish.md)
+
 [控制台六主题细节](deliveries/console-theme-polish.md) 已修正横屏主题选择、手机网络速率卡及扫描反馈，补充登录密码显隐。PR #365 已合并，固件 1.235 已在两台 UFI001C 和两台 UFI003 上确认运行，保留 1.234、1.232 回退。真机触控和弱网体验待复核。固定里程碑 81.5%。
 
 [旧槽固件缓存校验](deliveries/slot-cache.md) 已通过 282 项系统测试和单台在线校验。只读比对缓存及已安装副本，保留初装流程。重启计时、整机镜像验收待做，固定里程碑 81.5%。
