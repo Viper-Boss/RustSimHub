@@ -102,7 +102,7 @@ export function bindUsbShare({ $, auth, signedIn, sessionEpoch }) {
  }
  function links() {
   const wifi=$('usb-upstream'),usb=$('usb-downstream');
-  if (!wifi||!usb) return;
+  if (!wifi?.parentElement||!usb) return;
   for(const [tile,id,ok,good,bad] of [[wifi,'usb-wifi-text',status?.wifi_ready,'已就绪','未就绪'],
     [usb,'usb-link-text',status?.usb_connected,'已连接','未连接']]){
    tile.setAttribute('data-up',String(!!ok));

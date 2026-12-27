@@ -2330,6 +2330,7 @@ a.performance-tile:hover { border-color:var(--tone) }
 /* USB sharing: upstream carrier, cable and address settings are independent. */
 .usb-share-card { container-type:inline-size; min-width:0; }
 .usb-share-card .card-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; margin-bottom:16px; }
+.usb-share-card .card-head p { text-wrap:balance; }
 #usb-share-heading { display:flex; gap:9px; align-items:center; }
 #usb-share-heading .i { color:var(--lime); }
 #usb-share-read { width:44px; height:44px; border-radius:12px; border:1px solid var(--border-soft); }
@@ -2387,4 +2388,22 @@ a.performance-tile:hover { border-color:var(--tone) }
 }
 @media (max-width:760px) {
  .usb-dns :is(input,select) { font-size:16px; }
+}
+
+/* On two-row and phone layouts only the primary controls stay pinned. */
+.main > .topbar-insights {
+  grid-area:auto; box-sizing:border-box; margin:14px auto 0;
+  width:min(calc(100% - 48px),61rem);
+}
+@media(max-width:760px) {
+  .main > .topbar-insights { width:calc(100% - 24px); margin-top:10px; gap:8px; }
+  .topbar-leading { overflow:hidden; }
+  .topbar-leading .menu-button { flex:none; }
+  .topbar-leading .breadcrumb { display:flex; min-width:0; padding-left:5px; }
+  .topbar-leading .breadcrumb :is(span,svg) { display:none; }
+  .topbar-leading .breadcrumb strong { font-size:.98rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .topbar-leading .phone-activity:not([hidden]) + .breadcrumb { display:none; }
+}
+@media(max-width:359px) {
+  .topbar-leading .breadcrumb { display:none; }
 }

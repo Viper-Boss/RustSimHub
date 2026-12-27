@@ -362,7 +362,7 @@
 #page-phone .phone-manual { border:0; border-top:1px solid var(--border-soft); border-radius:0; margin-top:.75rem; }
 #page-phone .phone-manual summary { color:var(--text-2); padding-inline:0; min-height:2.75rem; font-size:.875rem; }
 @media (max-width: 912px) {
-  .main:has(#page-phone.active) .topbar .topbar-insights { display:none; }
+  .main:has(#page-phone.active) .topbar-insights { display:none; }
   #page-phone .phone-layout[data-active-call="true"] #quickContacts { display:none; }
 }
 @container phone (min-width: 43rem) {
@@ -1008,12 +1008,12 @@
   border-radius:.75rem;
 }
 @media (max-height:480px) {
-  .main:has(#page-phone.active .phone-layout[data-active-call="true"]) .topbar .topbar-insights { display:none }
+  .main:has(#page-phone.active .phone-layout[data-active-call="true"]) .topbar-insights { display:none }
 }
 
 /* Leave room for the call controls on compact screens during a call. */
 @media (max-width:912px) {
-  .main:has(#page-phone.active .phone-layout[data-active-call="true"]) .topbar .topbar-insights { display:none }
+  .main:has(#page-phone.active .phone-layout[data-active-call="true"]) .topbar-insights { display:none }
   #page-phone:has([data-active-call="true"]) .page-heading { margin-bottom:1rem }
   .phone-layout[data-active-call="true"] .live-phone-card .card-head { margin-bottom:.65rem }
 }

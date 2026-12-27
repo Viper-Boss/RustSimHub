@@ -1377,6 +1377,16 @@ def verify_usb_dns(page,width):
     refresh.click()
     expect(page.locator('#usb-share-ipv6')).to_have_text('可自动获取地址和路由')
     expect(page.locator('#usb-wifi-text')).to_have_text('已就绪')
+    expect(page.locator('.topbar-insights')).to_have_count(1)
+    if width<=1720:
+        expect(page.locator('.topbar + .topbar-insights')).to_have_count(1)
+        card.evaluate("el => el.scrollIntoView({block:'start',behavior:'instant'})")
+        bounds=page.locator('.topbar').bounding_box()
+        assert bounds['height']<=94 and abs(bounds['y'])<1, bounds
+        assert page.locator('#deviceTopbar').bounding_box()['y']<0
+        if width<=760:
+            expect(page.locator('#menuButton')).to_be_visible()
+        page.screenshot(path=str(Path('.local/workspace-console')/f'usb-settings-{width}.png'),animations='disabled')
     start=writes()
     dns.select_option('custom')
     primary.fill('10.55.0.2')
@@ -1390,6 +1400,22 @@ def verify_usb_dns(page,width):
     expect(save).to_be_enabled()
     expect(refresh).to_be_disabled()
     expect(page.locator('#usb-share-toggle')).to_be_disabled()
+    if width==390:
+        # Crossing the compact breakpoint must move the same live controls
+        # without creating duplicates, resetting the form or submitting it.
+        original=page.viewport_size
+        panel=page.locator('#deviceTopbar').element_handle()
+        try:
+            page.set_viewport_size({**original,'width':1920})
+            expect(page.locator('.topbar .topbar-insights #deviceTopbar')).to_have_count(1)
+            assert panel.evaluate("el=>el===document.querySelector('#deviceTopbar')")
+        finally:
+            page.set_viewport_size(original)
+            panel.dispose()
+        expect(page.locator('.topbar + .topbar-insights #deviceTopbar')).to_have_count(1)
+        expect(page.locator('#deviceTopbar')).to_have_count(1)
+        expect(primary).to_have_value('192.168.50.1')
+        expect(save).to_be_enabled()
     assert writes()==start
     assert card.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
     out=Path('.local/workspace-console')
@@ -2393,6 +2419,7 @@ def verify_workspace(browser):
         assert page.locator('[data-monitor=performancePanel]').get_attribute('aria-pressed')=='false'
         verify_wifi_traffic(page, width)
         page.locator('[data-monitor=performancePanel]').click()
+        page.evaluate("window.scrollTo({top:0,behavior:'instant'})")
         stats=page.locator('#nknTopbarCounts').bounding_box()
         bar=page.locator('.topbar').bounding_box()
         device=page.locator('#deviceTopbar').bounding_box()

@@ -7,6 +7,22 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const narrowLayout = matchMedia('(max-width: 760px)');
+  // Keep the actions reachable while long forms scroll. Reuse the same
+  // controls so rotating a tablet cannot duplicate a toggle or its request.
+  const stackedStatus = matchMedia('(max-width: 1720px)');
+  const bar = $('header.topbar');
+  const insights = $('.topbar-insights');
+  function placeStatus() {
+    if (!bar || !insights || !bar.parentElement) return;
+    const stacked = stackedStatus.matches;
+    if (stacked === (bar.nextElementSibling === insights)) return;
+    const focused = insights.contains(document.activeElement) ? document.activeElement : null;
+    if (stacked) bar.after(insights);
+    else bar.insertBefore(insights, $('.topbar-right', bar));
+    focused?.focus({preventScroll:true});
+  }
+  placeStatus();
+  stackedStatus.addEventListener?.('change', placeStatus);
   const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
   const messages = [], calls = [], wifiNetworks = [];
