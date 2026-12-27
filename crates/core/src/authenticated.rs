@@ -74,6 +74,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             json!({"ok":true})
         }
         SetOwnNumber { .. }
+        | DeviceBadgeStatus { .. }
+        | SetDeviceBadge { .. }
         | ChangeSimPin { .. }
         | UnblockSimPin { .. }
         | SetSimPinProtection { .. }
@@ -390,6 +392,7 @@ pub(crate) struct Providers {
     pub update_preferences: Option<std::path::PathBuf>,
     pub sim_pin: bool,
     pub number_file: Option<std::path::PathBuf>,
+    pub device_badge_dir: Option<std::path::PathBuf>,
 }
 fn line_status_response(
     line: &rustsimhub_storage::LineView,
@@ -462,6 +465,7 @@ pub(crate) async fn handle(
         update_preferences,
         sim_pin,
         number_file,
+        device_badge_dir,
     } = providers;
     let body = zeroize::Zeroizing::new(timeout(Duration::from_secs(5), read_frame(stream)).await??);
     let mut request = parse_auth_request(&body)?;
@@ -629,6 +633,15 @@ pub(crate) async fn handle(
         } else {
             Err(rustsimhub_auth::Error::Forbidden)
         }
+    } else if matches!(
+        request.command,
+        AuthCommand::DeviceBadgeStatus { .. } | AuthCommand::SetDeviceBadge { .. }
+    ) {
+        tokio::task::spawn_blocking(move || {
+            let dir = device_badge_dir.ok_or(rustsimhub_auth::Error::Forbidden)?;
+            crate::device_badge::dispatch(&auth, &dir, request.command)
+        })
+        .await?
     } else if let AuthCommand::SetOwnNumber {
         token,
         line,
@@ -1575,6 +1588,7 @@ async fn serve_inner_media(
         update_preferences: None,
         sim_pin: false,
         number_file: None,
+        device_badge_dir: None,
     };
     let mut nkn_worker = Box::pin(crate::nkn_product::run(
         nkn.clone(),
@@ -1699,6 +1713,7 @@ async fn serve_inner_media(
             update_preferences: Some(update_preferences.clone()),
             sim_pin: observing,
             number_file: observing.then(|| forwarding_state.join("display-numbers.json")),
+            device_badge_dir: observing.then(|| forwarding_state.clone()),
         };
         tasks.spawn(async move {
             if route == crate::forwarding::ipc::Route::Browser {

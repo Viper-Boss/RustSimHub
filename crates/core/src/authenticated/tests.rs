@@ -2,6 +2,7 @@
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
 mod a3_sms_views;
+mod device_badge;
 mod legacy_binding;
 mod recovery_grants;
 

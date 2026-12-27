@@ -2224,3 +2224,105 @@ a.performance-tile:hover { border-color:var(--tone) }
   #finderResults { max-height:55dvh; padding-block:.25rem }
 }
 .keyboard-open .feature-finder .finder-foot { display:none }
+
+/* A personal device mark never changes the name used on the network. */
+[data-badge="teal"] { --mark:48,196,164 }
+[data-badge="sky"] { --mark:86,163,246 }
+[data-badge="amber"] { --mark:244,175,68 }
+[data-badge="coral"] { --mark:250,117,118 }
+[data-badge="violet"] { --mark:173,139,247 }
+[data-badge="slate"] { --mark:144,162,190 }
+#workspaceMark[data-badge], .badge-emblem {
+  background:rgb(var(--mark));
+  color:#101822;
+}
+#workspaceMark { flex:none }
+.stick-label:not([hidden]) {
+  display:inline-flex;
+  align-items:center;
+  gap:.45rem;
+  max-width:100%;
+  padding:.28rem .65rem;
+  border-radius:2rem;
+  border:1px solid rgba(var(--mark),.36);
+  background:rgba(var(--mark),.12);
+  color:var(--text);
+  font-size:var(--font-secondary);
+  font-weight:650;
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.stick-label::before {
+  content:'';
+  flex:none;
+  width:.52rem;
+  height:.52rem;
+  border-radius:50%;
+  background:rgb(var(--mark));
+  box-shadow:0 0 0 3px rgba(var(--mark),.15);
+}
+#heroBadge { margin-top:.65rem }
+#heroBadge:not([hidden]) + h2 { margin-top:.55rem }
+#smsBadge { margin-top:.5rem }
+#phoneBadge { margin-bottom:.7rem; align-self:flex-start }
+.badge-card { min-width:0; container-type:inline-size }
+#badgeCard button { min-width:44px; min-height:44px }
+.badge-card .card-head { margin-bottom:.85rem }
+.badge-preview {
+  position:relative;
+  isolation:isolate;
+  display:flex;
+  gap:.85rem;
+  align-items:center;
+  padding:1.1rem;
+  margin-bottom:1.2rem;
+  border-radius:1rem;
+  overflow:hidden;
+  border:1px solid rgba(var(--mark),.32);
+  background:linear-gradient(115deg,rgba(var(--mark),.2),rgba(var(--mark),.04) 84%),var(--surface);
+}
+.badge-emblem { flex:none; display:grid; place-items:center; width:2.9rem; height:2.9rem; border-radius:.88rem }
+.badge-emblem .i { width:1.5rem; height:1.5rem }
+.badge-preview div { min-width:0 }
+.badge-preview small { color:var(--text-2); font-size:var(--font-secondary) }
+.badge-preview strong { display:block; margin-top:.16rem; color:var(--text); font-size:1.12rem; overflow-wrap:anywhere }
+.badge-wave { position:absolute; right:.7rem; width:5.6rem; height:4rem; color:rgb(var(--mark)); opacity:.34; z-index:-1 }
+.badge-field { display:block; position:relative }
+#badgeName { width:100%; padding-inline-end:4.9rem; min-height:46px; font-size:var(--font-field); }
+#badgeName[aria-invalid="true"] { border-color:var(--red) }
+#badgeLength { position:absolute; top:50%; right:.85rem; transform:translateY(-50%); color:var(--text-2); font:var(--font-caption) var(--mono); pointer-events:none }
+#badgeHelp, #badgeState { color:var(--text-2); font-size:var(--font-secondary); line-height:1.6; margin:.55rem 0 0 }
+.badge-controls, .badge-actions { display:flex; align-items:center; flex-wrap:wrap }
+.badge-controls { margin:.6rem 0 .9rem -.35rem; gap:.12rem }
+.badge-controls button {
+  display:grid;
+  place-items:center;
+  border-radius:.72rem;
+  width:44px;
+  height:44px;
+  background:transparent;
+  padding:0;
+}
+.badge-controls button::before, .badge-controls button::after { grid-area:1 / 1 }
+.badge-controls button::before { content:''; width:26px; height:26px; border-radius:50%; background:rgb(var(--mark)) }
+.badge-controls button[aria-pressed="true"]::before { box-shadow:0 0 0 3px var(--surface),0 0 0 5px rgb(var(--mark)) }
+.badge-controls button[aria-pressed="true"]::after {
+  content:'';
+  width:11px;
+  height:6px;
+  border:solid #0c1120;
+  border-width:0 0 2px 2px;
+  transform:translateY(-1px) rotate(-45deg);
+}
+.badge-controls button:not(:disabled):hover { background:rgba(var(--mark),.12) }
+.badge-actions { gap:.6rem }
+#badgeClear { margin-inline-start:auto }
+@container (max-width:330px) {
+  .badge-controls { display:grid; grid-template-columns:repeat(3,44px); gap:.35rem }
+}
+@media(max-width:400px) {
+  .badge-controls { display:grid; grid-template-columns:repeat(3,44px); column-gap:1rem }
+  .badge-wave { opacity:.14 }
+  .badge-preview { padding:.85rem; gap:.6rem }
+  #badgeClear { margin-inline-start:0 }
+}

@@ -9,6 +9,7 @@ import './test-web-wifi-profiles.mjs';
 import './test-web-sip-phones.mjs';
 import './test-web-device-health.mjs';
 import './test-web-feature-finder.mjs';
+import './test-web-device-badge.mjs';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
@@ -253,6 +254,21 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {available:true,can_submit:true,receipt:mode==='update-receipt-gap'?null:updateReceipt,
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
     ...updateRetention(current)};
+ }
+ case 'device_badge_status':
+ case 'set_device_badge': {
+  if(mode==='badge-denied')return {error:'denied'};
+  const status=()=>({revision:consoleData.badgeRevision||'0'.repeat(32),badge:consoleData.badge||{name:'',color:'auto'}});
+  if(c.op==='device_badge_status')return {outcome:'current',...status()};
+  if(mode==='badge-conflict'){
+    consoleData.badgeRevision='c'.repeat(32);
+    consoleData.badge={name:'书房二号',color:'sky'};
+  }
+  if(status().revision!==c.revision)return {outcome:'stale',...status()};
+  consoleData.badgeRevision=status().revision[0]==='1'?'2'.repeat(32):'1'.repeat(32);
+  consoleData.badge=c.badge;
+  if(mode==='badge-lost')return {error:'busy'};
+  return {outcome:'saved',...status()};
  }
  case 'sip_status': {
   if(mode==='sip-denied')return {error:'denied'};

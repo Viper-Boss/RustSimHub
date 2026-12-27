@@ -19,6 +19,7 @@ import { ApConfigurator, apWifiJournal, apWifiScanJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
 
 import { bindSipPhones } from './sip-phones.js';
+import { bindDeviceBadge } from './device-badge.js';
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
 import { NknProductPanel, nknJournal } from '/nkn-product.js';
 import { ClientsPanel } from '/clients.js';
@@ -546,6 +547,7 @@ export class DeviceIntegration {
       }
     });
     this.sip = bindSipPhones({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, busy:()=>this.phoneBusy() });
+    this.deviceBadge = bindDeviceBadge({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
       document, getToken: () => this.api.token, getDevicePin: () => this.real ? this.api.pin : null, request: command => this.api.auth(command),
@@ -963,6 +965,7 @@ export class DeviceIntegration {
       this.viewEpoch++;
       this.real = false;
       this.closeModal('finderModal');
+      this.deviceBadge.reset();
       this.showRinging(null);
       $('contactName').value=$('contactTel').value='';
       $('contactEditor').hidden=true;
@@ -1758,6 +1761,7 @@ export class DeviceIntegration {
   async afterLogin() {
     const epoch = ++this.viewEpoch;
     this.real = true;
+    this.deviceBadge.reset();
     void this.recorder?.load();
     this.clearPrepaid();
     this.resetWifiEntry();
@@ -1782,6 +1786,7 @@ export class DeviceIntegration {
     }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
+    if (!document.querySelector('#page-settings.active')) void this.deviceBadge.read();
     void this.contacts();
 
     this.systemPrev = this.trendSelection = this.trendUptime = null;
@@ -2141,6 +2146,7 @@ export class DeviceIntegration {
     }
     if (this.activePage === 'settings' && page !== 'settings') { this.sip.reset(); this.usbShare.suspend(); }
     if (page === 'settings') {
+      void this.deviceBadge.read();
       void this.sip.read();
       void this.usbShare.read();
       void this.readPrepaid();
@@ -2794,7 +2800,8 @@ export class DeviceIntegration {
       (app || '固件版本未报告') :
       '暂未读取到版本。';
     $('hwModel').textContent = sample ? model : '—';
-    $('heroModel').textContent = $('.workspace-card strong').textContent = model;
+    $('heroModel').textContent = model;
+    this.deviceBadge.setModel(model);
     $('hwOs').textContent = text(s.os);
     $('hwKernel').textContent = text(s.kernel);
     $('hwVersion').textContent = sample ? app || '未报告' : '—';

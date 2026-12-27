@@ -88,6 +88,7 @@ function fixture(hold, Clock=Date, globals={}) {
     viewEpoch:0, real:true, activePage:'overview',
     api:{pin:'fixture',loadOperation:key => key === 'active-call' ? Promise.resolve(null) : phase('operation')},
     nknPanel:resettable, firmware:resettable, autoUpdate:resettable, clientsPanel:resettable, bluetoothPanel:resettable,
+    deviceBadge:{reset:noop,read:noop,setModel:noop},
     forwardPanel:resettable, forwardHistory:resettable, refreshNknTopbar:noop,
     getMessages:() => [], getCalls:() => [], getWifiNetworks:() => [],
     renderAccount:noop, renderMessages:noop, renderCalls:noop, renderWifi:noop,

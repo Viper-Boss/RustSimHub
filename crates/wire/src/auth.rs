@@ -25,6 +25,38 @@ pub enum WifiPreference {
     Backup,
 }
 
+/// Cosmetic label for this stick. Never used as a host name or a client identity.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceBadge {
+    pub name: String,
+    pub color: String,
+}
+
+impl DeviceBadge {
+    pub fn valid(&self) -> bool {
+        if self.name.is_empty() {
+            return self.color == "auto";
+        }
+        matches!(self.color.as_str(), "teal" | "sky" | "amber" | "coral" | "violet" | "slate")
+            && self.name.trim() == self.name
+            && self.name.chars().count() <= 16
+            && self.name.chars().any(char::is_alphanumeric)
+            && self.name.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, ' ' | '_' | '-' | '\u{00c0}'..='\u{00d6}' | '\u{00d8}'..='\u{00f6}'
+                        | '\u{00f8}'..='\u{024f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
+            })
+    }
+
+    pub fn valid_revision(revision: &str) -> bool {
+        revision.len() == 32
+            && revision
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    }
+}
+
 /// A desk phone's local display label and two independent call permissions.
 /// Ids are explicit and ordered so an omitted entry cannot renumber phones.
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
@@ -604,6 +636,14 @@ pub enum AuthCommand {
         token: String,
         line: u64,
         number: Option<String>,
+    },
+    DeviceBadgeStatus {
+        token: String,
+    },
+    SetDeviceBadge {
+        token: String,
+        revision: String,
+        badge: DeviceBadge,
     },
     LineStatus {
         token: String,
@@ -2064,6 +2104,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::LineStatus { token }
         | AuthCommand::SimPinStatus { token }
         | AuthCommand::SetOwnNumber { token, .. }
+        | AuthCommand::DeviceBadgeStatus { token }
         | AuthCommand::ChangeSimPin { token, .. }
         | AuthCommand::UnblockSimPin { token, .. }
         | AuthCommand::SetSimPinProtection { token, .. }
@@ -2095,6 +2136,15 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::Clients { token }
         | AuthCommand::Revoke { token, .. } => {
             if token.len() != 64 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SetDeviceBadge {
+            token,
+            revision,
+            badge,
+        } => {
+            if token.len() != 64 || !DeviceBadge::valid_revision(revision) || !badge.valid() {
                 return Err(invalid());
             }
         }

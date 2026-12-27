@@ -16,6 +16,7 @@ const catalogue = [
   ['settings', '固件更新与恢复', '#checkUpdate', '升级 回退 回滚 历史版本 签名包 OTA firmware', 'download'],
   ['settings', '家庭座机 · SIP', '#sip-title', '分机 座机 固话 响铃 外呼 电话 注册 sip', 'phone'],
   ['settings', 'USB 供网', '#usb-share-heading', '共享 网络 DNS USB IPv6 飞牛 OECT', 'globe'],
+  ['settings', '设备标识', '#badgeCard', '改名 设备名 名称 颜色 识别色 别名 标签 备注', 'sim'],
   ['phone', '拨号与通话', '', '电话 键盘 接听 VoLTE DTMF dial'],
   ['tools', '一键诊断', '#diagnoseState', '排查 断网 故障 报告', 'shield'],
   ['hardware', '设备健康', '.device-health-card', 'eMMC 寿命 存储 储存 温度 重启 闪存', 'disk'],

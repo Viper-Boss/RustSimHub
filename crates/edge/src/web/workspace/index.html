@@ -100,8 +100,8 @@
     <button class="icon-button sidebar-close" id="sidebarClose" type="button" aria-label="关闭导航"><svg class="i" aria-hidden="true"><use href="#i-close"/></svg></button>
   </div>
   <a class="workspace-card" href="#login">
-    <span class="device-mini"><svg class="i"><use href="#i-signal"/></svg></span>
-    <div><strong>RustSimHub 设备</strong><span id="workspaceDeviceState"><i class="status-dot"></i>等待登录</span></div>
+    <span class="device-mini" id="workspaceMark"><svg class="i"><use href="#i-signal"/></svg></span>
+    <div><strong id="workspaceModel">RustSimHub 设备</strong><span id="workspaceDeviceState"><i class="status-dot"></i>等待登录</span></div>
     <svg class="i muted"><use href="#i-chevron"/></svg>
   </a>
   <button type="button" id="findFeature" aria-haspopup="dialog" aria-controls="finderModal" aria-keyshortcuts="Control+k Meta+k">
@@ -238,6 +238,7 @@
           <div class="hero-grid-bg"></div>
           <div class="device-copy">
             <div class="device-status"><span class="status-dot pulse"></span><span id="heroConnection">等待登录</span> <span class="status-separator">/</span> <span id="heroTransport">当前会话</span></div>
+            <span id="heroBadge" class="stick-label" hidden></span>
             <h2 id="heroModel">RustSimHub 设备</h2>
             <p id="heroSystem">正在读取系统信息</p>
           </div>
@@ -497,6 +498,7 @@
       <div class="phone-layout">
         <div class="phone-dial-stack">
           <article class="card dialer-card">
+            <span id="phoneBadge" class="stick-label" hidden></span>
             <label class="dialer-display" for="phone-number">
               <span id="c-ph-keypad-title">拨号</span><small class="dtmf-hint">按键音</small>
               <input type="tel" id="phone-number" inputmode="tel" maxlength="32" autocomplete="off" placeholder="输入电话号码">
@@ -1249,6 +1251,36 @@
             <div class="card-head"><h3>设备信息</h3><span class="pill neutral" id="settingsDeviceReading">待读取</span></div>
             <div class="info-list"><div><span>设备型号</span><strong>—</strong></div><div><span>在线核心</span><strong>—</strong></div><div><span>操作系统</span><strong>—</strong></div><div><span>内核版本</span><strong>—</strong></div><div><span>运行时间</span><strong>—</strong></div></div>
           </article>
+          <article class="card badge-card" id="badgeCard" aria-labelledby="badgeHeading">
+            <div class="card-head"><h3 id="badgeHeading">设备标识</h3>
+              <button type="button" class="icon-button" id="badgeRead" aria-label="重新读取设备标识" title="重新读取设备标识"><svg class="i" aria-hidden="true"><use href="#i-refresh"/></svg></button>
+            </div>
+            <div class="badge-preview" id="badgePreview">
+              <span class="badge-emblem"><svg class="i" aria-hidden="true"><use href="#i-sim"/></svg></span>
+              <div><small id="badgeCaption">当前标识</small><strong id="badgeNamePreview">设备型号</strong></div>
+              <svg aria-hidden="true" class="badge-wave" viewBox="0 0 90 64" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+                <path d="M5 30v4m8-12v20m8-28v36m8-42v48m8-35v22m8-15v8m8-21v34m8-45v56m8-38v20m8-16v12m8-8v4"/>
+              </svg>
+            </div>
+            <label class="field-label" for="badgeName">设备名称
+              <span class="badge-field"><input id="badgeName" placeholder="例如 书房 1 号" maxlength="16" autocomplete="off" spellcheck="false" aria-describedby="badgeHelp badgeState" disabled><small id="badgeLength" aria-hidden="true">0 / 16</small></span>
+            </label>
+            <p id="badgeHelp">显示在侧栏、总览、拨号盘和写短信窗口。仅登录后可见，不更改网络地址。</p>
+            <div role="group" aria-label="识别色" class="badge-controls" id="badgeColors">
+              <button type="button" data-badge="teal" aria-label="青绿" title="青绿" aria-pressed="false" disabled></button>
+              <button type="button" data-badge="sky" aria-label="海蓝" title="海蓝" aria-pressed="false" disabled></button>
+              <button type="button" data-badge="amber" aria-label="琥珀" title="琥珀" aria-pressed="false" disabled></button>
+              <button type="button" data-badge="coral" aria-label="珊瑚" title="珊瑚" aria-pressed="false" disabled></button>
+              <button type="button" data-badge="violet" aria-label="紫罗兰" title="紫罗兰" aria-pressed="false" disabled></button>
+              <button type="button" data-badge="slate" aria-label="岩灰" title="岩灰" aria-pressed="false" disabled></button>
+            </div>
+            <div class="badge-actions">
+              <button type="button" class="button primary" id="badgeSave" disabled>保存标识</button>
+              <button type="button" class="button secondary" id="badgeUndo" hidden>撤销编辑</button>
+              <button type="button" class="text-link" id="badgeClear" hidden>恢复型号</button>
+            </div>
+            <p class="muted-copy" role="status" id="badgeState">登录后读取设备标识。</p>
+          </article>
           <article class="card prepaid-settings-card" id="prepaidSettingsCard" aria-labelledby="prepaidSettingsTitle">
             <div class="card-head">
               <div>
@@ -1472,7 +1504,7 @@
 <p id="policyAccounting" class="muted-copy"></p><p class="preview-note">保存需要所有者最近 5 分钟内登录。</p><p class="preview-note" id="policyStatus" role="status"></p><div class="modal-actions"><button class="button secondary" data-close="policyModal">取消</button><button class="button secondary" id="policyQuery" hidden>查询原设置</button><button class="button secondary" id="policyDismiss" hidden>关闭待核对回执</button><button class="button primary" id="policySave">保存限额</button></div></div></div>
 
 <!-- Compose modal -->
-<div class="modal-backdrop" id="composeModal" role="dialog" aria-modal="true" aria-labelledby="composeTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">新消息</span><h2 id="composeTitle">写短信</h2></div><button class="icon-button" data-close="composeModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">收件人<input id="smsRecipient" placeholder="输入手机号码" inputmode="tel" maxlength="32" autocomplete="tel"></label><label class="field-label">短信内容<textarea id="smsBody" placeholder="输入短信内容…" rows="5" maxlength="4096"></textarea><span class="char-count"><span id="smsCount">0</span> / 4096 字节</span></label><div class="preview-note"><svg class="i"><use href="#i-shield"/></svg><span id="composeModeNote" role="status">短信将由已连接的设备发送。</span></div><div class="modal-actions"><button class="button secondary" data-close="composeModal">取消</button><button class="button secondary" id="prepareSmsReview" disabled>仅准备短信</button><button class="button primary" id="sendSms" disabled><svg class="i"><use href="#i-send"/></svg><span id="sendSmsLabel">发送短信</span></button></div></div></div>
+<div class="modal-backdrop" id="composeModal" role="dialog" aria-modal="true" aria-labelledby="composeTitle"><div class="modal"><div class="modal-head"><div><span class="eyebrow">新消息</span><h2 id="composeTitle">写短信</h2><span id="smsBadge" class="stick-label" hidden></span></div><button class="icon-button" data-close="composeModal" aria-label="关闭"><svg class="i"><use href="#i-close"/></svg></button></div><label class="field-label">收件人<input id="smsRecipient" placeholder="输入手机号码" inputmode="tel" maxlength="32" autocomplete="tel"></label><label class="field-label">短信内容<textarea id="smsBody" placeholder="输入短信内容…" rows="5" maxlength="4096"></textarea><span class="char-count"><span id="smsCount">0</span> / 4096 字节</span></label><div class="preview-note"><svg class="i"><use href="#i-shield"/></svg><span id="composeModeNote" role="status">短信将由已连接的设备发送。</span></div><div class="modal-actions"><button class="button secondary" data-close="composeModal">取消</button><button class="button secondary" id="prepareSmsReview" disabled>仅准备短信</button><button class="button primary" id="sendSms" disabled><svg class="i"><use href="#i-send"/></svg><span id="sendSmsLabel">发送短信</span></button></div></div></div>
 
 <!-- Call overlay -->
 

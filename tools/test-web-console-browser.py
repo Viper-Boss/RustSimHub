@@ -1223,6 +1223,68 @@ def verify_read_sync(page):
     fixture('ready',consoleData={'summaryRead':[]})
     click(page,'refreshButton')
 
+def verify_device_badge(page, width):
+    fixture('ready')
+    page.evaluate("location.hash='settings'")
+    page.locator('#page-settings.active').wait_for()
+    card = page.locator('#badgeCard')
+    name = card.locator('#badgeName')
+    save = card.locator('#badgeSave')
+    writes = lambda: sum(c['op']=='set_device_badge' for c in fixture()['calls'])
+    page.wait_for_function("() => !document.querySelector('#badgeName').disabled")
+    baseline = writes()
+    name.fill('<script>')
+    assert save.is_disabled()
+    name.fill('客厅一号')
+    card.get_by_role('button',name='海蓝').click()
+    assert not page.locator('#heroBadge').text_content()
+    assert card.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    undersize = card.evaluate("""el=>[...el.querySelectorAll('button:not([hidden])')].filter(b=>{
+      const r=b.getBoundingClientRect();return r.height<44 || r.width<44
+    }).map(b=>b.id||b.title)""")
+    assert not undersize, (width,undersize)
+    out=Path('.local/workspace-console')
+    out.mkdir(parents=True,exist_ok=True)
+    card.evaluate("e=>e.scrollIntoView({block:'center',behavior:'instant'})")
+    card.screenshot(path=str(out/f'device-badge-{width}.png'))
+    fixture('badge-lost')
+    save.click()
+    page.wait_for_function("() => document.querySelector('#workspaceModel').textContent==='客厅一号'")
+    assert writes()==baseline+1
+    assert all(page.locator('#'+ident).text_content()=='客厅一号' for ident in ['smsBadge','phoneBadge','heroBadge'])
+    assert '客厅一号' not in page.title() and '客厅一号' not in page.url
+    assert not page.evaluate("() => JSON.stringify([sessionStorage,localStorage]).includes('客厅一号')")
+    if os.getenv('RSH_BADGE_ONLY') == '1':
+        fixture('ready')
+        page.evaluate("location.hash='overview'")
+        page.locator('#page-overview.active').wait_for()
+        assert page.locator('#heroBadge').is_visible()
+        page.screenshot(path=str(out/f'badge-overview-{width}.png'),animations='disabled')
+        page.evaluate("location.hash='settings'")
+        page.wait_for_function("() => document.querySelector('#page-settings.active') && !document.querySelector('#badgeName').disabled")
+    fixture('badge-conflict')
+    name.fill('实验号')
+    save.click()
+    card.locator('#badgeUndo').get_by_text('采用设备值').wait_for()
+    assert save.is_disabled() and name.input_value()=='实验号'
+    assert page.locator('#workspaceModel').text_content()=='书房二号'
+    assert writes()==baseline+2
+    card.locator('#badgeUndo').click()
+    assert name.input_value()=='书房二号'
+    fixture('badge-denied')
+    card.locator('#badgeRead').click()
+    page.wait_for_function("() => !document.querySelector('#smsBadge').textContent")
+    assert not name.input_value() and name.is_disabled()
+    fixture('ready')
+    card.locator('#badgeRead').click()
+    page.wait_for_function("() => !document.querySelector('#badgeName').disabled")
+    card.locator('#badgeClear').click()
+    save.click()
+    page.wait_for_function("() => !document.querySelector('#phoneBadge').textContent")
+    assert writes()==baseline+3
+    print('PASS device badge, real read-back after lost write, stale draft, owner loss and reset',width)
+
+
 def verify_finder(page, width):
     before = len(fixture()['calls'])
     trigger = page.locator('#findFeature')
@@ -2022,6 +2084,17 @@ def verify_workspace(browser):
         page.wait_for_url('**/#login')
         assert page.locator('#loginPage').is_visible()
         assert not page.locator('.app-shell').is_visible() and not page.locator('.mobile-nav').is_visible()
+        if os.getenv('RSH_BADGE_ONLY') == '1':
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            page.evaluate("theme => document.documentElement.dataset.theme=theme",
+                          'violet' if width in [390,1440] else 'porcelain')
+            verify_device_badge(page,width)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
         if os.getenv('RSH_FIND_ONLY') == '1':
             assert not page.locator('#findFeature').is_visible()
             page.locator('#loginUsername').fill('fixture-owner')
@@ -3005,6 +3078,7 @@ def verify_workspace(browser):
         verify_sip_phones(page,width)
         if width in [390,1440]:
             verify_finder(page,width)
+            verify_device_badge(page,width)
         if width==390:
             download_diagnostics(page,'diagnosticsButton')
             assert page.locator('#page-settings').is_visible()
