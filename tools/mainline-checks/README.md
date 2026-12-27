@@ -34,7 +34,7 @@ python3 tools/mainline-checks/run.py --group ordinary \
 
 | 组 | 内容 | 前置 |
 |---|---|---|
-| ordinary | fmt、全仓严格 Clippy、工作区 default/all-features 各一次、production check、CI 普通 Python/shell 语法、46 组 Node 网页、4 组 configurator、Go 默认离线测试、实际生产兼容 CLI | Linux、Git、Rust/Cargo 1.98.0 rustfmt/clippy、Node、Python、Go（环境为 1.27.3）、C/C++、OpenSSL、已有夹具的 cryptography |
+| ordinary | fmt、全仓严格 Clippy、工作区 default/all-features 各一次、production check、CI 普通 Python/shell 语法、49 组 Node 网页（47 个 WEB 脚本及独立的 usage-participation、nkn-product）、4 组 configurator、Go 默认离线测试、实际生产兼容 CLI | Linux、Git、Rust/Cargo 1.98.0 rustfmt/clippy、Node、Python、Go（环境为 1.27.3）、C/C++、OpenSSL、已有夹具的 cryptography |
 | native-audio | 原独立 manifest 默认/turn-relay测试及各自严格Clippy，分别记数 | ALSA/Opus 开发库与 pkg-config；不执行test=false的私有中继驱动 |
 | root | 原 Board helper、AP 单元解析、材料 CLI、启动器和 chroot | 以真实 EUID 0 运行本运行器；board 还需私有 mount namespace、ext4/loop/udev 等原夹具前置 |
 | root-netns | 原 tmpfs ENOSPC、更新状态、元数据进程、维护、签名格式、worker IPC/真实进程 | 以真实 EUID 0 运行本运行器、真实 netns；ENOSPC 另需 mount namespace |
