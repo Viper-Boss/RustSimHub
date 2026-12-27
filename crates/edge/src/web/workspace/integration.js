@@ -1795,6 +1795,9 @@ export class DeviceIntegration {
     this.resetSmsOtp();
     this.resetCallNumberState({ clearCache: true, bumpAuth: true });
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
+    this.loadingMessages = this.loadingCalls = false;
+    $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信';
+    this.syncCallPaging();
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
     this.getWifiNetworks().splice(0);
@@ -2660,7 +2663,11 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('sms',error);
     }
-    finally { this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
+    finally {
+      if (this.current(epoch)) {
+        this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信';
+      }
+    }
   }
   syncCallPaging() {
     const done = !this.callsCursor || this.getCalls().length >= this.callsTotal;
@@ -2670,11 +2677,19 @@ export class DeviceIntegration {
   }
   async loadMoreCalls() {
     this.requireLogin();
-    if (!this.callsCursor || this.listsBusy || this.loadingCalls || this.getCalls().length >= this.callsTotal) return;
+    if (!this.callsCursor || this.loadingCalls || this.getCalls().length >= this.callsTotal) return;
     const epoch = this.viewEpoch, generation = this.listGeneration, before = this.callsCursor;
     this.loadingCalls = true;
     this.syncCallPaging();
     try {
+      // Calls render before OTP and older-page reconciliation has finished.
+      // Reserve both buttons now, but only read against that same snapshot.
+      if (this.listsInFlight) {
+        const refreshed = await this.listsInFlight;
+        if (!refreshed?.call || !this.current(epoch) || generation!==this.listGeneration ||
+            before!==this.callsCursor || this.getCalls().length >= this.callsTotal) return;
+      }
+      if (this.listsBusy) return;
       const page = await this.api.auth({op:'calls_recent',before,limit:16});
       if (!this.current(epoch) || generation!==this.listGeneration || before!==this.callsCursor) return;
       if (!page.cursor || page.cursor.db_epoch!==before.db_epoch || page.total!==this.callsTotal ||
@@ -2688,8 +2703,10 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('call',error);
     } finally {
-      this.loadingCalls = false;
-      this.syncCallPaging();
+      if (this.current(epoch)) {
+        this.loadingCalls = false;
+        this.syncCallPaging();
+      }
     }
   }
 

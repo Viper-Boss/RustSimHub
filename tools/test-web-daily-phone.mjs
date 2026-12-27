@@ -594,6 +594,31 @@ function workspacePhone(f){
  f.phone.onCallStatus=status=>ui.renderCallStatus(status);
  return {ui,buttons};
 }
+// The first 16 calls can be painted while the same refresh is checking
+// older SMS or OTP rows. Both paging buttons must share the pending read.
+for(const race of ['normal','logout','newer-refresh','failed-refresh','changed-list']){
+ const f=fixture(),{ui}=workspacePhone(f),calls=Array.from({length:16},(_,i)=>i),reads=[];
+ let finish;
+ const before={seq:3,db_epoch:'one'};
+ Object.assign(ui,{callsCursor:before,callsTotal:18,listGeneration:4,olderPages:{call:[]},
+  getCalls:()=>calls,appendCalls:page=>calls.push(...page.calls),
+  listsBusy:true,listsInFlight:new Promise(resolve=>{finish=resolve}),
+  api:{auth:async command=>{reads.push(command);return {calls:[16,17],cursor:{seq:1,db_epoch:'one'},total:18}}}});
+ const first=ui.loadMoreCalls(),second=ui.loadMoreCalls();
+ assert.equal(reads.length,0);
+ if(race==='logout'){ui.real=false;ui.viewEpoch++}
+ if(race==='newer-refresh')ui.listGeneration++;
+ if(race==='changed-list')ui.callsCursor={seq:20,db_epoch:'two'};
+ ui.listsBusy=false;ui.listsInFlight=null;
+ finish({call:race!=='failed-refresh'});
+ await Promise.all([first,second]);
+ assert.equal(reads.length,race==='normal'?1:0,race);
+ if(race==='normal'){
+  assert.equal(reads[0].before,before);
+  assert.equal(ui.olderPages.call.length,1);assert.equal(calls.length,18);
+  assert.ok(f.$('allCalls').disabled && f.$('moreCalls').hidden);
+ }
+}
 {
  const f=fixture(),{ui}=workspacePhone(f);
  const call=(modem_state,state,direction=2)=>({id:callId,line,direction,state,modem_state,availability:'observed'});
