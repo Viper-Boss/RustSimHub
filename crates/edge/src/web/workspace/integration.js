@@ -2097,21 +2097,54 @@ export class DeviceIntegration {
     const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
     const active = () => this.real && this.pollGeneration === gen && this.viewEpoch === epoch;
     this.statusBackoffMs = 5000;
+    // Edge shares 114 ordinary requests per minute across all open consoles.
+    // Calls keep their own cadence. Polling begins after the login snapshot.
+    let ticks = this.statusGeneration ? 0 : Infinity;
+    const pollIncoming = async () => {
+      const revision = this.callRevision, generation = this.statusGeneration;
+      const current = () => active() && !defer() && this.activePage !== 'phone' &&
+        generation === this.statusGeneration && revision === this.callRevision;
+      const snapshot = await this.readSnapshot({op:'call_status'},current).catch(() => null);
+      if (current()) this.renderCallStatus(snapshot || {available:false});
+    };
     const scheduleStatus = () => {
       if (!active()) return;
       this.poll = setTimeout(async () => {
         this.poll = null;
         if (!active()) return;
         if (!defer() && !this.statusPending) {
-          try { await this.refreshStatus(); } catch {}
+          // DailyPhone already observes the line and call every four seconds.
+          const phone = this.activePage === 'phone';
+          const interval = phone ? 6 : ['hardware','network'].includes(this.activePage) ? 2 : 3;
+          try {
+            if (++ticks >= interval || this.statusBackoffMs !== 5000) {
+              ticks = 0;
+              await this.refreshStatus();
+            } else if (!phone) {
+              await pollIncoming();
+            }
+          } catch { ticks = Infinity; }
+        } else {
+          ticks = Infinity;
         }
         if (active() && !defer() && this.activePage === 'overview') void this.readForwardingHealth(true);
         if (active()) scheduleStatus();
       }, this.statusBackoffMs);
     };
     scheduleStatus();
+    let skipPhoneLists = !!this.listGeneration;
     this.listPoll = setInterval(() => {
-      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
+      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) {
+        skipPhoneLists = false;
+        return;
+      }
+      // An idle dial pad only needs alternate history reads. Catch up at the
+      // first opportunity after an active call; manual refresh is unaffected.
+      if (this.activePage === 'phone' && skipPhoneLists) {
+        skipPhoneLists = false;
+        return;
+      }
+      skipPhoneLists = this.activePage === 'phone';
       void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
       if (this.activePage === 'overview' && !this.prepaidReading &&
@@ -2307,7 +2340,7 @@ export class DeviceIntegration {
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
     let basic;
-    if (network.value?.available !== true) {
+    if (network.value?.available !== true && network.reason?.status !== 429) {
       this.renderDeviceNetwork();
       basic = await read('network_status').catch(() => null);
       if (!current()) return;
@@ -2414,7 +2447,7 @@ export class DeviceIntegration {
         break;
       } catch (error) {
         failure = error;
-        if (attempt || !transient(error) || !this.current(epoch) || gen !== this.fwHealthGen) break;
+        if (attempt || error?.status === 429 || !transient(error) || !this.current(epoch) || gen !== this.fwHealthGen) break;
         await new Promise(resolve => setTimeout(resolve,750));
         if (!this.current(epoch) || gen !== this.fwHealthGen) return;
         if (token !== this.api.token || document.hidden || this.phoneBusy() || this.callTest?.running) {

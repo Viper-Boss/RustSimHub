@@ -78,10 +78,12 @@ async fn device_badge_is_private_bound_to_the_stick_and_fenced_across_browsers()
     );
     assert!(!path.exists());
     let lock = rustsimhub_auth::lock_private_directory(d.path()).unwrap();
-    assert!(call(set(&token, &empty, "Busy"))
-        .await
-        .get("error")
-        .is_some());
+    assert_eq!(call(set(&token, &empty, "Busy")).await["error"], "busy");
+    assert_eq!(
+        call(set(&reader, &empty, "Denied")).await["error"],
+        "denied"
+    );
+    assert_eq!(call(read(&"0".repeat(64))).await["error"], "denied");
     drop(lock);
     assert!(!path.exists());
     let saved = call(set(&token, &empty, "书房 A")).await;

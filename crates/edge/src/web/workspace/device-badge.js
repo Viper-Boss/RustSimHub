@@ -108,7 +108,7 @@ export function bindDeviceBadge({$, auth, signedIn}) {
     note = save ? '正在保存标识…' : '正在读取标识…';
     render();
     try {
-      let next;
+      let next, busy = false;
       if (save) {
         try {
           next = checkedBadge(await auth({op:'set_device_badge',revision,badge:wanted}),true);
@@ -116,6 +116,7 @@ export function bindDeviceBadge({$, auth, signedIn}) {
         } catch (error) {
           if (!active()) return;
           if (error?.coreCode === 'denied' || [401,403].includes(error?.status)) throw error;
+          busy = error?.coreCode === 'busy';
           // The rename could have succeeded before the reply was lost. Read once only.
           next = checkedBadge(await auth({op:'device_badge_status'}));
         }
@@ -131,6 +132,7 @@ export function bindDeviceBadge({$, auth, signedIn}) {
       } else {
         conflict = conflict || next.revision !== revision || next.outcome === 'stale';
         note = conflict ? '其他页面已更新标识。已保留你的输入，请先采用设备值再修改。' :
+          busy ? '设备正忙，已保留你的输入。请稍后保存。' :
           save ? '未确认变更，已保留你的输入。' : '已重新读取，保留未保存的输入。';
       }
       paint();

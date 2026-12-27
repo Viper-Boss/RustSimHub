@@ -564,6 +564,10 @@ console.log('PASS slow refresh cannot override phone state or discard a forwardi
   ui.api.auth=async ()=>{tries++;throw Object.assign(Error(),{coreCode:'denied'});};
   await ui.readForwardingHealth();
   assert.equal(tries,6); assert.match(detail(),/权限/);
+  ui.api.auth=async ()=>{tries++;throw Object.assign(Error(),{status:429});};
+  await ui.readForwardingHealth();
+  assert.equal(tries,7); assert.equal(state(),'暂未更新');
+  assert.ok(![...timers.values()].some(t=>t.ms===750),'a rate limit must not schedule a retry');
 }
 console.log('PASS manual forwarding check distinguishes verified service, unknown receipts and expiry');
 
@@ -1201,6 +1205,14 @@ console.log('PASS resource chart metric toggles, cursor retention, dynamic tempe
   ui.phone.managing = false;
   await tick();
   assert.deepEqual(reads, ['status','lists']);
+  ui.readSnapshot = async ({op}) => { reads.push(op); return {available:true}; };
+  ui.renderCallStatus = result => reads.push(result.available ? 'published' : 'missing');
+  await tick();
+  assert.deepEqual(reads.slice(2), ['call_status','published','lists']);
+  ui.activePage = 'phone';
+  await tick();
+  assert.deepEqual(reads.slice(5), ['lists'], 'the phone controller owns intermediate observations');
+  ui.activePage = 'overview';
   // Verify an in-flight refreshStatus returning after stopPolling + startPolling
   // does not leak a second overlapping status timer.
   let releaseStale;
@@ -1219,6 +1231,75 @@ console.log('PASS resource chart metric toggles, cursor retention, dynamic tempe
   assert.equal(timeouts.size, 0);
   console.log('PASS background lists and status yield to active calls and resume on release');
 }
+
+{
+  let poll;
+  const {ui,gate} = fixture(null,Date,{
+    setInterval() {}, clearInterval() {},
+    setTimeout(fn,ms) { assert.equal(ms,5000); poll=fn; }, clearTimeout() {}
+  });
+  delete ui.startPolling;
+  const ops=[], published=[];
+  let delayed=false, throttled=false;
+  Object.assign(ui,{statusGeneration:0,callTest:{running:false},renderSystem(){},renderDeviceNetwork(){},
+    renderLine(line){this.line=line;},renderNetwork(){},renderCallStatus:s=>published.push(s),
+    readForwardingHealth(){}});
+  ui.api.auth=async ({op})=>{
+    ops.push(op);
+    if (op==='network_diagnostics' && throttled) throw Object.assign(Error(),{status:429});
+    if (op==='call_status' && delayed) return gate.promise;
+    return {system_status:{schema:1},line_status:{status:'ready',line:1},
+      network_diagnostics:{available:false},network_status:{},call_status:{available:true}}[op];
+  };
+  ui.startPolling();
+  for (let tick=0;tick<12;tick++) await poll();
+  const count=op=>ops.filter(item=>item===op).length;
+  assert.equal(count('call_status'),12);
+  assert.equal(published.length,12);
+  assert.equal(count('system_status'),4);
+  assert.equal(count('network_status'),4);
+  // Add five list polls and up to four service reads per tab.
+  assert.ok(2*(ops.length+5*2+4)<114,'two visible consoles should leave room for actions');
+  throttled=true;
+  await poll();
+  assert.equal(count('network_status'),4,'skip the basic fallback under rate limiting');
+  delayed=true;
+  const pending=poll();
+  await turn();
+  ui.callRevision=2;
+  gate.resolve({available:true});
+  await pending;
+  assert.equal(published.length,13,'a newer phone update replaces the delayed observation');
+  ui.stopPolling();
+}
+console.log('PASS dual dashboard read budget, incoming calls, delayed response and throttling');
+
+{
+  let tick, history, status=0, lists=0;
+  const {ui} = fixture(null,Date,{
+    setInterval(fn,ms) { assert.equal(ms,12000); history=fn; }, clearInterval() {},
+    setTimeout(fn,ms) { assert.equal(ms,5000); tick=fn; }, clearTimeout() {}
+  });
+  delete ui.startPolling;
+  Object.assign(ui,{activePage:'phone',statusGeneration:1,listGeneration:1,callTest:{running:false},
+    refreshStatus:async()=>{status++;},refreshLists:async()=>{lists++;}});
+  ui.startPolling();
+  for (let i=1;i<=60;i++) {
+    if (i%5===0) await tick();
+    if (i%12===0) history();
+  }
+  // DailyPhone makes two observations every four seconds on a ready line.
+  assert.equal(status,2); assert.equal(lists,2);
+  assert.ok(2*(status*5+lists*2+2*15)<114);
+  ui.phone.managing=true;
+  await tick(); history();
+  assert.equal(status,2); assert.equal(lists,2);
+  ui.phone.managing=false;
+  await tick(); history();
+  assert.equal(status,3); assert.equal(lists,3);
+  ui.stopPolling();
+}
+console.log('PASS two idle dial pads reserve requests and release catches up after calls');
 
 
 {

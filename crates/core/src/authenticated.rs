@@ -582,6 +582,19 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::UsbShareStatus { .. } | AuthCommand::UsbShareSet { .. }
     );
+    // Contention is not a refusal. Keep the owner's draft on a busy response.
+    // Internal SIP agent commands are deliberately outside this UI contract.
+    let console_settings = matches!(
+        request.command,
+        AuthCommand::DeviceBadgeStatus { .. }
+            | AuthCommand::SetDeviceBadge { .. }
+            | AuthCommand::WifiProfiles { .. }
+            | AuthCommand::SetWifiPreference { .. }
+            | AuthCommand::SipStatus { .. }
+            | AuthCommand::SipConfigure { .. }
+            | AuthCommand::SipEditAccounts { .. }
+            | AuthCommand::SipSetLines { .. }
+    );
     let forwarding_command = matches!(
         request.command,
         AuthCommand::ForwardingStatus { .. }
@@ -1053,6 +1066,7 @@ pub(crate) async fn handle(
                 || list_read
                 || bluetooth_mode
                 || usb_share
+                || console_settings
                 || status_read
                 || prepaid
                 || cellular_change
