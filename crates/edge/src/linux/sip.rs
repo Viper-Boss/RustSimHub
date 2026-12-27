@@ -757,8 +757,13 @@ impl Server {
                     if !self.tick().await{break}
                 }
                 d=async{match self.call.as_mut().filter(|c|c.media.is_some()){Some(c)=>c.digits.recv().await,None=>std::future::pending().await}}=>{
-                    if let (Some(ch),Some(c))=(d,&self.call){let _=self.rpc(c.ext(),"digit",&c.id,&ch.to_string()).await;}
-                    else{break}
+                    if let (Some(ch),Some(c))=(d,&self.call) {
+                        let _=self.rpc(c.ext(),"digit",&c.id,&ch.to_string()).await;
+                    } else if let Some(c)=self.call.take() {
+                        // PCM ending independently must release only this call. Keep
+                        // registrations, pending BYEs and late-answer handling alive.
+                        self.close(c,true,true).await;
+                    }
                 }
                 result=self.sock.recv_from(&mut buf)=>{
                     let Ok((n,peer))=result else{break};

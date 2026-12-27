@@ -453,3 +453,67 @@ async fn sip_profile_policy_suppresses_signalling_and_rejects_outbound_on_local_
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn sip_pcm_exit_keeps_other_registrations_and_sends_one_bye() {
+    let dir = tempfile::tempdir().unwrap();
+    let sock = socket(Ipv4Addr::LOCALHOST, 0).unwrap();
+    let addr = sock.local_addr().unwrap();
+    let mut server = Server::new(
+        app(dir.path().join("unavailable.sock")),
+        sock,
+        0xff000000,
+        json!({"generation":"test","passwords":["one","two"],"ring":3,"outbound":3}),
+    )
+    .unwrap();
+    let mut clients = vec![];
+    for i in 0..2 {
+        let phone = socket(Ipv4Addr::new(127, 0, 0, 2 + i), 0).unwrap();
+        phone.connect(addr).await.unwrap();
+        server.phones.insert(
+            201 + u16::from(i),
+            Registration {
+                peer: phone.local_addr().unwrap(),
+                until: Instant::now() + Duration::from_secs(100),
+                uri: format!("sip:phone@{}", phone.local_addr().unwrap()),
+            },
+        );
+        clients.push(phone);
+    }
+    server.ring("first", "12345").await;
+    let winner = read(&clients[0]).await;
+    let other = read(&clients[1]).await;
+    let c = server.call.as_mut().unwrap();
+    let i = c.legs.iter().position(|l| l.ext == 201).unwrap();
+    let mut leg = c.legs.remove(i);
+    leg.remote += ";tag=answered";
+    c.winner = Some(leg);
+    c.ack = true;
+    // A dropped PCM producer closes the digit channel before the next Core poll.
+    c.media = Some(tokio::spawn(std::future::pending()));
+    server.last_ok = Instant::now();
+    let confirm = async {
+        let bye = read(&clients[0]).await;
+        assert_eq!((&bye.id, bye.method.as_str()), (&winner.id, "BYE"));
+        let cancel = read(&clients[1]).await;
+        assert_eq!((&cancel.id, cancel.method.as_str()), (&other.id, "CANCEL"));
+        put(&clients[0], &bye.reply("200 OK", "", "")).await;
+        put(&clients[1], &cancel.reply("200 OK", "", "")).await;
+        let options=format!("OPTIONS sip:sim@{addr} SIP/2.0\r\nVia: SIP/2.0/UDP phone;branch=z9hG4bKoptions\r\nFrom: <sip:202@{addr}>;tag=test\r\nTo: <sip:sim@{addr}>\r\nCall-ID: probe\r\nCSeq: 1 OPTIONS\r\n\r\n");
+        put(&clients[1], &options).await;
+        assert_eq!(read(&clients[1]).await.code, 200);
+    };
+    tokio::select! {
+        _=server.run()=>panic!("PCM exit stopped the registrar"),
+        r=timeout(Duration::from_secs(1),confirm)=>r.unwrap(),
+    }
+    assert!(server.call.is_none());
+    assert_eq!(server.phones.len(), 2);
+    server.ring("second", "12345").await;
+    for client in &clients {
+        let next = read(client).await;
+        assert_eq!(next.method, "INVITE");
+        assert_ne!(next.id, winner.id);
+        assert_ne!(next.id, other.id);
+    }
+}
