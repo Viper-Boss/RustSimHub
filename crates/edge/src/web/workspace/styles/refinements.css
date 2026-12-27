@@ -1923,7 +1923,7 @@ a.performance-tile:hover { border-color:var(--tone) }
 .health-heading p, .health-trend-card .card-head p {
   margin:5px 0 0; font-size:var(--font-caption); color:var(--text-2); font-variant-numeric:tabular-nums;
 }
-#healthRefresh { min-width:38px; min-height:38px; border:1px solid var(--border-soft); border-radius:12px; }
+#healthRefresh { min-width:44px; min-height:44px; border:1px solid var(--border-soft); border-radius:12px; }
 #deviceHealthState[data-fault=true] { background:rgba(var(--orange-rgb),.11); color:var(--health-warn); }
 .health-signals { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); margin-block:18px 12px; gap:10px; }
 .health-signals article {
@@ -2100,7 +2100,7 @@ a.performance-tile:hover { border-color:var(--tone) }
   align-items:center;
   gap:.55rem;
   width:100%;
-  min-height:2.65rem;
+  min-height:max(44px,2.65rem);
   margin:0 0 .7rem;
   border-radius:.8rem;
   border:1px solid var(--border);
@@ -2153,6 +2153,7 @@ a.performance-tile:hover { border-color:var(--tone) }
   color:var(--lime);
 }
 .finder-field > .i { width:1.35rem; height:1.35rem }
+.finder-field button { min-width:44px; min-height:44px; }
 .finder-field:focus-within { border-color:rgba(var(--accent-rgb),.48) }
 #finderQuery {
   font:500 1.05rem/1.5 var(--font);
@@ -2206,7 +2207,7 @@ a.performance-tile:hover { border-color:var(--tone) }
 @media (max-width:520px) {
   #findFeature kbd, .finder-foot span + span { display:none }
   .finder-field { padding:.5rem .6rem .5rem .85rem; gap:.5rem }
-  #finderQuery { font-size:1rem }
+  #finderQuery { font-size:max(1rem,16px); min-height:44px }
   #finderQuery::placeholder { font-size:var(--font-secondary) }
   #finderResults { max-height:min(46dvh,21.75rem) }
   #finderResults [role="option"] { min-height:3.625rem; grid-template-columns:auto minmax(0,1fr) auto; padding:.45rem .6rem; gap:.1rem .7rem }
