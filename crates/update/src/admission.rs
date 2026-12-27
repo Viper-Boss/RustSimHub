@@ -118,18 +118,6 @@ impl Observation {
     }
     fn revalidate(&self) -> Result<()> {
         if Self::capture(&self.path)?.stamp != self.stamp {
-            // Only log coarse categories. Never print a spool filename, token
-            // or caller-supplied path from the maintenance process.
-            let scope = if self.path.starts_with("/run") {
-                "runtime"
-            } else if self.path.starts_with("/etc") {
-                "configuration"
-            } else if self.path.starts_with("/var/lib") {
-                "state"
-            } else {
-                "system"
-            };
-            eprintln!("update fence changed: {scope}");
             return Err(Error::Busy);
         }
         Ok(())

@@ -51,10 +51,7 @@ impl Database {
         let mut observations = vec![observed];
         let lock_path = directory.join(".writer.lock");
         let writer = private_file(&lock_path, uid, 0o600, 0)?;
-        writer.try_lock_exclusive().map_err(|_| {
-            eprintln!("update preflight: database writer lock unavailable");
-            Error::Busy
-        })?;
+        writer.try_lock_exclusive().map_err(|_| Error::Busy)?;
         let observed_lock = Observation::capture(&lock_path)?;
         if observed_lock.stamp.as_ref() != Some(&denied_io(writer.metadata())?.into()) {
             return Err(Error::Busy);

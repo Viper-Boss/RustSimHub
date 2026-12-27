@@ -26,7 +26,6 @@ impl SamplingGuard {
             return Err(Error::Denied);
         }
         acquire_in(Path::new("/run/rustsimhub"), 0, Duration::from_secs(3))
-            .inspect_err(|error| eprintln!("update preflight health sampler: {error:?}"))
     }
 }
 

@@ -375,7 +375,6 @@ fn capture_for(bytes: &[u8], uid: u32, budget: Duration) -> Result<Vec<u8>> {
             }
         }
         if Instant::now() >= deadline {
-            eprintln!("update preflight: signed program check timed out");
             return Err(Error::Busy);
         }
         std::thread::sleep(Duration::from_millis(5));
