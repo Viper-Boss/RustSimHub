@@ -60,7 +60,9 @@ pub use calls::{
 };
 mod inbox;
 mod inbox_management;
+mod inbox_search;
 pub use inbox_management::{SmsFolderStatus, SmsOtpFolderStatus, SmsOtpPage, SmsVisibility};
+pub use inbox_search::SmsSearchPage;
 mod indicator;
 pub use indicator::IndicatorSnapshot;
 mod outgoing;

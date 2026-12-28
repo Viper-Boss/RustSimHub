@@ -8,6 +8,7 @@ pub fn canonical_sim_identifier(value: &str) -> Option<String> {
         .then(|| value.to_ascii_uppercase())
 }
 mod history;
+pub mod sms_search;
 pub mod usb_dns;
 pub use history::{HistoryCursor, HistoryEntity};
 mod nas;

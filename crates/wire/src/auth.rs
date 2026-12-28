@@ -854,6 +854,10 @@ pub enum AuthCommand {
         after: Option<rustsimhub_domain::InboxCursor>,
         limit: usize,
     },
+    SmsSearch {
+        token: String,
+        query: rustsimhub_domain::sms_search::SmsQuery,
+    },
     InboxRecent {
         token: String,
         before: Option<rustsimhub_domain::InboxCursor>,
@@ -2350,6 +2354,21 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SmsSearch { token, query } => {
+            if !lowercase_hex(token, 64)
+                || !query.valid()
+                || query
+                    .before
+                    .as_ref()
+                    .is_some_and(|c| !canonical_uuid(&c.db_epoch) || !canonical_generation(&c.seq))
+                || query
+                    .visibility_seq
+                    .as_deref()
+                    .is_some_and(|seq| !canonical_generation(seq))
+            {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SmsOtpStatus { token } if token.len() != 64 => return Err(invalid()),
         AuthCommand::SmsOtpRecent {
             token,
@@ -2781,6 +2800,48 @@ mod tests {
             bad["command"][field] = value;
             assert!(parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
         }
+    }
+    #[test]
+    fn sms_search_bounds_and_pairs_cursors_without_accepting_private_identifiers() {
+        use serde_json::json;
+        let valid = json!({"protocol":2,"id":"search","command":{
+            "op":"sms_search","token":"b".repeat(64),"query":{"term":"还款🚀".repeat(21),"field":"any"}
+        }});
+        let parses = |v: &serde_json::Value| {
+            super::parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok()
+        };
+        assert!(parses(&valid));
+        let cursor = json!({"seq":"9","db_epoch":"11111111-1111-4111-8111-111111111111"});
+        let mut next = valid.clone();
+        next["command"]["query"]["before"] = cursor.clone();
+        next["command"]["query"]["visibility_seq"] = json!("0");
+        next["command"]["query"]["current_line"] = json!(3);
+        assert!(parses(&next));
+        for (key, value) in [
+            ("term", json!(" ")),
+            ("term", json!("a\nb")),
+            ("term", json!("界".repeat(65))),
+            ("field", json!("all")),
+            ("current_line", json!(0)),
+            ("current_line", json!(-1)),
+            ("before", cursor),
+            ("visibility_seq", json!("1")),
+            ("sim_fingerprint", json!("a")),
+            ("include_deleted", json!(true)),
+            ("limit", json!(99)),
+            ("pattern", json!(".*")),
+        ] {
+            let mut bad = valid.clone();
+            bad["command"]["query"][key] = value;
+            assert!(!parses(&bad));
+        }
+        for seq in ["0", "01", "-1", "9223372036854775808"] {
+            let mut bad = next.clone();
+            bad["command"]["query"]["before"]["seq"] = json!(seq);
+            assert!(!parses(&bad));
+        }
+        next["command"]["token"] = json!("Z".repeat(64));
+        assert!(!parses(&next));
     }
     #[test]
     fn sms_management_is_bounded_and_cannot_override_owner_or_modem_actions() {

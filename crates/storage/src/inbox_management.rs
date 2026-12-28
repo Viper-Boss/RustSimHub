@@ -43,6 +43,8 @@ pub struct SmsFolderStatus {
 }
 
 pub(crate) const PURGED_INBOX: &str = "
+CREATE INDEX IF NOT EXISTS inbox_visibility_events ON inbox_events(seq)
+WHERE kind IN ('sms_deleted','sms_restored');
 CREATE TABLE IF NOT EXISTS inbox_purged (
     sms_id TEXT PRIMARY KEY REFERENCES inbox(id)
 ) STRICT;
@@ -53,7 +55,7 @@ BEGIN
     SELECT RAISE(ABORT,'removed SMS cannot be restored');
 END;";
 
-fn folder_version(connection: &Connection) -> Result<InboxCursor> {
+pub(super) fn folder_version(connection: &Connection) -> Result<InboxCursor> {
     let (db_epoch, visibility): (String, i64) = connection.query_row(
         "SELECT db_epoch,(SELECT COALESCE(MAX(seq),0) FROM inbox_events WHERE kind IN ('sms_deleted','sms_restored')) FROM meta WHERE singleton=1",
         [], |r| Ok((r.get(0)?,r.get(1)?)),
