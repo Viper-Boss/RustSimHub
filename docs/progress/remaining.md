@@ -1,6 +1,6 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T06:39:07.349417+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T08:28:11.403486+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**SEC-03 · Root单元与最小权限复核**：正在推进。先收紧 USB 维护和蓝牙模式服务权限，复查恢复入口与整组退出。1.237 实机核对 8 项，1 项完整通过，7 项有缺口。
+**SEC-03 · Root单元与最小权限复核**：正在推进。三项源码修复已通过本地验证。实机仍运行 1.237，下一步验证备用板限权和恢复，复核旧扫描规则与统计续订。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -1431,9 +1431,9 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 - 前置：SEC-01
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 本轮实机：两种板型的 28 个运行单元已核对。两台 USB 维护服务和一台蓝牙模式服务以 root 持有全部 41 项能力。
-- 还需验收：逐项削减权限，验证维护和恢复入口、蓝牙、整组停服，复核底层授权规则差异。
-- 证据：[2026-12-29-field-sec.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-sec.md)
+- 本轮实机：四台现网 USB 和三个在运蓝牙模式服务仍持有全部 41 项能力。四台中一台缺 Core 扫描权限，12 次非 Core 授权均被拒绝。新版限权、逐槽修复和回退通过隔离验证。
+- 还需验收：迁移旧规则并实扫，在备用板验证限权后的串口、SSH、蓝牙、恢复和整组退出。
+- 证据：[2026-12-29-field-sec.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-sec.md)、[2026-12-29-fix-priv.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-priv.md)、[2026-12-29-fix-wifi.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-wifi.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)
 
 ### [x] SEC-04 · 秘密与公开产物扫描
 
@@ -1787,9 +1787,9 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - 前置：STAT-08
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 本轮实机：逐台读取统计接口。首轮三台成功、一台返回 503；该台两次复查成功。四台最终均与主网计数一致。
-- 还需验收：须验证真实页面、关闭前后续订和原通信功能，未停用现有签到。
-- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)
+- 本轮实机：四台 1.237 共 12 次查询，10 次成功、2 次约 9 秒后返回 503。新版网页组件注入 503 后重试读取真机，四台均恢复显示。
+- 还需验收：复测新版服务端，验证真实关闭签到后不再续订且不影响通信。网页自动刷新开关仅控制读取。
+- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)、[2026-12-29-fix-count.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-count.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)
 
 ## BLE0 · BLE · 板级可行性
 

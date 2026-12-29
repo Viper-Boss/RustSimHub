@@ -10,9 +10,35 @@ Type=exec
 ExecStart=/usr/local/libexec/rustsimhub-nas-bluetooth mode-controller
 Restart=on-failure
 RestartSec=5
-ProtectHome=yes
+# Local peer checks and fixed service management require UID 0, not HCI access.
+# Atomic mode rename and the AirSIM pairing lock share the system directory.
+PrivateDevices=yes
+User=root
+Group=root
+KillMode=control-group
 NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
 PrivateTmp=yes
+DevicePolicy=closed
+RestrictAddressFamilies=AF_UNIX
+ProtectClock=yes
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallFilter=~@mount @reboot @swap @raw-io @module @debug
+ReadWritePaths=/var/lib/rustsimhub/rustsimhub-v1/system
+ReadOnlyPaths=/run
+ReadOnlyPaths=-/var/lib/rustsimhub/rustsimhub-v1/system/app
+InaccessiblePaths=-/var/lib/rustsimhub/rustsimhub-v1/keys -/var/lib/rustsimhub/rustsimhub-v1/system/ssh-host.pending
+InaccessiblePaths=-/var/lib/rustsimhub/rustsimhub-v1/system/ssh-host -/var/lib/rustsimhub/rustsimhub-v1/system/ssh-access
 UMask=0077
 LimitCORE=0
 

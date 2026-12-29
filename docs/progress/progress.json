@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T06:39:07.349417+00:00",
+  "updated_at": "2026-12-29T08:28:11.403486+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "SEC-03",
     "title": "Root单元与最小权限复核",
     "state": "正在推进",
-    "description": "先收紧 USB 维护和蓝牙模式服务权限，复查恢复入口与整组退出。1.237 实机核对 8 项，1 项完整通过，7 项有缺口。"
+    "description": "三项源码修复已通过本地验证。实机仍运行 1.237，下一步验证备用板限权和恢复，复核旧扫描规则与统计续订。"
   },
   "facts": [
     {
@@ -3099,13 +3099,16 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-field-sec.md"
+            "docs/deliveries/2026-12-29-field-sec.md",
+            "docs/deliveries/2026-12-29-fix-priv.md",
+            "docs/deliveries/2026-12-29-fix-wifi.md",
+            "docs/deliveries/2026-12-29-fix-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "两种板型的 28 个运行单元已核对。两台 USB 维护服务和一台蓝牙模式服务以 root 持有全部 41 项能力。",
-            "pending": "逐项削减权限，验证维护和恢复入口、蓝牙、整组停服，复核底层授权规则差异。"
+            "tested": "四台现网 USB 和三个在运蓝牙模式服务仍持有全部 41 项能力。四台中一台缺 Core 扫描权限，12 次非 Core 授权均被拒绝。新版限权、逐槽修复和回退通过隔离验证。",
+            "pending": "迁移旧规则并实扫，在备用板验证限权后的串口、SSH、蓝牙、恢复和整组退出。"
           }
         },
         {
@@ -3848,13 +3851,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-field-stat.md"
+            "docs/deliveries/2026-12-29-field-stat.md",
+            "docs/deliveries/2026-12-29-fix-count.md",
+            "docs/deliveries/2026-12-29-fix-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "逐台读取统计接口。首轮三台成功、一台返回 503；该台两次复查成功。四台最终均与主网计数一致。",
-            "pending": "须验证真实页面、关闭前后续订和原通信功能，未停用现有签到。"
+            "tested": "四台 1.237 共 12 次查询，10 次成功、2 次约 9 秒后返回 503。新版网页组件注入 503 后重试读取真机，四台均恢复显示。",
+            "pending": "复测新版服务端，验证真实关闭签到后不再续订且不影响通信。网页自动刷新开关仅控制读取。"
           }
         }
       ]
@@ -8718,12 +8723,49 @@
         "SEC-03"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T08:28:10.228503+00:00",
+      "type": "state",
+      "title": "SEC-03 · 状态更新：Root单元与最小权限复核",
+      "detail": "四台现网 USB 和三个在运蓝牙模式服务仍持有全部 41 项能力。四台中一台缺 Core 扫描权限，12 次非 Core 授权均被拒绝。新版限权、逐槽修复和回退通过隔离验证。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-fix-priv.md",
+        "docs/deliveries/2026-12-29-fix-wifi.md",
+        "docs/deliveries/2026-12-29-fix-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T08:28:10.813231+00:00",
+      "type": "state",
+      "title": "STAT-09 · 状态更新：统计页面、关闭验收与文档",
+      "detail": "四台 1.237 共 12 次查询，10 次成功、2 次约 9 秒后返回 503。新版网页组件注入 503 后重试读取真机，四台均恢复显示。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-fix-count.md",
+        "docs/deliveries/2026-12-29-fix-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T08:28:11.403486+00:00",
+      "type": "state",
+      "title": "SEC-03 · 下一关卡：Root单元与最小权限复核",
+      "detail": "三项源码修复已通过本地验证。实机仍运行 1.237，下一步验证备用板限权和恢复，复核旧扫描规则与统计续订。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "d88341538baac7d534d802902bcba5d811ac5019",
-    "generated_at": "2026-12-29T06:38:49.980125+00:00",
+    "source_revision": "cfba4b0b78f570dbbb760585efe72272824c5d39",
+    "generated_at": "2026-12-29T08:17:54.686460+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8743,14 +8785,14 @@
         "stats": {
           "current_lines": {
             "product": 110223,
-            "tests": 67614,
-            "tooling": 13673,
+            "tests": 67634,
+            "tooling": 13684,
             "firmware": 1887
           },
-          "commits": 901,
-          "code_commits": 598,
-          "added": 211946,
-          "deleted": 12173
+          "commits": 902,
+          "code_commits": 599,
+          "added": 211980,
+          "deleted": 12175
         },
         "work": {
           "assigned_steps": 0,
@@ -9721,6 +9763,11 @@
             {
               "pr": 376,
               "head": "9060489c905291e86a32cc17d66561fb9db42c10",
+              "state": "MERGED"
+            },
+            {
+              "pr": 377,
+              "head": "0ca981c6e5383ee21d54850fd5ddecedc1757dc4",
               "state": "MERGED"
             }
           ]
@@ -10901,8 +10948,8 @@
     },
     "totals": {
       "product": 179034,
-      "tests": 129013,
-      "tooling": 26848,
+      "tests": 129033,
+      "tooling": 26859,
       "firmware": 2201
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",

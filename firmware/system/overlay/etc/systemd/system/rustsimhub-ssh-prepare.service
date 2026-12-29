@@ -7,6 +7,8 @@ Before=ssh.service
 [Service]
 Type=oneshot
 ExecStart=/usr/local/libexec/rustsimhub-ssh-prepare
+# Re-check on every USB SSH_ON, even if the boot check is still active.
+ExecReload=/usr/local/libexec/rustsimhub-ssh-prepare
 RemainAfterExit=yes
 TimeoutStartSec=20
 UMask=0077
