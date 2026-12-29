@@ -105,7 +105,30 @@ fn decode(bytes: &[u8]) -> Result<u64> {
         .ok_or("invalid NKN count")
 }
 
-async fn count(source: Ipv4Addr, node: Node, window: &str) -> Attempt<u64> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Read {
+    Initial,
+    Retry,
+}
+
+// The first HTTP read already has a deadline. If the replacement TCP socket
+// is still waiting for a SYN-ACK, drop it before the overall deadline and try
+// one last connection to the same address. No third RPC is sent.
+async fn official_socket<T, F: Future<Output = Attempt<T>>>(
+    attempt: Read,
+    connect_budget: Duration,
+    mut connect: impl FnMut() -> F,
+) -> Attempt<T> {
+    if attempt == Read::Initial {
+        return connect().await;
+    }
+    match timeout(connect_budget, connect()).await {
+        Ok(result) => result,
+        Err(_) => connect().await,
+    }
+}
+
+async fn count(source: Ipv4Addr, node: Node, window: &str, attempt: Read) -> Attempt<u64> {
     match node {
         Node::Domestic(ip) => {
             let addr = SocketAddrV4::new(ip, 30003);
@@ -115,9 +138,12 @@ async fn count(source: Ipv4Addr, node: Node, window: &str) -> Attempt<u64> {
             request(stream, &addr.to_string(), "/", window).await
         }
         Node::Official(ip) => {
-            let tcp = network_test::connect_ipv4(source, WIFI, SocketAddrV4::new(ip, 443))
-                .await
-                .map_err(|_| Failure::Transient)?;
+            let tcp = official_socket(attempt, Duration::from_millis(1800), || async {
+                network_test::connect_ipv4(source, WIFI, SocketAddrV4::new(ip, 443))
+                    .await
+                    .map_err(|_| Failure::Transient)
+            })
+            .await?;
             let tls = network_test::connect_tls(tcp, OFFICIAL)
                 .await
                 .map_err(|_| Failure::Transient)?;
@@ -126,16 +152,16 @@ async fn count(source: Ipv4Addr, node: Node, window: &str) -> Attempt<u64> {
     }
 }
 
-// One fresh connection for a stalled or transiently failed read only. The
+// One additional read for a stalled or transiently failed read only. The
 // outer nine-second deadline covers both attempts, DNS and the backoff.
 async fn retry_once<T, F: Future<Output = Attempt<T>>>(
     first_budget: Duration,
-    mut read: impl FnMut() -> F,
+    mut read: impl FnMut(Read) -> F,
 ) -> Attempt<T> {
-    match timeout(first_budget, read()).await {
+    match timeout(first_budget, read(Read::Initial)).await {
         Ok(Err(Failure::Transient)) | Err(_) => {
             tokio::time::sleep(Duration::from_millis(120)).await;
-            read().await
+            read(Read::Retry).await
         }
         Ok(result) => result,
     }
@@ -143,14 +169,16 @@ async fn retry_once<T, F: Future<Output = Attempt<T>>>(
 
 async fn window_counts<F: Future<Output = Attempt<u64>>>(
     node: Node,
-    read: impl Fn(&'static str) -> F,
+    read: impl Fn(&'static str, Read) -> F,
 ) -> Attempt<[u64; 3]> {
     // Never combine results from different nodes, including on retry.
     let read = &read;
     let one = |window| async move {
         match node {
-            Node::Domestic(_) => read(window).await,
-            Node::Official(_) => retry_once(Duration::from_millis(2300), || read(window)).await,
+            Node::Domestic(_) => read(window, Read::Initial).await,
+            Node::Official(_) => {
+                retry_once(Duration::from_millis(2300), |attempt| read(window, attempt)).await
+            }
         }
     };
     let (daily, monthly, quarterly) = tokio::try_join!(one("24h"), one("30d"), one("90d"))?;
@@ -205,31 +233,52 @@ where
     Err("Wi-Fi DNS unavailable")
 }
 
-async fn fetch_counts(source: Ipv4Addr) -> Attempt<(&'static str, [u64; 3])> {
-    for ip in DOMESTIC {
-        let node = Node::Domestic(ip);
-        if let Ok(Ok(counts)) = timeout(
-            Duration::from_millis(1500),
-            window_counts(node, |window| count(source, node, window)),
-        )
-        .await
-        {
-            return Ok(("domestic", counts));
-        }
+// Give the preferred node a head start, but never wait out two separate
+// connection timeouts. Only a complete set from one node may win. Losing
+// requests are local futures and drop with this function.
+async fn domestic_counts<F: Future<Output = Attempt<[u64; 3]>>>(
+    read: impl Fn(Ipv4Addr) -> F,
+) -> Option<[u64; 3]> {
+    let [first, second] = DOMESTIC;
+    let primary = read(first);
+    tokio::pin!(primary);
+    match timeout(Duration::from_millis(200), &mut primary).await {
+        Ok(Ok(counts)) => Some(counts),
+        Ok(Err(_)) => read(second).await.ok(),
+        Err(_) => tokio::select! {
+            biased;
+            Ok(counts) = &mut primary => Some(counts),
+            Ok(counts) = read(second) => Some(counts),
+            else => None,
+        },
     }
-    let ip = retry_once(Duration::from_millis(1200), || async {
+}
+
+async fn fetch_counts(source: Ipv4Addr) -> Attempt<(&'static str, [u64; 3])> {
+    let domestic = domestic_counts(|ip| async move {
+        let node = Node::Domestic(ip);
+        window_counts(node, |window, attempt| count(source, node, window, attempt)).await
+    });
+    if let Ok(Some(counts)) = timeout(Duration::from_millis(1500), domestic).await {
+        return Ok(("domestic", counts));
+    }
+    // Keep at least 5.5 s of the nine-second budget for official reads,
+    // even when a resolver ignores both UDP requests.
+    let dns = retry_once(Duration::from_millis(1200), |_| async {
         let config = std::fs::read_to_string("/etc/resolv.conf").map_err(|_| Failure::Transient)?;
         resolve_official(dns_servers(&config), |dns| {
             network_test::resolve_ipv4(source, dns, WIFI, OFFICIAL)
         })
         .await
         .map_err(|_| Failure::Transient)
-    })
-    .await?;
+    });
+    let ip = timeout(Duration::from_secs(2), dns)
+        .await
+        .map_err(|_| Failure::Transient)??;
     let node = Node::Official(ip);
     Ok((
         "official",
-        window_counts(node, |window| count(source, node, window)).await?,
+        window_counts(node, |window, attempt| count(source, node, window, attempt)).await?,
     ))
 }
 
@@ -307,10 +356,105 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn domestic_prefers_fast_primary_and_skips_backup() {
+        let counts = domestic_counts(|ip| async move {
+            assert_eq!(ip, DOMESTIC[0]);
+            Ok([0, 7, 8])
+        })
+        .await;
+        assert_eq!(counts, Some([0, 7, 8]));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_primary_does_not_consume_the_domestic_budget() {
+        let counts = domestic_counts(|ip| async move {
+            if ip == DOMESTIC[0] {
+                std::future::pending::<()>().await;
+            }
+            Ok([6, 7, 8])
+        });
+        assert_eq!(
+            timeout(Duration::from_millis(1500), counts).await,
+            Ok(Some([6, 7, 8]))
+        );
+    }
+
+    #[tokio::test]
+    async fn rejected_backup_leaves_slow_primary_eligible() {
+        let started = &tokio::sync::Notify::new();
+        let counts = domestic_counts(|ip| async move {
+            if ip == DOMESTIC[0] {
+                started.notified().await;
+                Ok([6, 8, 8])
+            } else {
+                started.notify_one();
+                Err(Failure::Rejected)
+            }
+        });
+        assert_eq!(
+            timeout(Duration::from_millis(1500), counts).await,
+            Ok(Some([6, 8, 8]))
+        );
+    }
+
+    #[tokio::test]
+    async fn complementary_partial_nodes_do_not_create_a_result() {
+        let counts = domestic_counts(|ip| async move {
+            window_counts(Node::Domestic(ip), |window, attempt| async move {
+                assert_eq!(attempt, Read::Initial);
+                if (ip == DOMESTIC[0] && window == "90d") || (ip == DOMESTIC[1] && window == "24h")
+                {
+                    Err(Failure::Transient)
+                } else {
+                    Ok(1)
+                }
+            })
+            .await
+        })
+        .await;
+        assert_eq!(counts, None);
+    }
+
+    #[tokio::test]
+    async fn replacement_handshake_can_stall_without_spending_a_third_rpc() {
+        let connections = &std::cell::Cell::new(0);
+        let requests = &std::cell::Cell::new(0);
+        let budget = Duration::from_millis(20);
+        let query = retry_once(budget, |attempt| async move {
+            official_socket(attempt, budget, || async move {
+                connections.set(connections.get() + 1);
+                if connections.get() == 2 {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            })
+            .await?;
+            requests.set(requests.get() + 1);
+            match attempt {
+                Read::Initial => Err(Failure::Transient),
+                Read::Retry => Ok(42),
+            }
+        });
+        assert_eq!(timeout(Duration::from_secs(2), query).await, Ok(Ok(42)));
+        assert_eq!((connections.get(), requests.get()), (3, 2));
+    }
+
+    #[tokio::test]
+    async fn final_handshake_is_still_cancelled_by_the_outer_deadline() {
+        let attempts = &std::cell::Cell::new(0);
+        let sockets = official_socket::<(), _>(Read::Retry, Duration::from_millis(10), || {
+            attempts.set(attempts.get() + 1);
+            std::future::pending()
+        });
+        assert!(timeout(Duration::from_millis(250), sockets).await.is_err());
+        assert_eq!(attempts.get(), 2);
+    }
+
+    #[tokio::test]
     async fn only_the_failed_official_window_is_retried() {
         use std::cell::Cell;
         let attempts = Cell::new([0; 3]);
-        let counts = window_counts(Node::Official(Ipv4Addr::LOCALHOST), |window| {
+        let counts = window_counts(Node::Official(Ipv4Addr::LOCALHOST), |window, attempt| {
             let i = match window {
                 "24h" => 0,
                 "30d" => 1,
@@ -318,6 +462,7 @@ mod tests {
                 _ => panic!("unexpected window"),
             };
             let mut n = attempts.get();
+            assert_eq!(attempt == Read::Retry, n[i] == 1);
             n[i] += 1;
             attempts.set(n);
             async move {
@@ -341,7 +486,7 @@ mod tests {
             (Node::Official(Ipv4Addr::LOCALHOST), 2),
         ] {
             let attempts = &Cell::new(0);
-            let counts = window_counts(node, |window| async move {
+            let counts = window_counts(node, |window, _| async move {
                 if window == "90d" {
                     attempts.set(attempts.get() + 1);
                     Err(Failure::Transient)
@@ -360,7 +505,7 @@ mod tests {
         let mut attempts = 0;
         let result = timeout(
             Duration::from_secs(2),
-            retry_once(Duration::from_millis(10), || {
+            retry_once(Duration::from_millis(10), |_| {
                 attempts += 1;
                 let stall = attempts == 1;
                 async move {
@@ -399,7 +544,7 @@ mod tests {
     async fn retries_unavailable_but_not_throttled_or_malformed_replies() {
         let valid = r#"{"jsonrpc":"2.0","id":"rsh-usage","result":0}"#;
         let mut attempts = 0;
-        let reply = retry_once(Duration::from_secs(1), || {
+        let reply = retry_once(Duration::from_secs(1), |_| {
             attempts += 1;
             http_reply(
                 if attempts == 1 {
@@ -419,7 +564,7 @@ mod tests {
             ("302 Found", valid),
         ] {
             let mut attempts = 0;
-            let reply = retry_once(Duration::from_secs(1), || {
+            let reply = retry_once(Duration::from_secs(1), |_| {
                 attempts += 1;
                 http_reply(status, body)
             })
