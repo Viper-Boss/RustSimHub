@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T09:16:40.275167+00:00",
+  "updated_at": "2026-12-29T09:36:14.286035+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "STAT-09",
     "title": "统计页面、关闭验收与文档",
     "state": "正在推进",
-    "description": "一台 1.238 已安装，实扫通过。继续排查 NKN 查询超时，补齐独立签到组件的停用检查及系统维护限权。"
+    "description": "一台设备的维护和签到组件已更新，串口限权生效。1.239 查询修复已构建，待设备复测和真实停用验收。"
   },
   "facts": [
     {
@@ -3105,13 +3105,14 @@
             "docs/deliveries/2026-12-29-fix-priv.md",
             "docs/deliveries/2026-12-29-fix-wifi.md",
             "docs/deliveries/2026-12-29-fix-field.md",
-            "docs/deliveries/2026-12-29-238-field.md"
+            "docs/deliveries/2026-12-29-238-field.md",
+            "docs/deliveries/2026-12-29-maint-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "一台 UFI003 已修复当前槽旧扫描规则。Core 身份实扫 1.752 秒，12 个接入点为新结果，连接、IP 与路由不变。三个非 Core 服务仍被拒绝。",
-            "pending": "旧串口脚本和系统单元未换版，USB 维护仍有 41 项能力。待整组限权和验证维护、蓝牙、恢复、退出。"
+            "tested": "一台 UFI003 已更新维护组件，修复无主机时串口写入阻塞。确认执行脚本、双向串口、只读挂载、五组能力清零、禁止提权和 seccomp。Core 扫描授权与三个拒绝对照均通过。",
+            "pending": "蓝牙保持禁用。需补物理主机交互、蓝牙进程、SSH 切换与恢复、整组退出。"
           }
         },
         {
@@ -3857,13 +3858,14 @@
             "docs/deliveries/2026-12-29-field-stat.md",
             "docs/deliveries/2026-12-29-fix-count.md",
             "docs/deliveries/2026-12-29-fix-field.md",
-            "docs/deliveries/2026-12-29-238-field.md"
+            "docs/deliveries/2026-12-29-238-field.md",
+            "docs/deliveries/2026-12-29-maint-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "1.238 十次查询八次成功，两次在约 9 秒后返回 503，另测重叠请求返回 429。实机独立签到程序仍缺少新版停用检查。",
-            "pending": "诊断上游慢响应，配套升级签到组件，实测关闭后不再续订且通信正常。"
+            "tested": "已更新独立签到程序、服务和控制目录。实机隔离核对缺失、允许、停用三种行为，原定时器自然触发成功。查询超时修复已通过回归与 ARM64 构建。",
+            "pending": "设备仍运行 1.238。需复测新查询实现、真实关闭后跨续订周期无新增签到，并复核通信。"
           }
         }
       ]
@@ -8822,12 +8824,46 @@
         "STAT-09"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T09:36:12.853085+00:00",
+      "type": "state",
+      "title": "SEC-03 · 状态更新：Root单元与最小权限复核",
+      "detail": "一台 UFI003 已更新维护组件，修复无主机时串口写入阻塞。确认执行脚本、双向串口、只读挂载、五组能力清零、禁止提权和 seccomp。Core 扫描授权与三个拒绝对照均通过。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-maint-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T09:36:13.556828+00:00",
+      "type": "state",
+      "title": "STAT-09 · 状态更新：统计页面、关闭验收与文档",
+      "detail": "已更新独立签到程序、服务和控制目录。实机隔离核对缺失、允许、停用三种行为，原定时器自然触发成功。查询超时修复已通过回归与 ARM64 构建。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-maint-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T09:36:14.286035+00:00",
+      "type": "state",
+      "title": "STAT-09 · 下一关卡：统计页面、关闭验收与文档",
+      "detail": "一台设备的维护和签到组件已更新，串口限权生效。1.239 查询修复已构建，待设备复测和真实停用验收。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "ea3948691e1d84493703f2e03f9f71b9867b3ab3",
-    "generated_at": "2026-12-29T09:11:25.776994+00:00",
+    "source_revision": "625616a6269d73e5517c566edc17982687738cbf",
+    "generated_at": "2026-12-29T09:33:52.640420+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8851,7 +8887,7 @@
             "tooling": 13836,
             "firmware": 1946
           },
-          "commits": 903,
+          "commits": 904,
           "code_commits": 600,
           "added": 212753,
           "deleted": 12215
@@ -9835,6 +9871,11 @@
             {
               "pr": 378,
               "head": "8841391c0f5912497f9e54522070097eeb7657a2",
+              "state": "MERGED"
+            },
+            {
+              "pr": 379,
+              "head": "325fe9d4aae297469707832d42a30b929f18d5df",
               "state": "MERGED"
             }
           ]

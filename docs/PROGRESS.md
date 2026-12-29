@@ -1,5 +1,15 @@
 # 最新开发进度：2026-12-29
 
+## 2026-12-29 · 系统维护实测与 NKN 查询修复
+
+[#379](https://github.com/Viper-Boss/RustSimHub/pull/379) 已合入 `625616a6269d73e5517c566edc17982687738cbf`，最终 15 项通过、2 项跳过、1 项中立。约 17 分钟并行工作，按经过时间计一次。
+
+- 一台 UFI003 已更新 USB 维护、蓝牙模式、SSH 准备与独立签到组件。发现串口启动前写入阻塞，修复后脚本进入读取等待，进程五组能力清零。IP 和设备名入口及 61 份网页资源复核通过。
+- 原签到定时器自然触发成功。控制目录缺失、允许和停用三种情况通过实机隔离验证。网页统计查询改为国内节点共享时间预算，官方补查可替换卡住的握手连接。1.239 已完成 ARM64 构建，设备仍为 1.238。
+- [实测记录与命令](deliveries/2026-12-29-maint-field.md) 补充 SEC-03、STAT-09。下一步复核新版本真实查询、关闭后跨续订周期的行为、物理串口交互与恢复。
+
+执行 `python -B tools/progress/team.py --ref origin/main`、`python -B tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -B -m unittest discover -s tools/progress -p 'test_*.py'`。台账 81/169，加权 51.0%，余 88 项。P0–P7 整体验收 **81.5%**。
+
 ## 2026-12-29 · 1.238 单台签名安装与真实扫描
 
 [#378](https://github.com/Viper-Boss/RustSimHub/pull/378) 以 17 项通过、2 项跳过合并到 `ea3948691e1d84493703f2e03f9f71b9867b3ab3`。一台 UFI003 安装 1.238 并确认，保留 1.237、1.235 两个验签通过的回退版本。未更新其他设备。约 16 分钟并行验证，按经过时间计一次。
