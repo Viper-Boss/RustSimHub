@@ -1,5 +1,15 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · 1.238 单台签名安装与真实扫描
+
+[#378](https://github.com/Viper-Boss/RustSimHub/pull/378) 以 17 项通过、2 项跳过合并到 `ea3948691e1d84493703f2e03f9f71b9867b3ab3`。一台 UFI003 安装 1.238 并确认，保留 1.237、1.235 两个验签通过的回退版本。未更新其他设备。约 16 分钟并行验证，按经过时间计一次。
+
+- 当前槽旧授权已修复，Core 身份一次扫描耗时 1.752 秒，12 个接入点均为新结果，连接与路由保持不变。
+- 61 个网页资源、两种登录入口和 20 次轻负载请求通过。NKN 首四次读取中两次 503，两次恢复。独立签到程序和 USB 维护仍是旧系统组件。
+- [安装、复测和后续条件](deliveries/2026-12-29-238-field.md) 已补到 SEC-03、STAT-09、STAB-02 和 WEB-04。下一步优先查明统计超时、协调旧系统组件升级，再补真实关闭和限权恢复测试。
+
+执行 `python -B tools/progress/team.py --ref origin/main`、`python -B tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -B -m unittest discover -s tools/progress -p 'test_*.py'`。未单列扫描为新任务。台账 81/169，加权 51.0%，余 88 项。P0–P7 整体验收 **81.5%**。
+
 ## 2026-12-29 · 三项现场问题修复与复测
 
 [#377](https://github.com/Viper-Boss/RustSimHub/pull/377) 已合并到 `cfba4b0b78f570dbbb760585efe72272824c5d39`，16 项成功、2 项跳过。三路并行修复，开发和验证约 15 分钟，按经过时间计一次。

@@ -1,6 +1,6 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T08:28:11.403486+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T09:16:40.275167+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**SEC-03 · Root单元与最小权限复核**：正在推进。三项源码修复已通过本地验证。实机仍运行 1.237，下一步验证备用板限权和恢复，复核旧扫描规则与统计续订。
+**STAT-09 · 统计页面、关闭验收与文档**：正在推进。一台 1.238 已安装，实扫通过。继续排查 NKN 查询超时，补齐独立签到组件的停用检查及系统维护限权。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -1271,7 +1271,7 @@ B线32步材料及主线日常/测试、回执和NAS面板保持；PR191补实�
 
 ### [ ] WEB-04 · 多端配对/撤销与证书交付
 
-- 状态：待做
+- 状态：进行中
 - 动作：核对桌面/Android授权、被撤销身份、设备pin和可信HTTPS指引。
 - 验收：不会暗中绕过证书；配对失败和设备离线有清晰提示。
 - 预计有效工时：1–3小时
@@ -1279,9 +1279,9 @@ B线32步材料及主线日常/测试、回执和NAS面板保持；PR191补实�
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：公钥变化、拒绝登录、离线和配对申请路径通过。
-- 本轮实机：四台 IP 与设备名入口、原证书和身份公钥核对通过，跨来源请求均被拒绝。逐台核对网页资源，共 184 份。
-- 还需验收：还需真实桌面和 Android 配对、撤权及证书交付。
-- 证据：[2026-12-29-sim-web.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-web.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)
+- 本轮实机：1.238 单台复测 IP、设备名入口及身份公钥，跨来源被拒绝，61 个网页资源全部匹配。
+- 还需验收：真实桌面与 Android 配对、撤权和证书交付仍待验收。
+- 证据：[2026-12-29-sim-web.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-web.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)、[2026-12-29-238-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-238-field.md)
 
 ### [x] WEB-05 · 一键测试错误分支
 
@@ -1345,9 +1345,9 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 - 前置：STAB-01
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 本轮实机：两台实机采样 76 轮，40 次 HTTPS 读取全部成功。一台本次系统启动完成用时 37.742 秒。
-- 还需验收：最终候选仍缺通话负载、接音延迟和可比基线。功耗未知。
-- 证据：[VALIDATION-LED-BUS-INSTALL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-LED-BUS-INSTALL-20261102.md)、[member-b-performance-window.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-performance-window.md)、[2026-12-29-field-perf.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-perf.md)
+- 本轮实机：1.238 签名安装确认，保留两个可验签回退版本。六个进程 38 点采样，20 次 HTTPS 均成功，轻负载 RSS 峰值 30.453 MiB。首页最大耗时 1060 毫秒。
+- 还需验收：需补通话峰值、接音延迟和冷启动对照。功耗未知。
+- 证据：[VALIDATION-LED-BUS-INSTALL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-LED-BUS-INSTALL-20261102.md)、[member-b-performance-window.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-performance-window.md)、[2026-12-29-field-perf.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-perf.md)、[2026-12-29-238-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-238-field.md)
 
 ### [x] STAB-03 · 24小时初步稳定性
 
@@ -1431,9 +1431,9 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 - 前置：SEC-01
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 本轮实机：四台现网 USB 和三个在运蓝牙模式服务仍持有全部 41 项能力。四台中一台缺 Core 扫描权限，12 次非 Core 授权均被拒绝。新版限权、逐槽修复和回退通过隔离验证。
-- 还需验收：迁移旧规则并实扫，在备用板验证限权后的串口、SSH、蓝牙、恢复和整组退出。
-- 证据：[2026-12-29-field-sec.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-sec.md)、[2026-12-29-fix-priv.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-priv.md)、[2026-12-29-fix-wifi.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-wifi.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)
+- 本轮实机：一台 UFI003 已修复当前槽旧扫描规则。Core 身份实扫 1.752 秒，12 个接入点为新结果，连接、IP 与路由不变。三个非 Core 服务仍被拒绝。
+- 还需验收：旧串口脚本和系统单元未换版，USB 维护仍有 41 项能力。待整组限权和验证维护、蓝牙、恢复、退出。
+- 证据：[2026-12-29-field-sec.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-sec.md)、[2026-12-29-fix-priv.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-priv.md)、[2026-12-29-fix-wifi.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-wifi.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)、[2026-12-29-238-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-238-field.md)
 
 ### [x] SEC-04 · 秘密与公开产物扫描
 
@@ -1787,9 +1787,9 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - 前置：STAT-08
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 本轮实机：四台 1.237 共 12 次查询，10 次成功、2 次约 9 秒后返回 503。新版网页组件注入 503 后重试读取真机，四台均恢复显示。
-- 还需验收：复测新版服务端，验证真实关闭签到后不再续订且不影响通信。网页自动刷新开关仅控制读取。
-- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)、[2026-12-29-fix-count.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-count.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)
+- 本轮实机：1.238 十次查询八次成功，两次在约 9 秒后返回 503，另测重叠请求返回 429。实机独立签到程序仍缺少新版停用检查。
+- 还需验收：诊断上游慢响应，配套升级签到组件，实测关闭后不再续订且通信正常。
+- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)、[2026-12-29-fix-count.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-count.md)、[2026-12-29-fix-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-fix-field.md)、[2026-12-29-238-field.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-238-field.md)
 
 ## BLE0 · BLE · 板级可行性
 
