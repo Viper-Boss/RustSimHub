@@ -983,8 +983,8 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         for event in page.events {
             let message = if event.kind == "sms_received" && event.line == before.line {
                 let id = event.sms_id.ok_or(Error::Storage)?;
-                match reader.sms_detail(id.clone()) {
-                    Ok(d) => {
+                match reader.forwarding_sms_detail(id.clone()) {
+                    Ok((d, duplicate_candidate)) => {
                         if d.summary.id != id || d.summary.line != event.line {
                             return Err(Error::Stale);
                         }
@@ -994,7 +994,7 @@ CREATE INDEX pending ON jobs(state,seq);")?;
                             sender: d.sender,
                             timestamp: d.timestamp,
                             body: d.text,
-                            duplicate_candidate: d.summary.duplicate_candidate.is_some(),
+                            duplicate_candidate,
                             binary: d.summary.binary,
                         })
                     }

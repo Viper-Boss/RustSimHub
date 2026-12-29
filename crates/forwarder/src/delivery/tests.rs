@@ -3,6 +3,7 @@
 //! The tiny request reader below is a bounded TEST fixture, not a production
 //! HTTP implementation; production uses Hyper and rustls without bypasses.
 mod call_dingtalk;
+mod fencing;
 mod prepaid;
 mod recovery;
 
@@ -31,6 +32,7 @@ use tokio_rustls::{rustls::pki_types::PrivatePkcs8KeyDer, TlsAcceptor};
 enum Reply {
     Bytes(Vec<u8>),
     LoseAck,
+    LateAck(Arc<Notify>),
 }
 struct Recorded {
     line: String,
@@ -111,6 +113,13 @@ impl Server {
             match reply {
                 Reply::Bytes(bytes) => {
                     let _ = stream.write_all(&bytes).await;
+                    let _ = stream.shutdown().await;
+                }
+                Reply::LateAck(release) => {
+                    release.notified().await;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n")
+                        .await;
                     let _ = stream.shutdown().await;
                 }
                 Reply::LoseAck => {

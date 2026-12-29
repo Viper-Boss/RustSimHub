@@ -163,7 +163,9 @@ fn live(reader: &Handle, binding: &Binding, expected: Option<LineEpoch>) -> Resu
     Ok(view.line)
 }
 fn message(reader: &Handle, id: &str, line: LineEpoch) -> Result<Message> {
-    let detail = reader.sms_detail(id.to_owned()).map_err(|_| Error::Stale)?;
+    let (detail, duplicate_candidate) = reader
+        .forwarding_sms_detail(id.to_owned())
+        .map_err(|_| Error::Stale)?;
     if detail.summary.id != id || detail.summary.line != line {
         return Err(Error::Stale);
     }
@@ -173,7 +175,7 @@ fn message(reader: &Handle, id: &str, line: LineEpoch) -> Result<Message> {
         sender: detail.sender,
         timestamp: detail.timestamp,
         body: detail.text,
-        duplicate_candidate: detail.summary.duplicate_candidate.is_some(),
+        duplicate_candidate,
         binary: detail.summary.binary,
     };
     value.validate()?;

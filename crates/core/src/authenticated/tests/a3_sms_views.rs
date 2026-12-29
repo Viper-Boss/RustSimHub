@@ -2,6 +2,8 @@
 //! Original IPC/Auth, two delegated readers, logical trash and durable epochs.
 use super::*;
 use rustsimhub_policy::Kind;
+#[path = "sms_sim.rs"]
+mod sms_sim;
 fn login(a: &mut Auth, key: &SigningKey) -> String {
     let c = a.login_challenge(key.verifying_key().to_bytes()).unwrap();
     a.login_finish(&c.id, &key.sign(&c.transcript).to_bytes())

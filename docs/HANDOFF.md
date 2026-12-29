@@ -1,5 +1,19 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · #375 合并与 89 项模拟核对
+
+[#375](https://github.com/Viper-Boss/RustSimHub/pull/375) 以 `01ae668f48cc8484292520c401c9208a3fb96afe` 合并到 `110998190c227c06dbe8f162ec714f0a4fdc21f5`，16 项成功、2 项跳过。[本批源码](https://github.com/Viper-Boss/RustSimHub/commit/3251883fc5069a2e2fa88a83878b75f5ed7bbf52)从合并至登记约 17 分钟，含等待，四路并行按实际经过时间计一次。
+
+- [通话与指示灯](deliveries/2026-12-29-sim-voice.md) 修复远端结束时媒体未同步释放。模拟 NAS 和浏览器竞争、按键去重与对象退休，复验灯光时序。
+- [短信](deliveries/2026-12-29-sim-sms.md) 两个独立身份通过 HTTPS 与 Core 核对分页、已读、删除、恢复、重启和换卡隔离。只改已读状态时还需刷新列表。
+- [转发](deliveries/2026-12-29-sim-fwd.md) 修复清空回收站后疑似重复短信被再次排队。旧库已丢失关联且没有时间戳的记录无法可靠还原。
+- [网页](deliveries/2026-12-29-sim-web.md) 调整窄屏弹窗的触控尺寸和软键盘平移后的可见区域。复验四种手机宽度、六套主题与工作区回归。
+- [89 项核对表](deliveries/2026-12-29-sim-matrix.md) 18 项补充测试或夹具，20 项复跑已有验证。看板新增“模拟已测 · 待验收”筛选。其余 42 项前置未完成，9 项等待设备或外部条件。
+
+执行 `cargo fmt --all -- --check`、`cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings`、回环隔离下的 `cargo test --offline --locked --workspace --all-features --no-fail-fast`，2311 通过、47 默认忽略。另跑 `bash tools/test-sms-edge-sync.sh` 和 `bash tools/test-nas-edge-control.sh`。看板通过 `python tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -m unittest discover -s tools/progress -p 'test_*.py'`。
+
+本批没有新增满足整项验收条件的动作。行动台账维持 80/169，冻结估时加权 50.6%，剩余 89 项，另 9 项搁置或按需。下一次实机优先核对来电先挂、下一通声音和控制权释放。未签名、部署、拨号或外发，原 P0–P7 仍为 **81.5%**。
+
 ## 2026-12-29 · #374 合并与 BLE3-04 离线验收
 
 [#374](https://github.com/Viper-Boss/RustSimHub/pull/374) 合并到 `6cfbe861e12f92cc18c72e7a855ac6602cbafb6f`。合并时仍有检查在运行，随后回读 15 项成功、2 项跳过、1 项中性。[本批源码](https://github.com/Viper-Boss/RustSimHub/commit/032673469882357a240ca11a0911bd6fb6056a0a) 从合并至登记按实际经过时间计一次，含测试等待。

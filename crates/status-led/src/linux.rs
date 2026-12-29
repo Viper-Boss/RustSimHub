@@ -274,6 +274,27 @@ fn update(now: u64) -> Option<UpdateInput> {
         .ok()?
         .fresh(now)
 }
+#[cfg(test)]
+mod timeline;
+
+fn apply_hints(
+    input: &mut Inputs,
+    now: u64,
+    business_hint: Option<BusinessInput>,
+    update_hint: Option<UpdateInput>,
+) {
+    if let Some(b) = business_hint.and_then(|b: BusinessInput| b.fresh(now)) {
+        input.configuring |= b.configuring;
+        input.unread_sms = b.unread_sms;
+        input.missed_calls = b.missed_calls;
+        input.ringing = b.ringing;
+    }
+    if let Some(u) = update_hint.and_then(|u: UpdateInput| u.fresh(now)) {
+        input.upgrading |= u.upgrading;
+        input.update_available |= u.available;
+    }
+}
+
 pub fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--build-info"] {
@@ -368,16 +389,7 @@ pub fn run() -> Result<()> {
             update_hint = update(now);
             io_next = Instant::now() + Duration::from_millis(200);
         }
-        if let Some(b) = business_hint.and_then(|b: BusinessInput| b.fresh(now)) {
-            input.configuring |= b.configuring;
-            input.unread_sms = b.unread_sms;
-            input.missed_calls = b.missed_calls;
-            input.ringing = b.ringing;
-        }
-        if let Some(u) = update_hint.and_then(|u: UpdateInput| u.fresh(now)) {
-            input.upgrading |= u.upgrading;
-            input.update_available |= u.available;
-        }
+        apply_hints(&mut input, now, business_hint, update_hint);
         let color = policy.frame(input, now, count);
         if previous != Some(color) {
             apply(board.leds, color)?;

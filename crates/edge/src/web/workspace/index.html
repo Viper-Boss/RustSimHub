@@ -78,6 +78,7 @@
   <section class="login-card card">
     <header><span class="login-brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="m20 2 15.6 9v18L20 38 4.4 29V11Z" fill="currentColor"/><path d="m12 24 8-11 8 11M15 20h10" fill="none" stroke="var(--surface)" stroke-width="2.6"/></svg>RustSimHub</span><h1 id="loginTitle">登录设备</h1></header>
     <p id="loginStatus" role="status">正在连接设备…</p>
+    <p class="muted-copy" id="loginTrust">远程登录请使用可信的 HTTPS 地址。若出现证书警告，请停止登录，通过可信渠道核对设备地址和证书。</p>
     <form id="deviceLoginForm">
       <label class="field-label" for="loginUsername">用户名<input name="username" id="loginUsername" autocapitalize="off" spellcheck="false" autocomplete="username" maxlength="32" required></label>
       <div class="field-label">

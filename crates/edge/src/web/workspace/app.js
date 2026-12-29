@@ -85,9 +85,13 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   // passed on so that dialogs and messages stay above it.
   const viewport = window.visualViewport;
   function keepAboveKeyboard() {
-    const covered = window.innerHeight - viewport.height - viewport.offsetTop;
-    const open = viewport.scale < 1.1 && covered > 100;
-    document.documentElement.style.setProperty('--keyboard', (open ? Math.round(covered) : 0) + 'px');
+    // Mobile browsers may pan the visual viewport to the focused input.
+    // Account for both hidden edges, even when nearly all the gap is above.
+    const gap = window.innerHeight - viewport.height;
+    const open = viewport.scale < 1.1 && gap > 100;
+    const top = open ? Math.min(gap, Math.max(0, viewport.offsetTop)) : 0;
+    document.documentElement.style.setProperty('--viewport-top', Math.round(top) + 'px');
+    document.documentElement.style.setProperty('--keyboard', (open ? Math.round(gap - top) : 0) + 'px');
     document.documentElement.classList.toggle('keyboard-open', open);
   }
   viewport?.addEventListener('resize', keepAboveKeyboard);

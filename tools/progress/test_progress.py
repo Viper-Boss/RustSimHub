@@ -15,10 +15,22 @@ class LedgerTests(unittest.TestCase):
         self.fixture=copy.deepcopy(self.data)
         for module in self.fixture['modules']:
             for task in module['tasks']:
+                task.pop('simulation',None)
                 if module['scope']!='parked':task.update(status='todo',evidence=[],completed_at=None,actual_hours=None)
         for task in self.fixture['modules'][0]['tasks'][:2]:
             task.update(status='done',evidence=['docs/VALIDATION-FORWARDING-INSTALLER-X1M.md'],completed_at='2026-10-25T13:00:00+00:00')
         self.fixture=update.transition(self.fixture,'FWD-03','focus','Synthetic dependency frontier; not actual work.',now='2026-10-25T13:00:00+00:00')
+    def test_simulation_has_evidence_limits_and_no_credit(self):
+        before=build.metrics(self.fixture)
+        t=self.fixture['modules'][0]['tasks'][2]
+        t['simulation']={'tested':'隔离环境','pending':'现场实测'}
+        with self.assertRaises(ValueError):build.validate(self.fixture)
+        t['evidence']=['docs/PROGRESS.md']
+        build.validate(self.fixture)
+        self.assertEqual(before,build.metrics(self.fixture))
+        t['simulation']['pending']=''
+        with self.assertRaises(ValueError):build.validate(self.fixture)
+
     def test_complete_scope_and_milestone_evidence(self):
         tasks=build.validate(self.data);value=build.metrics(self.data)
         self.assertEqual(value['original_percent'],sum(m['done_points'] for m in self.data['original_milestones']))

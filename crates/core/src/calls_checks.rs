@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use ed25519_dalek::{Signer, SigningKey};
+#[path = "calls_control_sim.rs"]
+mod control_sim;
 #[path = "calls_nas_a3_tests.rs"]
 mod nas_a3;
 use std::sync::atomic::{AtomicI32, AtomicU8, AtomicUsize, Ordering};
@@ -16,6 +18,7 @@ struct FakeState {
     accepts: Arc<AtomicUsize>,
     hangups: Arc<AtomicUsize>,
     tones: Arc<AtomicUsize>,
+    tone_values: Arc<Mutex<Vec<String>>>,
     catalogue_reads: Arc<AtomicUsize>,
 }
 fn path() -> OwnedObjectPath {
@@ -124,7 +127,6 @@ fn nkn_scope(
     (device, member, scope, token.expose().to_owned())
 }
 
-#[cfg(feature = "nkn-session-candidate")]
 async fn run_media_job(
     worker: &mut Worker,
     operation: impl std::future::Future<Output = Result<Value>>,
@@ -339,25 +341,7 @@ async fn terminal_reobservation_ignores_unrelated_sms_notices_but_call_retiremen
         f.worker.store.call_events(None, 32).unwrap().events.len(),
         events
     );
-    let revision = f.worker.binding().unwrap().revision();
-    let msg = zbus::Message::signal(
-        "/org/freedesktop/ModemManager1/Modem/0",
-        "org.freedesktop.ModemManager1.Modem.Voice",
-        "CallDeleted",
-    )
-    .unwrap()
-    .sender(":1.20")
-    .unwrap()
-    .build(&(path(),))
-    .unwrap();
-    f.server.send(&msg).await.unwrap();
-    tokio::time::timeout(Duration::from_secs(2), async {
-        while f.worker.binding().unwrap().revision() == revision {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    })
-    .await
-    .unwrap();
+    retire_call_path(&f).await;
     f.worker.refresh().await.unwrap();
     let current = f.worker.live.values().next().unwrap().summary.id.clone();
     assert_ne!(current, old);
@@ -564,7 +548,8 @@ impl FakeCall {
         self.0.state.store(7, Ordering::SeqCst);
         Ok(())
     }
-    async fn send_dtmf(&self, _dtmf: &str) -> zbus::fdo::Result<()> {
+    async fn send_dtmf(&self, dtmf: &str) -> zbus::fdo::Result<()> {
+        self.0.tone_values.lock().unwrap().push(dtmf.to_owned());
         self.0.tones.fetch_add(1, Ordering::SeqCst);
         if self.0.mode.load(Ordering::SeqCst) == 2 {
             tokio::time::sleep(Duration::from_secs(3)).await;
@@ -1113,6 +1098,7 @@ async fn fixture(incoming: bool) -> Fixture {
         accepts: Arc::new(AtomicUsize::new(0)),
         hangups: Arc::new(AtomicUsize::new(0)),
         tones: Arc::new(AtomicUsize::new(0)),
+        tone_values: Arc::default(),
         catalogue_reads: Arc::new(AtomicUsize::new(0)),
     };
     server
@@ -1829,3 +1815,25 @@ async fn simultaneous_answer_requests_and_normal_shutdown_have_one_owner_and_one
 #[cfg(feature = "remote-media-tests")]
 #[path = "calls_remote_media_tests.rs"]
 mod remote_media;
+
+async fn retire_call_path(f: &Fixture) {
+    let revision = f.worker.binding().unwrap().revision();
+    let msg = zbus::Message::signal(
+        "/org/freedesktop/ModemManager1/Modem/0",
+        "org.freedesktop.ModemManager1.Modem.Voice",
+        "CallDeleted",
+    )
+    .unwrap()
+    .sender(":1.20")
+    .unwrap()
+    .build(&(path(),))
+    .unwrap();
+    f.server.send(&msg).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while f.worker.binding().unwrap().revision() == revision {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+}

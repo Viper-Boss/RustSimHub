@@ -49,6 +49,155 @@ AUDIT = r'''() => {
 }'''
 
 
+def hit(target, width):
+    """Check the actual tap point, including sticky chrome and the simulated IME."""
+    assert target.evaluate("""el=>{
+      const r=el.getBoundingClientRect(), v=visualViewport;
+      return r.width>=44 && r.height>=44 && r.left>=0 && r.right<=innerWidth+1 &&
+        r.top>=v.offsetTop && r.bottom<=v.offsetTop+v.height+1 &&
+        el.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+    }"""), (width, target, target.bounding_box())
+
+
+def mobile_actions(page, fixture, expect, width):
+    # Request live data again so the management capability and message IDs agree.
+    fixture('mobile-inbox', consoleData=dict(deleted=[2]))
+    page.goto(page.url.split('#')[0]+'#messages')
+    page.reload()
+    page.locator('#page-messages.active').wait_for()
+    page.locator('#messageList [data-message]').first.tap()
+    body = page.locator('#messageDetail .message-body')
+    expect(body).to_contain_text('正文结束')
+    text = '长中文通知，核对正文与换行。'*24+'\n'+'A'*120+'正文结束'
+    assert body.inner_text() == text
+    assert body.evaluate('el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1')
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    inbox = page.locator('#messagesWorkspace .inbox-panel')
+    expect(inbox).to_be_hidden()
+    page.set_viewport_size(dict(width=1440, height=760))
+    expect(inbox).to_be_visible()
+    left, right = inbox.bounding_box(), page.locator('#messageDetail').bounding_box()
+    assert left['x'] + left['width'] <= right['x'] + 1 and right['x'] + right['width'] <= 1441
+    assert body.inner_text() == text and body.evaluate('el=>el.scrollWidth<=el.clientWidth+1')
+    page.set_viewport_size(dict(width=width, height=760))
+    expect(inbox).to_be_hidden()
+    page.locator('#messageDetail [data-message-back]').tap()
+    expect(inbox).to_be_visible()
+    page.locator('#trashButton').tap()
+    row = page.locator('#trash-list .sms-row').first
+    view = row.get_by_role('button', name='查看')
+    view.scroll_into_view_if_needed()
+    hit(view, width)
+    view.tap()
+    trash = page.locator('#trash-detail')
+    expect(trash).to_contain_text(text)
+    assert trash.evaluate("""el=>{
+      el.scrollTop=el.scrollHeight;
+      return el.scrollWidth<=el.clientWidth+1 && el.scrollTop+el.clientHeight>=el.scrollHeight-1;
+    }""")
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.locator('#trashBack').tap()
+
+    fixture('ready')
+    page.evaluate("location.hash='network'")
+    page.locator('#page-network.active').wait_for()
+    page.locator('#manualWifi').tap()
+    ssid = page.locator('#wifiSsid')
+    ssid.tap()
+    ssid.fill('测试无线网络名称')
+    password = page.locator('#wifiPassphrase')
+    password.tap()
+    # The browser pans the visual viewport as well as shrinking it for the keyboard.
+    page.evaluate("""()=>{
+      const v=visualViewport;
+      Object.defineProperties(v,{height:{configurable:true,value:290},offsetTop:{configurable:true,value:120}});
+      v.dispatchEvent(new Event('resize'));
+    }""")
+    expect(password).to_be_focused()
+    assert page.locator('#wifiModal .modal').evaluate('''el=>{
+      const r=el.getBoundingClientRect(), v=visualViewport;
+      return r.top>=v.offsetTop && r.bottom<=v.offsetTop+v.height;
+    }'''), (width, 'network dialog outside visual viewport')
+    hit(password, width)
+    page.keyboard.insert_text('fixture-only')
+    start = page.locator('#wifiBegin')
+    start.scroll_into_view_if_needed()
+    hit(start, width)
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    page.evaluate("""()=>{
+      const v=visualViewport;
+      delete v.height; delete v.offsetTop; v.dispatchEvent(new Event('resize'));
+    }""")
+    page.keyboard.press('Escape')
+    expect(page.locator('#wifiModal')).to_be_hidden()
+
+    fixture('phone-mobile', consoleData=dict(connected=False))
+    page.evaluate("location.hash='phone'")
+    page.locator('#phone-refresh').tap()
+    expect(page.locator('#phoneMetaStage')).to_have_text('有来电')
+    expect(page.locator('#phone-hangup')).to_be_hidden()
+    page.locator('.phone-manual > summary').tap()
+    page.locator('#phone-manual-kind').select_option('accept')
+    page.locator('#phone-manual-prepare').tap()
+    page.once('dialog', lambda dialog: dialog.accept())
+    page.locator('#phone-manual-submit').tap()
+    hangup = page.locator('#phone-hangup')
+    expect(hangup).to_be_enabled()
+    expect(page.locator('#phoneMetaStage')).to_have_text('通话中')
+    page.set_viewport_size(dict(width=width, height=355))
+    page.evaluate("window.scrollTo({top:document.body.scrollHeight,behavior:'instant'})")
+    page.locator('#phoneActivity').tap()
+    hit(hangup, width)
+    hangup.tap()
+    expect(hangup).to_be_hidden()
+    page.set_viewport_size(dict(width=width, height=760))
+    data = fixture()
+    assert not data['failures'], data['failures']
+    assert [c['op'] for c in data['calls'] if c['op'] in ('prepare_call','submit_call','wifi_trial','submit_sms')] == [
+        'prepare_call','submit_call','prepare_call','submit_call']
+    print(f'PASS mobile long inbox/trash, keyboard Wi-Fi focus and leased hangup {width}px', flush=True)
+
+
+def trust_checks(page, fixture, expect, width):
+    # The current workspace uses password login only. Exercise the separate
+    # client pairing API directly, without introducing a second login control.
+    fixture('identity-changed')
+    start = len(fixture()['calls'])
+    page.reload()
+    expect(page.locator('#loginStatus')).to_contain_text('请使用用户名和密码重新登录')
+    expect(page.locator('#loginTrust')).to_be_visible()
+    expect(page.locator('#loginTrust')).to_contain_text('证书警告，请停止登录')
+    expect(page.locator('#loginPage')).to_be_visible()
+    assert not any(c['op'] in ('challenge', 'authenticate', 'pair_challenge') for c in fixture()['calls'][start:])
+    fixture('deny-login')
+    page.locator('#loginUsername').fill('fixture-owner')
+    page.locator('#loginPassword').fill('fixture-password')
+    page.locator('#passwordLogin').tap()
+    expect(page.locator('#loginStatus')).to_contain_text('登录已失效或权限不足')
+    expect(page.locator('#loginPassword')).to_have_value('')
+    expect(page.locator('#loginPage')).to_be_visible()
+    fixture('ready')
+    start = len(fixture()['calls'])
+    mismatch, receipt = page.evaluate("""async () => {
+      const {RustSimHubAPI} = await import('/workspace/api-client.js');
+      const api = new RustSimHubAPI();
+      await api.init();
+      const scopes=['status.read','sms.read','calls.read'];
+      let mismatch;
+      try { await api.pair(scopes, (api.pin[0]==='1'?'0':'1')+api.pin.slice(1)); }
+      catch (error) { mismatch=error.message; }
+      return [mismatch,Boolean((await api.pair(scopes,api.pin)).pairing_id)];
+    }""")
+    assert mismatch == '设备公钥与输入值不一致，未申请配对' and receipt
+    assert [c['op'] for c in fixture()['calls'][start:] if c['op'].startswith('pair_')] == ['pair_challenge','pair_proof']
+    page.route('**/api/v2', lambda route: route.abort('connectionrefused'))
+    page.reload()
+    expect(page.locator('#loginStatus')).to_contain_text('无法连接设备')
+    expect(page.locator('#passwordLogin')).to_be_disabled()
+    assert not fixture()['failures']
+    print(f'PASS changed identity, denied login, pairing pin and offline status {width}px', flush=True)
+
+
 def keyboard(page, expect, width):
     """A dialog and its message stay above a keyboard that covers 320px."""
     page.evaluate("()=>{location.hash='messages';}")
@@ -60,10 +209,19 @@ def keyboard(page, expect, width):
     edge = 760 - 320
     recipient = page.locator('#smsRecipient')
     recipient.tap()
+    expect(recipient).to_be_focused()
+    hit(recipient, width)
+    content = page.locator('#smsBody')
+    content.tap()
+    page.keyboard.insert_text('长中文输入测试。'*20)
+    expect(content).to_be_focused()
+    expect(content).to_have_value('长中文输入测试。'*20)
+    hit(content, width)
     box = page.locator('#composeModal .modal').bounding_box()
     assert box['y'] >= 0 and box['y'] + box['height'] <= edge, (width, 'dialog behind keyboard', box)
     last = page.locator('#composeModal .modal-actions button').last
     last.scroll_into_view_if_needed()
+    hit(last, width)
     box = last.bounding_box()
     assert box['y'] + box['height'] <= edge, (width, 'button behind keyboard', box)
     expect(page.locator('.mobile-nav')).to_be_hidden()
@@ -147,6 +305,8 @@ def audit(browser, origin, fixture, expect):
                 expect(page.locator('#toastContainer')).not_to_contain_text('无法读取 Wi-Fi')
                 assert page.locator('.wifi-row').filter(has_text='Fixture-Open').locator('use[href="#i-lock"]').count()==0
             check(name)
+        mobile_actions(page, fixture, expect, width)
         keyboard(page, expect, width)
+        trust_checks(page, fixture, expect, width)
         ctx.close()
     return found
