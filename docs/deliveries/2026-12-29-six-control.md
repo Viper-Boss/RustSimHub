@@ -19,4 +19,4 @@ sh -n firmware/system/overlay/usr/local/libexec/rustsimhub-core-prepare
 python3 -EBs tools/test-offline-network-contracts.py
 ```
 
-控制目录 2 项、组合权限 6 项、离线网络契约 3 项通过，脚本语法通过。初版在 WSL 的 bubblewrap 中通过，但 GitHub Ubuntu 在 setresuid 时报错。改用 unshare 保留原 UID 映射，临时根下只读挂载运行库和程序，chroot 降权到两个独立身份执行原断言，WSL 复测 2+6 项通过。无关迁移程序用占位件。另用 `systemd-analyze verify --root=<临时根目录>` 校验 service 和 timer 的语法与依赖，采用占位执行文件和最小 target。未启动真实签到服务，未联系主网或写入设备。
+控制目录 2 项、组合权限 6 项、离线网络契约 3 项通过，脚本语法通过。初版在 WSL 的 bubblewrap 中通过，但 GitHub Ubuntu 在 setresuid 时报错。改用 unshare 保留原 UID 映射，临时根下只读挂载运行库和程序，chroot 降权到两个独立身份执行原断言，整套运行时再现 umask 077 使夹具系统目录无法遍历，修正临时根中的空目录权限。WSL 分别以 077 和 022 复测 2+6 项通过。无关迁移程序用占位件。另用 `systemd-analyze verify --root=<临时根目录>` 校验 service 和 timer 的语法与依赖，采用占位执行文件和最小 target。未启动真实签到服务，未联系主网或写入设备。

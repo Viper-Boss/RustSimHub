@@ -32,6 +32,10 @@ class UsageControl(unittest.TestCase):
         for sub in ('usr/bin', 'usr/lib', 'usr/libexec/rustsimhub', 'var/lib/rustsimhub-core',
                     'run/rustsimhub-usage-control'):
             (self.root/sub).mkdir(parents=True, exist_ok=True)
+        # A preceding fixture may leave umask 077. Only the synthetic system
+        # directories need traversal by both users. Core state stays 0700.
+        for directory in self.root.rglob('*'):
+            directory.chmod(0o755)
         for name in ('bin', 'lib'):
             (self.root/name).symlink_to('usr/'+name)
         (self.root/'prepare').write_bytes(PREPARE.read_bytes())
