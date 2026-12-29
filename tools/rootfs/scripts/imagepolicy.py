@@ -133,11 +133,18 @@ def polkit_findings(files, setup_ap):
     """files: iterable of (absolute, relative, lstat) for the whole tree."""
     table = documented_polkit(setup_ap)
     findings = []
+    # A base rootfs has neither the product units nor the image manifest.
+    # Once composed, absence of the entire rule must fail just as stale bytes do.
+    composed = seen_core_rule = False
     for absolute, relative, info in files:
+        if relative in ('etc/systemd/system/rustsimhub-core.service',
+                        'usr/share/rustsimhub/system-candidate.json'):
+            composed = True
         if not relative.startswith(POLKIT_DIRS):
             continue
         regular = stat.S_ISREG(info.st_mode)
         if relative == RUST_CORE_RULE:
+            seen_core_rule = True
             data = b''
             if regular and info.st_size <= 4096:
                 try:
@@ -170,6 +177,8 @@ def polkit_findings(files, setup_ap):
         # one is what makes the finding usable.
         for action in sorted(actions - set(allowed)):
             findings.append(f'polkit-grants-undocumented-action: {relative} ({action})')
+    if composed and not seen_core_rule:
+        findings.append('rust-core-policy-missing: ' + RUST_CORE_RULE)
     return findings
 
 

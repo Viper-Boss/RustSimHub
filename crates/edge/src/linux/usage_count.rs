@@ -20,6 +20,13 @@ const BODY_MAX: usize = 4096;
 static QUERY: Semaphore = Semaphore::const_new(1);
 static LAST: Mutex<Option<Instant>> = Mutex::new(None);
 
+#[derive(Debug, PartialEq, Eq)]
+enum Failure {
+    Transient,
+    Rejected,
+}
+type Attempt<T> = std::result::Result<T, Failure>;
+
 #[derive(Clone, Copy)]
 enum Node {
     Domestic(Ipv4Addr),
@@ -31,7 +38,7 @@ async fn request(
     host: &str,
     path: &str,
     window: &str,
-) -> Result<u64> {
+) -> Attempt<u64> {
     let body = serde_json::json!({
         "jsonrpc": "2.0", "id": "rsh-usage", "method": "getsubscriberscount",
         "params": {"topic": format!("{TOPIC_PREFIX}{window}"), "subscriberHashPrefix": ""}
@@ -44,39 +51,44 @@ async fn request(
         .header(header::USER_AGENT, "RustSimHub-Progress/1.0")
         .header(header::CONTENT_LENGTH, body.len())
         .body(Body::from(body))
-        .map_err(|_| "invalid NKN request")?;
+        .map_err(|_| Failure::Rejected)?;
     let (mut sender, connection) = http1::Builder::new()
         .max_buf_size(8192)
         .handshake(TokioIo::new(stream))
         .await
-        .map_err(|_| "NKN HTTP handshake failed")?;
+        .map_err(|_| Failure::Transient)?;
     // Both futures are scoped to this request and are dropped at its deadline.
     let read = async {
         let reply = sender
             .send_request(req)
             .await
-            .map_err(|_| "NKN request failed")?;
+            .map_err(|_| Failure::Transient)?;
         if reply.status() != StatusCode::OK {
-            return Err("NKN HTTP status was not 200");
+            return Err(match reply.status() {
+                StatusCode::BAD_GATEWAY
+                | StatusCode::SERVICE_UNAVAILABLE
+                | StatusCode::GATEWAY_TIMEOUT => Failure::Transient,
+                _ => Failure::Rejected,
+            });
         }
         let mut body = Box::pin(reply.into_body());
         let mut bytes = Vec::new();
         while let Some(frame) = poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
-            let frame = frame.map_err(|_| "NKN response read failed")?;
+            let frame = frame.map_err(|_| Failure::Transient)?;
             if let Ok(data) = frame.into_data() {
                 if bytes.len() + data.len() > BODY_MAX {
-                    return Err("NKN response too large");
+                    return Err(Failure::Rejected);
                 }
                 bytes.extend_from_slice(&data);
             }
         }
-        decode(&bytes)
+        decode(&bytes).map_err(|_| Failure::Rejected)
     };
     tokio::pin!(read);
     tokio::select! {
         result = &mut read => result,
         result = connection => {
-            result.map_err(|_| "NKN connection failed")?;
+            result.map_err(|_| Failure::Transient)?;
             read.await
         }
     }
@@ -93,27 +105,55 @@ fn decode(bytes: &[u8]) -> Result<u64> {
         .ok_or("invalid NKN count")
 }
 
-async fn count(source: Ipv4Addr, node: Node, window: &str) -> Result<u64> {
+async fn count(source: Ipv4Addr, node: Node, window: &str) -> Attempt<u64> {
     match node {
         Node::Domestic(ip) => {
             let addr = SocketAddrV4::new(ip, 30003);
-            let stream = network_test::connect_ipv4(source, WIFI, addr).await?;
+            let stream = network_test::connect_ipv4(source, WIFI, addr)
+                .await
+                .map_err(|_| Failure::Transient)?;
             request(stream, &addr.to_string(), "/", window).await
         }
         Node::Official(ip) => {
-            let tcp = network_test::connect_ipv4(source, WIFI, SocketAddrV4::new(ip, 443)).await?;
-            let tls = network_test::connect_tls(tcp, OFFICIAL).await?;
+            let tcp = network_test::connect_ipv4(source, WIFI, SocketAddrV4::new(ip, 443))
+                .await
+                .map_err(|_| Failure::Transient)?;
+            let tls = network_test::connect_tls(tcp, OFFICIAL)
+                .await
+                .map_err(|_| Failure::Transient)?;
             request(tls, OFFICIAL, "/mainnet/api/wallet", window).await
         }
     }
 }
 
-async fn window_counts(source: Ipv4Addr, node: Node) -> Result<[u64; 3]> {
-    let (daily, monthly, quarterly) = tokio::try_join!(
-        count(source, node, "24h"),
-        count(source, node, "30d"),
-        count(source, node, "90d"),
-    )?;
+// One fresh connection for a stalled or transiently failed read only. The
+// outer nine-second deadline covers both attempts, DNS and the backoff.
+async fn retry_once<T, F: Future<Output = Attempt<T>>>(
+    first_budget: Duration,
+    mut read: impl FnMut() -> F,
+) -> Attempt<T> {
+    match timeout(first_budget, read()).await {
+        Ok(Err(Failure::Transient)) | Err(_) => {
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            read().await
+        }
+        Ok(result) => result,
+    }
+}
+
+async fn window_counts<F: Future<Output = Attempt<u64>>>(
+    node: Node,
+    read: impl Fn(&'static str) -> F,
+) -> Attempt<[u64; 3]> {
+    // Never combine results from different nodes, including on retry.
+    let read = &read;
+    let one = |window| async move {
+        match node {
+            Node::Domestic(_) => read(window).await,
+            Node::Official(_) => retry_once(Duration::from_millis(2300), || read(window)).await,
+        }
+    };
+    let (daily, monthly, quarterly) = tokio::try_join!(one("24h"), one("30d"), one("90d"))?;
     Ok([daily, monthly, quarterly])
 }
 
@@ -165,23 +205,32 @@ where
     Err("Wi-Fi DNS unavailable")
 }
 
-async fn fetch_counts(source: Ipv4Addr) -> Result<(&'static str, [u64; 3])> {
+async fn fetch_counts(source: Ipv4Addr) -> Attempt<(&'static str, [u64; 3])> {
     for ip in DOMESTIC {
+        let node = Node::Domestic(ip);
         if let Ok(Ok(counts)) = timeout(
             Duration::from_millis(1500),
-            window_counts(source, Node::Domestic(ip)),
+            window_counts(node, |window| count(source, node, window)),
         )
         .await
         {
             return Ok(("domestic", counts));
         }
     }
-    let config = std::fs::read_to_string("/etc/resolv.conf").map_err(|_| "DNS unavailable")?;
-    let ip = resolve_official(dns_servers(&config), |dns| {
-        network_test::resolve_ipv4(source, dns, WIFI, OFFICIAL)
+    let ip = retry_once(Duration::from_millis(1200), || async {
+        let config = std::fs::read_to_string("/etc/resolv.conf").map_err(|_| Failure::Transient)?;
+        resolve_official(dns_servers(&config), |dns| {
+            network_test::resolve_ipv4(source, dns, WIFI, OFFICIAL)
+        })
+        .await
+        .map_err(|_| Failure::Transient)
     })
     .await?;
-    Ok(("official", window_counts(source, Node::Official(ip)).await?))
+    let node = Node::Official(ip);
+    Ok((
+        "official",
+        window_counts(node, |window| count(source, node, window)).await?,
+    ))
 }
 
 pub(super) async fn api(body: Bytes) -> Response {
@@ -254,6 +303,129 @@ mod tests {
                 resolve_official(config, resolve).await,
                 Err("Wi-Fi DNS unavailable")
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn only_the_failed_official_window_is_retried() {
+        use std::cell::Cell;
+        let attempts = Cell::new([0; 3]);
+        let counts = window_counts(Node::Official(Ipv4Addr::LOCALHOST), |window| {
+            let i = match window {
+                "24h" => 0,
+                "30d" => 1,
+                "90d" => 2,
+                _ => panic!("unexpected window"),
+            };
+            let mut n = attempts.get();
+            n[i] += 1;
+            attempts.set(n);
+            async move {
+                if i == 1 && n[i] == 1 {
+                    Err(Failure::Transient)
+                } else {
+                    Ok([0, 7, 8][i])
+                }
+            }
+        })
+        .await;
+        assert_eq!(counts, Ok([0, 7, 8]));
+        assert_eq!(attempts.get(), [1, 2, 1]);
+    }
+
+    #[tokio::test]
+    async fn no_partial_result_or_domestic_retry_on_persistent_failure() {
+        use std::cell::Cell;
+        for (node, limit) in [
+            (Node::Domestic(DOMESTIC[0]), 1),
+            (Node::Official(Ipv4Addr::LOCALHOST), 2),
+        ] {
+            let attempts = &Cell::new(0);
+            let counts = window_counts(node, |window| async move {
+                if window == "90d" {
+                    attempts.set(attempts.get() + 1);
+                    Err(Failure::Transient)
+                } else {
+                    Ok(8)
+                }
+            })
+            .await;
+            assert_eq!(counts, Err(Failure::Transient));
+            assert_eq!(attempts.get(), limit);
+        }
+    }
+
+    #[tokio::test]
+    async fn stalled_first_attempt_does_not_exhaust_the_request_budget() {
+        let mut attempts = 0;
+        let result = timeout(
+            Duration::from_secs(2),
+            retry_once(Duration::from_millis(10), || {
+                attempts += 1;
+                let stall = attempts == 1;
+                async move {
+                    if stall {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(42)
+                }
+            }),
+        )
+        .await;
+        assert_eq!(result, Ok(Ok(42)));
+        assert_eq!(attempts, 2);
+    }
+
+    async fn http_reply(status: &str, body: &str) -> Attempt<u64> {
+        let (client, mut server) = tokio::io::duplex(8192);
+        let serve = async {
+            let mut request = [0; 2048];
+            assert!(server.read(&mut request).await.unwrap() > 0);
+            let header = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            server.write_all(header.as_bytes()).await.unwrap();
+            server.write_all(body.as_bytes()).await.unwrap();
+        };
+        let (reply, ()) = tokio::join!(
+            request(client, OFFICIAL, "/mainnet/api/wallet", "24h"),
+            serve
+        );
+        reply
+    }
+
+    #[tokio::test]
+    async fn retries_unavailable_but_not_throttled_or_malformed_replies() {
+        let valid = r#"{"jsonrpc":"2.0","id":"rsh-usage","result":0}"#;
+        let mut attempts = 0;
+        let reply = retry_once(Duration::from_secs(1), || {
+            attempts += 1;
+            http_reply(
+                if attempts == 1 {
+                    "503 Unavailable"
+                } else {
+                    "200 OK"
+                },
+                valid,
+            )
+        })
+        .await;
+        assert_eq!(reply, Ok(0));
+        assert_eq!(attempts, 2);
+        for (status, body) in [
+            ("429 Too Many Requests", valid),
+            ("200 OK", "{}"),
+            ("302 Found", valid),
+        ] {
+            let mut attempts = 0;
+            let reply = retry_once(Duration::from_secs(1), || {
+                attempts += 1;
+                http_reply(status, body)
+            })
+            .await;
+            assert_eq!(reply, Err(Failure::Rejected));
+            assert_eq!(attempts, 1);
         }
     }
 

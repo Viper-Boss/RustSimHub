@@ -115,8 +115,8 @@ assert.ok(!code.toString().includes('fetch('));console.log('PASS: actual A Query
  finish({ok:false, status:503});
  await loginRefresh;
  assert.deepEqual(cells.map(cell=>cell.textContent), ['1','2','3']);
- assert.match(status.textContent, /上次查询/);
- assert.equal(timer.delay, 15000);
+ assert.match(status.textContent, /上次查询.*5 秒后重试/);
+ assert.equal(timer.delay, 5000);
  now += timer.delay;
  const automaticRetry = timer.callback();
  assert.equal(calls, 3);
@@ -369,4 +369,50 @@ console.log('PASS NKN first uncached failure retries once at five seconds, respe
  await denied.login();
  assert.equal(denied.requests.length,1);
  console.log('PASS local query off persists, cancels fetch/body/retry, fences late replies across login and tabs, and preserves explicit manual reads');
+}
+
+{
+ // A stored result must survive transient 503s without getting a new timestamp.
+ const events={}, waiting=new Set(), writes=[];
+ let now=500000, calls=0;
+ const env={
+  document:{hidden:false,addEventListener(name,cb){events[name]=cb;}},
+  clearTimeout(t){waiting.delete(t);},
+  setTimeout(cb,delay){const t={cb,delay};waiting.add(t);return t;}
+ };
+ const storage=()=>({
+  getItem:key=>key==='rustsimhub-usage-counts-v1'
+   ?JSON.stringify({checkedAt:now-60000,source:'official',counts:[2,4,6]}):null,
+  setItem:(key,data)=>writes.push(JSON.parse(data))
+ });
+ const status={},cells=[{},{},{}],button={addEventListener(){}};
+ const panel={querySelector:q=>q==='[data-refresh]'?button:status,querySelectorAll:()=>cells};
+ const read=async()=>++calls===4
+  ?{ok:true,json:async()=>({source:'official',counts:[3,5,7]})}
+  :{ok:false,status:503};
+ const login=bindUsageCounts(panel,read,{storage,env,now:()=>now});
+ const tick=()=>new Promise(setImmediate);
+ await tick();
+ for (const delay of [5000,15000,30000]) {
+  assert.equal(writes.length,0);
+  assert.deepEqual(cells.map(c=>c.textContent),['2','4','6']);
+  assert.deepEqual([...waiting].map(t=>t.delay),[delay]);
+  const [timer]=waiting;
+  now+=delay;await timer.cb();
+ }
+ assert.equal(writes.length,1);
+ assert.deepEqual(cells.map(c=>c.textContent),['3','5','7']);
+ now+=180000;await login();
+ assert.deepEqual([...waiting].map(t=>t.delay),[5000]);
+ const [retry]=waiting;
+ env.document.hidden=true;events.visibilitychange();
+ now+=5000;await retry.cb();
+ assert.equal(calls,5);
+ assert.equal(waiting.size,0);
+ env.document.hidden=false;events.visibilitychange();await tick();
+ assert.equal(calls,6);
+ assert.deepEqual([...waiting].map(t=>t.delay),[15000]);
+ login.suspend();
+ assert.equal(waiting.size,0);
+ console.log('PASS NKN cached 503 retries once, backs off, preserves timestamps, resets after recovery and cancels hidden work');
 }

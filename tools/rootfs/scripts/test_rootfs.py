@@ -425,6 +425,26 @@ class FinalizeTests(unittest.TestCase):
             path.unlink(); os.mkfifo(path)
             self.assertIn(finding, audit.audit(root))
 
+    def test_composed_rootfs_requires_core_policy_including_wifi_scan(self):
+        policy = load('rust_scan_imagepolicy', 'scripts/imagepolicy.py')
+        source = ROOT.parents[1] / 'firmware/system/overlay' / policy.RUST_CORE_RULE
+        self.assertEqual(policy.polkit_findings([], False), [])
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'rule'
+            current = source.read_bytes()
+            legacy = b''.join(line for line in current.splitlines(True) if b'wifi.scan' not in line)
+            for name in ('etc/systemd/system/rustsimhub-core.service',
+                         'usr/share/rustsimhub/system-candidate.json'):
+                marker = (str(source), name, source.lstat())
+                self.assertEqual(policy.polkit_findings([marker], False),
+                                 ['rust-core-policy-missing: ' + policy.RUST_CORE_RULE])
+                for data, valid in ((current, True), (legacy, False)):
+                    path.write_bytes(data)
+                    path.chmod(0o644)
+                    files = [(str(path), policy.RUST_CORE_RULE, path.lstat()), marker]
+                    self.assertEqual(policy.polkit_findings(files, False), [] if valid else
+                                     ['rust-core-policy-not-exact: ' + policy.RUST_CORE_RULE])
+
     def test_rust_core_rule_requires_exact_reviewed_bytes_and_safe_file(self):
         policy=load('rust_imagepolicy','scripts/imagepolicy.py')
         source=ROOT.parents[1]/'firmware/system/overlay/etc/polkit-1/rules.d/45-rustsimhub.rules'

@@ -169,6 +169,7 @@ export function bindUsageCounts(panel, read, {
  let lastAttempt = -Infinity;
  let refreshTimer;
  let retryMs = 15000;
+ let fastRetryAvailable = true;
  function display(value) {
   value.counts.forEach((count, index) => {
    const label = count.toLocaleString('zh-CN');
@@ -224,7 +225,10 @@ export function bindUsageCounts(panel, read, {
     setStatus((automatic ? '等待下次更新' : '请稍后重新查询') + (lastSuccess ? ' · 上次 ' + lastSuccess.label : ''));
     return;
    }
-   if (!response.ok) throw Error('count unavailable');
+   if (!response.ok) {
+    quickRetry = automatic && fastRetryAvailable && response.status === 503;
+    throw Error('count unavailable');
+   }
    const value = await response.json();
    if (active?.controller !== controller) return;
    if (controller.signal.aborted) throw Error('count timeout');
@@ -236,18 +240,20 @@ export function bindUsageCounts(panel, read, {
    try { storage()?.setItem(countCacheKey, JSON.stringify(snapshot)); } catch { /* optional cache */ }
   } catch {
    if (active?.controller !== controller) return;
-   // At startup a failed lookup can already have taken nine seconds. Give
-   // an empty view one earlier retry, without bypassing an explicit 429.
-   quickRetry = firstUncached;
+   // Allow one early recovery after a transient outage, even with a cached
+   // count. A 429 above always uses the regular backoff.
+   quickRetry ||= firstUncached;
    const expired = expireDisplayedCounts() || expiredAtStart;
    const unavailable = expired ? '上次统计已过期' : '暂未取到统计';
-   setStatus(lastSuccess ? '上次查询 · ' + lastSuccess.label : quickRetry ? '5 秒后重试统计' :
+   const retry = quickRetry ? ' · 5 秒后重试' : '';
+   setStatus(lastSuccess ? '上次查询 · ' + lastSuccess.label + retry : quickRetry ? '5 秒后重试统计' :
     unavailable + (automatic ? '，稍后自动重试。' : '，请稍后重新查询。'));
   } finally {
    clearTimeout(timer);
    if (active?.controller === controller) {
     active = undefined;
     setBusy(false);
+    fastRetryAvailable = refreshed;
     if (automatic) {
      scheduleRefresh(refreshed ? countRefreshMs : quickRetry ? 5000 : retryMs);
      retryMs = refreshed || quickRetry ? 15000 : Math.min(60000, retryMs * 2);

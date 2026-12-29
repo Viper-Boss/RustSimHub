@@ -8,7 +8,7 @@ test "$(id -u)" = 0
 test "$(tty <&0)" = /dev/ttyGS0
 test /dev/ttyGS0 -ef /proc/self/fd/1
 stty raw -echo -hupcl <&0
-/usr/local/libexec/rustsimhub-state-check
+/usr/local/libexec/rustsimhub-state-check --system-writer
 system=/var/lib/rustsimhub/rustsimhub-v1/system
 blocked=$system/ssh-disabled
 
@@ -48,7 +48,10 @@ ssh_on() {
         was_blocked=true
     fi
     # Validate the persistent identity and installed public key before allowing network SSH.
-    if ! /usr/local/libexec/rustsimhub-ssh-prepare >&2; then
+    # Only the fixed preparation unit has access to the SSH identity. A start
+    # can be a no-op for RemainAfterExit, so require a fresh check as well.
+    if ! systemctl start rustsimhub-ssh-prepare.service >&2 ||
+        ! systemctl reload rustsimhub-ssh-prepare.service >&2; then
         printf '{"ok":false,"error":"ssh_identity_unavailable"}\n'
         return
     fi
