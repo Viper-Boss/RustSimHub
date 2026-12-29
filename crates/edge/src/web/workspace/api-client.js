@@ -50,7 +50,7 @@ export class RustSimHubAPI {
   }
 
   async init() {
-    this.db = await new Promise((resolve, reject) => {
+    this.db ??= await new Promise((resolve, reject) => {
       const opening = indexedDB.open(DB_NAME, 1);
       opening.onupgradeneeded = () => opening.result.createObjectStore(STORE);
       opening.onsuccess = () => resolve(opening.result);
@@ -63,12 +63,25 @@ export class RustSimHubAPI {
     }
     this.publicKey = new Uint8Array(await crypto.subtle.exportKey('raw', this.key.publicKey));
     this.savedPin = String(await this.stored('pin') || '').trim().toLowerCase();
-    await this.readIdentity();
-    return true;
+    // Only the initial unauthenticated read can be retried. Do not repeat
+    // login challenges, password submissions or an identity refusal.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.readIdentity(6000);
+        return true;
+      } catch (error) {
+        if (!(error.transportFailure || error.name === 'AbortError' ||
+              [502, 503, 504].includes(error.status) || error.coreCode === 'busy')) throw error;
+        if (attempt > 0) {
+          throw Object.assign(new Error('暂时连不上设备，请检查网络后重新连接。'), { retryConnection:true });
+        }
+        await new Promise(resolve => setTimeout(resolve, 800));
+      }
+    }
   }
 
-  async readIdentity() {
-    const identity = await this.request({ op:'identity' }, false);
+  async readIdentity(timeout) {
+    const identity = await this.request({ op:'identity' }, false, timeout);
     if (!Array.isArray(identity.public_key) || identity.public_key.length !== 32 ||
         !identity.public_key.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255)) {
       throw new Error('设备身份无效');

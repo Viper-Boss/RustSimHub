@@ -192,7 +192,9 @@ def trust_checks(page, fixture, expect, width):
     assert [c['op'] for c in fixture()['calls'][start:] if c['op'].startswith('pair_')] == ['pair_challenge','pair_proof']
     page.route('**/api/v2', lambda route: route.abort('connectionrefused'))
     page.reload()
-    expect(page.locator('#loginStatus')).to_contain_text('无法连接设备')
+    expect(page.locator('#loginStatus')).to_have_text('暂时连不上设备，请检查网络后重新连接。')
+    expect(page.locator('#retryLoginConnection')).to_be_visible()
+    expect(page.locator('#retryLoginConnection')).to_be_enabled()
     expect(page.locator('#passwordLogin')).to_be_disabled()
     assert not fixture()['failures']
     print(f'PASS changed identity, denied login, pairing pin and offline status {width}px', flush=True)

@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T12:51:10.772458+00:00",
+  "updated_at": "2026-12-29T14:43:56.897355+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "STAB-04",
     "title": "72小时组合稳定性",
     "state": "正在推进",
-    "description": "四台网页复核通过。试点 1.239 跨月观测已开始，待核对完整窗口。账本和 SIM PIN 权限修复仅通过本地验证。"
+    "description": "优先日常使用，暂缓其他扩展。1.239 继续原有 72 小时观测。登录重连、空闲查询及速率修复待部署。"
   },
   "facts": [
     {
@@ -2757,7 +2757,8 @@
           "evidence": [
             "docs/deliveries/member-b-configurator.md",
             "docs/deliveries/2026-12-29-sim-web.md",
-            "docs/deliveries/2026-12-29-381-field.md"
+            "docs/deliveries/2026-12-29-381-field.md",
+            "docs/deliveries/2026-12-29-382-daily.md"
           ],
           "completed_at": null,
           "actual_hours": null,
@@ -2935,12 +2936,13 @@
             "docs/deliveries/member-b-performance-window.md",
             "docs/deliveries/2026-12-29-field-perf.md",
             "docs/deliveries/2026-12-29-238-field.md",
-            "docs/deliveries/2026-12-29-239-field.md"
+            "docs/deliveries/2026-12-29-239-field.md",
+            "docs/deliveries/2026-12-29-382-daily.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "一台 UFI003 已确认 1.239，10 次健康采样、20 次 HTTPS 轻负载请求均通过。六个进程 38 点 RSS 合计峰值 30.219 MiB，同期有低频统计查询。",
+            "tested": "运行 1.239 的试点在普通数据断开时，网络代理含子进程平均占单核 24.27%。候选减少重复查询并修正速率采样间隔，实际降幅待测。",
             "pending": "待最终候选的冷启动、通话峰值、接音延迟和功耗实测。"
           }
         },
@@ -2986,12 +2988,13 @@
           "offline_delegable": false,
           "passive_wait_hours": 72,
           "evidence": [
-            "docs/deliveries/2026-12-29-381-field.md"
+            "docs/deliveries/2026-12-29-381-field.md",
+            "docs/deliveries/2026-12-29-382-daily.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "单台 1.239 已开始跨月 72 小时只读观测，首 9 分钟 19 次 HTTPS、10 次状态采样未报错。",
+            "tested": "沿用原 72 小时窗口，前约两小时 241 次 HTTPS 探测和 121 次状态采样无漏采，无服务重启计数增长。仍需核对完整窗口。",
             "pending": "待核对完整窗口、漏采、跨月计量、网络恢复与服务切换。"
           }
         },
@@ -9030,12 +9033,58 @@
         "STAB-04"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T14:43:54.894823+00:00",
+      "type": "state",
+      "title": "STAB-02 · 状态更新：启动/RSS/CPU/延迟/功耗基线",
+      "detail": "运行 1.239 的试点在普通数据断开时，网络代理含子进程平均占单核 24.27%。候选减少重复查询并修正速率采样间隔，实际降幅待测。",
+      "task_ids": [
+        "STAB-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-382-daily.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T14:43:55.565555+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "320 像素宽的隔离浏览器复现登录首读失败。候选支持一次自动重试及手动重连，拒绝访问或响应编号不符时保持阻断。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-382-daily.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T14:43:56.228846+00:00",
+      "type": "state",
+      "title": "STAB-04 · 状态更新：72小时组合稳定性",
+      "detail": "沿用原 72 小时窗口，前约两小时 241 次 HTTPS 探测和 121 次状态采样无漏采，无服务重启计数增长。仍需核对完整窗口。",
+      "task_ids": [
+        "STAB-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-382-daily.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T14:43:56.897355+00:00",
+      "type": "state",
+      "title": "STAB-04 · 下一关卡：72小时组合稳定性",
+      "detail": "优先日常使用，暂缓其他扩展。1.239 继续原有 72 小时观测。登录重连、空闲查询及速率修复待部署。",
+      "task_ids": [
+        "STAB-04"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "ae8d91cf22d16a25a38af48d2b44f79ce3ba3775",
-    "generated_at": "2026-12-29T12:37:36.459099+00:00",
+    "source_revision": "e68fb56a2a4379387aff5c8a1758932a3dbff49f",
+    "generated_at": "2026-12-29T14:35:36.790686+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -9054,15 +9103,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 110545,
-            "tests": 67968,
-            "tooling": 13836,
-            "firmware": 1951
+            "product": 110573,
+            "tests": 68144,
+            "tooling": 13837,
+            "firmware": 1954
           },
-          "commits": 909,
-          "code_commits": 603,
-          "added": 212968,
-          "deleted": 12268
+          "commits": 912,
+          "code_commits": 604,
+          "added": 213191,
+          "deleted": 12278
         },
         "work": {
           "assigned_steps": 0,
@@ -10059,6 +10108,11 @@
               "pr": 381,
               "head": "bd6fbd2c3a1243ee96cef132f17573723b885351",
               "state": "MERGED"
+            },
+            {
+              "pr": 382,
+              "head": "2855286b0a40264a096cbebb184a88f4721a6b80",
+              "state": "MERGED"
             }
           ]
         }
@@ -10298,8 +10352,8 @@
         "stats": {
           "current_lines": {
             "product": 23775,
-            "tests": 13495,
-            "tooling": 5693,
+            "tests": 13489,
+            "tooling": 5692,
             "firmware": 163
           },
           "commits": 233,
@@ -11237,10 +11291,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 179351,
-      "tests": 129358,
+      "product": 179379,
+      "tests": 129528,
       "tooling": 27011,
-      "firmware": 2262
+      "firmware": 2265
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {

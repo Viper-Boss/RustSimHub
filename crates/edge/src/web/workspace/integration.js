@@ -807,6 +807,9 @@ export class DeviceIntegration {
       this.openModal('firmwareModal');
       return this.firmware.query();
     });
+    $('retryLoginConnection').addEventListener('click', () => {
+      if (!$('retryLoginConnection').hidden && !this.api.identity) void this.init();
+    });
     $('deviceLoginForm').addEventListener('submit', event => { event.preventDefault(); void this.loginPassword(); });
 
     $('ownerSetupForm').addEventListener('submit', event => { event.preventDefault(); void this.setupOwner(); });
@@ -1054,6 +1057,9 @@ export class DeviceIntegration {
   }
 
   async init() {
+    $('retryLoginConnection').hidden = true;
+    $('loginStatus').textContent = '正在连接设备…';
+    this.updateLoginButtons(true);
     this.forwardPanel.reset();
     this.forwardHistory.reset();
     try {
@@ -1067,7 +1073,10 @@ export class DeviceIntegration {
       if (await this.api.restoreSession()) await this.afterLogin();
     } catch (error) {
       $('loginStatus').textContent = error.message;
-      if (!this.api.identity) $('connectionLabel').textContent = '设备暂不可用';
+      if (!this.api.identity) {
+        $('connectionLabel').textContent = '设备暂不可用';
+        $('retryLoginConnection').hidden = !error.retryConnection;
+      }
     } finally {
       this.updateLoginButtons(false);
     }

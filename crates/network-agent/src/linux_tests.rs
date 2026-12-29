@@ -46,6 +46,19 @@ fn ims_samples_expire_and_never_cross_registration_or_sim_boundaries() {
     assert!(monitor.line.is_none() && monitor.sample.is_none());
 }
 
+fn counter_rates(
+    previous: Option<(u64, u64)>,
+    current: (u64, u64),
+    elapsed: Duration,
+) -> (Option<f64>, Option<f64>) {
+    let mut rates = RateSampler::default();
+    let start = Instant::now();
+    if let Some(bytes) = previous {
+        assert_eq!(rates.observe(start, bytes), (None, None));
+    }
+    rates.observe(start + elapsed, current)
+}
+
 #[test]
 fn zero_is_a_real_counter_baseline_and_idle_speed_is_known_zero() {
     assert_eq!(
@@ -554,4 +567,42 @@ fn periodic_meter_still_retires_pending_writes_when_idle() {
     assert!(checkpoint_meter(base, &state).is_err());
     assert!(pending.is_symlink());
     assert_eq!(fs::metadata(&path).unwrap().ino(), first);
+}
+
+#[test]
+fn idle_hint_needs_one_unambiguously_disconnected_gsm_device() {
+    let idle = json!({"kind":"gsm","device":"wwan0qmi0","state":"30 (disconnected)","connection_uuid":null});
+    assert_eq!(
+        idle_gsm_device(&[json!({"kind":"wifi"}), idle.clone()]),
+        Some("wwan0qmi0")
+    );
+    assert_eq!(idle_gsm_device(&[idle.clone(), idle.clone()]), None);
+    for (key, value) in [
+        ("state", json!("100 (connected)")),
+        ("state", json!("300")),
+        ("state", Value::Null),
+        ("device", json!("bad/iface")),
+        ("connection_uuid", json!("active")),
+        ("kind", json!("wifi")),
+    ] {
+        let mut bad = idle.clone();
+        bad[key] = value;
+        assert_eq!(idle_gsm_device(&[bad]), None);
+    }
+    let mut missing = idle;
+    missing.as_object_mut().unwrap().remove("connection_uuid");
+    assert_eq!(idle_gsm_device(&[missing]), None);
+}
+
+#[test]
+fn rates_use_read_times_across_slow_probes_and_missed_ticks() {
+    let start = Instant::now();
+    let mut rates = RateSampler::default();
+    let mut read = |second, bytes| rates.observe(start + Duration::from_secs(second), bytes);
+    // First probe took 2 s. 300 B arrived between t=2 and t=5, not over 5 s.
+    assert_eq!(read(2, (0, 0)), (None, None));
+    assert_eq!(read(5, (300, 30)), (Some(100.0), Some(10.0)));
+    assert_eq!(read(13, (1100, 110)), (Some(100.0), Some(10.0)));
+    assert_eq!(read(15, (0, 130)), (None, Some(10.0)));
+    assert_eq!(read(17, (200, 150)), (Some(100.0), Some(10.0)));
 }

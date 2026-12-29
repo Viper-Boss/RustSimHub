@@ -165,6 +165,7 @@ fn sample(monitor: &mut Monitor, fake: &RefCell<Fake<'_>>, request: Option<Reque
         quota_enabled: true,
         blocked: fake.borrow().blocked,
         measured_interfaces: &["wwan0".to_owned()],
+        idle_gsm: None,
     };
     monitor.update(
         SIM,
@@ -322,7 +323,8 @@ fn wrong_sim_home_registration_quota_or_competing_bearer_never_get_a_command() {
             ..Fake::default()
         },
     ] {
-        let profile = eligible_profile(&mut |args| fake.command(args), Some("46000")).unwrap();
+        let profile =
+            eligible_profile(&mut |args| fake.command(args), Some("46000"), None).unwrap();
         assert!(profile.is_none());
         assert!(fake.writes.is_empty());
     }
@@ -397,4 +399,61 @@ fn private_journal_reloads_in_the_same_boot_and_does_not_authorize_another_boot(
     let fresh = Ledger::load(dir.path(), uid, OTHER_BOOT).unwrap();
     assert!(fresh.seen.is_empty());
     assert!(fresh.outcome.is_none());
+}
+
+#[test]
+fn idle_refresh_skips_two_queries_but_never_reuses_state_for_actions() {
+    let mut monitor = Monitor::with_ledger(Some(Ledger::new(BOOT)));
+    let fake = RefCell::new(Fake::default());
+    let reads = Cell::new(0);
+    let mut nm = |args: &[&str]| {
+        reads.set(reads.get() + 1);
+        fake.borrow_mut().command(args)
+    };
+    let mut io = Io {
+        nm: &mut nm,
+        radio: &mut || panic!("ambiguous modems must not reach activation"),
+        clock: &|| Ok(1000),
+        save: &mut |_| Ok(()),
+    };
+    let mut refresh = |idle, req| {
+        monitor.sample(
+            SIM,
+            Some(UNICOM),
+            req,
+            Guard {
+                quota_enabled: false,
+                blocked: false,
+                measured_interfaces: &[],
+                idle_gsm: idle,
+            },
+            &mut io,
+        )
+    };
+    let off = refresh(Some(DEVICE), None);
+    assert_eq!(off["enabled"], false);
+    assert_eq!(reads.get(), 2); // listing and profile, no separate device probes
+    assert_eq!(refresh(Some(DEVICE), None), off);
+    assert_eq!(reads.get(), 2);
+    fake.borrow_mut().enabled = true;
+    assert_eq!(refresh(None, None)["enabled"], true);
+    assert_eq!(reads.get(), 6); // link transition bypassed the 10 s cache
+    fake.borrow_mut().enabled = false;
+    assert_eq!(refresh(Some(DEVICE), None), off);
+    fake.borrow_mut().device_count = 2;
+    let rejected = refresh(Some(DEVICE), Some(request(&off, FIRST, true)));
+    assert_eq!(rejected["state"], "rejected");
+    assert!(fake.borrow().writes.is_empty());
+}
+
+#[test]
+fn idle_hint_does_not_override_an_active_profile_or_hide_a_second_modem() {
+    let mut fake = Fake {
+        enabled: true,
+        device_count: 2,
+        ..Fake::default()
+    };
+    let profile =
+        eligible_profile(&mut |args| fake.command(args), Some(UNICOM), Some(DEVICE)).unwrap();
+    assert!(profile.is_none());
 }
