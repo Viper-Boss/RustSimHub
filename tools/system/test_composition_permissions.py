@@ -60,6 +60,17 @@ class CompositionPermissionsTests(unittest.TestCase):
                 with self.assertRaises(OSError):
                     check()
 
+    def test_statistics_unit_exposes_only_a_read_only_stop_flag(self):
+        unit = (TOOLS / 'nkn-usage-checkin/rustsimhub-usage-checkin.service').read_bytes()
+        compose.check_usage_isolation(unit)
+        for bad in (unit.replace(b'!/var/lib/', b'/var/lib/'),
+                    unit.replace(b'BindReadOnlyPaths=', b'BindPaths='),
+                    unit.replace(b'usage-checkin-control:', b'usage-participation:'),
+                    unit.replace(b'DynamicUser=yes', b'DynamicUser=no'),
+                    unit + b'\nBindReadOnlyPaths=/var/lib/rustsimhub:/data\n'):
+            with self.assertRaises(AssertionError):
+                compose.check_usage_isolation(bad)
+
     def test_offline_profile_rejects_activation_before_opening_inputs(self):
         for option in ('--signed-application', '--firstboot-ap-artifacts', '--usage-checkin-artifacts',
                        '--native-artifacts', '--ab-boot-candidate', '--network-agent-artifacts'):

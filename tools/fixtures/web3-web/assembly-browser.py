@@ -173,13 +173,13 @@ with sync_playwright() as p:
             assert count('usage_participation_status') == count('usage_participation_set') == 0
             permission.get_by_role('checkbox').check()
             page.once('dialog', lambda dialog: dialog.accept())
-            permission.get_by_role('button', name='保存参与授权（暂不上报）', exact=True).click()
+            permission.get_by_role('button', name='保存设备签到选择', exact=True).click()
             page.wait_for_function("() => document.querySelector('#support-usage-participation').textContent.includes('参与授权已保存')")
             assert count('usage_participation_set') == 1 and count('set_nkn_enabled') == 0
             show_legacy(page)
             permission.get_by_role('checkbox').uncheck()
             page.once('dialog', lambda dialog: dialog.accept())
-            permission.get_by_role('button', name='保存参与授权（暂不上报）', exact=True).click()
+            permission.get_by_role('button', name='保存设备签到选择', exact=True).click()
             page.wait_for_function("() => document.querySelector('#support-usage-participation').textContent.includes('不参与的授权已保存')")
             assert count('usage_participation_set') == 2 and count('set_nkn_enabled') == 0
             show_legacy(page)
@@ -243,7 +243,7 @@ with sync_playwright() as p:
             assert usage.get_by_role('button', name='只读刷新统计').is_disabled()
             assert '42' not in usage.inner_text(), 'Logout must remove the old statistics result'
             assert not permission.get_by_role('checkbox').is_checked()
-            assert '未开始上报' not in permission.inner_text(), 'Logout clears the old success text'
+            assert '已启用的配套计时器可在下次运行时签到' not in permission.inner_text(), 'Logout clears the old success text'
             for button in panel.locator('button').all():
                 if button.inner_text() != '管理登录后读取':
                     assert button.is_disabled()

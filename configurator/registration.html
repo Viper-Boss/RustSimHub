@@ -1,0 +1,14 @@
+<fieldset id="binding" disabled>
+<label>登记区域标识 <small>· 从同一管理入口复制</small>
+<input id="binding-realm" maxlength="37" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="登记区域 UUID"></label>
+<details id="registration">
+<summary>登记本浏览器或更新回执</summary>
+<p>请在设备仍能正常管理时完成。生成独立的恢复密钥，把下方公钥交给设备所有者批准。私钥不可导出，本页不能授予权限。</p>
+<button id="binding-key" type="button">生成或读取恢复公钥</button>
+<label>本浏览器的恢复公钥<textarea id="binding-public" rows="3" readonly spellcheck="false"></textarea></label>
+<label>授权编号<input id="binding-grant" maxlength="37" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="回执中的 UUID"></label>
+<label>授权代次<input id="binding-generation" maxlength="20" autocomplete="off" inputmode="numeric" placeholder="回执中的正整数"></label>
+<button id="binding-save" type="button">保存登记回执</button>
+</details>
+<p id="binding-state" role="status"></p>
+</fieldset>

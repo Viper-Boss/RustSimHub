@@ -1,5 +1,7 @@
 # B-21～28 / B-31：注入式恢复配置器与静态材料
 
+2026-12-29 更新。当前命令权限、状态与升级边界见[恢复协议 v1](recovery-v1.md)，新候选登记流程及 22 项互通验证见[浏览器交付记录](../deliveries/2026-12-29-six-web.md)。默认页面仍禁用设备操作。以下为早期设计和验收记录，实机射频及换网另验。
+
 本包按主线 `docs/team/interfaces/t5-offline-v1.json` 的 frozen_offline_boundary 实现离线 UI/元数据/静态边界。该清单 production_ready=false、crypto_wire_frozen=false；本包不改变这些事实。#76/#79 展示契约仍待审核，因此不导入它们、不装配生产日常页面；以下仅作为可评审候选。默认无生产 client，页面明确不可用，按钮禁止设备操作。
 
 ## B-21～24：端口、状态与持久化

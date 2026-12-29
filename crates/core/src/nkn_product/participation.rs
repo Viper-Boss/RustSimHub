@@ -12,7 +12,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-pub(super) struct Service {
+mod control;
+
+pub(crate) struct Service {
     directory: Option<PathBuf>,
 }
 struct Caller {
@@ -24,18 +26,13 @@ struct Caller {
 fn caller(auth: &Arc<Mutex<Auth>>, token: &str, change: bool) -> rustsimhub_auth::Result<Caller> {
     let mut auth = auth.try_lock().map_err(|_| Error::Busy)?;
     let principal = if change {
-        auth.recent_owner(token)?
+        auth.recent_local_owner(token)?
     } else {
         auth.authorize(token, Scope::SystemManage)?
     };
     auth.authorize(token, Scope::SystemManage)?;
     if principal.kind != Kind::Owner || !principal.active {
         return Err(Error::Forbidden);
-    }
-    if change {
-        // Reuse the original recent LOCAL Owner check; mint no Root launch,
-        // extend no deadline, and immediately invalidate this unused proof.
-        auth.nkn_root_authority(token)?.invalidate();
     }
     Ok(Caller {
         principal,
@@ -138,14 +135,21 @@ impl Service {
                     disclosure_version,
                 };
                 let ledger = denied(Ledger::open_if_present(self.path()?, c.binding.clone()))?;
+                let state = self.path()?.parent().ok_or(Error::Forbidden)?;
+                let mut control = None;
+                let pause = || {
+                    control = Some(control::Control::pause(state)?);
+                    Ok(())
+                };
                 let receipt = if let Some(ledger) = ledger {
-                    denied(ledger.change(actor(&c), edit))?
+                    denied(ledger.change_guarded(actor(&c), edit, pause))?
                 } else {
-                    denied(Ledger::create(
+                    denied(Ledger::create_guarded(
                         self.path()?,
                         c.binding.clone(),
                         actor(&c),
                         edit,
+                        pause,
                     ))?
                     .1
                 };
@@ -157,6 +161,16 @@ impl Service {
                     .filter(|r| r == &receipt)
                     .ok_or(Error::Forbidden)?;
                 recheck(auth, &token, &c, true)?;
+                // Replayed receipts never acquire the control lock. Reopen
+                // only on a new, durable, still-current Owner authorization.
+                if let Some(control) = control.filter(|_| enabled) {
+                    if denied(readback.snapshot())?.generation != saved.generation
+                        || !denied(readback.authorized_for(&actor(&c)))?
+                    {
+                        return Err(Error::Forbidden);
+                    }
+                    control.resume().map_err(|_| Error::Forbidden)?;
+                }
                 Ok(receipt_view(&saved, &c.instance))
             }
             _ => Err(Error::Forbidden),

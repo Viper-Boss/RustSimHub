@@ -285,12 +285,24 @@ impl Ledger {
         actor: Actor,
         change: Change,
     ) -> Result<(Self, Receipt), Error> {
+        Self::create_guarded(path, binding, actor, change, || Ok(()))
+    }
+    /// Prepare a separate, fail-closed check-in control only after validating
+    /// the initial change. A rejected change must not touch the control.
+    pub fn create_guarded(
+        path: &Path,
+        binding: Binding,
+        actor: Actor,
+        change: Change,
+        before_publish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(Self, Receipt), Error> {
         if !binding.valid() {
             return Err(Error::InvalidInput);
         }
         let mut record = Record::empty(binding.clone());
         let receipt = record.apply(actor, change)?;
         record.validate(&binding)?;
+        before_publish()?;
         let directory = platform::Directory::create(path)?;
         let lock = directory.lock(true)?;
         let ledger = Self {
@@ -350,10 +362,21 @@ impl Ledger {
             .find(|r| r.change.request_id == id && &r.actor == actor))
     }
     pub fn change(&self, actor: Actor, change: Change) -> Result<Receipt, Error> {
+        self.change_guarded(actor, change, || Ok(()))
+    }
+    /// Only a new, validated generation may change check-in control. An
+    /// existing receipt, including a replay of the latest one, is read-only.
+    pub fn change_guarded(
+        &self,
+        actor: Actor,
+        change: Change,
+        before_publish: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<Receipt, Error> {
         let mut record = self.read()?;
         let before = record.generation;
         let receipt = record.apply(actor, change)?;
         if record.generation != before {
+            before_publish()?;
             self.write(&record, false)?;
         }
         Ok(receipt)

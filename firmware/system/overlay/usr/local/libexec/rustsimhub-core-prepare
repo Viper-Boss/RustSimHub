@@ -4,6 +4,17 @@
 set -eu
 test "$#" = 0
 test "$(id -u)" = 986
+# The reporter only sees a read-only view of this otherwise empty directory.
+# Never infer consent from a pre-existing participation ledger. On migration,
+# leave the timer gated until the owner explicitly reconciles that ledger.
+state=/var/lib/rustsimhub-core/state
+control=$state/usage-checkin-control
+if test -d "$state" && test ! -L "$state" && test "$(stat -c '%u:%a' "$state")" = 986:700 &&
+   test ! -e "$state/usage-participation" && test ! -L "$state/usage-participation" &&
+   test ! -e "$control" && test ! -L "$control"; then
+    # A failed optional setup must not prevent the normal Core from starting.
+    mkdir -m 0711 "$control" || echo 'Statistics check-in control unavailable' >&2
+fi
 archive=/var/lib/rustsimhub-core/archive
 test ! -L "$archive"
 test "$(stat -c '%u:%a' "$archive")" = 986:700

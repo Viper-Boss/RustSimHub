@@ -4,6 +4,17 @@ if(!globalThis.crypto)Object.defineProperty(globalThis,'crypto',{value:webcrypto
 const {RecoveryController}=await import('../src/recovery-controller.js');const c=await import('../src/contracts.js');
 const pin='a'.repeat(64),trial='b'.repeat(64),id='11111111-1111-4111-8111-111111111111';
 const clone=structuredClone;
+{
+ const f=fixture();
+ let signal;
+ f.client.connectFromGesture=async args=>{signal=args.signal;};
+ f.client.readStatus=async()=>({source:'untrusted'});
+ await assert.rejects(f.controller.connect(pin));
+ assert.equal(signal.aborted,true,'failed status must release the selected transport');
+ assert.equal(f.controller.connected,false);
+}
+assert.equal(c.errorCode(Error('selection_cancelled')),'selection_cancelled');
+assert.equal(c.errorCode({code:'selection_cancelled'}),'unknown');
 function fixture({lost=false,cas=false}={}){let record=null,now=0,counter=0;const calls=[],views=[],history=[];
  const op=(requestId,action,state='ready')=>({contract:1,source:'core',request_id:requestId,action,trial_id:trial,state,authoritative:true,settings_saved:state==='saved',rollback_verified:false,expires_in_ms:40000});
  const store={load:async()=>clone(record),save:async(next,revision)=>{history.push(clone(next));if(cas||(record?.revision??null)!==revision)return false;record=clone(next);return true;}};

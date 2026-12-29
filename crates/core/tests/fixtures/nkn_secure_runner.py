@@ -65,7 +65,9 @@ def run(binary):
             children.append((p, uid))
             wait(p)
             line(core, f'UID_CASE denied_{uid}')
-        for case in ['query', 'wrong_pin', 'wrong_membership', 'old_cipher', 'old_token', 'tamper', 'disconnect', 'revoked']:
+        cases = ['query', 'mobile_control', 'forwarding_control', 'wrong_pin', 'wrong_membership',
+                 'old_cipher', 'old_token', 'tamper', 'disconnect', 'revoked']
+        for case in cases:
             p = subprocess.Popen([binary, '--exact', 'nkn_uid_tests::isolated_nkn_client', '--ignored', '--nocapture', '--test-threads=1'],
                                  env=dict(environment, RUSTSIMHUB_NKN_CASE=case), preexec_fn=lambda: drop_to(1002),
                                  stdin=subprocess.PIPE if case == 'revoked' else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -79,7 +81,7 @@ def run(binary):
             wait(p)
         wait(core)
         print(json.dumps({'fixture': 'isolated-nkn-core-v1', 'core_uid': 1001, 'nkn_uid': 1002, 'ble_uid': 1006,
-                          'denied_uids': [0,1001,1003,1004,1005,1006,1007], 'tests_passed': 9,
+                          'denied_uids': [0,1001,1003,1004,1005,1006,1007], 'tests_passed': 1 + len(cases),
                           'application_dispatch': 'original-normal-Core-Health',
                           'cryptography': 'actual-Noise-Identity-Ed25519-membership-HMAC-and-root-signature', 'production_roles_selected': False}))
     except Exception:

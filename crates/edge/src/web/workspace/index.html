@@ -1137,9 +1137,9 @@
           <div><dt>90 天</dt><dd><strong data-count>—</strong></dd></div>
         </dl>
         <p class="muted-copy" data-status role="status">尚未查询</p>
-        <details class="muted-copy"><summary>统计隐私与参与方式</summary>
-          <p>签到服务默认关闭，需所有者同意后由维护人员单独启用。统计公钥、产品主题和订阅有效期公开可见，同一公钥可关联不同时段的签到。RPC 节点能看到出口 IP 和请求时间。</p>
-          <p>订阅不含号码、短信、联系人、SIM 或硬件标识、Wi-Fi 名称及个人流量。停止签到后，已有的公开订阅仍可保留至到期。</p>
+        <label class="update-option"><input type="checkbox" data-count-auto checked><span>本浏览器自动查询<small>仅控制本地址的公开计数。关闭后仍可手动查询，不改变设备签到或远程接入。</small></span></label>
+        <details class="muted-copy"><summary>设备签到授权与隐私</summary>
+          <div id="usageParticipation"></div>
         </details>
         <div class="inline-actions card-actions-footer"><button class="button secondary" type="button" data-refresh>查询公开统计</button></div>
       </article>

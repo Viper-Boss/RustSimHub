@@ -3,12 +3,14 @@
 //! never loads a private identity, parses application JSON or grants authority.
 //! One fresh port per accepted BLE link; no retries or implicit reconnect.
 use crate::{
+    core_port::CoreEndpoint,
     framing::{InputKind, OpaqueBytes},
     ports::{Epoch, Peer, Pending, SecurePortV1, SecureReply},
     Error,
 };
 use std::{
     net::Shutdown,
+    os::unix::fs::MetadataExt,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -155,21 +157,30 @@ impl Drop for PendingFence {
 }
 impl CoreRecoveryPort {
     pub async fn connect(core_uid: u32) -> Result<Self, Error> {
-        if core_uid == 0 || core_uid == u32::MAX {
-            return Err(Error::InvalidInput);
+        // Use the installed endpoint checks without the optional service probe.
+        // This consumes exactly one connection, only after the first Auth frame.
+        let endpoint = CoreEndpoint::from_installed_roles(
+            CORE_SOCKET.into(),
+            core_uid,
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw(),
+        )?;
+        for parent in ["/run", "/run/rustsimhub"] {
+            let dir = std::fs::symlink_metadata(parent).map_err(|_| Error::Unavailable)?;
+            if !dir.is_dir() || dir.uid() != 0 || dir.mode() & 0o022 != 0 {
+                return Err(Error::Unavailable);
+            }
         }
-        let stream = tokio::time::timeout(Duration::from_secs(5), UnixStream::connect(CORE_SOCKET))
-            .await
-            .map_err(|_| Error::Deadline)?
-            .map_err(|_| Error::Unavailable)?;
-        Self::attach(stream, core_uid)
+        Self::attach(endpoint.open_stream().await?, core_uid)
     }
     /// Only an actually owned connected Unix descriptor, never a caller path,
     /// PID, authorization flag or business capability. Kernel peer UID checked.
     pub fn attach(stream: UnixStream, core_uid: u32) -> Result<Self, Error> {
+        let cred = stream.peer_cred().map_err(|_| Error::Unavailable)?;
         if core_uid == 0
             || core_uid == u32::MAX
-            || stream.peer_cred().map_err(|_| Error::Unavailable)?.uid() != core_uid
+            || cred.uid() != core_uid
+            || cred.pid().is_none_or(|pid| pid <= 0)
         {
             return Err(Error::Unavailable);
         }

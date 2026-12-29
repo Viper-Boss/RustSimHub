@@ -85,7 +85,7 @@ try{
       for(const enabled of [true,false]){
         await show(page);await permission.getByRole('checkbox').setChecked(enabled);
         page.once('dialog',dialog=>dialog.accept()); // synthetic consent, never a production permission
-        await permission.getByRole('button',{name:'保存参与授权（暂不上报）',exact:true}).click();
+        await permission.getByRole('button',{name:'保存设备签到选择',exact:true}).click();
         await page.waitForFunction(enabled=>document.querySelector('#support-usage-participation')
           .textContent.includes(enabled?'参与授权已保存':'不参与的授权已保存'),enabled);
         assert.equal(await count('usage_participation_set'),enabled?1:2);
@@ -141,7 +141,7 @@ try{
       assert(await usage.getByRole('button',{name:'只读刷新统计'}).isDisabled());
       assert(!(await usage.innerText()).includes('42'));
       assert(!(await permission.getByRole('checkbox').isChecked()));
-      assert(!(await permission.innerText()).includes('未开始上报'));
+      assert(!(await permission.innerText()).includes('已启用的配套计时器可在下次运行时签到'));
       assert.equal(await count('set_nkn_enabled'),0);assert.deepEqual((await fixture()).failures,[]);
       assert.deepEqual(errors,[]);assert.deepEqual(await page.evaluate(()=>offlineBCsp),[]);
       assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

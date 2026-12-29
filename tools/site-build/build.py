@@ -37,8 +37,9 @@ def assemble(output,root=ROOT,recovery_wasm=None):
         style_hash=base64.b64encode(hashlib.sha256(style).digest()).decode()
         csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'sha256-"+style_hash+"'; connect-src 'self'; worker-src 'self'; img-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
         html=html.replace('<meta charset="utf-8">','<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="'+csp+'">')
-        form='<details><summary>通过原可信管理入口预登记恢复身份</summary><label>管理入口提供的登记区域标识<input id="binding-realm" maxlength="36" autocomplete="off"></label><button id="binding-key" type="button">生成或读取本浏览器独立公钥</button><label>待原管理入口批准的独立公钥<input id="binding-public" readonly></label><label>管理入口返回的授权编号<input id="binding-grant" maxlength="36" autocomplete="off"></label><label>管理入口返回的授权代次<input id="binding-generation" maxlength="19" autocomplete="off"></label><button id="binding-save" type="button">保存原管理入口的登记回执</button><p id="binding-state" role="status"></p></details>'
-        html=html.replace('<button id="connect"',form+'<button id="connect"').replace('src="./src/app.js"','src="./src/production-entry.js"')
+        form=read_file(config,'registration.html',16384).decode()
+        if html.count('<!-- trusted-binding -->') != 1:raise ValueError('missing registration insertion point')
+        html=html.replace('<!-- trusted-binding -->',form).replace('src="./src/app.js"','src="./src/production-entry.js"')
         assets['index.html']=html.encode()
         assets['src/static-policy.js']=re.sub(rb'export const FILES=\[[^;]+\];',('export const FILES='+json.dumps(list(assets),separators=(',',':'))+';').encode(),assets['src/static-policy.js'])
     if sum(map(len,assets.values()))>2097152:raise ValueError('configurator total limit')

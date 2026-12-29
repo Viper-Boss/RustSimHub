@@ -129,6 +129,7 @@ impl PeerContext {
 /// Checks the kernel peer before any packet allocation; cannot mint Owner/grant authority.
 pub struct SourceGuard {
     roles: Roles,
+    ble_gid: Option<u32>,
     active: Arc<AtomicBool>,
 }
 impl SourceGuard {
@@ -141,13 +142,24 @@ impl SourceGuard {
         roles.validate()?;
         Ok(Self {
             roles,
+            ble_gid: None,
             active: Arc::new(AtomicBool::new(false)),
         })
+    }
+    /// Pin both installed credentials. Socket access via a supplementary group
+    /// alone is not the dedicated BLE service identity.
+    pub fn installed(roles: Roles, ble_gid: u32) -> Result<Self> {
+        if ble_gid == 0 || ble_gid == u32::MAX {
+            return Err(Error::Denied);
+        }
+        let mut guard = Self::new(roles)?;
+        guard.ble_gid = Some(ble_gid);
+        Ok(guard)
     }
     pub fn accept(&self, stream: UnixStream) -> Result<PeerConnection> {
         self.roles.validate()?;
         let cred = stream.peer_cred().map_err(|_| Error::Denied)?;
-        if cred.uid() != self.roles.ble {
+        if cred.uid() != self.roles.ble || self.ble_gid.is_some_and(|gid| cred.gid() != gid) {
             return Err(Error::Denied);
         }
         let pid = cred.pid().filter(|v| *v > 0).ok_or(Error::Denied)?;

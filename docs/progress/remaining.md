@@ -1,12 +1,12 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T03:37:29.962270+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T04:09:02.015900+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
-本轮台账：**65/169** 动作已完成，按冻结工时中值加权 **39.8%**；另有9项搁置/按需动作不计入本轮分母。
+本轮台账：**71/169** 动作已完成，按冻结工时中值加权 **44.1%**；另有9项搁置/按需动作不计入本轮分母。
 
-剩余有效开发工时粗估 **117–285小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
+剩余有效开发工时粗估 **108–265小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
 
 看板入口：[GitHub Pages](https://viper-boss.github.io/RustSimHub-progress/) · [单文件HTML](index.html) · [结构化台账](progress.json)
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**SEC-05 · 依赖、许可证与供应链**：正在推进。本轮 10 项离线验收已完成。新解锁 6 项，另有 3 项待补证。依赖通告及许可、整机来源和首次配网整机回连仍需核对。未签发或安装固件。
+**SEC-05 · 依赖、许可证与供应链**：正在推进。六项离线验收已完成。新解锁远程授权、NKN 诊断与交付、统计异常、BlueZ 注册五项，另三项待补证。固件未签发或安装。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -1451,7 +1451,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## NKN · NKNGuard原生远程接入
 
-新增扩展 · 11个动作 · 已完成4个
+新增扩展 · 11个动作 · 已完成6个
 
 实际Go SDK引擎和固定Root候选PR184、有限Core/媒体桥PR178已合并；PR191的真实状态/控制及隔离组合已由负责人合并。默认关闭，ARM交叉构建不等于ARM运行，公开网络与正式安装未验收。
 
@@ -1492,16 +1492,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-managed-root-provider.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-managed-root-provider.md)、[2026-12-29-offline-network.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-network.md)
 
-### [ ] NKN-04 · Rust监督与独立开关
+### [x] NKN-04 · Rust监督与独立开关
 
-- 状态：待做
+- 状态：已完成
 - 动作：加入低权限进程、资源预算、启动/停止回执、有限重连和空闲关闭。
 - 验收：关闭真停完整进程组；转发/统计三个开关不隐式互相启用。
 - 预计有效工时：2–4小时
 - 前置：NKN-02、NKN-03
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-managed-root-provider.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-managed-root-provider.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-a-managed-root-provider.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-managed-root-provider.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-nkn.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-nkn.md)
 
 ### [x] NKN-05 · 成员证明、配对与撤销
 
@@ -1514,16 +1514,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-bound-sessions-and-core-routing.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-bound-sessions-and-core-routing.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-next-nkn.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-next-nkn.md)
 
-### [ ] NKN-06 · 仅路由获准设备服务
+### [x] NKN-06 · 仅路由获准设备服务
 
-- 状态：待做
+- 状态：已完成
 - 动作：把远程HTTPS/必要信令接到明确虚拟地址及端口，保持设备pin。
 - 验收：不允许任意LAN/客户端转发，不因失败启用普通蜂窝APN。
 - 预计有效工时：1–3小时
 - 前置：NKN-03、NKN-05
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-bound-sessions-and-core-routing.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-bound-sessions-and-core-routing.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-a-bound-sessions-and-core-routing.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-bound-sessions-and-core-routing.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-nkn.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-nkn.md)
 
 ### [ ] NKN-07 · 状态、延迟与一键诊断页
 
@@ -1579,7 +1579,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## STAT · NKN近期活跃安装统计
 
-新增扩展 · 9个动作 · 已完成5个
+新增扩展 · 9个动作 · 已完成6个
 
 独立统计身份、持久单提交状态机和关闭引用管理已有交付；PR191补真实SDK/共享Root组合候选。默认关闭，公开主题/授权、链上实际提交/确认与真实关闭无PID仍须验收。
 
@@ -1642,16 +1642,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[2026-12-29-offline-network.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-network.md)
 
-### [ ] STAT-06 · 关闭后的任务/共享引擎管理
+### [x] STAT-06 · 关闭后的任务/共享引擎管理
 
-- 状态：待做
+- 状态：已完成
 - 动作：停止签到和自动查询；没有其他使用者时释放相关后台进程。
 - 验收：与X1/X2解耦；停用不承诺立即删除仍在链上有效的历史订阅。
 - 预计有效工时：1–3小时
 - 前置：STAT-03、STAT-04、STAT-05
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-stats.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-stats.md)、[2026-12-29-six-control.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-control.md)
 
 ### [ ] STAT-07 · 失败、到期和隔离测试
 
@@ -1738,7 +1738,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## BLE1 · BLE · 加密GATT协议
 
-新增扩展 · 4个动作 · 已完成3个
+新增扩展 · 4个动作 · 已完成4个
 
 有限帧、pin与安全绑定已有离线代码；PR191补实际Noise/WASM应用候选互操作。正式协议/密码审核和蓝牙真机仍缺，不开放通用命令、短信/电话或OTA。
 
@@ -1779,15 +1779,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-next-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-next-ble.md)
 
-### [ ] BLE1-04 · 协议审查与版本文档
+### [x] BLE1-04 · 协议审查与版本文档
 
-- 状态：待做
+- 状态：已完成
 - 动作：冻结允许命令及升级兼容，不开放任意配置或业务读取。
 - 验收：所有入口有权限/状态/大小限制，附互操作证据。
 - 预计有效工时：1–2小时
 - 前置：BLE1-03
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
+- 证据：[2026-12-29-six-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-ble.md)
 
 ## BLE2 · BLE · Core恢复授权
 
@@ -1845,7 +1846,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## BLE3 · BLE · 低权限设备服务
 
-新增扩展 · 4个动作 · 已完成0个
+新增扩展 · 4个动作 · 已完成1个
 
 D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已被其完整包含并关闭。既有PR191候选入口保留，各自固定路径及默认关闭；真实射频、正式Root装配和完整生产预算未验收。
 
@@ -1864,16 +1865,16 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
 
-### [ ] BLE3-02 · 限权IPC与Core绑定
+### [x] BLE3-02 · 限权IPC与Core绑定
 
-- 状态：待做
+- 状态：已完成
 - 动作：把经过认证的有限恢复命令接到Core，核对真实UID和会话。
 - 验收：不能读取短信/电话/identity seed，不能任意调用网络或文件API。
 - 预计有效工时：2–4小时
 - 前置：BLE2-02
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-six-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-ble.md)
 
 ### [ ] BLE3-03 · 服务单元与开关预算
 
@@ -1899,7 +1900,7 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 
 ## BLE4 · BLE · 网页与离线PWA
 
-新增扩展 · 4个动作 · 已完成0个
+新增扩展 · 4个动作 · 已完成1个
 
 静态配置器、确认/取消、缓存和布局已有B线材料；PR191补实际WASM/安全backend及限定CSP/PWA装配。Chromium隔离互操作通过，不代表Windows/Android真实蓝牙或Wi-Fi验收。
 
@@ -1907,16 +1908,16 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 
 [范围来源](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/ble/README.md)
 
-### [ ] BLE4-01 · 连接与可信设备pin界面
+### [x] BLE4-01 · 连接与可信设备pin界面
 
-- 状态：待做
+- 状态：已完成
 - 动作：实现原生设备选择、pin核验、独立非导出恢复密钥和明确的平台提示。
 - 验收：网页不存Owner私钥；未提前绑定的浏览器不能成为Owner。
 - 预计有效工时：2–4小时
 - 前置：BLE1-03
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-b-configurator.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-configurator.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-b-configurator.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-configurator.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-web.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-web.md)
 
 ### [ ] BLE4-02 · 状态与Wi-Fi确认/取消
 

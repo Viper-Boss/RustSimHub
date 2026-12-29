@@ -6,10 +6,10 @@ import {openStoredRecoverySession} from './crypto/secure-session.js';
 import {fragments,Receiver} from './gatt-framing.js';
 import {pin,requestId,credentials,need} from './contracts.js';
 export const UUID=Object.freeze({service:'002c85a2-c6d6-411c-b266-9e99fb4cdd0a',auth:'f443c973-2d89-4991-830f-634bd75dc3cd',command:'dc9899ec-c8f0-43cf-9202-ed5cdebd4562',result:'4faaacb4-d4aa-44df-afdd-5e474c9e7f86'});
-export function createRecoveryBackend({wasm,realmForDevice,bluetooth=globalThis.navigator?.bluetooth,clock=()=>performance.now()}={}){
+export function createRecoveryBackend({wasm,realmForDevice,onDisconnect=()=>{},bluetooth=globalThis.navigator?.bluetooth,clock=()=>performance.now()}={}){
  need(wasm?.RecoverySessionClient&&typeof realmForDevice==='function'&&typeof bluetooth?.requestDevice==='function','unsupported');
  let epoch=0,active=null,connecting=false;
- const close=()=>{const s=active;if(!s)return;active=null;s.receiver.close();s.pending?.reject(Error('transport_lost'));s.pending=null;s.abort?.();for(const [c,h]of s.listeners)c.removeEventListener('characteristicvaluechanged',h);s.device.removeEventListener('gattserverdisconnected',s.disconnected);s.crypto?.close();s.device.gatt?.disconnect();};
+ const close=()=>{const s=active;if(!s)return;active=null;s.receiver.close();s.pending?.reject(Error('transport_lost'));s.pending=null;s.abort?.();for(const [c,h]of s.listeners)c.removeEventListener('characteristicvaluechanged',h);s.device.removeEventListener('gattserverdisconnected',s.disconnected);s.crypto?.close();s.device.gatt?.disconnect();if(s.crypto&&s.epoch===epoch)onDisconnect();};
  const current=(s)=>need(active===s&&s.epoch===epoch&&!s.signal?.aborted,'transport_lost');
  const exchange=async(s,kind,wire,{signal})=>{
   current(s);need(!s.pending,'busy');need(kind===1||kind===2,'protocol_error');
@@ -51,10 +51,16 @@ export function createRecoveryBackend({wasm,realmForDevice,bluetooth=globalThis.
    let selection;try{selection=bluetooth.requestDevice({filters:[{services:[UUID.service]}]});}catch(error){connecting=false;throw error;}
    let timer;
    try{
-    const device=await selection;
+    let device;
+    try{device=await selection;}
+    catch(error){
+     if(error?.name==='NotFoundError')throw Error('selection_cancelled');
+     if(error?.name==='SecurityError'||error?.name==='NotAllowedError')throw Error('permission_denied');
+     throw error;
+    }
     if(captured!==epoch||signal?.aborted){device.gatt?.disconnect();throw Error('transport_lost');}
     const s={epoch:captured,device,signal,next:1,receiver:new Receiver(clock),listeners:[],pending:null};active=s;
-    s.disconnected=()=>close();device.addEventListener('gattserverdisconnected',s.disconnected);
+    s.disconnected=()=>{if(active===s)close();};device.addEventListener('gattserverdisconnected',s.disconnected);
     s.abort=()=>signal?.removeEventListener('abort',s.disconnected);signal?.addEventListener('abort',s.disconnected,{once:true});
     const deadline=new Promise((_,reject)=>{timer=setTimeout(()=>{reject(Error('deadline'));close();},10000);});
     const setup=(async()=>{

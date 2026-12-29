@@ -14,8 +14,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
+	"syscall"
 	"time"
 
 	nkn "github.com/nknorg/nkn-sdk-go"
@@ -96,14 +98,32 @@ func main() {
 	if len(os.Args) != 1 || !filepath.IsAbs(dir) {
 		log.Fatal("statistics require a systemd state directory")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+	run, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(run, 35*time.Second)
 	defer cancel()
-	if err := checkIn(ctx, newChain(), dir, time.Now()); err != nil {
+	if err := checkInIfAllowed(ctx, newChain(), dir, time.Now(), controlDir, coreUID); err != nil && !errors.Is(err, context.Canceled) {
 		log.Fatal(err)
 	}
 }
 
+// A transport may finish concurrently with shutdown. Do not let its late
+// reply start another request or replace the durable pending transaction.
+func rpc(ctx context.Context, chain chainReader, method string, params map[string]string, out any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	err := chain.call(ctx, method, params, out)
+	if stopped := ctx.Err(); stopped != nil {
+		return stopped
+	}
+	return err
+}
+
 func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	statePath := filepath.Join(dir, "state.json")
 	var state reportState
 	if raw, err := readFile(statePath, 512); err == nil {
@@ -152,8 +172,16 @@ func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) 
 		before.Pending = &saved
 	}
 	result, runErr := renew(ctx, chain, wallet, account, &state, now, func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		return saveState(statePath, state)
 	})
+	if errors.Is(ctx.Err(), context.Canceled) {
+		// A submission may already have reached the node. Keep its pre-send
+		// checkpoint for reconciliation after an explicit restart.
+		return context.Canceled
+	}
 	if result == "" {
 		return runErr
 	}
@@ -175,7 +203,7 @@ func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) 
 func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *nkn.Account,
 	state *reportState, now time.Time, save func() error) (string, error) {
 	var nonce nonceStatus
-	if err := chain.call(ctx, "getnoncebyaddr", map[string]string{"address": account.WalletAddress()}, &nonce); err != nil {
+	if err := rpc(ctx, chain, "getnoncebyaddr", map[string]string{"address": account.WalletAddress()}, &nonce); err != nil {
 		return unavailable, err
 	}
 	if nonce.Confirmed == nil || nonce.Queued == nil || nonce.Height == 0 || *nonce.Queued < *nonce.Confirmed {
@@ -273,7 +301,7 @@ func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *
 		return "", err
 	}
 	var accepted string
-	if err := chain.call(ctx, "sendrawtransaction", map[string]string{"tx": hex.EncodeToString(raw)}, &accepted); err != nil {
+	if err := rpc(ctx, chain, "sendrawtransaction", map[string]string{"tx": hex.EncodeToString(raw)}, &accepted); err != nil {
 		return unknown, err
 	}
 	if accepted != hash {
@@ -290,7 +318,7 @@ func included(ctx context.Context, chain chainReader, p pending) (bool, error) {
 		Hash  string  `json:"hash"`
 		Nonce *uint64 `json:"nonce"`
 	}
-	err := chain.call(ctx, "gettransaction", map[string]string{"hash": p.Hash}, &tx)
+	err := rpc(ctx, chain, "gettransaction", map[string]string{"hash": p.Hash}, &tx)
 	var rejected *rpcError
 	if errors.As(err, &rejected) {
 		// Usually "unknown transaction". No code needs special trust: the caller
@@ -311,7 +339,7 @@ func subscribed(ctx context.Context, chain chainReader, w window, subscriber str
 	var result struct {
 		ExpiresAt *uint32 `json:"expiresAt"`
 	}
-	if err := chain.call(ctx, "getsubscription", map[string]string{
+	if err := rpc(ctx, chain, "getsubscription", map[string]string{
 		"topic": w.topic, "subscriber": subscriber,
 	}, &result); err != nil {
 		return false, err

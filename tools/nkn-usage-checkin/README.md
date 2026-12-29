@@ -42,7 +42,7 @@ python3 tools/nkn-usage-checkin/build.py \
 
 给 `tools/compose-system-tree.py` 增加 `--usage-checkin-artifacts "$usage_checkin_artifacts"`。系统树会带上程序、复核的依赖许可证、服务与计时器。镜像不带统计身份，计时器保持关闭。所有者同意参与后，维护人员可在设备上启用计时器。
 
-已安装的 RustSimHub 设备可由维护人员在校验 ARM64 产物后安装组件。
+升级已有安装前，维护人员须先按下节停止旧计时器和正在运行的旧服务。旧程序不检查停用标志。校验 ARM64 产物后，同步升级相同源码版本的 Core、Core 准备脚本、签到程序、服务单元和计时器。确认 Core 准备脚本已经运行，只在所有者同意、控制目录正常且没有停用标志时启用计时器。以下命令仅是已完成 Core 配套升级后的签到组件安装步骤。
 
 ```sh
 install -m 0755 rustsimhub-usage-checkin /usr/local/libexec/rustsimhub-usage-checkin
@@ -51,4 +51,19 @@ systemctl daemon-reload
 systemctl enable --now rustsimhub-usage-checkin.timer
 ```
 
-停用时执行 `systemctl disable --now rustsimhub-usage-checkin.timer rustsimhub-usage-checkin.service`。保留服务状态目录即可在重新启用时沿用同一个统计身份。
+## 停用与核对
+
+所有者在“工具 → NKN 活跃安装估计 → 设备签到授权与隐私”取消勾选并保存后，配套签到服务会中止正在进行的查询，停止后续提交。已经到达节点的交易无法撤回，先前的订阅仍可能公开至到期，未决交易会留待下次启用时核对。保存参与只会允许已经启用的计时器在后续触发时签到，不会安装、启用或启动计时器。退出登录不会改变已保存的选择。“本浏览器自动查询”单独控制该地址的公开计数，关闭后仍可手动查询。
+
+Core 以自己的身份独占写入 `state/usage-checkin-control`。服务通过只读挂载检查 `/run/rustsimhub-usage-control/disabled` 的存在性，不读取授权账本或标志内容。配套目录应由 Core 用户（UID 986）持有，权限为 `0711`。目录缺失、异常或存在停用标志时，不生成统计身份、不查询或提交。未曾保存选择的旧设备沿用原计时器设置。若已有旧授权账本但缺少控制目录，先保持停止，待所有者明确重新保存选择。请勿手工删除停用标志。
+
+维护人员要升级或彻底关闭计时器时，先取消后续触发，再停止当前执行。以下命令仅供已获授权的设备维护，不应在普通开发机执行。
+
+```sh
+systemctl disable --now rustsimhub-usage-checkin.timer
+systemctl stop rustsimhub-usage-checkin.service
+systemctl show rustsimhub-usage-checkin.timer -p ActiveState -p UnitFileState
+systemctl show rustsimhub-usage-checkin.service -p ActiveState -p MainPID
+```
+
+核对计时器为 `inactive` 和 `disabled`，服务为 `inactive` 且 `MainPID=0`。停止只针对这个签到程序，不会关闭远程接入或手动启动的共享引擎。保留状态目录、独立统计身份和未确认交易。若发送后收到停用信号，节点可能已接收，重新启用时先查询原摘要。已公开的订阅可能一直保留至链上到期。

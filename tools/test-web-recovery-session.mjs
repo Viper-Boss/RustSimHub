@@ -25,7 +25,7 @@ async function gattFixture({tamper=false}={}){
  const trusted=await peer({op:'reset'}),realm='11111111-1111-4111-8111-111111111111';
  let binding=await getOrCreateBinding(trusted.device_pin,realm);
  await rememberGrant(trusted.device_pin,realm,binding.revision,{device_pin:trusted.device_pin,realm,public_key:binding.public_key,grant:{id:crypto.randomUUID(),generation:'1',active:true}});
- let step=0,inputId=1,outputId=1,part=[],messages=0,selections=0,connects=0,disconnections=0;
+ let drops=0,step=0,inputId=1,outputId=1,part=[],messages=0,selections=0,connects=0,disconnections=0;
  class Characteristic extends EventTarget {
   async startNotifications(){return this;}
   async writeValueWithResponse(frame){
@@ -47,8 +47,8 @@ async function gattFixture({tamper=false}={}){
  const service={getCharacteristic:async uuid=>{assert([UUID.auth,UUID.command,UUID.result].includes(uuid),'unexpected characteristic');return {[UUID.auth]:auth,[UUID.command]:command,[UUID.result]:result}[uuid];}};
  const device=new EventTarget();device.gatt={connect:async()=>{connects++;return {getPrimaryService:async uuid=>{assert(uuid===UUID.service,'unexpected service');return service;},disconnect(){disconnections++;}};},disconnect(){disconnections++;}};
  const bluetooth={requestDevice(options){selections++;assert(JSON.stringify(options)===JSON.stringify({filters:[{services:[UUID.service]}]}),'broad Bluetooth selection');return Promise.resolve(device);}};
- const backend=createRecoveryBackend({wasm:{RecoverySessionClient},realmForDevice:async pin=>{assert(pin===trusted.device_pin,'unexpected pin lookup');return realm;},bluetooth});
- return {backend,pin:trusted.device_pin,get messages(){return messages;},get selections(){return selections;},get connects(){return connects;},get disconnections(){return disconnections;}};
+ const backend=createRecoveryBackend({wasm:{RecoverySessionClient},realmForDevice:async pin=>{assert(pin===trusted.device_pin,'unexpected pin lookup');return realm;},bluetooth,onDisconnect:()=>drops++});
+ return {backend,pin:trusted.device_pin,drop(){device.dispatchEvent(new Event('gattserverdisconnected'));},get drops(){return drops;},get messages(){return messages;},get selections(){return selections;},get connects(){return connects;},get disconnections(){return disconnections;}};
 }
 export async function runChecks(){
  await init({module_or_path:'/wasm/rustsimhub_recovery_session_bg.wasm'});
@@ -151,10 +151,17 @@ export async function runChecks(){
   const begin=await f.backend.beginWifi({ssid:'合成 Wi-Fi',passphrase:'fixture-only-credential',requestId:id});assert(begin.ssid==='合成 Wi-Fi'&&!('request_id' in begin),'body broke original Core schema');
   const confirm=await f.backend.confirmWifi({trialId:trial,requestId:crypto.randomUUID()});assert(confirm.trial_id===trial&&Object.keys(confirm).length===1,'confirm schema');
   const query=await f.backend.queryOperation({targetRequestId:id});assert(query.target_request_id===id,'query changed original UUID');
-  assert(f.messages===7,'unexpected handshake/application count or retry');await f.backend.disconnect();assert(f.disconnections===1,'transport not retired');await rejects(()=>f.backend.readStatus({}),'closed backend used');
+  assert(f.messages===7,'unexpected handshake/application count or retry');await f.backend.disconnect();assert(f.disconnections===1&&f.drops===0,'transport not retired or false disconnect alert');await rejects(()=>f.backend.readStatus({}),'closed backend used');
  });
  await test('production Bluetooth adapter rejects actual tampered native ciphertext and does not retry',async()=>{
   const f=await gattFixture({tamper:true});await f.backend.connectFromGesture({expectedPin:f.pin});await rejects(()=>f.backend.readStatus({}),'tampered backend reply accepted');assert(f.messages===4&&f.disconnections===1,'tamper retried or transport remained open');
+ });
+ await test('unexpected GATT close notifies the UI exactly once without retrying',async()=>{
+  const f=await gattFixture();
+  await f.backend.connectFromGesture({expectedPin:f.pin});
+  f.drop();f.drop();
+  await rejects(()=>f.backend.readStatus({}),'disconnected session still available');
+  assert(f.disconnections===1&&f.drops===1&&f.messages===3&&f.selections===1,'disconnect not isolated');
  });
  await test('late Bluetooth selection after disconnect never connects or creates a session',async()=>{
   let resolve,selected=false,connects=0,closed=0;

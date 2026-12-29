@@ -1715,6 +1715,9 @@ a.performance-tile:hover { border-color:var(--tone) }
 .auto-update-options{margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--border)}
 .auto-update-options summary{cursor:pointer;color:var(--text-2)}
 .auto-update-options .update-option{display:flex;align-items:flex-start;gap:10px;margin:10px 0}
+#nknToolsCounts .update-option{display:flex;align-items:center;gap:10px;cursor:pointer}
+#nknToolsCounts .update-option input{width:18px;height:18px;flex-shrink:0;accent-color:var(--lime)}
+#nknToolsCounts .update-option small{color:var(--text-2);font-weight:400}
 .update-option span{display:grid;gap:2px;min-width:0}
 .update-ring{flex:none;width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
 .update-ring .track{opacity:.2}
@@ -2492,3 +2495,11 @@ a.performance-tile:hover { border-color:var(--tone) }
   height:calc(100% - 4px); border-inline-start:1px solid var(--border-soft);
 }
 .ims-help:not(:empty) { display:block; margin-block-start:8px; line-height:1.6; overflow-wrap:anywhere }
+#usageParticipation {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr));
+  gap:10px; margin-block-start:12px; font-size:var(--font-caption); line-height:1.6;
+}
+#usageParticipation > :is(h3,label,p) { grid-column:1/-1; margin:0; overflow-wrap:anywhere; }
+#usageParticipation > label { display:flex; gap:10px; align-items:flex-start; }
+#usageParticipation input { flex:none; width:18px; height:18px; margin:2px 0; accent-color:var(--accent); }
+#usageParticipation button { white-space:normal; height:auto; min-height:42px; }

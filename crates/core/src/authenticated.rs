@@ -393,6 +393,7 @@ pub(crate) struct Providers {
     // Sessions, credentials and owner setup availability must never be cached here.
     pub device_public_key: Option<[u8; 32]>,
     pub nkn: Option<crate::nkn_product::Controller>,
+    pub local_participation: Option<Arc<Mutex<crate::nkn_product::participation::Service>>>,
     pub forwarding: Option<crate::forwarding::Controller>,
     pub setup: Option<Arc<Mutex<rustsimhub_auth::LocalSetup>>>,
     pub history: Option<Arc<Mutex<rustsimhub_compat::history::HistoryService>>>,
@@ -467,6 +468,7 @@ pub(crate) async fn handle(
     let Providers {
         device_public_key,
         nkn,
+        local_participation,
         forwarding,
         setup,
         history,
@@ -830,6 +832,22 @@ pub(crate) async fn handle(
     ) {
         match nkn {
             Some(provider) => provider.request(auth.clone(), request.command).await,
+            None if matches!(
+                request.command,
+                AuthCommand::UsageParticipationStatus { .. }
+                    | AuthCommand::UsageParticipationSet { .. }
+                    | AuthCommand::UsageParticipationRequest { .. }
+            ) =>
+            {
+                tokio::task::spawn_blocking(move || {
+                    let service = local_participation.ok_or(rustsimhub_auth::Error::Forbidden)?;
+                    let service = service
+                        .try_lock()
+                        .map_err(|_| rustsimhub_auth::Error::Busy)?;
+                    service.request(&auth, request.command)
+                })
+                .await?
+            }
             None => Err(rustsimhub_auth::Error::Forbidden),
         }
     } else if matches!(
@@ -1497,6 +1515,13 @@ async fn serve_inner_media(
         .await??;
     crate::status_led::initialize(store.handle()).await;
     let nkn = crate::nkn_product::construct(auth.clone(), &forwarding_state);
+    // A local Owner can stop a separately installed check-in service even
+    // when the optional Root provider is absent. Do not expose it to NKN.
+    let local_participation = nkn.is_none().then(|| {
+        Arc::new(Mutex::new(crate::nkn_product::participation::Service::new(
+            Some(&forwarding_state),
+        )))
+    });
     // A passive Core-owned configuration handle, not a forwarding daemon.
     // No directory, worker, socket or periodic scan is created at startup.
     let forwarding = (observing && messaging && call_mode == 2).then(|| {
@@ -1611,6 +1636,7 @@ async fn serve_inner_media(
     let nkn_providers = Providers {
         device_public_key,
         nkn: nkn.clone(),
+        local_participation: None,
         forwarding: forwarding.clone(),
         setup: setup.clone(),
         history: history.clone(),
@@ -1736,6 +1762,7 @@ async fn serve_inner_media(
         let providers = Providers {
             device_public_key,
             nkn: nkn.clone(),
+            local_participation: local_participation.clone(),
             forwarding: forwarding.clone(),
             setup,
             history,
