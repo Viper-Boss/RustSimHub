@@ -79,6 +79,53 @@ fn saved_receipt_clears_parent_without_forging_legacy_closed_and_cannot_be_overw
     assert!(j.consume_commit(&r.intent().unwrap()).is_err());
 }
 #[test]
+fn saved_operation_can_be_queried_by_a_fresh_process_without_resubmitting() {
+    const CHILD: &str = "RSH_TEST_AP_SAVED_JOURNAL";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let path = Path::new(&path);
+        let m = fs::metadata(path).unwrap();
+        let dir = Directory::open(path, m.uid(), m.gid(), 0o700).unwrap();
+        let journal = Journal::open(dir).unwrap();
+        let mut original: commit::Intent =
+            serde_json::from_str(&std::env::var("RSH_TEST_AP_SAVED_INTENT").unwrap()).unwrap();
+        let result = journal.commit_result(&original).unwrap().unwrap();
+        assert!(result.phase == Phase::Saved && result.intent == original);
+        assert!(result.settings_saved && result.ap_removed && result.checkpoints_cleared);
+        assert!(journal.commit_consumed(&original).unwrap());
+        assert!(journal.pending().unwrap().is_none());
+        let saved = journal.committed(&original.trial.binding).unwrap().unwrap();
+        assert!(saved.intent == original);
+        original.trial.owner_generation += 1;
+        assert!(journal.commit_result(&original).is_err());
+        println!("verified original AP receipt");
+        return;
+    }
+    let (temporary, dir) = dir(0o700);
+    let journal = Journal::open(dir).unwrap();
+    let r = request();
+    ready(&journal, &r);
+    let intent = r.intent().unwrap();
+    journal.consume_commit(&intent).unwrap();
+    journal.finish_commit(&status(&r, Phase::Saved)).unwrap();
+    drop(journal);
+    // Pass only the synthetic, non-secret intent. The reader must find the result on disk.
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "saved_operation_can_be_queried_by_a_fresh_process_without_resubmitting",
+            "--nocapture",
+        ])
+        .env(CHILD, temporary.path())
+        .env(
+            "RSH_TEST_AP_SAVED_INTENT",
+            serde_json::to_string(&intent).unwrap(),
+        )
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("verified original AP receipt"));
+}
+
+#[test]
 fn restored_confirmation_keeps_parent_and_unknown_blocks_another_confirmation() {
     let (_d, dir) = dir(0o700);
     let j = Journal::open(dir).unwrap();

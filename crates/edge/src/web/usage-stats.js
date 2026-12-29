@@ -66,7 +66,7 @@ export class UsageParticipationPanel {
   Object.assign(this,{doc:document,request,getToken,login,confirm,loadPending,savePending,archivePending,crypto});this.epoch=0;
   const heading=document.createElement('h3');heading.textContent='是否参与安装统计';
   const label=document.createElement('label');this.consent=document.createElement('input');this.consent.type='checkbox';this.consent.setAttribute('aria-label','允许本设备参与活跃安装统计');
-  const description=document.createElement('span');description.textContent='允许使用独立统计身份发布本产品的活跃安装订阅。不包含号码、短信或通话；公开订阅可能在关闭后保留到链上到期。';label.append(this.consent,description);
+  const description=document.createElement('span');description.textContent='允许本设备参与活跃安装统计。独立统计公钥、产品主题和订阅有效期会公开，同一公钥可关联不同时段的签到。RPC 节点可见出口 IP 和请求时间。统计内容不含号码、短信、联系人、SIM 或硬件标识、Wi-Fi 名称及个人流量。';label.append(this.consent,description);
   this.state=document.createElement('p');this.state.setAttribute('role','status');this.output=document.createElement('p');this.output.style.whiteSpace='pre-wrap';this.output.style.overflowWrap='anywhere';this.buttons={};
   const button=(key,text,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=fn;this.buttons[key]=b;return b;};
   root.replaceChildren(heading,label,button('read','登录并读取上报授权',()=>this.loginRead()),button('save','保存参与授权（暂不上报）',()=>this.save()),button('query','核对上次授权保存',()=>this.action(g=>this.query(g))),button('archive','保留不确定记录并解除阻止',()=>this.action(g=>this.archive(g))),this.state,this.output);this.reset();
@@ -88,7 +88,7 @@ export class UsageParticipationPanel {
   if(epoch!==this.epoch)return;this.starting=false;
   await this.action(async g=>{
    await this.read(g);this.current(g);permissionRequire(!this.pending);
-   if(!this.confirm(enabled?'保存参与活跃安装统计的授权？未来的独立统计公钥、产品主题和到期窗口会公开可见，可能产生链上费用；关闭不会立即抹除已公开订阅。本版只保存授权，不生成密钥或发送交易。':'关闭参与安装上报的授权？已公开订阅可能保留到链上到期；查询、远程和短信转发保持独立。'))return;
+   if(!this.confirm(enabled?'保存参与活跃安装统计的授权？独立统计公钥、产品主题和订阅有效期会公开，同一公钥可关联多次签到。RPC 节点可见出口 IP 和请求时间。已公开的订阅在关闭后仍可能保留至到期。此处仅保存授权，不生成密钥或发送交易。':'关闭参与安装上报的授权？已公开订阅可能保留到链上到期；查询、远程和短信转发保持独立。'))return;
    this.current(g);const record=participationPending({format:1,id:this.crypto.randomUUID(),enabled,disclosure_version:enabled?1:null,expected_generation:this.sample.generation,core_instance:this.sample.core_instance});
    await this.savePending(record,null);this.current(g);permissionRequire(JSON.stringify(participationPending(await this.loadPending()))===JSON.stringify(record));this.current(g);this.pending=record;this.update();
    const value=await this.request({op:'usage_participation_set',enabled,disclosure_version:record.disclosure_version,expected_generation:record.expected_generation,expected_core_instance:record.core_instance,request_id:record.id});this.current(g);await this.accept(g,record,value);

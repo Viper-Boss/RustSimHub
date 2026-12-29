@@ -11,7 +11,8 @@ function fixture(){
  const status=()=>({format:1,available:true,core_instance:instance,generation:String(generation),enabled,disclosure_version:enabled?1:null,disabled_generation:enabled?'0':generation?'1':'0',owner_current:enabled,record_exists:generation>0,reporting_available:false,runtime:enabled?'authorized_not_connected':'disabled'});
  const f={calls,archives,status,confirm:true,failWrite:false,unknown:false,absent:false,loginGate:null,get pending(){return pending;},set pending(v){pending=v;},token(v){token=v;},instance(v){instance=v;},setServer(g,on){generation=g;enabled=on;}};
  let saved=null;
- f.panel=new UsageParticipationPanel({document:{createElement:()=>new Element()},root:new Element(),getToken:()=>token,login:async()=>{if(f.loginGate)await f.loginGate;},confirm:()=>f.confirm,crypto:{randomUUID:()=>id},loadPending:async()=>pending,
+ f.root=new Element();
+ f.panel=new UsageParticipationPanel({document:{createElement:()=>new Element()},root:f.root,getToken:()=>token,login:async()=>{if(f.loginGate)await f.loginGate;},confirm:message=>{f.prompt=message;return f.confirm;},crypto:{randomUUID:()=>id},loadPending:async()=>pending,
  savePending:async(value,expected)=>{assert.equal(pending?.id??null,expected);if(f.failWrite)throw Error('PRIVATE_STORAGE');pending=participationPending(value);},
  archivePending:async entry=>{archives.push(participationArchive(entry));},request:async c=>{
   calls.push(c);if(c.op==='usage_participation_status')return status();
@@ -20,6 +21,21 @@ function fixture(){
  }});return f;
 }
 const sent=f=>f.calls.filter(c=>c.op==='usage_participation_set');
+{
+ const f=fixture();
+ const description=f.root.children[1].children[1].textContent;
+ assert.equal(f.calls.length,0);
+ assert.equal(f.panel.consent.checked,false);
+ f.confirm=false;
+ f.panel.consent.checked=true;
+ await f.panel.save();
+ for(const text of [description,f.prompt]){
+  for(const term of ['独立统计公钥','产品主题','订阅有效期','关联','RPC','出口 IP','请求时间'])assert.ok(text.includes(term),term);
+ }
+ assert.match(description,/号码、短信、联系人、SIM 或硬件标识、Wi-Fi 名称及个人流量/);
+ assert.deepEqual(f.calls.map(c=>c.op),['usage_participation_status']);
+ assert.equal(f.pending,null);
+}
 {
  const f=fixture();assert.equal(f.calls.length,0);assert.equal(f.panel.consent.checked,false);f.panel.consent.checked=true;await f.panel.save();
  assert.equal(sent(f).length,1);assert.equal(sent(f)[0].enabled,true);assert.equal(sent(f)[0].disclosure_version,1);assert.equal(f.pending,null);assert.equal(f.archives.length,1);assert.match(f.panel.state.textContent,/未开始上报/);

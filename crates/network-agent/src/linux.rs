@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use fs2::FileExt;
 use rustsimhub_network_agent::{
-    cellular_interface, interface_valid, lte_channel, rules, Policy, State,
+    cellular_interface, interface_valid, lte_channel, rules, Policy, State, Usage,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -237,6 +237,39 @@ fn quota_exhausted() -> Result<bool> {
         }
     }
     Err("missing quota".into())
+}
+// The ledger is sampled before the kernel quota. A packet rejected in between
+// can consume the last allowance without appearing in the named byte counters.
+// Rebuilding a chain for another interface must not grant that allowance again.
+fn interface_quota(
+    state: &mut State,
+    usage: &mut Usage,
+    sim_known: bool,
+    installed: Option<u64>,
+    exhausted: impl FnOnce() -> Result<bool>,
+) -> Option<u64> {
+    if !state.policy.enabled {
+        return None;
+    }
+    if !sim_known || usage.clock_pending || usage.uncertain || usage.limit_reached {
+        return Some(0);
+    }
+    if let Some(limit) = installed {
+        // A zero allowance installs unconditional drops, not quota matches.
+        // The fresh quota object in those rules has no useful usage counter.
+        if limit == 0
+            || exhausted().unwrap_or_else(|_| {
+                state.uncertain = true;
+                usage.uncertain = true;
+                true
+            })
+        {
+            usage.limit_reached = true;
+            usage.remaining_bytes = 0;
+            return Some(0);
+        }
+    }
+    Some(usage.remaining_bytes)
 }
 /// Record the counters, or decide whether the reason they could not be recorded
 /// is a gap. Waiting for the clock is not one unless the SIM changed meanwhile:
@@ -990,7 +1023,7 @@ pub fn run() -> Result<()> {
             last_save = tick;
         }
         let mut usage = state.report(timestamp)?;
-        // A quota is replenished only by a new calendar, explicit policy, SIM, or interface.
+        // Interface changes reuse the same quota across all measured links.
         let quota_key = format!(
             "{}:{}:{}:{}:{}:{}",
             usage.period_start,
@@ -1001,22 +1034,20 @@ pub fn run() -> Result<()> {
             sim.is_empty()
         );
         // The kernel quota speaks only for the period and SIM it was set for.
-        if state.policy.enabled
-            && applied.as_ref().is_some_and(|(_, _, k)| k == &quota_key)
-            && quota_exhausted().unwrap_or(true)
-        {
-            usage.limit_reached = true;
-        }
-        let should_apply = applied
+        let installed = applied
             .as_ref()
-            .is_none_or(|(i, _, k)| i != &ifaces || k != &quota_key);
-        let remaining = state.policy.enabled.then_some(
-            if state.uncertain || usage.clock_pending || sim.is_empty() {
-                0
-            } else {
-                usage.remaining_bytes
-            },
+            .filter(|(_, _, key)| key == &quota_key)
+            .and_then(|(_, limit, _)| *limit);
+        let remaining = interface_quota(
+            &mut state,
+            &mut usage,
+            !sim.is_empty(),
+            installed,
+            quota_exhausted,
         );
+        let should_apply = applied.as_ref().is_none_or(|(i, limit, k)| {
+            i != &ifaces || k != &quota_key || (remaining == Some(0) && *limit != Some(0))
+        });
         if should_apply {
             nft(&rules(&ifaces, remaining, false)?)?;
             applied = Some((ifaces.clone(), remaining, quota_key));

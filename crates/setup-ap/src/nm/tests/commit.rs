@@ -189,6 +189,46 @@ async fn final_sta_is_saved_unbound_from_worker_and_exact_ap_resources_are_remov
     .unwrap());
 }
 #[tokio::test]
+async fn saved_station_profile_survives_a_fresh_manager_without_replaying_activation() {
+    let original = Arc::new(Mutex::new(Model::default()));
+    let (server, mut nm, ap) = prepared(original.clone()).await;
+    let station = station_credentials();
+    {
+        let mut save = nm.commit_session(&ap).unwrap();
+        save.begin(&station).await.unwrap();
+        assert!(save.usable(&station).await.unwrap());
+        save.persist(&station).await.unwrap();
+        save.finish(&station, &Allowed).await.unwrap();
+    }
+    drop((server, nm));
+    // Transfer only the persisted profile. Discard active connections, checkpoints,
+    // AP state and the original bus connection, just as a restarted manager would.
+    let profile = {
+        let mut first = original.lock().unwrap();
+        assert!(first.saved);
+        first.station_profile.take().unwrap()
+    };
+    let reloaded = Arc::new(Mutex::new(Model {
+        saved: true,
+        station_profile: Some(profile),
+        ..Default::default()
+    }));
+    let (_server, mut next) = fixture(reloaded.clone()).await;
+    assert!(next
+        .settled_after_restart(&ap, Some(&station.uuid))
+        .await
+        .unwrap());
+    let (_server, mut foreign) = fixture(reloaded.clone()).await;
+    assert!(!foreign
+        .settled_after_restart(&ap, Some("11111111-1111-4111-8111-111111111111"))
+        .await
+        .unwrap());
+    let model = reloaded.lock().unwrap();
+    assert!(model.station_profile.is_some());
+    assert!(model.events.is_empty());
+}
+
+#[tokio::test]
 async fn lost_or_unverified_save_never_commits_and_exact_checkpoint_restores_ap() {
     for mode in 0..3 {
         let m = Arc::new(Mutex::new(Model {

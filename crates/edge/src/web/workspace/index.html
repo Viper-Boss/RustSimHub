@@ -1130,13 +1130,17 @@
       <article class="card workspace-configuration"><div class="card-head"><div><h3>配置状态</h3><p>查询短信转发服务当前的运行证据。</p></div></div><div id="workspaceConfiguration"></div></article>
       <div class="tools-grid"><article class="card"><div class="card-head"><h3>回执与诊断</h3></div><label class="field-label">操作类型<select id="receiptType"><option value="sms_operation">短信发送</option><option value="call_operation">通话操作</option></select></label><label class="field-label">操作 ID<input id="receiptId" autocapitalize="off" spellcheck="false" autocomplete="off" placeholder="粘贴原操作 ID"></label><button class="button primary full-width" id="receiptQuery"><svg class="i"><use href="#i-search"/></svg>查询原操作</button><pre id="receiptResult" class="raw-output" role="status">尚未查询</pre><details class="diagnostics-report" id="diagnosticsReport"><summary>脱敏诊断报告</summary><pre id="diagnosticsPreview" class="raw-output" aria-label="脱敏诊断报告"></pre><div class="inline-actions"><button class="button secondary" type="button" id="diagnosticsCopy">复制报告</button><button class="button secondary" type="button" id="diagnosticsDownload">下载 JSON</button></div></details></article><article class="card access-panel"><div class="card-head"><h3>NKNGuard 远程接入</h3></div><div id="nknControls" tabindex="-1"></div></article>
       <article class="card" id="nknToolsCounts">
-        <div class="card-head"><div><h3>NKN 活跃安装估计</h3><p>公开网络统计，按观察窗口汇总。</p></div></div>
+        <div class="card-head"><div><h3>NKN 活跃安装估计</h3><p>按公开订阅估算近期活跃安装量。查询不会让本设备参与签到。</p></div></div>
         <dl class="info-list">
           <div><dt>24 小时</dt><dd><strong data-count>—</strong></dd></div>
           <div><dt>30 天</dt><dd><strong data-count>—</strong></dd></div>
           <div><dt>90 天</dt><dd><strong data-count>—</strong></dd></div>
         </dl>
         <p class="muted-copy" data-status role="status">尚未查询</p>
+        <details class="muted-copy"><summary>统计隐私与参与方式</summary>
+          <p>签到服务默认关闭，需所有者同意后由维护人员单独启用。统计公钥、产品主题和订阅有效期公开可见，同一公钥可关联不同时段的签到。RPC 节点能看到出口 IP 和请求时间。</p>
+          <p>订阅不含号码、短信、联系人、SIM 或硬件标识、Wi-Fi 名称及个人流量。停止签到后，已有的公开订阅仍可保留至到期。</p>
+        </details>
         <div class="inline-actions card-actions-footer"><button class="button secondary" type="button" data-refresh>查询公开统计</button></div>
       </article>
       <article class="card"><div class="card-head"><div><h3>导入的历史记录</h3><p>查看已授权来源中的短信、通话与联系人。</p></div></div><a class="button secondary" href="#history">打开历史记录</a></article></div>
