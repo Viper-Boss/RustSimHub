@@ -28,7 +28,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Source privacy pattern audit
-        run: python3 tools/audit-source.py --revision HEAD
+        run: |
+          python3 tools/audit-source.py --revision HEAD
+          python3 tools/security-matrix/entrypoints.py
       - name: Rootfs tooling fixtures
         run: |
           sh -n tools/rootfs/scripts/build-rootfs.sh tools/recovery-fastboot-probe.sh
@@ -111,6 +113,7 @@ jobs:
           node tools/test-web-forwarding-history.mjs
       - name: Web daily calls and bounded ownership
         run: |
+          node tools/test-web-communication-actions.mjs
           node tools/test-web-daily-phone.mjs
           node tools/test-web-phone-regressions-292.mjs
       - name: Web signed session continuation

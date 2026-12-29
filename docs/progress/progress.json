@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T01:46:16.671701+00:00",
+  "updated_at": "2026-12-29T02:35:07.150866+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,104 +67,134 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "CALL-05",
-    "title": "Core/Media退出与欠载恢复",
+    "task_id": "SEC-05",
+    "title": "依赖、许可证与供应链",
     "state": "正在推进",
-    "description": "座机分机权限、媒体退出恢复和控制台状态已在隔离环境验证。尚未签发或安装。下一步用备用设备验收回退、群振与双向声音，再核对主备网络和 USB 续租。"
+    "description": "本批 38 项中已完成 35 项。剩余 3 项需核对依赖安全通告与许可、系统镜像来源和首次热点保存后的整机重连。另新解锁 10 项离线任务。未签发或安装固件。"
   },
   "facts": [
     {
-      "label": "LAN音频过期帧",
+      "label": "本批离线复核",
+      "value": "35/38 已完成",
+      "detail": "通信与网页 10、网络 9、升级与恢复 8、蓝牙 5、权限与输入 3。旧成果仅复核一次。"
+    },
+    {
+      "label": "在做的三项",
+      "value": "首次配网、整机来源、依赖许可",
+      "detail": "待现场重启回连、原厂材料及通告与许可核对。"
+    },
+    {
+      "label": "行动台账",
+      "value": "55/169 已完成",
+      "detail": "剩余 114 项，其中新增 10 项满足离线分派的前置。另有 9 项搁置或按需。"
+    },
+    {
+      "label": "主线与候选",
+      "value": "依次合并 #368、#369",
+      "detail": "合并后主线为 2285f254。限额与控制台改动已离线复测，未发版。"
+    },
+    {
+      "label": "本轮软件回归",
+      "value": "2,254 项 Rust 测试通过",
+      "detail": "默认忽略 44 项。另验证写满恢复、两档浏览器布局和 ARM64 隔离运行。"
+    },
+    {
+      "label": "固定验收",
+      "value": "81.5%",
+      "detail": "未进行设备或真实通信测试，未调整权重。以下为历史记录。"
+    },
+    {
+      "label": "历史 · LAN音频过期帧",
       "value": "代码已合并 · 39 ARM测试通过",
       "detail": "帧龄仍60ms；只丢过期帧，未来时间/缺失/撤权仍拒绝，未部署"
     },
     {
-      "label": "Core恢复诊断",
+      "label": "历史 · Core恢复诊断",
       "value": "已受控复现一种Storage机制",
       "detail": "250ms准入持锁→后台Busy→底层Forbidden映射Storage；原D维护者待修，不断言云端必然同因"
     },
     {
-      "label": "跨环境回归",
+      "label": "历史 · 跨环境回归",
       "value": "3失败阶段 · 原因待定位",
       "detail": "Core Storage/Busy、原生音频Bounds、构建ENOSPC；31项未运行不能填通过"
     },
     {
-      "label": "网页版辅助工具",
+      "label": "历史 · 网页版辅助工具",
       "value": "20自测通过 · PR190未合并",
       "detail": "仅工具/报告；一处报告末尾空行待整理，不代替产品验收"
     },
     {
-      "label": "新主线正式构建",
+      "label": "历史 · 新主线正式构建",
       "value": "1485 Rust通过 · 12 ARM程序",
       "detail": "7c33324/06f5c57e正式完整流程；0失败/9既有忽略，未部署"
     },
     {
-      "label": "同源音频",
+      "label": "历史 · 同源音频",
       "value": "39 ARM/QEMU · release回环通过",
       "detail": "与12主程序同一06f5c57e归档；各50帧，撤权/超时通过，未打开PCM"
     },
     {
-      "label": "未签名应用载荷",
+      "label": "历史 · 未签名应用载荷",
       "value": "新6载荷 · 约22.9MB",
       "detail": "22901521字节，13程序同源回读；无签名/epoch、不可安装，等待单独签名授权"
     },
     {
-      "label": "先前四份成员合并",
+      "label": "历史 · 先前四份成员合并",
       "value": "4 / 4 已合入 main",
       "detail": "178、180、184、187；12草稿保留。先行批准不等于技术验收"
     },
     {
-      "label": "正式更新器",
+      "label": "历史 · 正式更新器",
       "value": "只读入口已安装 · 12单元保持",
       "detail": "原子替换；未重启业务，应用71账本保持，独立恢复timer已停"
     },
     {
-      "label": "首次配网存储",
+      "label": "历史 · 首次配网存储",
       "value": "PR185已合并 · 未部署",
       "detail": "41 Edge、27网页、ARM及Chrome证据保持原产品绑定；手机热点验收最后"
     },
     {
-      "label": "原固件验收",
+      "label": "历史 · 原固件验收",
       "value": "81.5%",
       "detail": "固定P0–P7；新版本安装不重复增加既有验收点"
     },
     {
-      "label": "设备最近复核",
+      "label": "历史 · 设备最近复核",
       "value": "应用71 · 账本保持",
       "detail": "其他八服务PID保持；普通数据断开、转发PID0，恢复保护已收尾"
     },
     {
-      "label": "正式灯控",
+      "label": "历史 · 正式灯控",
       "value": "修正版已运行 · CPU约0.84%",
       "detail": "30秒失效保护；120秒短测，真实故障灯效与长测待验"
     },
     {
-      "label": "转发关闭运行验证",
+      "label": "历史 · 转发关闭运行验证",
       "value": "四阶段通过 · 约0.2秒",
       "detail": "本机真实PID1/进程；Unknown与取消回执保持，棒子与冷启动待验"
     },
     {
-      "label": "B线材料",
+      "label": "历史 · B线材料",
       "value": "32步已有交付",
       "detail": "原B32步保持；PR191补真实SDK/恢复listener/PWA装配候选，待审，真实发布与设备验收仍缺"
     },
     {
-      "label": "D线离线交付",
+      "label": "历史 · D线离线交付",
       "value": "26 / 26 已提交 · 待审核",
       "detail": "PR170整合最新main与D24/25/26；162已关闭删分支，原提交保留。离线提交不等于生产准入或实机验收"
     },
     {
-      "label": "A组剩余九步",
+      "label": "历史 · A组剩余九步",
       "value": "代码候选已分批合并",
       "detail": "178/184/187/191均由负责人合入；正式密码/依赖、安装与实机验收保留"
     },
     {
-      "label": "PR191最终三组",
+      "label": "历史 · PR191最终三组",
       "value": "A22 / A27 / A30 · 已合并",
       "detail": "原29ba539/524项证据保持原来源；当前main已含该候选，仍未部署"
     },
     {
-      "label": "历史证据缺口",
+      "label": "历史 · 历史证据缺口",
       "value": "SMS-05原报告未取得",
       "detail": "保留负责人固定公开台账已完成记录；STAB-03是用户接受6.4小时，不冒称24小时"
     }
@@ -774,7 +804,8 @@
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md"
+            "docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
           "completed_at": null,
           "actual_hours": null
@@ -1022,11 +1053,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-communications.md"
+          ],
+          "completed_at": "2026-12-29T02:34:53.703532+00:00",
           "actual_hours": null
         },
         {
@@ -1040,11 +1073,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-communications.md"
+          ],
+          "completed_at": "2026-12-29T02:34:54.056130+00:00",
           "actual_hours": null
         },
         {
@@ -1058,11 +1093,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-communications.md"
+          ],
+          "completed_at": "2026-12-29T02:34:54.448367+00:00",
           "actual_hours": null
         },
         {
@@ -1096,11 +1133,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-communications.md"
+          ],
+          "completed_at": "2026-12-29T02:34:54.784303+00:00",
           "actual_hours": null
         },
         {
@@ -1340,13 +1379,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-d-media-observation-main.md"
+            "docs/deliveries/member-d-media-observation-main.md",
+            "docs/deliveries/2026-12-29-offline-communications.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:34:55.117819+00:00",
           "actual_hours": null
         },
         {
@@ -1428,13 +1468,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-network-display.md"
+            "docs/deliveries/member-b-network-display.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:34:55.602783+00:00",
           "actual_hours": null
         },
         {
@@ -1448,13 +1489,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-network-display.md"
+            "docs/deliveries/member-b-network-display.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:34:56.076105+00:00",
           "actual_hours": null
         },
         {
@@ -1468,11 +1510,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-network.md"
+          ],
+          "completed_at": "2026-12-29T02:34:56.534192+00:00",
           "actual_hours": null
         },
         {
@@ -1569,13 +1613,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-bound-sessions-and-core-routing.md"
+            "docs/deliveries/member-a-bound-sessions-and-core-routing.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:34:56.943172+00:00",
           "actual_hours": null
         },
         {
@@ -1745,14 +1790,15 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/team/REVIEW-PR-3-751e4a9.md",
-            "docs/deliveries/member-c-nas.md"
+            "docs/deliveries/member-c-nas.md",
+            "docs/deliveries/2026-12-29-offline-release.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:34:57.321047+00:00",
           "actual_hours": null
         },
         {
@@ -1834,11 +1880,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:34:57.732834+00:00",
           "actual_hours": null
         },
         {
@@ -1960,11 +2008,13 @@
           "dependencies": [
             "UPD-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:34:58.121615+00:00",
           "actual_hours": null
         },
         {
@@ -2024,11 +2074,13 @@
           "dependencies": [
             "UPD-04"
           ],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:34:58.391435+00:00",
           "actual_hours": null
         },
         {
@@ -2042,11 +2094,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:34:58.818749+00:00",
           "actual_hours": null
         },
         {
@@ -2060,10 +2114,12 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
           "completed_at": null,
           "actual_hours": null
         },
@@ -2228,11 +2284,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:34:59.673440+00:00",
           "actual_hours": null
         },
         {
@@ -2406,11 +2464,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-communications.md"
+          ],
+          "completed_at": "2026-12-29T02:35:00.086937+00:00",
           "actual_hours": null
         }
       ]
@@ -2439,13 +2499,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-test-center-assembly.md"
+            "docs/deliveries/member-b-test-center-assembly.md",
+            "docs/deliveries/2026-12-29-offline-communications.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:00.522097+00:00",
           "actual_hours": null
         },
         {
@@ -2459,13 +2520,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-operation-receipts.md"
+            "docs/deliveries/member-b-operation-receipts.md",
+            "docs/deliveries/2026-12-29-offline-communications.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:00.870965+00:00",
           "actual_hours": null
         },
         {
@@ -2521,13 +2583,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-test-center-assembly.md"
+            "docs/deliveries/member-b-test-center-assembly.md",
+            "docs/deliveries/2026-12-29-offline-communications.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:01.235361+00:00",
           "actual_hours": null
         },
         {
@@ -2543,13 +2606,14 @@
           "dependencies": [
             "FWD-04"
           ],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-offline-communications.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:01.571608+00:00",
           "actual_hours": null
         },
         {
@@ -2606,13 +2670,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-performance-window.md"
+            "docs/deliveries/member-b-performance-window.md",
+            "docs/deliveries/2026-12-29-offline-release.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:01.871904+00:00",
           "actual_hours": null
         },
         {
@@ -2756,13 +2821,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-security-matrix.md"
+            "docs/deliveries/member-a-security-matrix.md",
+            "docs/deliveries/2026-12-29-offline-security.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:02.159547+00:00",
           "actual_hours": null
         },
         {
@@ -2820,13 +2886,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-public-artifact-scan.md"
+            "docs/deliveries/member-a-public-artifact-scan.md",
+            "docs/deliveries/2026-12-29-offline-security.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:02.451142+00:00",
           "actual_hours": null
         },
         {
@@ -2844,7 +2911,8 @@
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-managed-sdk-engine.md"
+            "docs/deliveries/member-a-managed-sdk-engine.md",
+            "docs/deliveries/2026-12-29-offline-security.md"
           ],
           "completed_at": null,
           "actual_hours": null
@@ -2860,11 +2928,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-security.md"
+          ],
+          "completed_at": "2026-12-29T02:35:03.152381+00:00",
           "actual_hours": null
         },
         {
@@ -2918,11 +2988,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-release.md"
+          ],
+          "completed_at": "2026-12-29T02:35:03.530069+00:00",
           "actual_hours": null
         },
         {
@@ -3070,13 +3142,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-managed-sdk-engine.md"
+            "docs/deliveries/member-a-managed-sdk-engine.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:03.885621+00:00",
           "actual_hours": null
         },
         {
@@ -3112,13 +3185,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-managed-root-provider.md"
+            "docs/deliveries/member-a-managed-root-provider.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:04.183246+00:00",
           "actual_hours": null
         },
         {
@@ -3330,13 +3404,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-stats-state-machine.md"
+            "docs/deliveries/member-a-stats-state-machine.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:04.455146+00:00",
           "actual_hours": null
         },
         {
@@ -3350,13 +3425,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-stats-state-machine.md"
+            "docs/deliveries/member-a-stats-state-machine.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:04.769689+00:00",
           "actual_hours": null
         },
         {
@@ -3416,13 +3492,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-stats-state-machine.md"
+            "docs/deliveries/member-a-stats-state-machine.md",
+            "docs/deliveries/2026-12-29-offline-network.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:05.073063+00:00",
           "actual_hours": null
         },
         {
@@ -3542,11 +3619,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-ble.md"
+          ],
+          "completed_at": "2026-12-29T02:35:05.354704+00:00",
           "actual_hours": null
         },
         {
@@ -3560,11 +3639,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-ble.md"
+          ],
+          "completed_at": "2026-12-29T02:35:05.625505+00:00",
           "actual_hours": null
         },
         {
@@ -3636,11 +3717,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-ble.md"
+          ],
+          "completed_at": "2026-12-29T02:35:05.923051+00:00",
           "actual_hours": null
         },
         {
@@ -3654,11 +3737,13 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-offline-ble.md"
+          ],
+          "completed_at": "2026-12-29T02:35:06.216542+00:00",
           "actual_hours": null
         },
         {
@@ -3731,13 +3816,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-d-core-recovery-t5-results.md"
+            "docs/deliveries/member-d-core-recovery-t5-results.md",
+            "docs/deliveries/2026-12-29-offline-ble.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T02:35:06.490876+00:00",
           "actual_hours": null
         },
         {
@@ -7308,12 +7394,499 @@
       "evidence": [
         "docs/deliveries/2026-12-29-communications-desk.md"
       ]
+    },
+    {
+      "at": "2026-12-29T02:34:53.356133+00:00",
+      "type": "state",
+      "title": "AP-03 · 状态更新：实现最终保存与回执",
+      "detail": "持久回执与已保存配置重开测试通过，仍需首次热点保存后整机重启回连。",
+      "task_ids": [
+        "AP-03"
+      ],
+      "evidence": [
+        "docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:53.703532+00:00",
+      "type": "completed",
+      "title": "SMS-02 · 已完成：旧游标、离线追赶与乱序",
+      "detail": "旧游标、分页、乱序与刷新失败重试通过，失联不推进游标。",
+      "task_ids": [
+        "SMS-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:54.056130+00:00",
+      "type": "completed",
+      "title": "SMS-03 · 已完成：中文/emoji/长短信/二进制",
+      "detail": "中文、组合字符、表情、截断与二进制属性边界通过，空口计费另验。",
+      "task_ids": [
+        "SMS-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:54.448367+00:00",
+      "type": "completed",
+      "title": "SMS-04 · 已完成：SIM满与MM对象换代",
+      "detail": "模拟满卡、对象路径复用和重连，不重复提交也不丢历史。",
+      "task_ids": [
+        "SMS-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:54.784303+00:00",
+      "type": "completed",
+      "title": "SMS-06 · 已完成：提交后断线/退出/磁盘满",
+      "detail": "提交中断、失去确认和空间不足均保留核对路径，未自动重发。",
+      "task_ids": [
+        "SMS-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:55.117819+00:00",
+      "type": "completed",
+      "title": "CALL-08 · 已完成：终止Call重观察去重",
+      "detail": "重开后按对象代次去重，保留原记录，不根据号码推断。",
+      "task_ids": [
+        "CALL-08"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-media-observation-main.md",
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:55.602783+00:00",
+      "type": "completed",
+      "title": "NET-01 · 已完成：月结日、时间回拨与重启",
+      "detail": "月结日、跨年、回拨、账本恢复及写入失败回归通过。",
+      "task_ids": [
+        "NET-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-network-display.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:56.076105+00:00",
+      "type": "completed",
+      "title": "NET-02 · 已完成：计量源失效与多接口切换",
+      "detail": "已修复限额耗尽后更换接口或读计数失败时可能重新获得额度的问题。",
+      "task_ids": [
+        "NET-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-network-display.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:56.534192+00:00",
+      "type": "completed",
+      "title": "NET-03 · 已完成：网络信息缺值与显示核对",
+      "detail": "已核对地址、频段推算和单位。缺失值按未知显示，保留零值。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:56.943172+00:00",
+      "type": "completed",
+      "title": "REMOTE-01 · 已完成：固定远程入口与发现契约",
+      "detail": "已冻结发现、可信设备与限定服务契约，未验证公网媒体。",
+      "task_ids": [
+        "REMOTE-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-bound-sessions-and-core-routing.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:57.321047+00:00",
+      "type": "completed",
+      "title": "NAS-01 · 已完成：冻结兼容API与状态含义",
+      "detail": "已区分兼容适配、只读历史、控制和媒体状态。",
+      "task_ids": [
+        "NAS-01"
+      ],
+      "evidence": [
+        "docs/team/REVIEW-PR-3-751e4a9.md",
+        "docs/deliveries/member-c-nas.md",
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:57.732834+00:00",
+      "type": "completed",
+      "title": "NAS-05 · 已完成：旧数据导入差异报告",
+      "detail": "固定旧版结构与当前历史字段完成差异比对，未导入实际数据。",
+      "task_ids": [
+        "NAS-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:58.121615+00:00",
+      "type": "completed",
+      "title": "UPD-02 · 已完成：签名维护材料与固定写入表",
+      "detail": "核对维护包固定目标、签名拒绝和恢复材料。",
+      "task_ids": [
+        "UPD-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:58.391435+00:00",
+      "type": "completed",
+      "title": "UPD-05 · 已完成：自动健康确认",
+      "detail": "候选健康确认绑定实际版本，拒绝旧证据和仅进程存活。",
+      "task_ids": [
+        "UPD-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:58.818749+00:00",
+      "type": "completed",
+      "title": "UPD-06 · 已完成：迁移/写满/掉电边界矩阵",
+      "detail": "复跑迁移中断、写满恢复及转发未知结果测试，隔离组合通过 64 项。",
+      "task_ids": [
+        "UPD-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:59.308835+00:00",
+      "type": "state",
+      "title": "UPD-07 · 状态更新：匹配boot/DTB/模块/固件",
+      "detail": "合成核验通过，缺本次同版内核、设备树、原装模块和固件来源及许可整套证据。",
+      "task_ids": [
+        "UPD-07"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:34:59.673440+00:00",
+      "type": "completed",
+      "title": "REC-04 · 已完成：业务备份与回执恢复矩阵",
+      "detail": "核对业务库、预写日志、身份和回执恢复，拒绝混批与损坏备份。",
+      "task_ids": [
+        "REC-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:00.086937+00:00",
+      "type": "completed",
+      "title": "LED-07 · 已完成：灯控权限与持久标记复验",
+      "detail": "核对固定灯控路径、低权限、数据时效与换卡边界，未观察实体灯。",
+      "task_ids": [
+        "LED-07"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:00.522097+00:00",
+      "type": "completed",
+      "title": "WEB-01 · 已完成：统一日常/测试/调试入口",
+      "detail": "日常通信与一键测试入口可直接检索，手动调试默认收起。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-test-center-assembly.md",
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:00.870965+00:00",
+      "type": "completed",
+      "title": "WEB-02 · 已完成：统一操作回执与旧操作核对",
+      "detail": "过期会话、刷新和未确认状态保留原操作，查询不触发提交。",
+      "task_ids": [
+        "WEB-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-operation-receipts.md",
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:01.235361+00:00",
+      "type": "completed",
+      "title": "WEB-05 · 已完成：一键测试错误分支",
+      "detail": "已修正未注册、权限不足、麦克风拒绝、旧操作未决及停止反馈。",
+      "task_ids": [
+        "WEB-05"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-test-center-assembly.md",
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:01.571608+00:00",
+      "type": "completed",
+      "title": "WEB-06 · 已完成：配置保存与服务真实状态",
+      "detail": "分开显示保存回执和实际服务状态，核对超时和凭据隐藏。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-offline-communications.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:01.871904+00:00",
+      "type": "completed",
+      "title": "STAB-01 · 已完成：冻结预算与可复现负载",
+      "detail": "五类同输入功能负载与预算已记录，设备长测另验。",
+      "task_ids": [
+        "STAB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-b-performance-window.md",
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:02.159547+00:00",
+      "type": "completed",
+      "title": "SEC-01 · 已完成：整理完整攻击面与权限表",
+      "detail": "已复核 175 个核心命令、43 个网页路由与 47 个服务声明，增加清单变更检查。",
+      "task_ids": [
+        "SEC-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-security-matrix.md",
+        "docs/deliveries/2026-12-29-offline-security.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:02.451142+00:00",
+      "type": "completed",
+      "title": "SEC-04 · 已完成：秘密与公开产物扫描",
+      "detail": "已复核本轮公开文本与八个未签名程序，合成密钥标记单独分类。正式签名包须另检。",
+      "task_ids": [
+        "SEC-04"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-public-artifact-scan.md",
+        "docs/deliveries/2026-12-29-offline-security.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:02.765313+00:00",
+      "type": "state",
+      "title": "SEC-05 · 状态更新：依赖、许可证与供应链",
+      "detail": "离线清单覆盖 349 个 Rust 包和 38 个 Go 依赖条目，仍需通告库与实际链接许可核对。",
+      "task_ids": [
+        "SEC-05"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-managed-sdk-engine.md",
+        "docs/deliveries/2026-12-29-offline-security.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:03.152381+00:00",
+      "type": "completed",
+      "title": "SEC-06 · 已完成：有界输入和协议模糊测试",
+      "detail": "新增帧长、截断、编码和深度边界回归，复核配置、短信、媒体及蓝牙拒绝路径。",
+      "task_ids": [
+        "SEC-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-security.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:03.530069+00:00",
+      "type": "completed",
+      "title": "REL-01 · 已完成：冻结支持矩阵与发行候选",
+      "detail": "固定候选版本和板型、运营商、网络及扩展支持证据，未验组合单列。",
+      "task_ids": [
+        "REL-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:03.885621+00:00",
+      "type": "completed",
+      "title": "NKN-01 · 已完成：冻结上游与最小接入契约",
+      "detail": "固定上游版本与许可，明确 Go 引擎及 Rust 接口范围。",
+      "task_ids": [
+        "NKN-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-managed-sdk-engine.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:04.183246+00:00",
+      "type": "completed",
+      "title": "NKN-03 · 已完成：TUN/WireGuard与固定Root助手",
+      "detail": "核对隧道与受限路由助手的权限和固定目标，不开放通用出口。",
+      "task_ids": [
+        "NKN-03"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-managed-root-provider.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:04.455146+00:00",
+      "type": "completed",
+      "title": "STAT-01 · 已完成：协议/主题/窗口冻结",
+      "detail": "复核独立主题与三档统计窗口，显示活跃安装估计。",
+      "task_ids": [
+        "STAT-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:04.769689+00:00",
+      "type": "completed",
+      "title": "STAT-02 · 已完成：独立统计密钥与持久状态",
+      "detail": "复核独立统计身份、持久化与恢复边界，和设备主身份隔离。",
+      "task_ids": [
+        "STAT-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:05.073063+00:00",
+      "type": "completed",
+      "title": "STAT-05 · 已完成：独立隐私开关与公开字段说明",
+      "detail": "修正独立参与提示，查询统计不会自动开启参与。",
+      "task_ids": [
+        "STAT-05"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "docs/deliveries/2026-12-29-offline-network.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:05.354704+00:00",
+      "type": "completed",
+      "title": "BLE0-01 · 已完成：离线能力矩阵",
+      "detail": "板级能力、来源、既有观察与未知项已分列。",
+      "task_ids": [
+        "BLE0-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:05.625505+00:00",
+      "type": "completed",
+      "title": "BLE0-02 · 已完成：准备只读硬件检查清单",
+      "detail": "只读硬件复核步骤和停止条件已整理，未触碰设备。",
+      "task_ids": [
+        "BLE0-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:05.923051+00:00",
+      "type": "completed",
+      "title": "BLE1-01 · 已完成：UUID、帧和资源限制",
+      "detail": "复核服务标识、特征、分片、帧长和超时约束。",
+      "task_ids": [
+        "BLE1-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:06.216542+00:00",
+      "type": "completed",
+      "title": "BLE1-02 · 已完成：标准密钥协商与身份签名",
+      "detail": "标准会话、身份签名及失败路径离线核验通过。",
+      "task_ids": [
+        "BLE1-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:06.490876+00:00",
+      "type": "completed",
+      "title": "BLE2-01 · 已完成：恢复公钥注册与撤销",
+      "detail": "独立恢复授权、撤销和代次失效回归通过，未开启实际恢复服务。",
+      "task_ids": [
+        "BLE2-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-core-recovery-t5-results.md",
+        "docs/deliveries/2026-12-29-offline-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T02:35:07.150866+00:00",
+      "type": "state",
+      "title": "SEC-05 · 下一关卡：依赖、许可证与供应链",
+      "detail": "本批 38 项中已完成 35 项。剩余 3 项需核对依赖安全通告与许可、系统镜像来源和首次热点保存后的整机重连。另新解锁 10 项离线任务。未签发或安装固件。",
+      "task_ids": [
+        "SEC-05"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "c75ee20f022d5e220cea686caa81ebfe785c427f",
-    "generated_at": "2026-12-27T09:25:51.854711+00:00",
+    "source_revision": "2285f2546684f90e8fd0f7de499af39a7835d626",
+    "generated_at": "2026-12-29T02:15:22.456761+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7332,15 +7905,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 100594,
-            "tests": 58745,
-            "tooling": 11507,
+            "product": 107337,
+            "tests": 62506,
+            "tooling": 12517,
             "firmware": 1816
           },
-          "commits": 845,
-          "code_commits": 553,
-          "added": 189572,
-          "deleted": 10600
+          "commits": 881,
+          "code_commits": 583,
+          "added": 202035,
+          "deleted": 11370
         },
         "work": {
           "assigned_steps": 0,
@@ -8267,6 +8840,16 @@
               "pr": 367,
               "head": "06f024ea7a84082afed95c79884083e72a454f73",
               "state": "MERGED"
+            },
+            {
+              "pr": 368,
+              "head": "47b6c1d5ba014b348635ff22c7489fb8cac6ea9d",
+              "state": "MERGED"
+            },
+            {
+              "pr": 369,
+              "head": "a4db84dc592c8ebafa2d8a091f011f595d552822",
+              "state": "MERGED"
             }
           ]
         }
@@ -8505,7 +9088,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23997,
+            "product": 23993,
             "tests": 13531,
             "tooling": 5707,
             "firmware": 166
@@ -9413,9 +9996,9 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 22336,
-            "tests": 23201,
-            "tooling": 3115,
+            "product": 22335,
+            "tests": 23200,
+            "tooling": 3113,
             "firmware": 131
           },
           "commits": 212,
@@ -9434,8 +10017,8 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18774,
-        "tests": 15070,
+        "product": 18709,
+        "tests": 15060,
         "tooling": 2629,
         "firmware": 17
       },
@@ -9445,9 +10028,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 169831,
-      "tests": 120260,
-      "tooling": 24701,
+      "product": 176504,
+      "tests": 124010,
+      "tooling": 25709,
       "firmware": 2130
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
