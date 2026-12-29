@@ -1,5 +1,16 @@
 # 最新开发进度：2026-12-29
 
+## 2026-12-29 · 1.239 单台签名安装和统计复验
+
+[#380](https://github.com/Viper-Boss/RustSimHub/pull/380) 原提交重跑通过，最终 16 项通过、2 项跳过。合并提交 `e31f98da69dc8ce3621702a4f395c159915e9319`。并行工作约 16 分钟，按经过时间计一次。
+
+- UFI003 单台已确认 1.239，保留 1.238 与 1.237。实测四个服务控制组退出，维护限权及两种网页入口通过。10 次健康采样、20 次 HTTPS 轻负载请求均通过。六个进程 38 点 RSS 合计峰值 30.219 MiB，同期有低频统计查询。
+- 实机 NKN 正常查询 10/10 成功，均为官方节点，耗时 2.781–3.328 秒，未见 503。签到定时器在升级后自然执行成功。没有改变所有者的参与选项。
+- 用争锁通知替代撤权测试的固定等待，生产时限不变。全特性 Core 404 项通过、7 项忽略。三项专项连续 25 轮通过。
+- [单台实测及待验收条件](deliveries/2026-12-29-239-field.md) 已补至 SEC-03、STAT-09、STAB-02、WEB-04。真实停报、跨端撤权、通话负载及物理交互仍待验收。
+
+执行 `python -B tools/progress/team.py --ref origin/main`、`python -B tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -B -m unittest discover -s tools/progress -p 'test_*.py'`。台账 81/169，加权 51.0%，余 88 项。P0–P7 整体验收 **81.5%**。
+
 ## 2026-12-29 · 系统维护实测与 NKN 查询修复
 
 [#379](https://github.com/Viper-Boss/RustSimHub/pull/379) 已合入 `625616a6269d73e5517c566edc17982687738cbf`，最终 15 项通过、2 项跳过、1 项中立。约 17 分钟并行工作，按经过时间计一次。

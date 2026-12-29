@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T09:36:14.286035+00:00",
+  "updated_at": "2026-12-29T12:12:30.569072+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "STAT-09",
     "title": "统计页面、关闭验收与文档",
     "state": "正在推进",
-    "description": "一台设备的维护和签到组件已更新，串口限权生效。1.239 查询修复已构建，待设备复测和真实停用验收。"
+    "description": "一台 UFI003 已确认 1.239，保留 1.238、1.237。实机 NKN 正常查询 10/10 成功，均为官方节点，耗时 2.781–3.328 秒，未见 503。 待真实停报与跨端验收。"
   },
   "facts": [
     {
@@ -2781,7 +2781,8 @@
           "evidence": [
             "docs/deliveries/2026-12-29-sim-web.md",
             "docs/deliveries/2026-12-29-field-matrix.md",
-            "docs/deliveries/2026-12-29-238-field.md"
+            "docs/deliveries/2026-12-29-238-field.md",
+            "docs/deliveries/2026-12-29-239-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
@@ -2790,8 +2791,8 @@
             "pending": "桌面与 Android 实际授权、撤销及证书交付。"
           },
           "field": {
-            "tested": "1.238 单台复测 IP、设备名入口及身份公钥，跨来源被拒绝，61 个网页资源全部匹配。",
-            "pending": "真实桌面与 Android 配对、撤权和证书交付仍待验收。"
+            "tested": "1.239 在 IP 和设备名两种入口均验证跳转、证书、登录页和设备身份，跨来源返回 403。61 份网页资源与签名版本一致。",
+            "pending": "真实桌面、Android 配对、撤权和证书交付仍待验收。"
           }
         },
         {
@@ -2924,13 +2925,14 @@
             "docs/VALIDATION-LED-BUS-INSTALL-20261102.md",
             "docs/deliveries/member-b-performance-window.md",
             "docs/deliveries/2026-12-29-field-perf.md",
-            "docs/deliveries/2026-12-29-238-field.md"
+            "docs/deliveries/2026-12-29-238-field.md",
+            "docs/deliveries/2026-12-29-239-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "1.238 签名安装确认，保留两个可验签回退版本。六个进程 38 点采样，20 次 HTTPS 均成功，轻负载 RSS 峰值 30.453 MiB。首页最大耗时 1060 毫秒。",
-            "pending": "需补通话峰值、接音延迟和冷启动对照。功耗未知。"
+            "tested": "一台 UFI003 已确认 1.239，10 次健康采样、20 次 HTTPS 轻负载请求均通过。六个进程 38 点 RSS 合计峰值 30.219 MiB，同期有低频统计查询。",
+            "pending": "待最终候选的冷启动、通话峰值、接音延迟和功耗实测。"
           }
         },
         {
@@ -3106,13 +3108,14 @@
             "docs/deliveries/2026-12-29-fix-wifi.md",
             "docs/deliveries/2026-12-29-fix-field.md",
             "docs/deliveries/2026-12-29-238-field.md",
-            "docs/deliveries/2026-12-29-maint-field.md"
+            "docs/deliveries/2026-12-29-maint-field.md",
+            "docs/deliveries/2026-12-29-239-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "一台 UFI003 已更新维护组件，修复无主机时串口写入阻塞。确认执行脚本、双向串口、只读挂载、五组能力清零、禁止提权和 seccomp。Core 扫描授权与三个拒绝对照均通过。",
-            "pending": "蓝牙保持禁用。需补物理主机交互、蓝牙进程、SSH 切换与恢复、整组退出。"
+            "tested": "单台 1.239 升级时实测四组旧进程已退出，重启后四个服务命中新版本且无额外重启。USB 维护能力清零，隔离和扫描权限复核通过。",
+            "pending": "待物理串口交互、蓝牙运行权限、SSH 切换和故障恢复。"
           }
         },
         {
@@ -3859,13 +3862,14 @@
             "docs/deliveries/2026-12-29-fix-count.md",
             "docs/deliveries/2026-12-29-fix-field.md",
             "docs/deliveries/2026-12-29-238-field.md",
-            "docs/deliveries/2026-12-29-maint-field.md"
+            "docs/deliveries/2026-12-29-maint-field.md",
+            "docs/deliveries/2026-12-29-239-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "已更新独立签到程序、服务和控制目录。实机隔离核对缺失、允许、停用三种行为，原定时器自然触发成功。查询超时修复已通过回归与 ARM64 构建。",
-            "pending": "设备仍运行 1.238。需复测新查询实现、真实关闭后跨续订周期无新增签到，并复核通信。"
+            "tested": "实机 NKN 正常查询 10/10 成功，均为官方节点，耗时 2.781–3.328 秒，未见 503。 定时器在新 Core 启动后自然执行成功。",
+            "pending": "尚需经真实所有者关闭参与，跨续订周期验证无新增签到并复核通信。"
           }
         }
       ]
@@ -8858,12 +8862,70 @@
         "STAT-09"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T12:12:27.927792+00:00",
+      "type": "state",
+      "title": "SEC-03 · 状态更新：Root单元与最小权限复核",
+      "detail": "单台 1.239 升级时实测四组旧进程已退出，重启后四个服务命中新版本且无额外重启。USB 维护能力清零，隔离和扫描权限复核通过。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-239-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T12:12:28.547785+00:00",
+      "type": "state",
+      "title": "WEB-04 · 状态更新：多端配对/撤销与证书交付",
+      "detail": "1.239 在 IP 和设备名两种入口均验证跳转、证书、登录页和设备身份，跨来源返回 403。61 份网页资源与签名版本一致。",
+      "task_ids": [
+        "WEB-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-239-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T12:12:29.166761+00:00",
+      "type": "state",
+      "title": "STAB-02 · 状态更新：启动/RSS/CPU/延迟/功耗基线",
+      "detail": "一台 UFI003 已确认 1.239，10 次健康采样、20 次 HTTPS 轻负载请求均通过。六个进程 38 点 RSS 合计峰值 30.219 MiB，同期有低频统计查询。",
+      "task_ids": [
+        "STAB-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-239-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T12:12:29.895760+00:00",
+      "type": "state",
+      "title": "STAT-09 · 状态更新：统计页面、关闭验收与文档",
+      "detail": "实机 NKN 正常查询 10/10 成功，均为官方节点，耗时 2.781–3.328 秒，未见 503。 定时器在新 Core 启动后自然执行成功。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-239-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T12:12:30.569072+00:00",
+      "type": "state",
+      "title": "STAT-09 · 下一关卡：统计页面、关闭验收与文档",
+      "detail": "一台 UFI003 已确认 1.239，保留 1.238、1.237。实机 NKN 正常查询 10/10 成功，均为官方节点，耗时 2.781–3.328 秒，未见 503。 待真实停报与跨端验收。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "625616a6269d73e5517c566edc17982687738cbf",
-    "generated_at": "2026-12-29T09:33:52.640420+00:00",
+    "source_revision": "e31f98da69dc8ce3621702a4f395c159915e9319",
+    "generated_at": "2026-12-29T12:07:36.493956+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8882,15 +8944,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 110397,
-            "tests": 67964,
+            "product": 110535,
+            "tests": 67968,
             "tooling": 13836,
-            "firmware": 1946
+            "firmware": 1951
           },
-          "commits": 904,
-          "code_commits": 600,
-          "added": 212753,
-          "deleted": 12215
+          "commits": 907,
+          "code_commits": 602,
+          "added": 212937,
+          "deleted": 12247
         },
         "work": {
           "assigned_steps": 0,
@@ -9877,6 +9939,11 @@
               "pr": 379,
               "head": "325fe9d4aae297469707832d42a30b929f18d5df",
               "state": "MERGED"
+            },
+            {
+              "pr": 380,
+              "head": "c54d4c6856885ff8c232b7c4677f1edeff90cf39",
+              "state": "MERGED"
             }
           ]
         }
@@ -10115,10 +10182,10 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23777,
+            "product": 23775,
             "tests": 13495,
             "tooling": 5693,
-            "firmware": 165
+            "firmware": 163
           },
           "commits": 233,
           "code_commits": 126,
@@ -11055,10 +11122,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 179205,
-      "tests": 129354,
+      "product": 179341,
+      "tests": 129358,
       "tooling": 27011,
-      "firmware": 2259
+      "firmware": 2262
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {
