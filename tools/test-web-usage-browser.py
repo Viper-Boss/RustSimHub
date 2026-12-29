@@ -88,7 +88,11 @@ def check(browser, origin, width):
         expect(enabled).not_to_be_checked()
         assert panel.evaluate("el => el.scrollWidth <= el.clientWidth")
         page.evaluate("location.hash='account'")
-        page.locator("#accountLogout").click()
+        # Logout commits the IndexedDB deletion before reloading. The old
+        # document briefly exposes its form, then discards any input.
+        with page.expect_event("domcontentloaded"):
+            page.locator("#accountLogout").click()
+        expect(page.locator("#passwordLogin")).to_be_enabled()
         page.locator("#loginUsername").fill("fixture-owner")
         page.locator("#loginPassword").fill("fixture-password")
         page.locator("#passwordLogin").click()
