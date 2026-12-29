@@ -77,6 +77,8 @@ def check(browser, origin, width):
             page.evaluate("theme => document.documentElement.dataset.theme=theme", theme)
             assert panel.evaluate("""el=>[el, ...el.querySelectorAll('dd,p,button')].every(
                 item => item.scrollWidth <= item.clientWidth + 1)"""), (width, theme)
+            assert panel.locator("button:visible").evaluate_all("""items => items.length > 0 &&
+                items.every(item => item.offsetWidth >= 44 && item.offsetHeight >= 44)"""), (width, theme)
         if os.getenv("RSH_NKN_CAPTURE"):
             panel.locator("summary").click()
             panel.screenshot(path=str(Path(os.environ["RSH_NKN_CAPTURE"]) / f"nkn-{width}.png"))

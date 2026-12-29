@@ -616,7 +616,7 @@
 .access-panel .inline-actions { flex-wrap: wrap; }
 #nknControls { container:nkn / inline-size; display:grid; min-width:0; gap:10px; margin-top:14px; font-size:var(--font-secondary); }
 #nknControls p { margin:0; font-size:var(--font-caption); }
-#nknControls button { min-height:42px; min-width:0; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2); color:var(--text); font:inherit; font-weight:600; }
+#nknControls button { min-height:44px; min-width:44px; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2); color:var(--text); font:inherit; font-weight:600; }
 #nknControls button:disabled { opacity: .55; }
 #nknControls button:enabled:hover { border-color:var(--lime); }
 #nknControls .nkn-snapshot { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--text-2); font-size:var(--font-caption); }
