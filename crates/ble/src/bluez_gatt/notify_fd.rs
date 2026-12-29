@@ -250,6 +250,7 @@ impl NativeCharacteristic {
         options: HashMap<String, OwnedValue>,
         #[zbus(header)] header: Header<'_>,
     ) -> Result<(OwnedFd, u16), AcquireError> {
+        let _admission = self.base.admit().map_err(|_| failed())?;
         let deadline = tokio::time::Instant::now()
             .checked_add(Duration::from_millis(DBUS_CALL_MS))
             .ok_or_else(failed)?;
@@ -292,6 +293,7 @@ async fn acquire(
         return Err(Error::InvalidInput);
     }
     let sender = header.sender().ok_or(Error::StaleContext)?.as_str();
+    crate::bluez_peer::validate_device(device.as_str())?;
     let peer = Peer::from_backend_callback(sender, device.as_str())?;
     publication.check_owner(Some(sender)).await?;
     publication.ensure_peer(&peer, kind).await?;

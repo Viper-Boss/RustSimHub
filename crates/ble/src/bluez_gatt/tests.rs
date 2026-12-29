@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+mod contention;
 #[cfg(feature = "bluez-notify-fd")]
 mod native_fd;
 mod notification_routing;

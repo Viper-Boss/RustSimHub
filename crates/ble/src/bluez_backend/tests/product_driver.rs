@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Exercise the shipped candidate's event loop against an isolated dbus-daemon.
 //! The Core end is an owned Unix stream. No radio or system bus is involved.
+mod process;
 use super::*;
 use crate::core_channel::CoreRecoveryPort;
 use crate::product_host::{run_epoch, serve};

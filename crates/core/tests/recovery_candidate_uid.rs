@@ -239,32 +239,8 @@ async fn core_role() {
     if let Err(error) = &secure {
         eprintln!("candidate_handshake_error={error}");
     }
-    let admission = if matches!(
-        case().as_str(),
-        "confirm" | "cancel" | "revoke_after_save" | "normal_usb_denied" | "rollback_unknown"
-    ) {
-        let auth = f.auth.clone();
-        let path = f._directories[0].path().join("store.sqlite3");
-        Some(tokio::spawn(async move {
-            wait("backend/ready_held").await;
-            let db = rusqlite::Connection::open_with_flags(
-                path,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
-            )
-            .unwrap();
-            tokio::time::timeout(Duration::from_secs(4), async move {
-                loop {
-                    let claimed: bool = db.query_row("SELECT EXISTS(SELECT 1 FROM recovery_execution_receipts WHERE action IN ('confirm_wifi','cancel_wifi') AND state='claimed')", [], |r|r.get(0)).unwrap();
-                    let admitted = claimed && auth.try_lock().map(|guard| {drop(guard);true}).unwrap_or(false);
-                    if admitted { break; }
-                    tokio::time::sleep(Duration::from_millis(1)).await;
-                }
-            }).await.unwrap();
-            write("control/release_ready", &serde_json::json!(true));
-        }))
-    } else {
-        None
-    };
+    // The actor admits controls itself, after its readiness poll. Blocking
+    // that poll until a claim appears would deadlock the real dispatcher.
     while let Ok(channel) = secure {
         match channel.dispatch(f.auth.clone()).await {
             Ok(SecureApplicationStep::Continue(channel)) => {
@@ -279,14 +255,14 @@ async fn core_role() {
         }
     }
     assert_eq!(established, case() != "wrong_pin");
+    if case() == "ble_crash_saving" {
+        write("core/channel_gone", &serde_json::json!(true));
+    }
     drop(network);
     drop(telephony);
     if let Some(revoke) = revoke {
         revoke.abort();
         let _ = revoke.await;
-    }
-    if let Some(admission) = admission {
-        admission.await.unwrap();
     }
     tokio::time::timeout(Duration::from_secs(8), async {
         loop {
@@ -324,11 +300,29 @@ async fn core_role() {
         assert!(journal.is_empty());
     } else {
         assert!(journal.iter().any(|r| r.0 == "begin_wifi"));
+        if case().starts_with("ble_crash_") || case().starts_with("rollback_") {
+            let saving = case() != "ble_crash_ready";
+            assert_eq!(journal.len(), if saving { 2 } else { 1 });
+            let proof = if case().starts_with("rollback_") {
+                (None, None)
+            } else if case() == "ble_crash_saved" {
+                (Some(1), None)
+            } else {
+                (Some(0), Some(1))
+            };
+            assert!(
+                journal.iter().all(|row| (row.2, row.3) == proof),
+                "private journal: {journal:?}"
+            );
+        }
         assert!(
             journal.iter().all(|r| r.1
-                == if matches!(case().as_str(), "confirm" | "normal_usb_denied") {
+                == if matches!(
+                    case().as_str(),
+                    "confirm" | "normal_usb_denied" | "ble_crash_saved"
+                ) {
                     "saved"
-                } else if case() == "rollback_unknown" {
+                } else if case().starts_with("rollback_") {
                     "unknown"
                 } else {
                     "rolled_back"

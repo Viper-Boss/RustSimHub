@@ -167,7 +167,7 @@ impl Manager {
         assert_eq!(checkpoint.as_str(), CHECKPOINT);
         let mut s = self.0.lock().unwrap();
         assert!(s.checkpoint);
-        s.checkpoint = false;
+        s.checkpoint = case() == "rollback_checkpoint_left";
     }
     fn checkpoint_rollback(&self, checkpoint: OwnedObjectPath) -> HashMap<String, u32> {
         assert_eq!(checkpoint.as_str(), CHECKPOINT);
@@ -246,6 +246,9 @@ struct Ip;
 impl Ip {
     #[zbus(property)]
     fn address_data(&self) -> Vec<HashMap<String, OwnedValue>> {
+        // After this first complete address check, hold only the next poll
+        // so the client can observe Ready without racing the Auth gate.
+        write("control/hold_ready", &serde_json::json!(true));
         vec![HashMap::from([(
             "address".into(),
             zbus::zvariant::Value::from("192.0.2.2").try_into().unwrap(),
@@ -306,12 +309,18 @@ impl Profile {
             write("control/revoke", &serde_json::json!(true));
             wait("core/revoked").await;
         }
+        if case() == "ble_crash_saving" {
+            // The write reached NM. Delay its response until the service
+            // has been killed and the original Core has seen the disconnect.
+            write("control/crash_ble", &serde_json::json!(true));
+            wait("core/channel_gone").await;
+        }
         HashMap::new()
     }
     fn delete(&self) {
         let mut s = self.0.lock().unwrap();
         assert!(s.exists);
-        s.exists = false;
+        s.exists = case() == "rollback_profile_left";
         s.saved = false;
         s.deletes += 1;
     }
@@ -380,6 +389,10 @@ pub async fn run() {
     write("backend/ready.json", &serde_json::json!(true));
     wait("backend/advertising").await;
     let peer = peer::run(&bus).await;
+    let crash = case().starts_with("ble_crash_");
+    if crash {
+        wait("control/ble_killed").await;
+    }
     connected.store(false, Ordering::Release);
     let iface = bus
         .object_server()
@@ -392,9 +405,23 @@ pub async fn run() {
         .connected_changed(iface.signal_emitter())
         .await
         .unwrap();
-    wait("ble/done.json").await;
+    if !crash {
+        wait("ble/done.json").await;
+    }
     peer.closed().await;
     wait("core/done.json").await;
+    if crash {
+        let info: serde_json::Value =
+            serde_json::from_slice(&fs::read(root().join("backend/service.json")).unwrap())
+                .unwrap();
+        let name = info["name"].as_str().unwrap();
+        assert!(!zbus::fdo::DBusProxy::new(&bus)
+            .await
+            .unwrap()
+            .name_has_owner(name.try_into().unwrap())
+            .await
+            .unwrap());
+    }
     let s = state.lock().unwrap();
     if matches!(
         case().as_str(),
@@ -404,14 +431,18 @@ pub async fn run() {
     } else {
         assert_eq!(s.creates, 1);
     }
-    if matches!(case().as_str(), "confirm" | "normal_usb_denied") {
+    if matches!(
+        case().as_str(),
+        "confirm" | "normal_usb_denied" | "ble_crash_saved"
+    ) {
         assert_eq!(s.saves, 1);
         assert_eq!(s.rollbacks, 0);
         assert!(s.saved);
-    } else if case() == "revoke_after_save" {
+    } else if matches!(case().as_str(), "revoke_after_save" | "ble_crash_saving") {
         assert_eq!(s.saves, 1);
         assert_eq!(s.rollbacks, 1);
         assert!(!s.exists);
+        assert_eq!(s.deletes, 1);
     } else if case() == "rollback_unknown" {
         assert_eq!(s.saves, 0);
         assert_eq!(s.rollbacks, 1);
@@ -421,14 +452,21 @@ pub async fn run() {
         assert_eq!(s.saves, 0);
         if s.creates == 1 {
             assert_eq!(s.rollbacks, 1);
-            assert!(!s.exists);
+            assert_eq!(s.exists, case() == "rollback_profile_left");
+            assert_eq!(s.deletes, 1);
         }
     }
-    assert_eq!(s.checkpoint, case() == "rollback_unknown");
-    assert_eq!(s.unregister_application, 1);
-    assert_eq!(s.unregister_advertisement, 1);
+    assert_eq!(
+        s.checkpoint,
+        matches!(
+            case().as_str(),
+            "rollback_unknown" | "rollback_checkpoint_left"
+        )
+    );
+    assert_eq!(s.unregister_application, usize::from(!crash));
+    assert_eq!(s.unregister_advertisement, usize::from(!crash));
     write(
         "backend/done.json",
-        &serde_json::json!({"uid":1003,"case":case(),"external_backends_only":true,"creates":s.creates,"saves":s.saves,"rollbacks":s.rollbacks,"deletes":s.deletes,"gatt_and_advertisement_unregistered":true,"wwan_or_gsm_mutation":false}),
+        &serde_json::json!({"uid":1003,"case":case(),"external_backends_only":true,"creates":s.creates,"saves":s.saves,"rollbacks":s.rollbacks,"deletes":s.deletes,"profile_left":s.exists,"checkpoint_left":s.checkpoint,"gatt_and_advertisement_unregistered":!crash,"service_owner_gone":crash,"wwan_or_gsm_mutation":false}),
     );
 }

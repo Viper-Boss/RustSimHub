@@ -1,12 +1,12 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T05:11:19.633805+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T05:28:15.293392+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
-本轮台账：**79/169** 动作已完成，按冻结工时中值加权 **50.0%**；另有9项搁置/按需动作不计入本轮分母。
+本轮台账：**80/169** 动作已完成，按冻结工时中值加权 **50.6%**；另有9项搁置/按需动作不计入本轮分母。
 
-剩余有效开发工时粗估 **97–237小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
+剩余有效开发工时粗估 **96–234小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
 
 看板入口：[GitHub Pages](https://viper-boss.github.io/RustSimHub-progress/) · [单文件HTML](index.html) · [结构化台账](progress.json)
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**BLE3-04 · 恶意帧/断连/崩溃测试**：下一动作已选定；按前置和验收推进。离线继续蓝牙异常帧、断开及崩溃恢复。AP-03 等手机首次配网后冷启动确认。SEC-07 保留通告和发行许可复核。
+**AP-03 · 实现最终保存与回执**：下一动作已选定；按前置和验收推进。BLE3-04 离线验收完成。21 项含离线工作，当前均有未完成的前置。等手机首次配网和设备冷启动验证自动回连，再核对原操作回执。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -1846,7 +1846,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## BLE3 · BLE · 低权限设备服务
 
-新增扩展 · 4个动作 · 已完成3个
+新增扩展 · 4个动作 · 已完成4个
 
 D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已被其完整包含并关闭。既有PR191候选入口保留，各自固定路径及默认关闭；真实射频、正式Root装配和完整生产预算未验收。
 
@@ -1887,16 +1887,16 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-four-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-four-ble.md)
 
-### [ ] BLE3-04 · 恶意帧/断连/崩溃测试
+### [x] BLE3-04 · 恶意帧/断连/崩溃测试
 
-- 状态：待做
+- 状态：已完成
 - 动作：覆盖帧洪泛、连接抢占、服务退出及BlueZ重启。
 - 验收：资源有界、凭据不泄露、旧会话不可复用，Wi-Fi事务按约定回退。
 - 预计有效工时：1–3小时
 - 前置：BLE3-03
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-ble04-gatt.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-ble04-gatt.md)、[2026-12-29-ble04-frames.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-ble04-frames.md)、[2026-12-29-ble04-process.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-ble04-process.md)、[2026-12-29-ble04-wifi.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-ble04-wifi.md)
 
 ## BLE4 · BLE · 网页与离线PWA
 

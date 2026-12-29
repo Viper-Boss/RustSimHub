@@ -24,6 +24,7 @@ fn epoch(n: u64) -> Epoch {
 }
 #[derive(Default)]
 struct Calls {
+    registered_by: Mutex<Option<String>>,
     rows: Mutex<Vec<&'static str>>,
     hold: AtomicBool,
     fail: AtomicBool,
@@ -54,9 +55,11 @@ impl Gatt {
         &self,
         path: OwnedObjectPath,
         options: HashMap<String, OwnedValue>,
+        #[zbus(header)] header: zbus::message::Header<'_>,
     ) -> zbus::fdo::Result<()> {
         assert_eq!(path.as_str(), crate::manifest::ROOT);
         assert!(options.is_empty());
+        *self.0.registered_by.lock().unwrap() = Some(header.sender().unwrap().to_string());
         self.0.call("app+").await
     }
     async fn unregister_application(&self, path: OwnedObjectPath) -> zbus::fdo::Result<()> {
