@@ -32,7 +32,7 @@
     {
       "kind": "unit",
       "path": "firmware/system/overlay/etc/systemd/system/rustsimhub-media.service",
-      "sha256": "315b5fec9137308f676b678682adda9efb62e81621210c43c1718751660b7ff2",
+      "sha256": "5ebd5a15d6c4003099eccb6922ed3464eeb9c528d23943f89361ea1543f2b59f",
       "profile": {
         "identity": "rustsimhub-media",
         "capabilities": [],
@@ -88,7 +88,7 @@
     {
       "kind": "unit",
       "path": "firmware/system/overlay/etc/systemd/system/rustsimhub-app-recover.service",
-      "sha256": "50bf3949bcabae3f5a9435bac7903a35a59b5e6d5b014e1946fae41badb96199",
+      "sha256": "d0633e319270753dea3dade53d3383b9116f1ac0d122a6b4b3d3fcfc07e339a2",
       "profile": {
         "identity": "default_root",
         "capabilities": [],
@@ -173,8 +173,7 @@
     {
       "kind": "polkit",
       "path": "firmware/system/overlay/etc/polkit-1/rules.d/45-rustsimhub.rules",
-      "sha256": "1712437963bf11875e63ffce7aa74c669841e53bd25d4422f4adec87d6875f04",
-      "baseline_sha256": "94a7c6b199117ba94d70aa2bb43b37a9ac77fdc89017eec4f18020e265768bbf"
+      "sha256": "99f9baa0eabeccf9f94cda9f5dea90fff83b4db9be1b47fc06bc4db9a5ea8153"
     },
     {
       "kind": "polkit",
@@ -182,8 +181,6 @@
       "sha256": "2b938272ad7deb8dc9b50fcf135be217560ab38495b548970323e17772787ac7"
     }
   ],
-  "base_commit": "80db24e9b101dd3fb4b8c951aa7f1e0e1858e65d",
-  "candidate_changed_files": [
-    "firmware/system/overlay/etc/polkit-1/rules.d/45-rustsimhub.rules"
-  ]
+  "base_commit": "ae8d91cf22d16a25a38af48d2b44f79ce3ba3775",
+  "candidate_changed_files": []
 }

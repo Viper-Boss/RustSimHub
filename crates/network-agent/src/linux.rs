@@ -97,7 +97,37 @@ pub(crate) fn publish(
     value: &impl serde::Serialize,
     mode: u32,
 ) -> Result<()> {
-    let bytes = serde_json::to_vec(value)?;
+    publish_bytes(dir, name, &serde_json::to_vec(value)?, mode)
+}
+
+// Only the periodic checkpoint may skip a write. A cached last value could
+// miss a removed ledger or bypass recovery of an interrupted write.
+fn checkpoint_meter(dir: &str, state: &State) -> Result<()> {
+    let bytes = serde_json::to_vec(state)?;
+    let base = Path::new(dir);
+    let path = base.join("meter.json");
+    match fs::symlink_metadata(&path) {
+        Ok(_) => {
+            let saved = checked(&path, rustix::process::geteuid().as_raw(), 0o600)?;
+            if saved == bytes {
+                let pending = base.join(".meter.json.pending");
+                return match fs::symlink_metadata(&pending) {
+                    Ok(_) => retire_interrupted(base, "meter.json", &pending, 0o600),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                    Err(e) => Err(e.into()),
+                };
+            }
+            if !serde_json::from_slice::<State>(&saved)?.valid() {
+                return Err("corrupt accounting; retained".into());
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    publish_bytes(dir, "meter.json", &bytes, 0o600)
+}
+
+fn publish_bytes(dir: &str, name: &str, bytes: &[u8], mode: u32) -> Result<()> {
     if bytes.len() > LIMIT {
         return Err("network report too large".into());
     }
@@ -119,7 +149,7 @@ pub(crate) fn publish(
         Err(e) => return Err(e.into()),
     };
     f.set_permissions(fs::Permissions::from_mode(mode))?;
-    f.write_all(&bytes)?;
+    f.write_all(bytes)?;
     f.sync_all()?;
     drop(f);
     fs::rename(tmp, Path::new(dir).join(name))?;
@@ -1125,7 +1155,7 @@ pub fn run() -> Result<()> {
         }
         publish(OUTPUT, "status.json", &status, 0o640)?;
         if last_save.elapsed() >= Duration::from_secs(5) {
-            publish(BASE, "meter.json", &state, 0o600)?;
+            checkpoint_meter(BASE, &state)?;
             last_save = Instant::now();
         }
         previous = tick;

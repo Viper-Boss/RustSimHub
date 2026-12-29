@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {fileURLToPath} from 'node:url';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -63,17 +64,21 @@ test('trusted polkit callback fixture preserves first decision and distinguishes
   assert.throws(() => evaluateRules(['polkit.addRule(()=>{while(true){}})'], {}, {}));
 });
 
-test('actual project rules explicitly deny all seven forwarding hardware requests after the fix', () => {
+test('actual project rules explicitly deny all eight forwarding hardware requests after the fix', () => {
   const report = audit(manifest);
   assert.equal(report.units.length, 12);
   assert.equal(report.polkit_matrix.length, policyCases().length);
-  assert.equal(report.polkit_matrix.length, 112);
+  assert.equal(report.polkit_matrix.length, 116);
   assert.equal(report.findings, 0);
   assert.equal(report.status, 'incomplete');
   const gaps = report.polkit_matrix.filter(row => row.result === 'coverage_gap');
   assert.equal(gaps.length, 0);
   const hardware = report.polkit_matrix.filter(row => row.role === 'rustsimhub-forwarder' && row.id !== 'org.freedesktop.systemd1.manage-units');
-  assert.equal(hardware.length, 7);
+  assert.equal(hardware.length, 8);
+  const scan = report.polkit_matrix.filter(row => row.id === 'org.freedesktop.NetworkManager.wifi.scan');
+  assert.deepEqual(Object.fromEntries(scan.map(row => [row.role, row.actual])), {
+    'rustsimhub-core': 'YES', 'rustsimhub-edge': 'NO', 'rustsimhub-media': 'NO', 'rustsimhub-forwarder': 'NO',
+  });
   assert(hardware.every(row => row.actual === 'NO' && row.result === 'matched'));
   assert(report.polkit_matrix.every(row => row.result === 'matched'));
   assert.equal(report.units.filter(row => row.gaps.includes('address_families_not_declared')).length, 2);
@@ -98,14 +103,14 @@ test('changed SHA, malformed/duplicate manifest and missing sources cannot reuse
 
 test('actual CLI defaults to plan and returns incomplete, not clean, for the full fixed audit', () => {
   const script = new URL('audit.mjs', import.meta.url);
-  const plan = spawnSync(process.execPath, [script.pathname], {encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024});
+  const plan = spawnSync(process.execPath, [fileURLToPath(script)], {encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024});
   assert.equal(plan.status, 0);
   assert.equal(JSON.parse(plan.stdout).read_source_contents, false);
-  const run = spawnSync(process.execPath, [script.pathname, '--run'], {encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024});
+  const run = spawnSync(process.execPath, [fileURLToPath(script), '--run'], {encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024});
   assert.equal(run.status, 2);
   assert.equal(JSON.parse(run.stdout).status, 'incomplete');
   assert.equal(run.stderr, '');
-  const invalid = spawnSync(process.execPath, [script.pathname, '--file', '/etc/shadow'], {encoding: 'utf8', timeout: 10000});
+  const invalid = spawnSync(process.execPath, [fileURLToPath(script), '--file', '/etc/shadow'], {encoding: 'utf8', timeout: 10000});
   assert.equal(invalid.status, 2);
   assert.equal(invalid.stdout, '');
 });
