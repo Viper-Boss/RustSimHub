@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T05:11:19.633805+00:00",
+  "updated_at": "2026-12-29T05:28:15.293392+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,41 +67,41 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "BLE3-04",
-    "title": "恶意帧/断连/崩溃测试",
+    "task_id": "AP-03",
+    "title": "实现最终保存与回执",
     "state": "下一动作已选定；按前置和验收推进",
-    "description": "离线继续蓝牙异常帧、断开及崩溃恢复。AP-03 等手机首次配网后冷启动确认。SEC-07 保留通告和发行许可复核。"
+    "description": "BLE3-04 离线验收完成。21 项含离线工作，当前均有未完成的前置。等手机首次配网和设备冷启动验证自动回连，再核对原操作回执。"
   },
   "facts": [
     {
-      "label": "本批四项",
-      "value": "3 项销项 · 1 项待实机",
-      "detail": "蓝牙服务、内核匹配和依赖清单完成。配网保存与回执已修复，手机冷启动重连待验。"
+      "label": "蓝牙异常恢复",
+      "value": "BLE3-04 已完成",
+      "detail": "限制在途回调，断开后旧会话失效。配网回退复查候选配置与检查点。"
     },
     {
-      "label": "新增离线任务",
-      "value": "BLE3-04",
-      "detail": "异常帧、断连和崩溃恢复。AP-03 离线工作已完成，余下实测单列。"
+      "label": "离线任务",
+      "value": "0 项前置齐备",
+      "detail": "21 项含离线工作，均有未完成前置。BLE6-01 仍需 BLE0-04 和单独实机授权。"
     },
     {
       "label": "行动台账",
-      "value": "79/169 已完成",
-      "detail": "剩余 90 项，其中 22 项含离线工作，1 项前置已完成。另有 9 项搁置或按需。"
+      "value": "80/169 已完成",
+      "detail": "剩余 89 项，另有 9 项搁置或按需。手机配网及冷启动回连仍待验。"
     },
     {
       "label": "主线与候选",
-      "value": "已合并 #373",
-      "detail": "主线 131ea1be。本批源码 9e13f925，未签发或安装。"
+      "value": "已合并 #374",
+      "detail": "主线 6cfbe861。本批源码 03267346，未签发或安装。"
     },
     {
       "label": "本轮软件回归",
-      "value": "2287 项 Rust 测试通过",
-      "detail": "默认忽略 45 项，另跑真实 NetworkManager 隔离重启。681 个模块、1245 条依赖匹配，供应链清单未作发行签认。"
+      "value": "2302 项 Rust 测试通过",
+      "detail": "默认忽略 46 项。另跑隔离进程退出与 17 组独立用户配网场景。"
     },
     {
       "label": "固定验收",
       "value": "81.5%",
-      "detail": "未调整权重。未执行设备或真实无线验收。以下为历史记录。"
+      "detail": "未调整权重，模拟蓝牙和网络服务不计为实机通过。以下为历史记录。"
     },
     {
       "label": "历史 · LAN音频过期帧",
@@ -4028,14 +4028,18 @@
           "dependencies": [
             "BLE3-03"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-ble04-gatt.md",
+            "docs/deliveries/2026-12-29-ble04-frames.md",
+            "docs/deliveries/2026-12-29-ble04-process.md",
+            "docs/deliveries/2026-12-29-ble04-wifi.md"
           ],
-          "completed_at": null,
-          "actual_hours": null
+          "completed_at": "2026-12-29T05:28:14.228659+00:00",
+          "actual_hours": 0.21
         }
       ]
     },
@@ -8302,12 +8306,38 @@
         "BLE3-04"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T05:28:14.228659+00:00",
+      "type": "completed",
+      "title": "BLE3-04 · 已完成：恶意帧/断连/崩溃测试",
+      "detail": "隔离验证帧洪泛、连接竞争、进程退出与模拟 BlueZ 重启。旧通道失效，配网回退发现残留时保留未知状态。实耗按合并至登记的并行墙钟时间计。",
+      "task_ids": [
+        "BLE3-04"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+        "docs/deliveries/2026-12-29-ble04-gatt.md",
+        "docs/deliveries/2026-12-29-ble04-frames.md",
+        "docs/deliveries/2026-12-29-ble04-process.md",
+        "docs/deliveries/2026-12-29-ble04-wifi.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T05:28:15.293392+00:00",
+      "type": "state",
+      "title": "AP-03 · 下一关卡：实现最终保存与回执",
+      "detail": "BLE3-04 离线验收完成。21 项含离线工作，当前均有未完成的前置。等手机首次配网和设备冷启动验证自动回连，再核对原操作回执。",
+      "task_ids": [
+        "AP-03"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "131ea1bec57bb5dadef5506a079aa4fec801c379",
-    "generated_at": "2026-12-29T05:05:24.591573+00:00",
+    "source_revision": "6cfbe861e12f92cc18c72e7a855ac6602cbafb6f",
+    "generated_at": "2026-12-29T05:19:04.864801+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8326,15 +8356,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 109260,
-            "tests": 65290,
-            "tooling": 13014,
-            "firmware": 1816
+            "product": 109504,
+            "tests": 65829,
+            "tooling": 13512,
+            "firmware": 1834
           },
-          "commits": 895,
-          "code_commits": 594,
-          "added": 207654,
-          "deleted": 11868
+          "commits": 897,
+          "code_commits": 595,
+          "added": 209110,
+          "deleted": 11962
         },
         "work": {
           "assigned_steps": 0,
@@ -9291,6 +9321,11 @@
               "pr": 373,
               "head": "0f19b6b1e36fc535ed8f69097d2a9004df419720",
               "state": "MERGED"
+            },
+            {
+              "pr": 374,
+              "head": "425a02405a2f22554bac784d4a616243af3335e1",
+              "state": "MERGED"
             }
           ]
         }
@@ -9529,7 +9564,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23789,
+            "product": 23784,
             "tests": 13504,
             "tooling": 5693,
             "firmware": 166
@@ -10131,7 +10166,7 @@
           "current_lines": {
             "product": 4125,
             "tests": 9711,
-            "tooling": 1743,
+            "tooling": 1742,
             "firmware": 0
           },
           "commits": 81,
@@ -10458,8 +10493,8 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18700,
-        "tests": 15059,
+        "product": 18675,
+        "tests": 15050,
         "tooling": 2627,
         "firmware": 17
       },
@@ -10469,10 +10504,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 178204,
-      "tests": 126753,
-      "tooling": 26190,
-      "firmware": 2130
+      "product": 178418,
+      "tests": 127283,
+      "tooling": 26687,
+      "firmware": 2148
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {

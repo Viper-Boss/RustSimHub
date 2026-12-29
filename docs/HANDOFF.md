@@ -1,5 +1,18 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · #374 合并与 BLE3-04 离线验收
+
+[#374](https://github.com/Viper-Boss/RustSimHub/pull/374) 合并到 `6cfbe861e12f92cc18c72e7a855ac6602cbafb6f`。合并时仍有检查在运行，随后回读 15 项成功、2 项跳过、1 项中性。[本批源码](https://github.com/Viper-Boss/RustSimHub/commit/032673469882357a240ca11a0911bd6fb6056a0a) 从合并至登记按实际经过时间计一次，含测试等待。
+
+- [帧与断连](deliveries/2026-12-29-ble04-frames.md) 收紧分片内存，修复首次轮询前断开仍能打开通道的问题。旧提交和迟到确认不能复用，合成敏感标记未出现在测试输出。
+- [连接竞争](deliveries/2026-12-29-ble04-gatt.md) 绑定前拒绝非法来源和读取偏移，限制异步查询数量。四项并发用例连续通过 12 轮。
+- [进程退出](deliveries/2026-12-29-ble04-process.md) 在临时根运行真实工作进程，模拟 BlueZ 更换及退出。10 个启动场景与四轮退出恢复在三个独立环境通过。
+- [配网回退](deliveries/2026-12-29-ble04-wifi.md) 独立 UID 夹具 17 个场景通过，覆盖三处强制退出。配置或检查点残留时返回未知，防止误报已回退和重复保存。
+
+复验执行 `cargo fmt --all -- --check`、`cargo clippy --offline --locked --workspace --all-targets --all-features -- -D warnings` 和隔离网络下的 `cargo test --offline --workspace --locked --all-features --no-fail-fast`，2302 项通过，46 项默认忽略。专项结果不累加。看板复验用 `python tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -m unittest discover -s tools/progress -p 'test_*.py'`。
+
+行动台账 80/169，冻结估时加权 50.6%，剩余 89 项，另 9 项搁置或按需。21 项含离线工作，当前没有前置齐备项。AP-03 等手机首次配网与冷启动回连，BLE6-01 仍依赖 BLE0-04 和单独授权。未签名、部署或接触实机，原 P0–P7 仍为 **81.5%**。
+
 ## 2026-12-29 · #373 合并后的 4 项任务
 
 [#373](https://github.com/Viper-Boss/RustSimHub/pull/373) 修正手机 NKN 按钮触控尺寸后合并，主线 `131ea1bec57bb5dadef5506a079aa4fec801c379`，云端检查 16 成功、2 跳过、1 中性。[四路并行提交](https://github.com/Viper-Boss/RustSimHub/commit/9e13f925bdc474fee6ad2be00a91cf3272ce838d) 从合并至登记约 15 分钟，含等待，不叠加各路工时。
