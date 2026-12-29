@@ -4,13 +4,31 @@ import assert from 'node:assert/strict';
 import {readFile,writeFile,unlink} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+// Check response schemas and late replies before mounting workspace widgets.
+import './test-web-wifi-profiles.mjs';
+import './test-web-sip-phones.mjs';
+import './test-web-device-health.mjs';
+import './test-web-feature-finder.mjs';
+import './test-web-device-badge.mjs';
+import './test-web-usb-share.mjs';
+import './test-web-auto-update.mjs';
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}
 replace("files.set('/',new URL('index.html',web));", "files.set('/',new URL('workspace/index.html',web));");
 replace("   json(res,{source:'domestic',counts:[1,2,3]});return;",`   if(mode==='count-retry'){res.writeHead(503);res.end();return;}
    json(res,{source:'domestic',counts:[1,2,3]});return;`);
-replace("case 'device_health':return", "case 'device_health':if(mode==='health-denied')return {error:'denied'};return");
+replace("case 'device_health':return deviceHealth(c.window_minutes);", `case 'device_health':{
+   if(mode==='health-denied')return {error:'denied'};
+   const info = deviceHealth(c.window_minutes);
+   info.system_health = {schema:1,age_seconds:mode==='health-stale'?151:4,boot:'ok',storage:'ok',
+      last_shutdown:'normal',shutdown_seconds:13,recovery:'idle',attempts:0,free_mb:387,write_mb:142,
+      read_only:false,io_errors:0,pre_eol:1,life_time_a:2,life_time_b:0,blocked_unit:'synthetic private marker',
+      radio_boot:{wifi:12,modem:5,last:52,resets:1,reason:'watchdog',recovery:9},
+      previous_radio_boot:{wifi:14,modem:6,resets:0}};
+   if(mode==='health-mismatch'&&info.trend)info.trend.window_seconds=1;
+   return info;
+ }`);
 replace("case 'nkn_status':return report();", "case 'nkn_status':return mode.startsWith('nkn-admin-')?{error:'denied'}:report();\n case 'capabilities':assert.equal(mode,'nkn-admin-legacy');return {schema:1,nkn_status_api:false};");
 const assemblyNetwork = fixture.match(/^ case 'set_network_policy':[^\n]*\n case 'network_diagnostics':\{[\s\S]+?^ \}\n(?= case 'network_status':)/m);
 assert.ok(assemblyNetwork, 'base fixture network policy and diagnostics cases');
@@ -31,6 +49,8 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   const devices=[{kind:'wifi',state:100,local_ipv4:['192.168.1.9']}];
   if(mode==='topbar-basic-down')devices.push({kind:'cellular',managed:true,state:30,local_ipv4:[]});
   if(mode==='topbar-basic-ambiguous')devices.push({kind:'cellular',managed:true,state:100,local_ipv4:['10.0.0.3']});
+  // Make the intermediate "unknown" state observable before the fallback arrives.
+  if(mode.startsWith('topbar-basic-'))await new Promise(resolve=>setTimeout(resolve,120));
   return {schema:1,control_api:false,hardware_mutations:false,devices};
  }
  case 'sms_management_status':return {available:mode!=='records-otp-expired'&&(mode==='sms-management'||mode.startsWith('records')),otp_folder_api:mode.startsWith('records-otp')};
@@ -112,6 +132,27 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return c.entity==='contacts'?{...record,display_name:'模拟联系人',phones:[{label:'模拟',original_number:'000000',is_primary:1}]}:{...record,content:'模拟历史正文'+c.record_id};
  }
  case 'process_list':return {processes:[{pid:170,name:'rustsimhub-edge',state:'R',resident_bytes:4096},{pid:171,name:'worker',state:'S',resident_bytes:8192}],truncated:false};
+ case 'wifi_profiles':case 'set_wifi_preference':{
+  assert(mode.startsWith('profiles-'));
+  const write=c.op==='set_wifi_preference';
+  if(mode==='profiles-denied')return {error:'denied'};
+  const profiles=consoleData.book??=[
+    {profile_id:'a'.repeat(64),revision:'b'.repeat(64),ssid:'Studio · 2.4G',active:true,hidden:false,auto_connect:true,priority:50,retries:0},
+    {profile_id:'c'.repeat(64),revision:'d'.repeat(64),ssid:'Home Office',active:false,hidden:true,auto_connect:true,priority:10,retries:2},
+    {profile_id:'e'.repeat(64),revision:null,ssid:'Lab Guest',active:false,hidden:false,auto_connect:false,priority:0,retries:-1}
+  ];
+  if(mode==='profiles-unsafe')return {schema:1,outcome:'read',profiles:[{...profiles[0],ssid:'<img src=x>测试 & 工作室'}]};
+  if(mode==='profiles-invalid')return {schema:1,outcome:'read',profiles:[profiles[0],profiles[0]]};
+  if(!write)return {schema:1,outcome:'read',profiles};
+  assert.deepEqual(Object.keys(c).sort(),['op','preference','profile_id','revision','token']);
+  assert.equal(c.profile_id,profiles[0].profile_id);
+  assert.equal(c.revision,profiles[0].revision);
+  if(mode==='profiles-stale')return {schema:1,outcome:'stale',profiles};
+  assert.equal(c.preference,'preferred');
+  Object.assign(profiles[0],{revision:'f'.repeat(64),retries:2,priority:100});
+  if(mode==='profiles-lost')return {error:'busy'};
+  return {schema:1,outcome:'saved',profiles};
+ }
  case 'wifi_scan':case 'wifi_networks':{
   const scan=c.op==='wifi_scan';
   if(mode==='wifi-catalogue-failed')return {error:'busy'};
@@ -220,15 +261,67 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
     upload_space:{available_bytes:mode==='update-low-space'?reserve-1024:reserve+24*1024*1024,reserve_bytes:reserve},
     ...updateRetention(current)};
  }
- case 'sip_status':return {count:consoleData.sipCount||0,registered:consoleData.sipCount?5:0,address:consoleData.sipCount?'192.168.1.49':null};
+ case 'device_badge_status':
+ case 'set_device_badge': {
+  if(mode==='badge-denied')return {error:'denied'};
+  const status=()=>({revision:consoleData.badgeRevision||'0'.repeat(32),badge:consoleData.badge||{name:'',color:'auto'}});
+  if(c.op==='device_badge_status')return {outcome:'current',...status()};
+  if(mode==='badge-conflict'){
+    consoleData.badgeRevision='c'.repeat(32);
+    consoleData.badge={name:'书房二号',color:'sky'};
+  }
+  if(status().revision!==c.revision)return {outcome:'stale',...status()};
+  consoleData.badgeRevision=status().revision[0]==='1'?'2'.repeat(32):'1'.repeat(32);
+  consoleData.badge=c.badge;
+  if(mode==='badge-lost')return {error:'busy'};
+  return {outcome:'saved',...status()};
+ }
+ case 'sip_status': {
+  if(mode==='sip-denied')return {error:'denied'};
+  const count=consoleData.sipCount||0, mask=(1<<count)-1;
+  const policy=!count||mode==='sip-legacy'?null:{revision:consoleData.sipRevision,lines:consoleData.sipLines};
+  return {count,registered:5&mask,address:count?'192.168.1.49':null,policy,account_edits:mode.startsWith('sip-edit')};
+ }
+ case 'sip_edit_accounts': {
+  assert.ok(mode.startsWith('sip-edit'));
+  const old=consoleData.sipCount||0;
+  assert.equal(c.revision,old?consoleData.sipRevision:'');
+  if (mode==='sip-edit-stale') return {outcome:'stale'};
+  if (mode==='sip-edit-busy') return {error:'busy'};
+  const edit=c.change;
+  const count=edit.action==='set_count'?edit.count:old;
+  assert.ok(Number.isInteger(count) && count>=0 && count<=3);
+  const lines=Array.from({length:count},(_,i)=>consoleData.sipLines?.[i]||{extension:201+i,label:'',ring:true,outbound:true});
+  const issued=lines.filter((line,i)=>i>=old||edit.action==='reset_all'||line.extension===edit.extension)
+    .map(l=>({extension:l.extension,password:String(l.extension-200).repeat(24)}));
+  consoleData.sipLines=lines;
+  consoleData.sipCount=count;
+  consoleData.sipRevision=count?(c.revision[0]==='d'?'e':'d').repeat(32):null;
+  if (mode==='sip-edit-lost') return {error:'busy'};
+  return {outcome:'saved',revision:consoleData.sipRevision,issued,count};
+ }
  case 'sip_configure':
   assert.ok([0,1,2,3].includes(c.count));
   consoleData.sipCount=c.count;
-  return {count:c.count,passwords:Array.from({length:c.count},(_,i)=>('fixture'+i).repeat(3))};
+  consoleData.sipRevision='a'.repeat(32);
+  consoleData.sipLines=Array.from({length:c.count},(_,i)=>({extension:201+i,label:'',ring:true,outbound:true}));
+  return {count:c.count,passwords:Array.from({length:c.count},(_,i)=>String(i+1).repeat(24))};
+ case 'sip_set_lines':
+  assert.equal(c.revision,consoleData.sipRevision);
+  assert.deepEqual(c.lines.map(l=>l.extension),[201,202,203]);
+  assert.ok(c.lines.every(l=>Object.keys(l).sort().join(',')==='extension,label,outbound,ring'));
+  if(mode==='sip-busy')return {error:'busy'};
+  if(mode==='sip-denied')return {error:'denied'};
+  consoleData.sipRevision=consoleData.sipRevision[0]==='a'?'b'.repeat(32):'a'.repeat(32);
+  if(mode==='sip-stale')return {outcome:'stale'};
+  consoleData.sipLines=c.lines;
+  return mode==='sip-lost'?{error:'busy'}:{outcome:'saved'};
  case 'usb_share_status':
   if(mode==='usb-status-failed')return {error:'denied'};
-  return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',usb_connected:true,wifi_ready:true,ipv6_ready:false,apply_unconfirmed:mode==='usb-guarded'};
- case 'usb_share_set':return {enabled:mode==='usb-change-mismatch'?!c.enabled:c.enabled,dns:c.dns,usb_connected:true,wifi_ready:true,ipv6_ready:false};
+  return {enabled:mode!=='usb-change-mismatch',dns:'cloudflare',dns_profiles:mode!=='usb-legacy',usb_connected:mode!=='usb-unplugged',wifi_ready:true,ipv6_ready:mode==='usb-dual',apply_unconfirmed:mode==='usb-guarded'};
+ case 'usb_share_set':
+  if(mode==='usb-conflict')return {error:'settings_changed'};
+  return {enabled:mode==='usb-change-mismatch'?!c.enabled:c.enabled,dns:c.dns,dns_profiles:mode!=='usb-legacy',usb_connected:true,wifi_ready:true,ipv6_ready:mode==='usb-dual'};
  case 'prepare_sms':{
   assert.equal(c.line_epoch,consoleData.line);
   if(mode.startsWith('sms-review')){
@@ -388,7 +481,7 @@ replace("if(path==='/fixture'){", `if(path==='/api/update/v1/preview' || path===
    res.writeHead(202,{'Content-Type':'application/json'});res.end(JSON.stringify(received));return;
   }
   if(path==='/fixture'){`);
-replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),messaging_api:mode!=='sms-readonly',nkn_status_api:mode==='nkn-admin-legacy'?undefined:mode!=='nkn-admin-off',wifi_provisioning_api:mode!=='wifi-readonly',saved_wifi_trial_api:true};");
+replace("case 'health':return {history_read_api:false,wifi_provisioning_api:false};", "case 'health':return {ok:true,history_read_api:mode.startsWith('archive-'),messaging_api:mode!=='sms-readonly',nkn_status_api:mode==='nkn-admin-legacy'?undefined:mode!=='nkn-admin-off',wifi_provisioning_api:mode!=='wifi-readonly',saved_wifi_trial_api:true,wifi_preferences_api:mode.startsWith('profiles-')};");
 replace("cpu_busy_ticks:null,cpu_total_ticks:null,load_1m:null,memory_total_bytes:null,memory_available_bytes:null,",
  "cpu_busy_ticks:mode==='network-samples'?++monitorTick*25:null,cpu_total_ticks:mode==='network-samples'?monitorTick*100:null,load_1m:mode==='network-samples'?0.34:null,memory_total_bytes:mode==='network-samples'?400000000:null,memory_available_bytes:mode==='network-samples'?300000000:null,");
 replace("case 'system_status':return", "case 'system_status':if(mode==='hardware-failed')return {error:'denied'};return");

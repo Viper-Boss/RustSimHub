@@ -789,6 +789,7 @@ impl Worker {
                     *lock(&updates.ready) = Some(ready);
                     updates.set(|s| {
                         s.phase = Phase::Ready;
+                        s.done = s.total;
                         s.manifest_sha256 = preview.manifest_sha256;
                         s.schema_min = preview.schema_min;
                         s.schema_max = preview.schema_max;

@@ -573,6 +573,14 @@ fn uuid(id: &str) -> String {
 fn settings(c: &Credentials, id: &str, confirmed: bool) -> Result<Settings> {
     settings_mode(c, id, confirmed, false)
 }
+#[cfg(test)]
+pub(super) fn saved_wifi_fixture(ssid: &str, password: &str, id: &str) -> Settings {
+    let credentials = Credentials {
+        ssid: ssid.into(),
+        passphrase: Zeroizing::new(password.into()),
+    };
+    settings(&credentials, id, true).unwrap()
+}
 fn settings_mode(c: &Credentials, id: &str, confirmed: bool, hidden: bool) -> Result<Settings> {
     Ok(HashMap::from([
         (

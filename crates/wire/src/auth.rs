@@ -16,6 +16,102 @@ pub enum NknOwner {
     Remote,
     Statistics,
 }
+/// Only these three persistent Wi-Fi preferences may cross the owner API.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WifiPreference {
+    Preferred,
+    Normal,
+    Backup,
+}
+
+/// Cosmetic label for this stick. Never used as a host name or a client identity.
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceBadge {
+    pub name: String,
+    pub color: String,
+}
+
+impl DeviceBadge {
+    pub fn valid(&self) -> bool {
+        if self.name.is_empty() {
+            return self.color == "auto";
+        }
+        matches!(self.color.as_str(), "teal" | "sky" | "amber" | "coral" | "violet" | "slate")
+            && self.name.trim() == self.name
+            && self.name.chars().count() <= 16
+            && self.name.chars().any(char::is_alphanumeric)
+            && self.name.chars().all(|c| {
+                c.is_ascii_alphanumeric()
+                    || matches!(c, ' ' | '_' | '-' | '\u{00c0}'..='\u{00d6}' | '\u{00d8}'..='\u{00f6}'
+                        | '\u{00f8}'..='\u{024f}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
+            })
+    }
+
+    pub fn valid_revision(revision: &str) -> bool {
+        revision.len() == 32
+            && revision
+                .bytes()
+                .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase())
+    }
+}
+
+/// Only the device generates SIP passwords. An empty revision is valid
+/// exclusively for enabling a previously disabled switchboard.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SipAccountChange {
+    SetCount { count: u8 },
+    ResetPassword { extension: u16 },
+    ResetAll {},
+}
+impl SipAccountChange {
+    pub fn valid(self, revision: &str) -> bool {
+        if revision.is_empty() {
+            return matches!(self, Self::SetCount { count: 1..=3 });
+        }
+        SipLine::valid_revision(revision)
+            && match self {
+                Self::SetCount { count } => count <= 3,
+                Self::ResetPassword { extension } => (201..=203).contains(&extension),
+                Self::ResetAll {} => true,
+            }
+    }
+}
+
+/// A desk phone's local display label and two independent call permissions.
+/// Ids are explicit and ordered so an omitted entry cannot renumber phones.
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SipLine {
+    pub extension: u16,
+    pub label: String,
+    pub ring: bool,
+    pub outbound: bool,
+}
+
+impl SipLine {
+    fn valid_revision(revision: &str) -> bool {
+        revision.len() == 32
+            && revision
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
+    pub fn valid_set(lines: &[Self], revision: &str) -> bool {
+        Self::valid_revision(revision)
+            && (1..=3).contains(&lines.len())
+            && lines.iter().enumerate().all(|(index, line)| {
+                line.extension == 201 + index as u16
+                    && line.label.trim() == line.label
+                    && line.label.chars().count() <= 12
+                    && line
+                        .label
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+            })
+    }
+}
 // Deliberately no Debug: requests may contain session tokens.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -219,20 +315,15 @@ impl UpdateUpload {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UsbShareDns {
-    Cloudflare,
-    Quad9,
-}
+pub use rustsimhub_domain::usb_dns::UsbShareDns;
 
-impl UsbShareDns {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Cloudflare => "cloudflare",
-            Self::Quad9 => "quad9",
-        }
-    }
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UsbShareExpected {
+    pub enabled: bool,
+    pub dns: UsbShareDns,
+    #[serde(default)]
+    pub apply_unconfirmed: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -567,6 +658,14 @@ pub enum AuthCommand {
         line: u64,
         number: Option<String>,
     },
+    DeviceBadgeStatus {
+        token: String,
+    },
+    SetDeviceBadge {
+        token: String,
+        revision: String,
+        badge: DeviceBadge,
+    },
     LineStatus {
         token: String,
     },
@@ -593,6 +692,15 @@ pub enum AuthCommand {
     },
     WifiScan {
         token: String,
+    },
+    WifiProfiles {
+        token: String,
+    },
+    SetWifiPreference {
+        token: String,
+        profile_id: String,
+        revision: String,
+        preference: WifiPreference,
     },
     SetupApStatus {
         token: String,
@@ -923,6 +1031,8 @@ pub enum AuthCommand {
         token: String,
         enabled: bool,
         dns: UsbShareDns,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        expected: Option<UsbShareExpected>,
     },
     BluetoothModeSet {
         token: String,
@@ -935,6 +1045,16 @@ pub enum AuthCommand {
     SipConfigure {
         token: String,
         count: u8,
+    },
+    SipEditAccounts {
+        token: String,
+        revision: String,
+        change: SipAccountChange,
+    },
+    SipSetLines {
+        token: String,
+        revision: String,
+        lines: Vec<SipLine>,
     },
     /// Private local Edge IPC. Never exposed to HTTP or remote transports.
     SipAgent {
@@ -1804,6 +1924,16 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SetWifiPreference {
+            token,
+            profile_id,
+            revision,
+            ..
+        } => {
+            if token.len() != 64 || !source_valid(profile_id) || !source_valid(revision) {
+                return Err(invalid());
+            }
+        }
         AuthCommand::WifiStatus { token, trial_id }
         | AuthCommand::WifiConfirm { token, trial_id }
         | AuthCommand::WifiCancel { token, trial_id } => {
@@ -2002,6 +2132,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::LineStatus { token }
         | AuthCommand::SimPinStatus { token }
         | AuthCommand::SetOwnNumber { token, .. }
+        | AuthCommand::DeviceBadgeStatus { token }
         | AuthCommand::ChangeSimPin { token, .. }
         | AuthCommand::UnblockSimPin { token, .. }
         | AuthCommand::SetSimPinProtection { token, .. }
@@ -2016,6 +2147,7 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
         | AuthCommand::NetworkStatus { token }
         | AuthCommand::WifiNetworks { token }
         | AuthCommand::WifiScan { token }
+        | AuthCommand::WifiProfiles { token }
         | AuthCommand::SetupApStatus { token }
         | AuthCommand::NetworkDiagnostics { token }
         | AuthCommand::SmsManagementStatus { token }
@@ -2035,8 +2167,35 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SetDeviceBadge {
+            token,
+            revision,
+            badge,
+        } => {
+            if token.len() != 64 || !DeviceBadge::valid_revision(revision) || !badge.valid() {
+                return Err(invalid());
+            }
+        }
         AuthCommand::SipConfigure { token, count } => {
             if token.len() != 64 || *count > 3 {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SipEditAccounts {
+            token,
+            revision,
+            change,
+        } => {
+            if token.len() != 64 || !change.valid(revision) {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SipSetLines {
+            token,
+            revision,
+            lines,
+        } => {
+            if token.len() != 64 || !SipLine::valid_set(lines, revision) {
                 return Err(invalid());
             }
         }
@@ -2449,6 +2608,106 @@ mod tests {
                 let mut bad = value.clone();
                 bad["command"][key] = extra;
                 assert!(super::parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
+            }
+        }
+    }
+    #[test]
+    fn sip_account_edits_are_bounded_and_reject_supplied_passwords() {
+        use serde_json::{json, Value};
+        let parse = |revision: &str, change: Value| {
+            let request = json!({"protocol":2,"id":"sip","command":{"op":"sip_edit_accounts",
+                "token":"a".repeat(64),"revision":revision,"change":change}});
+            parse_auth_request(&serde_json::to_vec(&request).unwrap()).is_ok()
+        };
+        let rev = &"1".repeat(32);
+        for count in 0..=3 {
+            assert!(parse(rev, json!({"action":"set_count","count":count})));
+            assert_eq!(
+                parse("", json!({"action":"set_count","count":count})),
+                count != 0
+            );
+        }
+        for extension in 201..=203 {
+            let edit = json!({"action":"reset_password","extension":extension});
+            assert!(parse(rev, edit.clone()));
+            assert!(!parse("", edit));
+        }
+        assert!(parse(rev, json!({"action":"reset_all"})));
+        assert!(!parse("X", json!({"action":"reset_all"})));
+        for bad in [
+            json!({"action":"set_count","count":4}),
+            json!({"action":"reset_password","extension":200}),
+            json!({"action":"reset_password","extension":204}),
+            json!({"action":"reset_all","extension":202}),
+            json!({"action":"reset_password","extension":201,"password":"bad"}),
+        ] {
+            assert!(!parse(rev, bad));
+        }
+    }
+    #[test]
+    fn sip_lines_are_ordered_bounded_and_never_carry_secrets() {
+        use serde_json::{json, Value};
+        let command = json!({"protocol":2,"id":"sip","command":{
+            "op":"sip_set_lines","token":"a".repeat(64),"revision":"1".repeat(32),
+            "lines":[{"extension":201,"label":"客厅","ring":true,"outbound":false},
+                     {"extension":202,"label":"","ring":false,"outbound":true}]}});
+        let parse = |v: &Value| parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok();
+        assert!(parse(&command));
+        for (key, value) in [
+            ("label", json!("\n")),
+            ("label", json!("a".repeat(13))),
+            ("label", json!("\u{202e}spoof")),
+            ("extension", json!(201)),
+            ("extension", json!(204)),
+            ("ring", json!(1)),
+            ("outbound", json!("true")),
+            ("password", json!("hidden")),
+        ] {
+            let mut bad = command.clone();
+            bad["command"]["lines"][1][key] = value;
+            assert!(!parse(&bad));
+        }
+        for (key, value) in [
+            ("token", json!("bad")),
+            ("revision", json!("Z".repeat(32))),
+            ("lines", json!([])),
+            ("lines", json!(null)),
+        ] {
+            let mut bad = command.clone();
+            bad["command"][key] = value;
+            assert!(!parse(&bad));
+        }
+    }
+
+    #[test]
+    fn wifi_preference_binds_one_revision_and_does_not_accept_settings() {
+        let read = serde_json::json!({"protocol":2,"id":"wifi","command":{"op":"wifi_profiles","token":"a".repeat(64)}});
+        let write = serde_json::json!({"protocol":2,"id":"wifi","command":{
+            "op":"set_wifi_preference","token":"a".repeat(64),"profile_id":"c".repeat(64),
+            "revision":"b".repeat(64),"preference":"preferred"}});
+        let parse = |v: &serde_json::Value| {
+            super::parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok()
+        };
+        assert!(parse(&read) && parse(&write));
+        for preference in ["normal", "backup"] {
+            let mut v = write.clone();
+            v["command"]["preference"] = preference.into();
+            assert!(parse(&v));
+        }
+        for v in [&read, &write] {
+            for (key, value) in [
+                ("token", serde_json::json!("short")),
+                ("profile_id", serde_json::json!("/Settings/1")),
+                ("revision", serde_json::json!("F".repeat(64))),
+                ("preference", serde_json::json!(999)),
+                ("preference", serde_json::json!("disable")),
+                ("settings", serde_json::json!({})),
+                ("passphrase", serde_json::json!("not-allowed")),
+                ("activate", serde_json::json!(true)),
+            ] {
+                let mut bad = v.clone();
+                bad["command"][key] = value;
+                assert!(!parse(&bad));
             }
         }
     }

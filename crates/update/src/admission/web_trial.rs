@@ -491,6 +491,7 @@ pub fn run_web_trial(request: &str, manifest: &str) -> Result<TrialResult> {
         return Err(Error::Denied);
     }
     let _lock = runner_lock()?;
+    let _sampling = SamplingGuard::acquire()?;
     execute(&mut prepare(request, manifest)?)
 }
 
@@ -700,6 +701,7 @@ pub fn process_web_upload() -> Result<()> {
             };
         }
     }
+    let _sampling = SamplingGuard::acquire()?;
     let mut trial = prepare(&upload.request_id, &upload.manifest_sha256)?;
     if !trial.auto_confirm {
         return Err(Error::Denied);

@@ -10,9 +10,10 @@ mod recovery_grant_tests;
 pub mod update_health;
 pub use auth::{
     parse_auth_request, parse_legacy_query, wifi_credentials_valid, AuthCommand, AuthRequest,
-    LegacyBindingExpectation, LegacyQuery, NknOwner, UpdateBackup, UpdateBackupDeletion,
-    UpdateBackups, UpdateCleanup, UpdateRunPhase, UpdateRunRecord, UpdateSettings, UpdateSlot,
-    UpdateUpload, UpdateUploadBinding, UpdateUploadRecord, UsbShareDns, AIRSIM_MAX_BODY,
+    DeviceBadge, LegacyBindingExpectation, LegacyQuery, NknOwner, SipAccountChange, SipLine,
+    UpdateBackup, UpdateBackupDeletion, UpdateBackups, UpdateCleanup, UpdateRunPhase,
+    UpdateRunRecord, UpdateSettings, UpdateSlot, UpdateUpload, UpdateUploadBinding,
+    UpdateUploadRecord, UsbShareDns, UsbShareExpected, WifiPreference, AIRSIM_MAX_BODY,
     AUTH_PROTOCOL, LEGACY_QUERY_MAX_BYTES, UPDATE_BACKUPS_PATH, UPDATE_BUNDLE_LIMIT,
     UPDATE_CLEANUP_LIMIT, UPDATE_CLEANUP_PATH, UPDATE_DELETE_BACKUP, UPDATE_INBOX_ACCEPTED,
     UPDATE_INBOX_HEADER_LIMIT, UPDATE_INBOX_NAME, UPDATE_MANAGE_SCOPE, UPDATE_RUN_LIMIT,

@@ -87,6 +87,40 @@ await test('logout ignores late continuation and resets login counts',async()=>{
  h.reset();old.release();await old.reading;assert.equal(h.mail.length,0);assert.equal($('c-mh-q-sms').textContent,'—');
 });
 await test('invalid calendar is unknown rather than silently normalized',async()=>{assert.equal(mod.shortTime('2026-02-30T12:00:00Z'),'时间未知');});
-if(!before){await test('time zones, leap day, raw values and unknown direction',async()=>{const now=new Date('2026-11-07T12:00:00Z');assert.equal(mod.smsTime('2026-11-07T12:00:00+08:00',now).full,'2026-11-07 04:00:00（本地时间）');assert.equal(mod.smsTime('2024-02-29 03:04:05',now).full,'2024-02-29 03:04:05（时区未知）');for(const s of ['',null,'2026-02-29T00:00:00Z','2026-01-01T25:00:00Z','2026-01-01T00:00:00+09:99'])assert.equal(mod.smsTime(s,now).short,'时间未知');const raw='2026-11-07T01:02:03.123456789-0330';assert.equal(mod.smsTime(raw,now).raw,raw);assert.match(mod.callView({state:'ended',direction:99}).label,/方向未知/);assert.equal(mod.callView({state:'garbage',direction:1}).live,false);});}
+if(!before){
+ await test('source offsets are converted to the browser time zone across date and DST changes',async()=>{
+  const original=process.env.TZ;
+  try{
+   for(const [zone,raw,local] of [
+    ['UTC','2026-11-07T12:00:00+08:00','2026-11-07 04:00:00'],
+    ['Asia/Shanghai','2026-11-07T12:00:00+08:00','2026-11-07 12:00:00'],
+    ['Asia/Shanghai','2026-11-07T20:45:00Z','2026-11-08 04:45:00'],
+    ['Europe/Madrid','2026-03-29T00:59:59Z','2026-03-29 01:59:59'],
+    ['Europe/Madrid','2026-03-29T01:00:00Z','2026-03-29 03:00:00'],
+    ['Europe/Madrid','2026-10-25T00:59:59Z','2026-10-25 02:59:59'],
+    ['Europe/Madrid','2026-10-25T01:00:00Z','2026-10-25 02:00:00']
+   ]){
+    process.env.TZ=zone;
+    const value=mod.smsTime(raw,new Date(raw));
+    assert.equal(value.full,local+'（本地时间）',zone+' '+raw);
+    assert.equal(value.short,local.slice(11,16));
+    assert.equal(value.raw,raw);
+    assert.equal(mod.smsTime('2024-02-29 03:04:05').full,'2024-02-29 03:04:05（时区未知）');
+   }
+  }finally{
+   if(original===undefined)delete process.env.TZ;
+   else process.env.TZ=original;
+  }
+ });
+ await test('leap day, raw values and unknown direction',async()=>{
+  const now=new Date('2026-11-07T12:00:00Z');
+  for(const s of ['',null,'2026-02-29T00:00:00Z','2026-01-01T25:00:00Z','2026-01-01T00:00:00+09:99'])
+   assert.equal(mod.smsTime(s,now).short,'时间未知');
+  const raw='2026-11-07T01:02:03.123456789-0330';
+  assert.equal(mod.smsTime(raw,now).raw,raw);
+  assert.match(mod.callView({state:'ended',direction:99}).label,/方向未知/);
+  assert.equal(mod.callView({state:'garbage',direction:1}).live,false);
+ });
+}
 console.log(JSON.stringify({mode:before?'before-fix':'current',passed,failed}));
 if(before)assert(failed>=5,'negative controls must detect at least five independent old-production failures');

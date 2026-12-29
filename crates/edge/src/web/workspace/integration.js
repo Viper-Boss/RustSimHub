@@ -5,6 +5,7 @@ import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
 import { NetworkPolicy, renderNetworkLinks } from './network-controls.js';
+import { WifiProfiles } from './wifi-profiles.js';
 import { CallRecorder } from './call-recorder.js';
 import { DeviceHealth } from './device-health.js';
 import { DailyPhone, checkedCallOperation } from '/phone.js';
@@ -17,68 +18,8 @@ import { bindDataRoaming } from '/data-roaming.js';
 import { ApConfigurator, apWifiJournal, apWifiScanJournal } from '/ap-wifi.js';
 import { bindUsbShare } from '/usb-share.js';
 
-function bindSipPhones({ $, auth, signedIn, busy }) {
-  const state=$('sip-state'), create=$('sip-create'), off=$('sip-off'), count=$('sip-count'), refresh=$('sip-read');
-  let epoch=0, enabled=false, pending=false, timeout;
-  function hide() {
-    clearTimeout(timeout);
-    $('sip-secrets').textContent='';
-    $('sip-keys').hidden=true;
-  }
-  function reset() {
-    epoch++;
-    pending=enabled=false;
-    hide();
-    $('sip-server').textContent=$('sip-phones').textContent='—';
-    state.textContent='登录后读取状态。';
-    count.disabled=create.disabled=refresh.disabled=off.hidden=true;
-    create.textContent='开启并生成账号';
-  }
-  async function load(change) {
-    if (!signedIn() || pending) return;
-    if (change!==undefined) {
-      if (busy()) { state.textContent='请先结束通话。'; return; }
-      if (enabled && !window.confirm(change ? '将更换全部分机密码，原话机需要重新配置。继续吗？' : '关闭后所有分机都会失效。继续吗？')) return;
-      hide();
-    }
-    const current=epoch;
-    pending=true;
-    refresh.disabled=count.disabled=create.disabled=off.disabled=true;
-    state.textContent='正在读取…';
-    try {
-      if (change!==undefined) {
-        const r=await auth({op:'sip_configure',count:change});
-        if (current!==epoch || !signedIn()) return;
-        if (change) {
-          $('sip-secrets').textContent=r.passwords.map((p,i)=>String(201+i)+'  '+p).join('\n');
-          $('sip-keys').hidden=false;
-          timeout=setTimeout(hide,120000);
-        }
-      }
-      const s=await auth({op:'sip_status'});
-      if (current!==epoch || !signedIn()) return;
-      enabled=s.count>0;
-      if (!enabled) hide();
-      if (enabled) count.value=String(s.count);
-      $('sip-server').textContent=s.address ? s.address+':5060' : '—';
-      $('sip-phones').textContent=Array.from({length:s.count},(_,i)=>String(201+i)+((s.registered & (1<<i))?' 已注册':' 离线')).join(' · ') || '未开启';
-      state.textContent=!enabled?'家庭座机已关闭。':s.address?'已开启。配置话机后刷新状态即可查看注册结果。':'等待 Wi-Fi 上的 SIP 服务，稍后请刷新状态。';
-      create.textContent=enabled?'重新生成全部密码':'开启并生成账号';
-      off.hidden=!enabled;
-      off.disabled=create.disabled=count.disabled=false;
-    } catch {
-      if (current===epoch) state.textContent='未确认座机状态。请刷新核对，修改设置需所有者近期登录且无座机通话。';
-    } finally {
-      if (current===epoch) pending=refresh.disabled=false;
-    }
-  }
-  $('sip-hide').addEventListener('click', hide);
-  refresh.addEventListener('click',()=>void load());
-  create.addEventListener('click',()=>void load(Number(count.value)));
-  off.addEventListener('click',()=>void load(0));
-  return {read:()=>load(),reset};
-}
-
+import { bindSipPhones } from './sip-phones.js';
+import { bindDeviceBadge } from './device-badge.js';
 import { NasBridgePanel, nasJournal } from '/nas-bridge.js';
 import { NknProductPanel, nknJournal } from '/nkn-product.js';
 import { ClientsPanel } from '/clients.js';
@@ -420,14 +361,16 @@ function bindMobileData(view) {
     toggle.title = pending ? '正在等待设备确认' : !sample ? reason || '当前无法控制蜂窝数据' :
       sample.enabled ? '关闭蜂窝数据' : '开启蜂窝数据';
   }
-  function finish(message) {
+  function finish(message, applied = false) {
     clearTimeout(pending?.timer);
     pending = null;
     paint();
-    if (message) view.toast(message,'info');
+    if (applied) view.toast(message,'success','mobile-status');
+    else if (message) view.toast(message,'info');
   }
   async function submit(enabled, confirmation, version) {
     if (pending || !sample || sample.version !== version || sample.enabled === enabled) return;
+    view.toast.dismiss?.('mobile-status');
     const job = pending = {epoch:view.viewEpoch, enabled};
     cancel();
     paint();
@@ -503,8 +446,9 @@ function bindMobileData(view) {
     if (dialog && (dialog.info ? dialog.info !== reason : sample?.version !== dialog.version || sample.enabled)) cancel();
     if (pending && !view.current(pending.epoch)) finish();
     if (pending?.id && data?.request_id === pending.id && ['applied','rejected','unknown'].includes(data.state)) {
-      finish(data.state === 'applied' && data.enabled === pending.enabled ?
-        (data.enabled ? '蜂窝数据已开启' : '蜂窝数据已关闭') : '操作未确认，请核对当前数据状态');
+      if (data.state === 'applied' && data.enabled === pending.enabled)
+        finish(data.enabled ? '蜂窝数据已开启' : '蜂窝数据已关闭', true);
+      else finish('操作未确认，请核对当前数据状态');
     }
     paint();
   };
@@ -606,6 +550,7 @@ export class DeviceIntegration {
       }
     });
     this.sip = bindSipPhones({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, busy:()=>this.phoneBusy() });
+    this.deviceBadge = bindDeviceBadge({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real });
     this.usbShare = bindUsbShare({ $, auth:command=>this.api.auth(command), signedIn:()=>this.real, sessionEpoch:()=>this.viewEpoch });
     this.firmware = new UpdatePackage({
       document, getToken: () => this.api.token, getDevicePin: () => this.real ? this.api.pin : null, request: command => this.api.auth(command),
@@ -617,6 +562,13 @@ export class DeviceIntegration {
     });
     this.autoUpdate = new AutoUpdate({
       document, getToken: () => this.real ? this.api.token : null, installer: this.firmware, open: () => this.openModal('firmwareModal')
+    });
+    this.wifiBook = new WifiProfiles({
+      document, request: command => this.api.auth(command, 12500),
+      current: () => this.real && this.activePage === 'network',
+      blocked: () => this.testRunning || this.phoneBusy() || this.callTest.running || this.wifiBusy ||
+        this.wifiScanBusy || this.wifiReceipt() || this.savedWifiJob || this.networkTestJob ||
+        this.apWifi.working || this.apWifi.managing || this.firmware.waiting()
     });
     this.api.awaitingUpdate = () => this.firmware.waiting() && Date.now() < this.firmware.watchUntil;
     const forwardingStores = forwardingJournals({
@@ -749,7 +701,8 @@ export class DeviceIntegration {
     this.health = new DeviceHealth({
       document, storage:localStorage, toast:this.toast,
       read:(command,current) => this.readSnapshot(command,current), current:() => this.real, active:() => this.activePage,
-      copy:(value,message) => this.copyText(value,message), download:(value,name) => this.downloadJson(value,name)
+      copy:(value,message) => this.copyText(value,message), download:(value,name) => this.downloadJson(value,name),
+      exportCsv:(csv,name) => this.downloadText(csv,name,'text/csv;charset=utf-8')
     });
     this.configurationState = new ConfigurationState({document,root:$('workspaceConfiguration'),read:null});
     this.configurationIndicator = new ConfigurationIndicator(command => {
@@ -1014,6 +967,10 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.copyNotice = null;
+      this.toast?.clear?.();
+      this.closeModal('finderModal');
+      this.deviceBadge.reset();
       this.showRinging(null);
       $('contactName').value=$('contactTel').value='';
       $('contactEditor').hidden=true;
@@ -1808,7 +1765,10 @@ export class DeviceIntegration {
 
   async afterLogin() {
     const epoch = ++this.viewEpoch;
+    this.copyNotice = null;
+    this.toast?.clear?.();
     this.real = true;
+    this.deviceBadge.reset();
     void this.recorder?.load();
     this.clearPrepaid();
     this.resetWifiEntry();
@@ -1833,6 +1793,7 @@ export class DeviceIntegration {
     }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
+    if (!document.querySelector('#page-settings.active')) void this.deviceBadge.read();
     void this.contacts();
 
     this.systemPrev = this.trendSelection = this.trendUptime = null;
@@ -1841,6 +1802,9 @@ export class DeviceIntegration {
     this.resetSmsOtp();
     this.resetCallNumberState({ clearCache: true, bumpAuth: true });
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
+    this.loadingMessages = this.loadingCalls = false;
+    $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信';
+    this.syncCallPaging();
     this.getMessages().splice(0); this.getCalls().splice(0);
     this.renderMessages(); this.renderCalls();
     this.getWifiNetworks().splice(0);
@@ -2133,21 +2097,54 @@ export class DeviceIntegration {
     const defer = () => document.hidden || this.callTest?.running || this.phoneBusy();
     const active = () => this.real && this.pollGeneration === gen && this.viewEpoch === epoch;
     this.statusBackoffMs = 5000;
+    // Edge shares 114 ordinary requests per minute across all open consoles.
+    // Calls keep their own cadence. Polling begins after the login snapshot.
+    let ticks = this.statusGeneration ? 0 : Infinity;
+    const pollIncoming = async () => {
+      const revision = this.callRevision, generation = this.statusGeneration;
+      const current = () => active() && !defer() && this.activePage !== 'phone' &&
+        generation === this.statusGeneration && revision === this.callRevision;
+      const snapshot = await this.readSnapshot({op:'call_status'},current).catch(() => null);
+      if (current()) this.renderCallStatus(snapshot || {available:false});
+    };
     const scheduleStatus = () => {
       if (!active()) return;
       this.poll = setTimeout(async () => {
         this.poll = null;
         if (!active()) return;
         if (!defer() && !this.statusPending) {
-          try { await this.refreshStatus(); } catch {}
+          // DailyPhone already observes the line and call every four seconds.
+          const phone = this.activePage === 'phone';
+          const interval = phone ? 6 : ['hardware','network'].includes(this.activePage) ? 2 : 3;
+          try {
+            if (++ticks >= interval || this.statusBackoffMs !== 5000) {
+              ticks = 0;
+              await this.refreshStatus();
+            } else if (!phone) {
+              await pollIncoming();
+            }
+          } catch { ticks = Infinity; }
+        } else {
+          ticks = Infinity;
         }
         if (active() && !defer() && this.activePage === 'overview') void this.readForwardingHealth(true);
         if (active()) scheduleStatus();
       }, this.statusBackoffMs);
     };
     scheduleStatus();
+    let skipPhoneLists = !!this.listGeneration;
     this.listPoll = setInterval(() => {
-      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) return;
+      if (!active() || defer() || this.listsBusy || this.loadingMessages || this.loadingCalls) {
+        skipPhoneLists = false;
+        return;
+      }
+      // An idle dial pad only needs alternate history reads. Catch up at the
+      // first opportunity after an active call; manual refresh is unaffected.
+      if (this.activePage === 'phone' && skipPhoneLists) {
+        skipPhoneLists = false;
+        return;
+      }
+      skipPhoneLists = this.activePage === 'phone';
       void this.refreshLists();
       if (this.activePage === 'sim') void this.roaming.poll();
       if (this.activePage === 'overview' && !this.prepaidReading &&
@@ -2158,6 +2155,11 @@ export class DeviceIntegration {
   stopPolling() { this.pollGeneration = (this.pollGeneration || 0) + 1; clearTimeout(this.poll); clearInterval(this.listPoll); this.poll = this.listPoll = null; this.statusInFlight = this.listsInFlight = null; }
 
   onPage(page) {
+    if (this.activePage !== page) {
+      this.copyNotice = null;
+      this.toast?.dismiss?.('clipboard');
+      this.toast?.dismiss?.('mobile-status');
+    }
     if (this.activePage !== page && ['phone','messages'].includes(this.activePage)) {
       this.recordsViewEpoch++;
       this.records.reset();
@@ -2192,6 +2194,7 @@ export class DeviceIntegration {
     }
     if (this.activePage === 'settings' && page !== 'settings') { this.sip.reset(); this.usbShare.suspend(); }
     if (page === 'settings') {
+      void this.deviceBadge.read();
       void this.sip.read();
       void this.usbShare.read();
       void this.readPrepaid();
@@ -2215,6 +2218,7 @@ export class DeviceIntegration {
       this.nknPanel.reset();
     }
     if (this.activePage === 'wifi-setup' && page !== 'wifi-setup') this.apWifi.suspend();
+    if (this.activePage === 'network' && page !== 'network') this.wifiBook?.reset();
     if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
     this.showRinging(this.ringing);
@@ -2336,7 +2340,7 @@ export class DeviceIntegration {
     const [network] = await Promise.allSettled([read('network_diagnostics')]);
     if (!current()) return;
     let basic;
-    if (network.value?.available !== true) {
+    if (network.value?.available !== true && network.reason?.status !== 429) {
       this.renderDeviceNetwork();
       basic = await read('network_status').catch(() => null);
       if (!current()) return;
@@ -2443,7 +2447,7 @@ export class DeviceIntegration {
         break;
       } catch (error) {
         failure = error;
-        if (attempt || !transient(error) || !this.current(epoch) || gen !== this.fwHealthGen) break;
+        if (attempt || error?.status === 429 || !transient(error) || !this.current(epoch) || gen !== this.fwHealthGen) break;
         await new Promise(resolve => setTimeout(resolve,750));
         if (!this.current(epoch) || gen !== this.fwHealthGen) return;
         if (token !== this.api.token || document.hidden || this.phoneBusy() || this.callTest?.running) {
@@ -2704,7 +2708,11 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('sms',error);
     }
-    finally { this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信'; }
+    finally {
+      if (this.current(epoch)) {
+        this.loadingMessages = false; $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信';
+      }
+    }
   }
   syncCallPaging() {
     const done = !this.callsCursor || this.getCalls().length >= this.callsTotal;
@@ -2714,11 +2722,19 @@ export class DeviceIntegration {
   }
   async loadMoreCalls() {
     this.requireLogin();
-    if (!this.callsCursor || this.listsBusy || this.loadingCalls || this.getCalls().length >= this.callsTotal) return;
+    if (!this.callsCursor || this.loadingCalls || this.getCalls().length >= this.callsTotal) return;
     const epoch = this.viewEpoch, generation = this.listGeneration, before = this.callsCursor;
     this.loadingCalls = true;
     this.syncCallPaging();
     try {
+      // Calls render before OTP and older-page reconciliation has finished.
+      // Reserve both buttons now, but only read against that same snapshot.
+      if (this.listsInFlight) {
+        const refreshed = await this.listsInFlight;
+        if (!refreshed?.call || !this.current(epoch) || generation!==this.listGeneration ||
+            before!==this.callsCursor || this.getCalls().length >= this.callsTotal) return;
+      }
+      if (this.listsBusy) return;
       const page = await this.api.auth({op:'calls_recent',before,limit:16});
       if (!this.current(epoch) || generation!==this.listGeneration || before!==this.callsCursor) return;
       if (!page.cursor || page.cursor.db_epoch!==before.db_epoch || page.total!==this.callsTotal ||
@@ -2732,8 +2748,10 @@ export class DeviceIntegration {
     } catch (error) {
       if (this.current(epoch) && generation===this.listGeneration) this.listReadFailed('call',error);
     } finally {
-      this.loadingCalls = false;
-      this.syncCallPaging();
+      if (this.current(epoch)) {
+        this.loadingCalls = false;
+        this.syncCallPaging();
+      }
     }
   }
 
@@ -2844,7 +2862,8 @@ export class DeviceIntegration {
       (app || '固件版本未报告') :
       '暂未读取到版本。';
     $('hwModel').textContent = sample ? model : '—';
-    $('heroModel').textContent = $('.workspace-card strong').textContent = model;
+    $('heroModel').textContent = model;
+    this.deviceBadge.setModel(model);
     $('hwOs').textContent = text(s.os);
     $('hwKernel').textContent = text(s.kernel);
     $('hwVersion').textContent = sample ? app || '未报告' : '—';
@@ -4367,6 +4386,7 @@ export class DeviceIntegration {
     } catch { return null; }
   }
   resetWifiEntry() {
+    this.wifiBook?.reset();
     this.wifiCapabilityRead = this.wifiProvisioning = null;
     this.savedWifiAvailable = false;
     this.closeModal('wifiModal');
@@ -4486,6 +4506,7 @@ export class DeviceIntegration {
       this.wifiTrial = null;
       this.drawWifiEntry(null);
       $('wifiTrialQuery').disabled = true;
+      if (result.state === 'saved') void this.wifiBook?.read();
       return;
     }
     const trial = {trial_id:result.trial_id,state:result.state};
@@ -4720,7 +4741,10 @@ export class DeviceIntegration {
     let health;
     try { health = await this.readSnapshot({op:'health'},current); }
     catch { /* A missing capability must never authorize a new trial. */ }
-    if (current()) update(health);
+    if (current()) {
+      update(health);
+      this.wifiBook?.enter(health?.wifi_preferences_api === true);
+    }
   }
   renderSavedWifiTest(message) {
     let key;
@@ -5462,7 +5486,10 @@ export class DeviceIntegration {
     this.downloadJson($('diagnosticsReport').open ? this.renderDiagnostics() : this.diagnosticsSnapshot(),'rustsimhub-diagnostics.json');
   }
   downloadJson(report, name) {
-    const url = URL.createObjectURL(new Blob([report+'\n'],{type:'application/json'}));
+    this.downloadText(report+'\n',name,'application/json');
+  }
+  downloadText(value, name, type) {
+    const url = URL.createObjectURL(new Blob([value],{type}));
     const link = document.createElement('a');
     link.href = url;
     link.download = name;
@@ -5488,5 +5515,16 @@ export class DeviceIntegration {
     return (await this.usageRequest).clone();
   }
 
-  async copyText(value, message) { try { await navigator.clipboard.writeText(value); this.toast(message); } catch { this.toast('复制失败，请手动选择文本', 'info'); } }
+  async copyText(value, message) {
+    const ticket = this.copyNotice = {};
+    this.toast.dismiss?.('clipboard');
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    } catch { /* The browser may require manual selection. */ }
+    if (ticket !== this.copyNotice) return;
+    this.copyNotice = null;
+    this.toast(copied ? message : '复制失败，请手动选择文本', copied ? 'success' : 'info', 'clipboard');
+  }
 }

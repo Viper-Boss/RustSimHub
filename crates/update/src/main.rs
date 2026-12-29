@@ -526,7 +526,9 @@ fn run() -> Result<(), rustsimhub_update::Error> {
                 drop(packed);
                 let code = {
                     // Release fences and the indicator before a classified exit.
-                    let snapshot = rustsimhub_update::admission::MaintenanceSnapshot::observe()?;
+                    let _sampling = rustsimhub_update::admission::SamplingGuard::acquire()?;
+                    let snapshot =
+                        rustsimhub_update::admission::MaintenanceSnapshot::observe_for_upgrade()?;
                     let _indicator = rustsimhub_update::indicator::Activity::begin();
                     let admission = rustsimhub_update::admission::admit_stage(
                         &mut store, &snapshot, &manifest, &signature, &payloads,

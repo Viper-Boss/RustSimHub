@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use rustsimhub_domain::usb_dns::UsbShareDns as Dns;
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -31,24 +32,17 @@ const FORWARDING: [&str; 2] = [
 ];
 const TABLE: &str = "rustsimhub_usb_share";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Dns {
-    Cloudflare,
-    Quad9,
-}
-
-impl Dns {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Cloudflare => "cloudflare",
-            Self::Quad9 => "quad9",
-        }
-    }
-
-    fn dhcp_option(self) -> &'static str {
-        match self {
-            Self::Cloudflare => "--dhcp-option=option:dns-server,1.1.1.1,1.0.0.1",
-            Self::Quad9 => "--dhcp-option=option:dns-server,9.9.9.9,149.112.112.112",
+fn dhcp_option(dns: Dns) -> String {
+    match dns {
+        Dns::Cloudflare => "--dhcp-option=option:dns-server,1.1.1.1,1.0.0.1".into(),
+        Dns::Quad9 => "--dhcp-option=option:dns-server,9.9.9.9,149.112.112.112".into(),
+        Dns::Custom(custom) => {
+            let addresses = custom
+                .ipv4()
+                .map(|ip| ip.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("--dhcp-option=option:dns-server,{addresses}")
         }
     }
 }
@@ -65,18 +59,14 @@ const DEFAULT: Setting = Setting {
 };
 
 fn parse(value: &str) -> Option<Setting> {
-    let (enabled, dns) = value.trim_end_matches('\n').split_once(' ')?;
+    let (enabled, dns) = value.strip_suffix('\n').unwrap_or(value).split_once(' ')?;
     Some(Setting {
         enabled: match enabled {
             "0" => false,
             "1" => true,
             _ => return None,
         },
-        dns: match dns {
-            "cloudflare" => Dns::Cloudflare,
-            "quad9" => Dns::Quad9,
-            _ => return None,
-        },
+        dns: Dns::from_name(dns)?,
     })
 }
 
@@ -95,7 +85,10 @@ fn load(store: &Path) -> io::Result<Setting> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let mut value = String::new();
-    file.take(64).read_to_string(&mut value)?;
+    file.take(128).read_to_string(&mut value)?;
+    if value.len() >= 128 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     parse(&value).ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
@@ -201,7 +194,8 @@ fn wlan_default() -> bool {
 fn state(setting: Setting, v6: &V6Runtime, unconfirmed: bool) -> Value {
     json!({
         "enabled": setting.enabled,
-        "dns": setting.dns.name(),
+        "dns": setting.dns,
+        "dns_profiles": true,
         "apply_unconfirmed": unconfirmed,
         "wifi_ready": live_link("wlan0") && wlan_default(),
         "ipv6_ready": !unconfirmed && setting.enabled && v6.ready(),
@@ -256,19 +250,18 @@ fn change(
     result
 }
 
-fn dhcp(setting: Setting) -> io::Error {
+fn dhcp_command(setting: Setting) -> Command {
+    let dns = dhcp_option(setting.dns);
     let options = if setting.enabled {
-        [
-            "--dhcp-option=option:router,10.55.0.2",
-            setting.dns.dhcp_option(),
-        ]
+        ["--dhcp-option=option:router,10.55.0.2", &dns]
     } else {
         [
             "--dhcp-option=option:router",
             "--dhcp-option=option:dns-server",
         ]
     };
-    Command::new("/usr/sbin/dnsmasq")
+    let mut command = Command::new("/usr/sbin/dnsmasq");
+    command
         .args([
             "--keep-in-foreground",
             "--conf-file=/dev/null",
@@ -286,8 +279,48 @@ fn dhcp(setting: Setting) -> io::Error {
             "--user=nobody",
             "--group=nogroup",
         ])
-        .args(options)
-        .exec()
+        .args(options);
+    command
+}
+
+fn dhcp(setting: Setting) -> io::Error {
+    dhcp_command(setting).exec()
+}
+
+// C is the legacy preset-only operation. U expects a confirmed state,
+// P expects a pending one. Never let a stale tab reapply a failed change.
+fn next_setting(line: &str, previous: Setting, pending: bool) -> io::Result<Option<Setting>> {
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let text = line
+        .strip_suffix('\n')
+        .filter(|line| !line.contains(['\n', '\r']))
+        .ok_or_else(invalid)?;
+    if let Some(input) = text.strip_prefix("C ") {
+        let next = parse(input).ok_or_else(invalid)?;
+        if matches!(next.dns, Dns::Custom(_)) {
+            return Err(invalid());
+        }
+        return Ok((!matches!(previous.dns, Dns::Custom(_))
+            && (!pending || recovery(previous, next)))
+        .then_some(next));
+    }
+    let (mode, input) = text
+        .split_once(' ')
+        .filter(|(m, _)| matches!(*m, "U" | "P"))
+        .ok_or_else(invalid)?;
+    let (enabled, tail) = input.split_once(' ').ok_or_else(invalid)?;
+    let (old_dns, new) = tail.split_once(' ').ok_or_else(invalid)?;
+    let expected = parse(&format!("{enabled} {old_dns}")).ok_or_else(invalid)?;
+    let next = parse(new).ok_or_else(invalid)?;
+    Ok(
+        (expected == previous
+            && pending == (mode == "P")
+            && (!pending || recovery(previous, next)))
+        .then_some(next),
+    )
+}
+fn recovery(previous: Setting, next: Setting) -> bool {
+    previous.dns == next.dns && (previous.enabled || !next.enabled)
 }
 
 fn request(
@@ -307,15 +340,14 @@ fn request(
     stream.set_read_timeout(Some(Duration::from_secs(1)))?;
     stream.set_write_timeout(Some(Duration::from_secs(1)))?;
     let mut line = String::new();
-    BufReader::new((&stream).take(32)).read_line(&mut line)?;
+    BufReader::new((&stream).take(256)).read_line(&mut line)?;
     let previous = load(store)?;
     let reply = match line.as_str() {
         "S\n" => state(previous, v6, pending.try_exists().unwrap_or(true)),
-        mutation if mutation.ends_with('\n') => {
-            let next = mutation
-                .strip_prefix("C ")
-                .and_then(parse)
-                .ok_or(io::ErrorKind::InvalidData)?;
+        mutation => {
+            let Some(next) = next_setting(mutation, previous, pending.try_exists()?)? else {
+                return stream.write_all(br#"{"error":"settings_changed"}"#);
+            };
             match change(store, pending, previous, next, v6) {
                 Ok(()) => state(next, v6, false),
                 Err(error) => {
@@ -324,7 +356,6 @@ fn request(
                 }
             }
         }
-        _ => return Err(io::ErrorKind::InvalidData.into()),
     };
     stream.write_all(reply.to_string().as_bytes())
 }
@@ -400,10 +431,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_boolean_and_named_dns_can_be_saved() {
+    fn usb_share_presets_keep_their_wire_and_dhcp_values() {
         assert_eq!(parse("0 cloudflare\n"), Some(DEFAULT));
         assert_eq!(
-            parse("1 quad9").unwrap().dns.dhcp_option(),
+            dhcp_option(parse("1 quad9").unwrap().dns),
             "--dhcp-option=option:dns-server,9.9.9.9,149.112.112.112"
         );
         for value in [
@@ -415,6 +446,117 @@ mod tests {
         ] {
             assert_eq!(parse(value), None);
         }
+    }
+
+    #[test]
+    fn usb_share_custom_dns_changes_are_conditional_and_bounded() {
+        assert_eq!(
+            next_setting("U 0 cloudflare 1 quad9\n", DEFAULT, true).unwrap(),
+            None
+        );
+        assert_eq!(
+            next_setting("P 0 cloudflare 1 cloudflare\n", DEFAULT, true).unwrap(),
+            None
+        );
+        assert_eq!(
+            next_setting("P 0 cloudflare 0 cloudflare\n", DEFAULT, true).unwrap(),
+            Some(DEFAULT)
+        );
+        assert_eq!(
+            next_setting("P 0 cloudflare 0 cloudflare\n", DEFAULT, false).unwrap(),
+            None
+        );
+        let next_setting = |line: &str, old| next_setting(line, old, false);
+        let token = "custom:192.168.50.1,10.0.0.10,2001:db8::1,2001:db8::2";
+        let line = format!("U 0 cloudflare 1 {token}\n");
+        let chosen = next_setting(&line, DEFAULT).unwrap().unwrap();
+        assert_eq!(chosen, parse(&format!("1 {token}\n")).unwrap());
+        let report = state(chosen, &V6Runtime::default(), false);
+        assert_eq!(report["dns_profiles"], true);
+        assert_eq!(report["dns"]["custom"]["primary"], "192.168.50.1");
+        assert!(report.to_string().len() < 512);
+        assert_eq!(
+            dhcp_option(chosen.dns),
+            "--dhcp-option=option:dns-server,192.168.50.1,10.0.0.10"
+        );
+        assert_eq!(
+            ipv6::dns_option(chosen.dns),
+            "--dhcp-option=option6:dns-server,[2001:db8::1],[2001:db8::2]"
+        );
+        assert_eq!(next_setting(&line, chosen).unwrap(), None);
+        assert_eq!(next_setting("C 1 quad9\n", chosen).unwrap(), None);
+        assert!(next_setting(&format!("C 1 {token}\n"), DEFAULT).is_err());
+        assert_eq!(
+            next_setting(&format!("U 1 {token} 0 cloudflare\n"), chosen).unwrap(),
+            Some(DEFAULT)
+        );
+        assert_eq!(
+            next_setting("C 0 cloudflare\n", DEFAULT).unwrap(),
+            Some(DEFAULT)
+        );
+        for bad in [
+            "U 0 cloudflare 1 quad9",
+            "U 0 cloudflare 1 quad9\n\n",
+            "U 1 cloudflare 0 unknown\n",
+            "U 0 cloudflare 1 custom:10.55.0.2,-,-,-\n",
+            "C 1 quad9\nC 0 cloudflare\n",
+        ] {
+            assert!(next_setting(bad, DEFAULT).is_err());
+        }
+    }
+    #[test]
+    fn usb_share_dns_no_ipv6_fallback_or_dns_when_disabled() {
+        let dns = Dns::from_name("custom:192.168.4.1,-,-,-").unwrap();
+        assert_eq!(ipv6::dns_option(dns), "--dhcp-option=option6:dns-server");
+        let off = dhcp_command(Setting {
+            enabled: false,
+            dns,
+        });
+        assert!(off
+            .get_args()
+            .any(|arg| arg == "--dhcp-option=option:dns-server"));
+        assert!(!off
+            .get_args()
+            .any(|arg| arg.to_string_lossy().contains("192.168.4.1")));
+    }
+
+    #[test]
+    #[ignore = "isolated DHCP and RA with dnsmasq, unprivileged user/net namespaces and iproute2"]
+    fn usb_share_dns_on_an_isolated_virtual_pair() {
+        let args = |command: Command| {
+            command
+                .get_args()
+                .map(|arg| arg.to_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        let cases = [
+            "1 custom:192.168.50.1,10.0.0.10,2001:db8::1,2001:db8::2",
+            "1 custom:192.168.50.1,-,-,-",
+            "1 quad9",
+            "0 cloudflare",
+        ];
+        let scenarios = cases.map(|text| {
+            let setting = parse(text).unwrap();
+            let v4 = args(dhcp_command(setting));
+            let v6 = setting.enabled.then(|| {
+                args(ipv6::advertisement_command(
+                    "fd55:0:1::".parse().unwrap(),
+                    setting.dns,
+                ))
+            });
+            json!({"dhcp":v4,"ra":v6})
+        });
+        let check = Command::new("unshare")
+            .args(["--user", "--map-root-user", "--net", "python3", "-I"])
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../tools/test-usb-dns-isolated.py"
+            ))
+            .arg(serde_json::to_string(&scenarios).unwrap())
+            .arg(fs::read_link("/proc/self/ns/net").unwrap())
+            .status()
+            .unwrap();
+        assert!(check.success());
     }
 
     #[test]

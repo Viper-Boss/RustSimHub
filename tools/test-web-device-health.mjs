@@ -8,7 +8,7 @@ const web = new URL('../crates/edge/src/web/',import.meta.url);
 const forwarding = await readFile(new URL('forwarding.js',web),'utf8');
 const hints = /export const failureHints=\{[\s\S]*?\n\};/.exec(forwarding)[0];
 const source = (await readFile(new URL('workspace/device-health.js',web),'utf8')).replace(/^import .*;$/m,hints.replace('export ',''));
-const {checkedHealth,allNotices,diagnose,healthReport,trendPath,CHARTS} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
+const {checkedHealth,allNotices,diagnose,healthReport,trendPath,trendCsv,systemSummary,CHARTS} = await import('data:text/javascript;base64,'+Buffer.from(source).toString('base64'));
 
 const reply = change => { const value = deviceHealth(60); change?.(value); return value; };
 const area = (health,name) => diagnose(health).find(row => row.area === name);
@@ -109,7 +109,6 @@ for (const value of [null,{},{schema:2},{schema:1,checks:[],notices:[]},{schema:
   assert.deepEqual(bad.gaps,[]);
   assert.equal(CHARTS.flatMap(chart => chart.series).length,9);
 }
-console.log('device health web checks passed');
 
 {
   const report={schema:1,age_seconds:5,last_shutdown:'incomplete',shutdown_seconds:308,life_time_a:0,life_time_b:2,pre_eol:0,blocked_unit:'private marker'};
@@ -119,3 +118,45 @@ console.log('device health web checks passed');
   assert.match(view.checks.find(c=>c.id==='shutdown').text,/308/);
   assert.equal(checkedHealth(reply(v=>{v.system_health={...report,age_seconds:151}})).storageFacts,'');
 }
+
+{
+  const raw={schema:1,age_seconds:150,boot:'ok',storage:'critical',pre_eol:2,life_time_a:10,life_time_b:1,
+    read_only:false,last_shutdown:'normal',shutdown_seconds:19,recovery:'backoff',attempts:2,free_mb:1,
+    write_mb:311,io_errors:0,blocked_unit:'synthetic private marker'};
+  const view=changes=>checkedHealth(reply(r=>{r.system_health={...raw,...changes};}));
+  const signals=changes=>systemSummary(view(changes));
+  assert.equal(signals().storage.tone,'critical','a warning cannot override a critical state');
+  assert.equal(signals().last_shutdown.detail,'用时 19 秒');
+  assert.equal(signals({last_shutdown:'unknown'}).last_shutdown.detail,'未记录时长');
+  assert.equal(signals({storage:'ok',pre_eol:0,life_time_a:0,life_time_b:0}).storage.tone,'unknown');
+  assert.equal(signals({storage:'ok',read_only:true}).storage.tone,'critical');
+  assert.equal(signals({recovery:'__proto__'}).recovery.tone,'unknown');
+  assert.equal(signals({boot:['ok']}).boot.tone,'unknown');
+  for (const age_seconds of [151,-1,1.5,Number.NaN,'1']) assert.equal(signals({age_seconds}),null);
+  const report=healthReport(view({attempts:4,io_errors:-1,boot:'private marker'}));
+  assert.equal(report.system_health.attempts,null);
+  assert.equal(report.system_health.io_errors,null);
+  assert.equal(report.system_health.boot,'unknown');
+  assert.doesNotMatch(JSON.stringify(report),/private|blocked_unit/);
+}
+{
+  const health=checkedHealth(reply(v=>{
+    v.clock_valid=false;
+    v.trend.fields[0]='=private marker';
+    v.trend.points=[[5,1,101,-10,-1,50,1e25,800,null,'=123']];
+    v.trend.gaps=[[500,200],[7200,3600]];
+    v.trend.peaks=[1,2,1e90,999,-1,20,30,40,'bad'];
+  }));
+  assert.deepEqual(health.trend.points[0].values,[null,null,-10,null,50,null,800,null,null]);
+  assert.deepEqual(health.trend.peaks,[null,2,null,null,null,20,30,40,null]);
+  const output=trendCsv(health);
+  assert.doesNotMatch(output,/private|undefined|NaN|[=]/);
+  assert.match(output,/gap,,500,200,/);
+  assert.equal(output.split('\r\n')[2],'sample,,5,,60,,,-10,,50,,800,,');
+  assert.equal(trendCsv(null),null);
+  assert.equal(trendCsv(checkedHealth(reply(v=>{v.trend.points=[];}))),null);
+  const stamped = checkedHealth(reply(v=>{v.sampled_at=1787000000;}));
+  assert.match(trendCsv(stamped),/sample,2026-[0-9T:.-]+Z,/);
+  assert.equal(healthReport(checkedHealth(reply(v=>{v.sampled_at=Number.MAX_SAFE_INTEGER;}))).device_time,null);
+}
+console.log('PASS health summary, stale reports, redacted diagnosis, numeric CSV, gaps and chart rules');

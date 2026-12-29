@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-27T07:46:35.916108+00:00",
+  "updated_at": "2026-12-27T10:48:08.687851+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,10 +67,10 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "NAS-01",
-    "title": "冻结兼容API与状态含义",
-    "state": "正在执行；完成后附证据",
-    "description": "两种板型的四台设备实装 226，更新定时器均在下一轮自动执行成功。磁盘实测每台只保留 226、225、224。网页跨版本在线安装及断电回退仍待实测，固定里程碑 81.5%。"
+    "task_id": "CALL-05",
+    "title": "Core/Media退出与欠载恢复",
+    "state": "正在推进",
+    "description": "座机分机权限、媒体退出恢复和控制台状态已在隔离环境验证。尚未签发或安装。下一步用备用设备验收回退、群振与双向声音，再核对主备网络和 USB 续租。"
   },
   "facts": [
     {
@@ -1220,7 +1220,7 @@
             "device"
           ],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -1280,7 +1280,7 @@
             "device"
           ],
           "dependencies": [],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [],
@@ -7094,6 +7094,42 @@
       ]
     },
     {
+      "at": "2026-12-26T19:38:35.948329+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "PR #365 已合并，固件 1.235 已在单台 UFI001C 确认，三个入口和 46 个网页资源一致。保留两份回退。真机触控与弱网体验待复核。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-theme-polish.md"
+      ]
+    },
+    {
+      "at": "2026-12-26T22:48:29.098874+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "固件 1.235 分批升级复核完成。另三台已确认，设备身份、回退版本、三个登录入口与 46 个网页资源通过检查。一次 Busy 恢复后重试通过。未新增通话验收。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/console-theme-polish.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T05:48:29.628844+00:00",
+      "type": "state",
+      "title": "UPD-05 · 状态更新：自动健康确认",
+      "detail": "1.235 公开版双板签名包已发布。12 组离线升级及未确认回退通过，8 件发布附件已回读。公开版实机在线升级待验证。",
+      "task_ids": [
+        "UPD-05"
+      ],
+      "evidence": [
+        "docs/deliveries/console-theme-polish.md"
+      ]
+    },
+    {
       "at": "2026-12-27T07:46:35.916108+00:00",
       "type": "state",
       "title": "NAS-01 · 状态更新：冻结兼容API与状态含义",
@@ -7104,12 +7140,156 @@
       "evidence": [
         "docs/deliveries/2026-12-27-communications.md"
       ]
+    },
+    {
+      "at": "2026-12-27T09:44:06.101178+00:00",
+      "type": "state",
+      "title": "NET-03 · 状态更新：网络信息缺值与显示核对",
+      "detail": "主线补充已保存网络的回连优先级和 USB 主备 DNS。隔离的 NetworkManager 与 dnsmasq 验证通过，真实路由回连、租约及原网络指标仍待核对。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:06.645376+00:00",
+      "type": "state",
+      "title": "UPD-05 · 状态更新：自动健康确认",
+      "detail": "主线补充网页更新准入与健康采样互斥和安装阶段显示。并发测试通过，独立更新器和两板型真实升级、断电回退待验证。",
+      "task_ids": [
+        "UPD-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:07.165556+00:00",
+      "type": "state",
+      "title": "CALL-02 · 状态更新：DTMF菜单实测",
+      "detail": "家庭分机按键同时支持 RTP 和 SIP INFO，拒绝非接听分机和重复消息。SIPp 互通过关，未拨号，运营商菜单待实测。",
+      "task_ids": [
+        "CALL-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:07.695945+00:00",
+      "type": "state",
+      "title": "CALL-05 · 状态更新：Core/Media退出与欠载恢复",
+      "detail": "媒体进程异常退出后仅回收受影响会话。回环模拟与 ARM64 测试通过，真实话机双向音频、PCM 设备故障恢复仍待测。",
+      "task_ids": [
+        "CALL-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:08.214593+00:00",
+      "type": "state",
+      "title": "WEB-01 · 状态更新：统一日常/测试/调试入口",
+      "detail": "主线补充设备名称与识别色、本地功能搜索、六个设置快捷入口。只读跳转与会话切换已做浏览器回归，待实际多设备试用。",
+      "task_ids": [
+        "WEB-01"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:08.767743+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "主线补充系统健康与更新详情、家庭分机响铃与外呼权限、单台重置及回退保护。通过隔离测试，尚未签名和安装。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:09.305645+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "主线在六种宽度复核控制台和六套主题，保留窄屏导航，修正短信同步影响通话记录翻页。本批开发及离线验证约 3 小时 27 分钟，实机触控待验收。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:44:32.187828+00:00",
+      "type": "state",
+      "title": "CALL-05 · 下一关卡：Core/Media退出与欠载恢复",
+      "detail": "座机分机权限、媒体退出恢复和控制台状态已在隔离环境验证。尚未签发或安装。下一步用备用设备验收回退、群振与双向声音，再核对主备网络和 USB 续租。",
+      "task_ids": [
+        "CALL-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T09:56:38.426300+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "PR 368 首轮反馈后修正手机提示重叠与跨页复制提示。保留错误回执，增加延迟网络检查。维护命令单行错误输出复验 18 个场景通过。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T10:10:58.506418+00:00",
+      "type": "state",
+      "title": "NET-03 · 状态更新：网络信息缺值与显示核对",
+      "detail": "收紧模拟网络的测试条件。随机临时密码保留检查及 USB 主备 DNS 四组下发复验通过。仅隔离测试，实机验收待进行。",
+      "task_ids": [
+        "NET-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T10:26:19.816636+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "手机键盘收起后保留导航栏高度，已核对 40 个搜索入口。两个临时 ARM64 实例在同一地址先后启动，HTTPS、标识隔离和重启后读回两轮通过。实机验收待进行。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
+    },
+    {
+      "at": "2026-12-27T10:48:08.687851+00:00",
+      "type": "state",
+      "title": "WEB-06 · 状态更新：配置保存与服务真实状态",
+      "detail": "双窗口模拟与保存冲突复验约 19 分钟。两个仪表盘每分钟请求峰值从 148 降到 87，两个空闲拨号页从 138 降到 103。隔离环境 32 轮同时修改标识，每轮最多一个保存成功，未误报权限不足。保留真实终端和通话验收。",
+      "task_ids": [
+        "WEB-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-27-reliable-console.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "7b1b6e46972e2d2d85e9768a3d16b2f643c43668",
-    "generated_at": "2026-12-26T07:41:50.996086+00:00",
+    "source_revision": "c75ee20f022d5e220cea686caa81ebfe785c427f",
+    "generated_at": "2026-12-27T09:25:51.854711+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7128,15 +7308,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 96706,
-            "tests": 57526,
-            "tooling": 11409,
-            "firmware": 1501
+            "product": 100594,
+            "tests": 58745,
+            "tooling": 11507,
+            "firmware": 1816
           },
-          "commits": 830,
-          "code_commits": 541,
-          "added": 183786,
-          "deleted": 10435
+          "commits": 845,
+          "code_commits": 553,
+          "added": 189572,
+          "deleted": 10600
         },
         "work": {
           "assigned_steps": 0,
@@ -8023,6 +8203,46 @@
               "pr": 359,
               "head": "126e912a9bbe658202d3e48c71dfbf2b9217181b",
               "state": "MERGED"
+            },
+            {
+              "pr": 360,
+              "head": "d2246d1e33fcdb1fd3c354a6b5926c2a4a70e9a1",
+              "state": "MERGED"
+            },
+            {
+              "pr": 361,
+              "head": "e6ec4a9be3a3b78b608b3bc71efe93cd37dbdd07",
+              "state": "MERGED"
+            },
+            {
+              "pr": 362,
+              "head": "b87e0f7d479a3683659048fa10707ed3b7464cbb",
+              "state": "MERGED"
+            },
+            {
+              "pr": 363,
+              "head": "193dc98cccb67cc38e2abfdb407f4317ea4e8c85",
+              "state": "MERGED"
+            },
+            {
+              "pr": 364,
+              "head": "413384c758ea46ce790a99aac3df7ff00b6c8f40",
+              "state": "MERGED"
+            },
+            {
+              "pr": 365,
+              "head": "4f24e59aa541d390ad66fbd9d49354abbb9b69f5",
+              "state": "MERGED"
+            },
+            {
+              "pr": 366,
+              "head": "82b5a8b46f1f9a5b02c77a4b5b00ef4476094fb8",
+              "state": "MERGED"
+            },
+            {
+              "pr": 367,
+              "head": "06f024ea7a84082afed95c79884083e72a454f73",
+              "state": "MERGED"
             }
           ]
         }
@@ -8261,10 +8481,10 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 24002,
-            "tests": 13534,
-            "tooling": 5708,
-            "firmware": 167
+            "product": 23997,
+            "tests": 13531,
+            "tooling": 5707,
+            "firmware": 166
           },
           "commits": 233,
           "code_commits": 126,
@@ -9190,9 +9410,9 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18779,
-        "tests": 15071,
-        "tooling": 2630,
+        "product": 18774,
+        "tests": 15070,
+        "tooling": 2629,
         "firmware": 17
       },
       "commits": 144,
@@ -9201,10 +9421,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 165953,
-      "tests": 119045,
-      "tooling": 24605,
-      "firmware": 1816
+      "product": 169831,
+      "tests": 120260,
+      "tooling": 24701,
+      "firmware": 2130
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {

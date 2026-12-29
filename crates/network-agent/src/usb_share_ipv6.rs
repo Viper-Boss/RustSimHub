@@ -233,14 +233,31 @@ fn live_interface(path: &str) -> io::Result<bool> {
     std::path::Path::new(path).try_exists()
 }
 
-fn router_advertisements(prefix: Ipv6Addr, dns: Dns) -> io::Result<Child> {
-    let dns = match dns {
+pub(super) fn dns_option(dns: Dns) -> String {
+    match dns {
         Dns::Cloudflare => {
-            "--dhcp-option=option6:dns-server,[2606:4700:4700::1111],[2606:4700:4700::1001]"
+            "--dhcp-option=option6:dns-server,[2606:4700:4700::1111],[2606:4700:4700::1001]".into()
         }
-        Dns::Quad9 => "--dhcp-option=option6:dns-server,[2620:fe::fe],[2620:fe::9]",
-    };
-    Command::new("/usr/sbin/dnsmasq")
+        Dns::Quad9 => "--dhcp-option=option6:dns-server,[2620:fe::fe],[2620:fe::9]".into(),
+        Dns::Custom(resolvers) => {
+            // No IPv6 resolver means suppress the default advertisement.
+            // Continue announcing the route and prefix for dual-stack clients.
+            let mut arg = String::from("--dhcp-option=option6:dns-server");
+            for ip in resolvers.ipv6() {
+                arg.push_str(&format!(",[{ip}]"));
+            }
+            arg
+        }
+    }
+}
+
+fn router_advertisements(prefix: Ipv6Addr, dns: Dns) -> io::Result<Child> {
+    advertisement_command(prefix, dns).spawn()
+}
+
+pub(super) fn advertisement_command(prefix: Ipv6Addr, dns: Dns) -> Command {
+    let mut command = Command::new("/usr/sbin/dnsmasq");
+    command
         .args([
             "--keep-in-foreground",
             "--conf-file=/dev/null",
@@ -256,10 +273,10 @@ fn router_advertisements(prefix: Ipv6Addr, dns: Dns) -> io::Result<Child> {
             "--ra-param=usb0,10,30",
             "--user=nobody",
             "--group=nogroup",
-            dns,
         ])
-        .arg(format!("--dhcp-range={prefix},ra-only,64,2m"))
-        .spawn()
+        .arg(dns_option(dns))
+        .arg(format!("--dhcp-range={prefix},ra-only,64,2m"));
+    command
 }
 
 #[derive(Default)]

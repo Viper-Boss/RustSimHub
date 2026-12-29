@@ -25,6 +25,8 @@ mod usb_share;
 #[cfg(target_os = "linux")]
 use rustsimhub_core::coordination;
 #[cfg(target_os = "linux")]
+mod device_badge;
+#[cfg(target_os = "linux")]
 mod device_health;
 #[cfg(target_os = "linux")]
 mod forwarding;

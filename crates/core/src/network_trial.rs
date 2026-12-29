@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Explicit saved-Wi-Fi trial. Finite NM checkpoint, no APN/WWAN/radio or settings writes.
+//! Explicit saved-Wi-Fi trial. The separate preferences API never activates a profile.
+pub mod preferences;
 pub mod provision;
 use rustsimhub_auth::{Auth, Error};
 use rustsimhub_policy::{Principal, Scope};

@@ -1,4 +1,5 @@
 import { RustSimHubAPI } from './api-client.js';
+import { bindFeatureFinder } from './feature-finder.js';
 import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from './integration.js';
 
 (async () => {
@@ -6,6 +7,22 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
   const narrowLayout = matchMedia('(max-width: 760px)');
+  // Keep the actions reachable while long forms scroll. Reuse the same
+  // controls so rotating a tablet cannot duplicate a toggle or its request.
+  const stackedStatus = matchMedia('(max-width: 1720px)');
+  const bar = $('header.topbar');
+  const insights = $('.topbar-insights');
+  function placeStatus() {
+    if (!bar || !insights || !bar.parentElement) return;
+    const stacked = stackedStatus.matches;
+    if (stacked === (bar.nextElementSibling === insights)) return;
+    const focused = insights.contains(document.activeElement) ? document.activeElement : null;
+    if (stacked) bar.after(insights);
+    else bar.insertBefore(insights, $('.topbar-right', bar));
+    focused?.focus({preventScroll:true});
+  }
+  placeStatus();
+  stackedStatus.addEventListener?.('change', placeStatus);
   const icon = (name, cls = '') => `<svg class="i ${cls}" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 
   const messages = [], calls = [], wifiNetworks = [];
@@ -18,17 +35,45 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     return String(value).replace(/[&<>'"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', "'": '&#39;', '"': '&quot;' }[c]));
   }
 
-  function toast(message, type = 'success') {
+  // The newest result replaces the previous one in the same channel.
+  // Unrelated warnings keep their own lifetime and dismissal control.
+  const notices = new Map();
+  function toast(message, type = 'success', channel = type + ':' + message) {
+    toast.dismiss(channel);
     const container = $('#toastContainer');
-    const item = document.createElement('div');
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.title = '关闭提示';
     item.className = 'toast';
-    item.innerHTML = `${icon(type === 'success' ? 'check' : 'shield')}<span>${escapeHtml(message)}</span>`;
+    item.innerHTML = `${icon(type === 'success' ? 'check' : 'shield')}<span></span>`;
+    $('span',item).textContent = message;
+    let timeout;
+    const remove = () => {
+      clearTimeout(timeout);
+      if (notices.get(channel) === remove) notices.delete(channel);
+      item.remove();
+    };
+    notices.set(channel, remove);
     container.appendChild(item);
-    const close = () => { item.classList.add('removing'); setTimeout(() => item.remove(), 260); };
-    // Long messages stay long enough to be read. A tap closes any of them.
-    setTimeout(close, Math.min(12000, Math.max(3200, 1500 + String(message).length * 120)));
-    item.addEventListener('click', close);
+    const delay = Math.min(12000, Math.max(3200, 1500 + String(message).length * 120));
+    const schedule = () => {
+      clearTimeout(timeout);
+      timeout = setTimeout(() => {
+        item.classList.add('removing');
+        timeout = setTimeout(remove, 260);
+      }, delay);
+    };
+    item.addEventListener('focus', () => {
+      clearTimeout(timeout);
+      item.classList.remove('removing');
+    });
+    item.addEventListener('blur', schedule);
+    item.addEventListener('click', remove);
+    schedule();
   }
+  toast.dismiss = channel => notices.get(channel)?.();
+  toast.clear = () => { for (const remove of notices.values()) remove(); };
+  window.addEventListener('pagehide', toast.clear);
 
   // The on-screen keyboard covers the page without resizing it. Its height is
   // passed on so that dialogs and messages stay above it.
@@ -245,6 +290,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (page !== 'messages') $('#messagesWorkspace').classList.remove('show-detail');
     if (refresh) integration.onPage(page);
     if (page === 'phone' && !$('#phoneActivity').hidden) integration.revealCallControls();
+    finder.arrive(page);
   }
 
   // An anchor pointing to the current route produces no hashchange.
@@ -320,7 +366,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
-    if (id === 'mobileDataModal') overlay.dispatchEvent(new Event('dismiss'));
+    if (id === 'mobileDataModal' || id === 'finderModal') overlay.dispatchEvent(new Event('dismiss'));
     if (id === 'composeModal') composerGeneration++;
     if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
@@ -374,7 +420,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       keepTabWithin(e, sidebar);
       return;
     }
-    if (e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.defaultPrevented || e.isComposing || (e.key === 'Enter' && e.repeat) ||
+        e.target.closest('input, textarea, select, [contenteditable="true"]') || e.ctrlKey || e.metaKey || e.altKey) return;
     if (!$('#page-phone').classList.contains('active')) return;
     if (/^[0-9ABCD*#+]$/i.test(e.key)) { e.preventDefault(); pressDialKey(e.key.toUpperCase()); }
     else if (e.key === 'Backspace') { e.preventDefault(); $('#c-ph-back').click(); }
@@ -600,6 +647,10 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (link.hash === location.hash) closeSidebar(true);
   });
 
+  const finder = bindFeatureFinder({
+    available: () => integration.real && !topOverlay() && !document.querySelector('dialog[open]'),
+    openModal, closeModal, closeSidebar, icon
+  });
   function renderEventsSafe(){ integration.renderEvents(); }
   renderMessages(); renderCalls(); renderWifi(); renderEventsSafe(); navigate();
   await integration.init();

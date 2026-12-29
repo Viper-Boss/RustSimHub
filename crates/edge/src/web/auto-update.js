@@ -21,7 +21,9 @@ function valid(value) {
   return PHASES.includes(value?.phase) && count(value.done) && count(value.total) &&
     (value.epoch === null || count(value.epoch)) &&
     (value.settings === null || ['auto','beta','p2p'].every(key => typeof value.settings?.[key] === 'boolean')) &&
-    (value.phase !== 'ready' || (value.epoch > 0 && HASH.test(value.manifest_sha256)));
+    (value.phase !== 'ready' || (value.epoch > 0 && typeof value.manifest_sha256 === 'string' &&
+      HASH.test(value.manifest_sha256) && count(value.schema_min) && count(value.schema_max) &&
+      value.schema_max >= value.schema_min && value.total > 0 && value.done <= value.total));
 }
 
 function describe(status) {
@@ -36,7 +38,7 @@ function describe(status) {
   if (!status.wifi) return '连接 Wi-Fi 后检查更新，不会使用蜂窝流量。';
   if (status.failed) return '暂时连不上更新来源，稍后会自动重试。';
   if (status.preview_only) return `没有新的正式版。测试版 ${firmwareNumber(status.preview_only)} 可在设置中选择接收。`;
-  return status.checked ? '已是最新版本。' : '开机后会自动检查更新。';
+  return status.checked ? '当前发布渠道已是最新版本。' : '开机后会自动检查更新。';
 }
 
 /** An owner can arm one installation for this visible session only. */
@@ -52,6 +54,7 @@ export class AutoUpdate {
     this.options = find('-options');
     this.title = find('-title');
     this.state = find('-state');
+    this.meter = document.querySelector?.('#firmwareModal #firmwareDownload');
     this.installButton = find('-install');
     // A cached pre-upgrade page only supports manual installation.
     this.once = find('-once') || {};
@@ -108,6 +111,15 @@ export class AutoUpdate {
     this.once.disabled = !visible || this.working || this.installer.waiting() ||
       !status.settings?.auto || !count(status.current) || !status.current;
     this.panel.hidden = this.options.hidden = !visible;
+    if (this.meter) {
+      this.meter.hidden = !visible || this.installer.waiting() || status.phase !== 'downloading';
+      if (!this.meter.hidden && status.total > 0) {
+        this.meter.max = status.total;
+        this.meter.value = Math.min(status.done, status.total);
+      } else {
+        this.meter.removeAttribute('value');
+      }
+    }
     const installing = visible && this.installer.waiting();
     const downloading = visible && ['downloading', 'verifying'].includes(status.phase);
     const blocked = visible && status.phase === 'ready' && this.alreadyAttempted();
@@ -122,15 +134,17 @@ export class AutoUpdate {
       ring.classList.toggle('ready', ready);
       arc.setAttribute('stroke-dasharray', `${(installing ? 0.3 : part) * LENGTH} ${LENGTH}`);
     }
-    const percent = status.total ? Math.floor(status.done / status.total * 100) : 0;
-    const label = installing ? '正在安装更新' : downloading ? `正在下载更新 ${percent}%` : `更新到固件 ${firmwareNumber(status.epoch)}`;
+    const percent = status.total ? Math.min(100, Math.floor(status.done / status.total * 100)) : null;
+    const label = installing ? '正在核对安装进度' : status.phase === 'verifying' ? '正在验证签名'
+      : downloading ? '正在下载更新' + (percent === null ? '' : ' ' + percent + '%') : `更新到固件 ${firmwareNumber(status.epoch)}`;
     for (const badge of this.badges) {
       badge.label.textContent = ready ? '更新' : '';
       badge.button.setAttribute('aria-label', label);
       badge.button.setAttribute('title', label);
     }
-    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '自动更新' : '固件 ' + firmwareNumber(status.epoch);
-    this.state.textContent = installing ? '正在安装，网页可能暂时断开。' :
+    this.title.textContent = ['idle','checking'].includes(status.phase) || !status.epoch ? '在线更新' : '固件 ' + firmwareNumber(status.epoch);
+    this.state.textContent = installing ? (this.installer.receipt?.phase === 'running' || !this.installer.pending && !this.installer.receipt
+      ? '正在安装，网页可能暂时断开。' : '已提交更新，请在下方查看设备回执。') :
       blocked ? (this.installer.receipt?.phase === 'restored' ? '已回退到原版本，请等待更高版本。' : '此版本已处理，请检查更新。') :
       this.message || describe(status);
     this.installButton.hidden = !ready;
@@ -169,20 +183,20 @@ export class AutoUpdate {
     const generation = this.generation;
     this.cancel(this.timer);
     if (!this.token() || this.working) return;
+    const seq = (this.sequence ?? 0) + 1;
     try {
       if (!this.document.hidden) {
-        const seq = (this.sequence ?? 0) + 1;
         await this.call({action: 'status'});
         if (generation !== this.generation || seq !== this.sequence) return;
         this.render();
         if (this.arm && this.status.epoch && !this.arm.epoch) this.arm.epoch = this.status.epoch;
         if (this.arm && !this.document.hidden && !this.working && !this.installer.waiting() &&
             this.status.phase === 'ready' && this.status.wifi === true && !this.alreadyAttempted()) {
-          return this.install();
+          return this.install(true);
         }
       }
     } catch (error) {
-      if (generation !== this.generation) return;
+      if (generation !== this.generation || seq !== this.sequence) return;
       // Only the owner can update. Anything else may be a restart: keep trying.
       if ([401, 403, 404].includes(error?.httpStatus)) {
         this.status = null;
@@ -220,17 +234,23 @@ export class AutoUpdate {
     return this.act({action: 'settings', settings});
   }
 
-  async install() {
+  async install(automatic = false) {
     if (this.working || !this.token() || this.installer.waiting() ||
         this.status?.phase !== 'ready' || this.alreadyAttempted()) return;
     const generation = this.generation;
     const {epoch, manifest_sha256, schema_min, schema_max} = this.status;
+    const owner = this.token();
+    // The read-only capacity query may outlive this foreground session.
+    // Check the original intent again just before creating the request.
+    const stillAllowed = () => generation === this.generation && this.token() === owner &&
+      this.status?.phase === 'ready' && this.status.manifest_sha256 === manifest_sha256 &&
+      this.status.epoch === epoch && (!automatic || (!this.document.hidden && this.status.wifi === true));
     this.arm = null;
     this.working = true;
     this.message = '';
     this.render();
     try {
-      await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max, size:this.status.total});
+      await this.installer.installDownloaded({epoch, manifest_sha256, schema_min, schema_max, size:this.status.total}, stillAllowed);
       if (generation === this.generation && !this.installer.waiting()) {
         this.message = this.installer.message || this.installer.installStatus || '未提交安装，请核对设备状态。';
       }

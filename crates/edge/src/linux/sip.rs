@@ -1,5 +1,6 @@
 //! Standalone WLAN SIP gateway. A single event loop serialises election of
 //! the answering extension. Cellular ownership is always decided by Core.
+mod info;
 mod protocol;
 mod rtp;
 #[cfg(test)]
@@ -71,9 +72,9 @@ impl Leg {
             self.branch.clone()
         };
         let ty = if body.is_empty() {
-            ""
+            String::new()
         } else {
-            "Content-Type: application/sdp\r\n"
+            format!("{}Content-Type: application/sdp\r\n", info::ALLOW)
         };
         let reason = if method == "CANCEL" {
             "Reason: SIP;cause=200;text=\"Call completed elsewhere\"\r\n"
@@ -105,6 +106,7 @@ struct Call {
     audio: Option<Audio>,
     media: Option<JoinHandle<Option<()>>>,
     digits: mpsc::Receiver<char>,
+    keys: info::Keys,
     start: Instant,
     retry: Instant,
     wait: u64,
@@ -129,6 +131,7 @@ impl Call {
             audio: None,
             media: None,
             digits: mpsc::channel(1).1,
+            keys: info::Keys::default(),
             start,
             retry: start + Duration::from_millis(500),
             wait: 500,
@@ -154,6 +157,31 @@ struct Cleanup {
     interval: u64,
     until: Instant,
 }
+#[derive(Clone, Copy)]
+struct Routes {
+    ring: u8,
+    outbound: u8,
+}
+impl Routes {
+    fn read(value: &Value, count: usize) -> Option<Self> {
+        if !(1..=3).contains(&count) {
+            return None;
+        }
+        let mask = |key: &str| {
+            value[key]
+                .as_u64()
+                .filter(|n| *n < (1 << count))
+                .map(|n| n as u8)
+        };
+        Some(Self {
+            ring: mask("ring")?,
+            outbound: mask("outbound")?,
+        })
+    }
+    fn allowed(mask: u8, extension: u16) -> bool {
+        (201..=203).contains(&extension) && mask & (1 << (extension - 201)) != 0
+    }
+}
 struct Server {
     app: App,
     sock: UdpSocket,
@@ -161,6 +189,7 @@ struct Server {
     mask: u32,
     generation: String,
     passwords: Vec<String>,
+    routes: Routes,
     phones: HashMap<u16, Registration>,
     challenges: HashMap<(SocketAddr, u16), Challenge>,
     cache: VecDeque<Cached>,
@@ -190,7 +219,15 @@ fn command(
     }
 }
 fn key(p: &Packet) -> String {
-    format!("{}\n{}\n{}\n{}\n{}", p.method, p.seq, p.id, p.from, p.via)
+    let target = if p.method == "INFO" {
+        p.to.as_str()
+    } else {
+        ""
+    };
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{target}",
+        p.method, p.seq, p.id, p.from, p.via
+    )
 }
 impl Server {
     fn new(app: App, sock: UdpSocket, mask: u32, config: Value) -> Option<Self> {
@@ -201,6 +238,7 @@ impl Server {
             sock,
             mask,
             generation: config["generation"].as_str()?.into(),
+            routes: Routes::read(&config, passwords.len())?,
             passwords,
             phones: HashMap::new(),
             challenges: HashMap::new(),
@@ -277,15 +315,11 @@ impl Server {
             return;
         }
         if p.method == "OPTIONS" {
-            self.send(
-                p.peer,
-                &p.reply(
-                    "200 OK",
-                    "Allow: INVITE, ACK, CANCEL, BYE, REGISTER, OPTIONS\r\n",
-                    "",
-                ),
-            )
-            .await;
+            self.send(p.peer, &p.reply("200 OK", info::ALLOW, "")).await;
+            return;
+        }
+        if p.method == "INFO" {
+            self.info(&p).await;
             return;
         }
         if matches!(p.method.as_str(), "ACK" | "BYE" | "CANCEL") {
@@ -378,6 +412,7 @@ impl Server {
             .phones
             .get(&x)
             .is_some_and(|r| r.peer == p.peer && r.until > Instant::now())
+            || !Routes::allowed(self.routes.outbound, x)
             || param(&p.from, "tag").is_none()
             || param(&p.to, "tag").is_some()
         {
@@ -431,6 +466,14 @@ impl Server {
     }
 
     async fn ring(&mut self, id: &str, caller: &str) {
+        if !self
+            .phones
+            .keys()
+            .any(|&ext| Routes::allowed(self.routes.ring, ext))
+        {
+            // Do not occupy a call or expose the caller to muted extensions.
+            return;
+        }
         let Some(sock) = self.media_socket() else {
             return;
         };
@@ -445,6 +488,9 @@ impl Server {
                 caller
             };
         for (&ext, r) in &self.phones {
+            if !Routes::allowed(self.routes.ring, ext) {
+                continue;
+            }
             let mut leg = Leg {
                 ext,
                 peer: r.peer,
@@ -587,8 +633,9 @@ impl Server {
             let answer = p.reply(
                 "200 OK",
                 &format!(
-                    "Contact: <sip:sim@{}>\r\nContent-Type: application/sdp\r\n",
-                    self.addr
+                    "Contact: <sip:sim@{}>\r\n{}Content-Type: application/sdp\r\n",
+                    self.addr,
+                    info::ALLOW
                 ),
                 &body,
             );
@@ -652,6 +699,45 @@ impl Server {
         }
         self.call = Some(c)
     }
+    // Core replaces the private generation on account edits. Accept the
+    // replacement only while idle, and keep a registration only when that
+    // exact extension still has the same credentials.
+    fn replace_accounts(&mut self, config: &Value) -> Option<()> {
+        if self.call.is_some() || config.get("live").is_some() {
+            return None;
+        }
+        let generation = config["generation"].as_str()?;
+        let hex = |s: &str, len| {
+            s.len() == len
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if !hex(generation, 32) || generation == self.generation {
+            return None;
+        }
+        let raw = config["passwords"].as_array()?;
+        let routes = Routes::read(config, raw.len())?;
+        let passwords = raw
+            .iter()
+            .map(|v| v.as_str().filter(|s| hex(s, 24)).map(str::to_owned))
+            .collect::<Option<Vec<_>>>()?;
+        self.phones.retain(|ext, _| {
+            let i = usize::from(ext.saturating_sub(201));
+            (201..=203).contains(ext)
+                && self
+                    .passwords
+                    .get(i)
+                    .is_some_and(|old| passwords.get(i) == Some(old))
+        });
+        self.challenges.clear();
+        self.cache.clear();
+        self.passwords = passwords;
+        self.generation = generation.to_owned();
+        self.routes = routes;
+        self.last_ok = Instant::now();
+        Some(())
+    }
+
     async fn tick(&mut self) -> bool {
         let now = Instant::now();
         self.cleanup.retain(|r| r.until > now);
@@ -673,15 +759,22 @@ impl Server {
             .call
             .as_ref()
             .map_or((0, ""), |c| (c.ext(), c.id.as_str()));
-        let Some(status) = self.rpc(ext, "poll", id, "").await else {
+        let Some(status) = self.rpc(ext, "poll", id, "lines-v1").await else {
             return self.last_ok.elapsed() < Duration::from_secs(2);
         };
         if status["unknown"] == true {
             return self.call.is_none() || self.last_ok.elapsed() < Duration::from_secs(3);
         }
+        if status.get("generation").is_some() {
+            return self.replace_accounts(&status).is_some();
+        }
         if !status["live"].is_array() {
             return false;
         }
+        let Some(routes) = Routes::read(&status, self.passwords.len()) else {
+            return false;
+        };
+        self.routes = routes;
         self.last_ok = Instant::now();
         if let Some(c) = self.call.take() {
             self.step(c, &status).await
@@ -714,8 +807,16 @@ impl Server {
                     if !self.tick().await{break}
                 }
                 d=async{match self.call.as_mut().filter(|c|c.media.is_some()){Some(c)=>c.digits.recv().await,None=>std::future::pending().await}}=>{
-                    if let (Some(ch),Some(c))=(d,&self.call){let _=self.rpc(c.ext(),"digit",&c.id,&ch.to_string()).await;}
-                    else{break}
+                    if let (Some(ch),Some(c))=(d,&mut self.call) {
+                        if c.accept_rtp_key() {
+                            let (ext,id)=(c.ext(),c.id.clone());
+                            let _=self.rpc(ext,"digit",&id,&ch.to_string()).await;
+                        }
+                    } else if let Some(c)=self.call.take() {
+                        // PCM ending independently must release only this call. Keep
+                        // registrations, pending BYEs and late-answer handling alive.
+                        self.close(c,true,true).await;
+                    }
                 }
                 result=self.sock.recv_from(&mut buf)=>{
                     let Ok((n,peer))=result else{break};
@@ -733,7 +834,8 @@ impl Server {
 pub(super) async fn serve(app: App) {
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let Some(config) = airsim::ask(&app, command("", "", 0, 0, "poll", "", "")).await else {
+        let Some(config) = airsim::ask(&app, command("", "", 0, 0, "poll", "", "lines-v1")).await
+        else {
             continue;
         };
         if config["disabled"] == true {

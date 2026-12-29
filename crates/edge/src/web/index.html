@@ -261,8 +261,21 @@
   <h2 id="usb-share-heading">USB 供网</h2>
   <p>把棒子的 Wi-Fi 连接通过 USB 共享给 OECT。OECT 的 USB 网卡将 IPv4 和 IPv6 都设为自动获取。</p>
   <dl class="network-grid"><dt>上游</dt><dd>仅 Wi-Fi</dd><dt>IPv4 网关</dt><dd>10.55.0.2</dd><dt>IPv6 供网</dt><dd id="usb-share-ipv6">—</dd></dl>
-  <label for="usb-share-dns">下发 DNS</label>
-  <select id="usb-share-dns" disabled><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option></select>
+  <div class="usb-dns">
+    <label class="field-label" for="usb-share-dns">下发给 USB 设备的 DNS</label>
+    <select id="usb-share-dns" aria-describedby="usb-dns-hint" disabled><option value="" disabled selected>等待读取设备</option><option value="cloudflare">Cloudflare · 1.1.1.1</option><option value="quad9">Quad9 · 9.9.9.9</option><option value="custom" id="usb-dns-custom" disabled>自定义 DNS</option></select>
+    <div id="usb-dns-fields" hidden>
+      <label>主 IPv4<input id="usb-dns-primary" type="text" maxlength="15" placeholder="例如 192.168.1.1" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+      <label>备用 IPv4<input id="usb-dns-secondary" type="text" maxlength="15" placeholder="选填" inputmode="decimal" autocomplete="off" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+      <label>主 IPv6<input id="usb-dns-primary6" type="text" maxlength="39" placeholder="选填" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+      <label>备用 IPv6<input id="usb-dns-secondary6" type="text" maxlength="39" placeholder="选填" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="usb-dns-hint" disabled></label>
+    </div>
+    <p id="usb-dns-hint" aria-live="polite"></p>
+    <div class="actions" id="usb-dns-actions" hidden>
+      <button type="button" class="button primary" id="usb-dns-save" disabled>保存 DNS</button>
+      <button type="button" class="button secondary" id="usb-dns-cancel" disabled>取消修改</button>
+    </div>
+  </div>
   <div class="actions">
    <button type="button" id="usb-share-toggle" aria-describedby="usb-share-state" disabled>供网状态待确认</button><button type="button" class="button secondary" id="usb-share-stop" hidden>直接关闭供网</button>
    <button type="button" id="usb-share-read">刷新状态</button>

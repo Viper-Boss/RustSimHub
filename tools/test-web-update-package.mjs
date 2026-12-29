@@ -595,3 +595,15 @@ console.log('PASS: a package downloaded by the device installs with one click an
   assert.equal(state.calls.length,0);
 }
 console.log('PASS: an owner session change cancels the pending click.');
+
+{
+  const {panel,state,storage,element} = fixture();
+  let visible = true;
+  const install = panel.installDownloaded({epoch:123,manifest_sha256:manifest,schema_min:6,schema_max:6}, () => visible);
+  visible = false;
+  await install;
+  assert.equal(state.calls.length,0);
+  assert.equal(storage.records.size,0);
+  assert.match(element('-state').textContent,/未提交自动安装/);
+}
+console.log('PASS: leaving the foreground while checking space cannot create a request.');

@@ -111,6 +111,18 @@ ctl() {
         self.assertEqual(status.stat().st_mode & 0o777, 0o644)
         return json.loads(status.read_text())
 
+    @unittest.skipUnless(os.name == "posix", "requires directory flock")
+    def test_update_window_skips_sample_then_resumes(self):
+        import fcntl
+        fd = os.open(self.run_dir, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            self.shell("sample")
+            self.assertFalse((self.run_dir / "status.json").exists())
+        finally:
+            os.close(fd)
+        self.assertEqual(self.sample()["boot"], "ok")
+
     def test_modem_journal_is_filtered_and_deduplicated(self):
         (self.root/"radio").write_text("""
 [   11.678] remoteproc remoteproc1: remote processor 4080000.remoteproc is now up

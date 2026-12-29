@@ -200,3 +200,43 @@ for (const reason of ['owner','reset','cancel','version','beta','wifi','error'])
   assert.equal(state.installs.length,0,reason);
 }
 console.log('PASS: changed session, release, settings, cancellation, errors and non-Wi-Fi cannot trigger an armed install.');
+
+{
+  const {panel,state,document,get} = fixture(downloading);
+  await wait();
+  get('-once').checked=true;
+  get('-once').onchange();
+  await wait();
+  let permitted;
+  panel.installer.installDownloaded = async (file,check) => {
+    assert.equal(check(),true);
+    document.hidden=true;
+    permitted=check();
+  };
+  state.status = {...ready,done:0}; // older firmware reports progress only while transferring
+  await panel.poll();
+  assert.equal(permitted,false);
+  assert.equal(get('-once').checked,false);
+}
+{
+  const {panel,get} = fixture(downloading);
+  await wait();
+  let next;
+  panel.fetch = () => new Promise(resolve => {next=resolve;});
+  const stale = panel.poll();
+  const old = next;
+  const fresh = panel.poll();
+  next({ok:true,json:async()=>ready});
+  await fresh;
+  old({ok:false,status:403});
+  await stale;
+  assert.equal(get('-install').hidden,false,'late error cannot overwrite a newer status');
+}
+for(const invalid of [{done:ready.total+1},{total:0},{schema_min:8},{schema_max:null},{manifest_sha256:[manifest]}]){
+  const {panel,get,state}=fixture({...ready,...invalid});
+  await wait();
+  assert.equal(get('').hidden,true);
+  await panel.install();
+  assert.equal(state.installs.length,0);
+}
+console.log('PASS: foreground is checked again after preflight, late errors and malformed ready reports cannot control installation.');
