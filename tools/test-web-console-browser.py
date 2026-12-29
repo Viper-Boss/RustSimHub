@@ -2308,7 +2308,7 @@ def verify_firmware_panel(page, width):
     page.keyboard.press('Escape')
 
 
-def verify_workspace(browser):
+def verify_workspace(browser, desk_only=False):
     widths=tuple(map(int,os.getenv("RSH_WORKSPACE_WIDTHS","320,390,960,1440,1536,2400").split(",")))
     topbar_only = os.getenv('RSH_TOPBAR_ONLY') == '1'
     for width in widths:
@@ -2333,6 +2333,17 @@ def verify_workspace(browser):
                           'violet' if width in [390,1440] else 'porcelain')
             verify_device_badge(page,width)
             assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            ctx.close()
+            continue
+        if desk_only or os.getenv('RSH_DESK_ONLY') == '1':
+            from communications_browser import verify_communications
+            page.locator('#loginUsername').fill('fixture-owner')
+            page.locator('#loginPassword').fill('fixture-password')
+            page.locator('#passwordLogin').click()
+            page.locator('#page-overview.active .device-hero').wait_for()
+            verify_communications(page, width)
+            assert not errors and not page.evaluate('window.cspErrors'), (width,errors)
+            print('communications',width,'ok',flush=True)
             ctx.close()
             continue
         if os.getenv('RSH_FIND_ONLY') == '1':
@@ -3426,6 +3437,8 @@ with sync_playwright() as p:
     try:
         if os.getenv('RSH_MOBILE_ONLY')!='1':
             verify_workspace(browser)
+            if all(os.getenv(key) != '1' for key in ('RSH_DESK_ONLY','RSH_WORKSPACE_ONLY','RSH_TOPBAR_ONLY')):
+                verify_workspace(browser, desk_only=True)
         if os.getenv('RSH_WORKSPACE_ONLY')!='1' and os.getenv('RSH_TOPBAR_ONLY')!='1':
             verify_mobile(browser)
         for width in ([] if os.getenv("RSH_WORKSPACE_ONLY") == "1" or '1' in (os.getenv('RSH_TOPBAR_ONLY'),os.getenv('RSH_MOBILE_ONLY')) else [320,390,960,1440]):

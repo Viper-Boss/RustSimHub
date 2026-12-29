@@ -854,6 +854,10 @@ pub enum AuthCommand {
         after: Option<rustsimhub_domain::InboxCursor>,
         limit: usize,
     },
+    SmsSearch {
+        token: String,
+        query: rustsimhub_domain::sms_search::SmsQuery,
+    },
     InboxRecent {
         token: String,
         before: Option<rustsimhub_domain::InboxCursor>,
@@ -966,6 +970,11 @@ pub enum AuthCommand {
         token: String,
         through: rustsimhub_domain::InboxCursor,
         expected: usize,
+    },
+    CallNumbers {
+        token: String,
+        db_epoch: String,
+        records: Vec<rustsimhub_domain::CallReference>,
     },
     CallDetail {
         token: String,
@@ -1994,6 +2003,23 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::CallNumbers {
+            token,
+            db_epoch,
+            records,
+        } => {
+            if !lowercase_hex(token, 64)
+                || !canonical_uuid(db_epoch)
+                || !(1..=16).contains(&records.len())
+                || records.iter().enumerate().any(|(i, r)| {
+                    !canonical_uuid(&r.id)
+                        || !(1..=i64::MAX as u64).contains(&r.line.0)
+                        || records[..i].iter().any(|old| old.id == r.id)
+                })
+            {
+                return Err(invalid());
+            }
+        }
         AuthCommand::CallDetail { token, call_id } => {
             if token.len() != 64 || call_id.len() != 36 {
                 return Err(invalid());
@@ -2346,6 +2372,21 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 || confirmation
                     .as_ref()
                     .is_some_and(|code| !lowercase_hex(code, 32))
+            {
+                return Err(invalid());
+            }
+        }
+        AuthCommand::SmsSearch { token, query } => {
+            if !lowercase_hex(token, 64)
+                || !query.valid()
+                || query
+                    .before
+                    .as_ref()
+                    .is_some_and(|c| !canonical_uuid(&c.db_epoch) || !canonical_generation(&c.seq))
+                || query
+                    .visibility_seq
+                    .as_deref()
+                    .is_some_and(|seq| !canonical_generation(seq))
             {
                 return Err(invalid());
             }
@@ -2781,6 +2822,71 @@ mod tests {
             bad["command"][field] = value;
             assert!(parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
         }
+    }
+    #[test]
+    fn call_number_lookup_rejects_ambiguous_batches() {
+        use serde_json::json;
+        let id = "11111111-1111-4111-8111-111111111111";
+        let row = json!({"id": id, "line":1});
+        let parses = |records: serde_json::Value| {
+            let data = json!({"protocol":2,"id":"numbers","command":{
+                "op":"call_numbers","token":"a".repeat(64),"db_epoch":id,"records":records}});
+            super::parse_auth_request(&serde_json::to_vec(&data).unwrap()).is_ok()
+        };
+        assert!(parses(json!([row])));
+        assert!(!parses(json!([])));
+        assert!(!parses(json!([row, row])));
+        assert!(!parses(json!([{"id":id,"line":0}])));
+        assert!(!parses(json!([{"id":id,"line":1,"hidden":true}])));
+        let mut batch: Vec<_> = (0..16)
+            .map(|i| json!({"id":format!("11111111-1111-4111-8111-{i:012}"),"line":1}))
+            .collect();
+        assert!(parses(json!(batch)));
+        batch.push(row);
+        assert!(!parses(json!(batch)));
+    }
+
+    #[test]
+    fn sms_search_bounds_and_pairs_cursors_without_accepting_private_identifiers() {
+        use serde_json::json;
+        let valid = json!({"protocol":2,"id":"search","command":{
+            "op":"sms_search","token":"b".repeat(64),"query":{"term":"还款🚀".repeat(21),"field":"any"}
+        }});
+        let parses = |v: &serde_json::Value| {
+            super::parse_auth_request(&serde_json::to_vec(v).unwrap()).is_ok()
+        };
+        assert!(parses(&valid));
+        let cursor = json!({"seq":"9","db_epoch":"11111111-1111-4111-8111-111111111111"});
+        let mut next = valid.clone();
+        next["command"]["query"]["before"] = cursor.clone();
+        next["command"]["query"]["visibility_seq"] = json!("0");
+        next["command"]["query"]["current_line"] = json!(3);
+        assert!(parses(&next));
+        for (key, value) in [
+            ("term", json!(" ")),
+            ("term", json!("a\nb")),
+            ("term", json!("界".repeat(65))),
+            ("field", json!("all")),
+            ("current_line", json!(0)),
+            ("current_line", json!(-1)),
+            ("before", cursor),
+            ("visibility_seq", json!("1")),
+            ("sim_fingerprint", json!("a")),
+            ("include_deleted", json!(true)),
+            ("limit", json!(99)),
+            ("pattern", json!(".*")),
+        ] {
+            let mut bad = valid.clone();
+            bad["command"]["query"][key] = value;
+            assert!(!parses(&bad));
+        }
+        for seq in ["0", "01", "-1", "9223372036854775808"] {
+            let mut bad = next.clone();
+            bad["command"]["query"]["before"]["seq"] = json!(seq);
+            assert!(!parses(&bad));
+        }
+        next["command"]["token"] = json!("Z".repeat(64));
+        assert!(!parses(&next));
     }
     #[test]
     fn sms_management_is_bounded_and_cannot_override_owner_or_modem_actions() {

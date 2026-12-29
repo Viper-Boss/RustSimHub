@@ -114,6 +114,14 @@ async fn console_distinguishes_auth_contention_from_a_rejected_session() {
             AuthCommand::CallHistoryStatus {
                 token: token.clone(),
             },
+            AuthCommand::CallNumbers {
+                token: token.clone(),
+                db_epoch: "11111111-1111-4111-8111-111111111111".into(),
+                records: vec![rustsimhub_domain::CallReference {
+                    id: "11111111-1111-4111-8111-111111111111".into(),
+                    line: rustsimhub_domain::LineEpoch(1),
+                }],
+            },
             AuthCommand::DeleteCallHistory {
                 token: token.clone(),
                 call_ids: vec!["11111111-1111-4111-8111-111111111111".into()],
@@ -424,6 +432,30 @@ async fn sms_trash_round_trip_preserves_identity_and_rejects_unsigned_mutation()
         .await["error"],
         "denied"
     );
+    let search = |token, line| AuthCommand::SmsSearch {
+        token,
+        query: rustsimhub_domain::sms_search::SmsQuery {
+            field: rustsimhub_domain::sms_search::SmsField::Any,
+            term: "BoDy".into(),
+            current_line: Some(line),
+            before: None,
+            visibility_seq: None,
+        },
+    };
+    let page = round_trip(search(token.clone(), line), auth.clone()).await;
+    assert_eq!(page["messages"][0]["id"], id);
+    assert_eq!(page["messages"][0]["display"]["preview"], "synthetic body");
+    assert_eq!(page["has_more"], false);
+    assert!(!page.to_string().contains("BoDy"));
+    assert_eq!(
+        round_trip(search("0".repeat(64), line), auth.clone()).await["error"],
+        "denied"
+    );
+    let stale = rustsimhub_domain::LineEpoch(line.0 + 1);
+    assert_eq!(
+        round_trip(search(token.clone(), stale), auth.clone()).await["error"],
+        "records_changed"
+    );
     let result = round_trip(
         AuthCommand::DeleteSms {
             token: token.clone(),
@@ -445,6 +477,10 @@ async fn sms_trash_round_trip_preserves_identity_and_rejects_unsigned_mutation()
     .await;
     assert_eq!(recent["messages"], serde_json::json!([]));
     assert_eq!(recent["total"], 0, "deleted rows leave the count");
+    assert_eq!(
+        round_trip(search(token.clone(), line), auth.clone()).await["messages"],
+        serde_json::json!([])
+    );
     assert_eq!(
         round_trip(
             AuthCommand::Inbox {

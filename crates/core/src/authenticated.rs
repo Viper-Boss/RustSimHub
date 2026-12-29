@@ -198,6 +198,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             let mut page = serde_json::to_value(auth.calls_recent(&token, before, limit)?)
                 .map_err(|_| rustsimhub_auth::Error::InvalidInput)?;
             crate::status_led::annotate_missed(&mut page);
+            page["number_lookup_api"] = true.into();
             page
         }
         CallHistoryStatus { token } => serde_json::to_value(auth.call_history_status(&token)?)
@@ -210,6 +211,14 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             through,
             expected,
         } => json!({"changed":auth.clear_call_history(&token,through,expected)?}),
+        CallNumbers {
+            token,
+            db_epoch,
+            records,
+        } => {
+            let numbers = auth.call_numbers(&token, db_epoch.clone(), records)?;
+            json!({"db_epoch":db_epoch, "records":numbers})
+        }
         CallDetail { token, call_id } => serde_json::to_value(auth.call_detail(&token, call_id)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         CallEvents {
@@ -281,6 +290,8 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             }
             value
         }
+        SmsSearch { token, query } => serde_json::to_value(auth.sms_search(&token, query)?)
+            .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         SmsDetail { token, sms_id } => serde_json::to_value(auth.sms_detail(&token, sms_id)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         SmsManagementStatus { token } => {
@@ -522,9 +533,11 @@ pub(crate) async fn handle(
         request.command,
         AuthCommand::LineStatus { .. }
             | AuthCommand::InboxRecent { .. }
+            | AuthCommand::SmsSearch { .. }
             | AuthCommand::SmsOtpRecent { .. }
             | AuthCommand::DeletedInbox { .. }
             | AuthCommand::CallsRecent { .. }
+            | AuthCommand::CallNumbers { .. }
             | AuthCommand::CallDetail { .. }
             | AuthCommand::CallHistoryStatus { .. }
             | AuthCommand::CallStatus { .. }
@@ -533,6 +546,7 @@ pub(crate) async fn handle(
     let call_history = matches!(
         request.command,
         AuthCommand::CallHistoryStatus { .. }
+            | AuthCommand::CallNumbers { .. }
             | AuthCommand::DeleteCallHistory { .. }
             | AuthCommand::ClearCallHistory { .. }
     );
@@ -617,6 +631,7 @@ pub(crate) async fn handle(
             | AuthCommand::ForwardingHistoryArchive { .. }
             | AuthCommand::ForwardingHistoryRequest { .. }
     );
+    let sms_search = matches!(&request.command, AuthCommand::SmsSearch { .. });
     let sms_management = matches!(
         &request.command,
         AuthCommand::SmsFolderStatus { .. }
@@ -1077,7 +1092,9 @@ pub(crate) async fn handle(
         {
             json!({"ok":false,"error":"busy"})
         }
-        Err(rustsimhub_auth::Error::RecordsChanged) if sms_management || call_history => {
+        Err(rustsimhub_auth::Error::RecordsChanged)
+            if sms_management || call_history || sms_search =>
+        {
             json!({"ok":false,"error":"records_changed"})
         }
         Err(rustsimhub_auth::Error::Expired)

@@ -251,6 +251,17 @@ impl Auth {
             .clear_call_history(owner, through, expected)
             .map_err(history_mutation_error)
     }
+    pub fn call_numbers(
+        &mut self,
+        token: &str,
+        db_epoch: String,
+        records: Vec<rustsimhub_domain::CallReference>,
+    ) -> Result<Vec<rustsimhub_storage::CallNumber>> {
+        self.authorize(token, Scope::CallsRead)?;
+        self.store
+            .call_numbers(db_epoch, records)
+            .map_err(history_mutation_error)
+    }
     pub fn call_detail(
         &mut self,
         token: &str,
@@ -303,6 +314,20 @@ impl Auth {
     ) -> Result<rustsimhub_storage::RecentInboxPage> {
         self.authorize(token, Scope::SmsRead)?;
         Ok(self.store.inbox_recent(before, limit)?)
+    }
+    pub fn sms_search(
+        &mut self,
+        token: &str,
+        query: rustsimhub_domain::sms_search::SmsQuery,
+    ) -> Result<rustsimhub_storage::SmsSearchPage> {
+        self.authorize(token, Scope::SmsRead)?;
+        if query.current_line.is_some() {
+            self.authorize(token, Scope::StatusRead)?;
+        }
+        self.store.sms_search(query).map_err(|error| match error {
+            rustsimhub_storage::Error::StaleLine => Error::RecordsChanged,
+            other => history_mutation_error(other),
+        })
     }
     pub fn sms_detail(&mut self, token: &str, id: String) -> Result<rustsimhub_storage::SmsDetail> {
         self.authorize(token, Scope::SmsRead)?;

@@ -12,6 +12,10 @@ import './test-web-feature-finder.mjs';
 import './test-web-device-badge.mjs';
 import './test-web-usb-share.mjs';
 import './test-web-auto-update.mjs';
+await import('./communications-checks.mjs');
+await import('./call-library-checks.mjs');
+await import('./link-check-checks.mjs');
+await import('./compose-tools-checks.mjs');
 const source=new URL('./test-web-app-assembly.mjs',import.meta.url);
 let fixture=await readFile(source,'utf8');
 function replace(from,to){assert.equal(fixture.split(from).length,2,'fixture seam changed: '+from);fixture=fixture.replace(from,to);}

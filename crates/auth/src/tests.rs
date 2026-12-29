@@ -314,6 +314,40 @@ fn inbox_scope_and_live_revocation_protect_metadata_events_and_body() {
         })
         .unwrap();
     assert!(a.sms_detail(status.expose(), sms.id.clone()).is_err());
+    let query = |current_line| rustsimhub_domain::sms_search::SmsQuery {
+        term: "synthetic body".into(),
+        field: rustsimhub_domain::sms_search::SmsField::Body,
+        current_line,
+        before: None,
+        visibility_seq: None,
+    };
+    assert!(a.sms_search(status.expose(), query(None)).is_err());
+    let lookup = || {
+        vec![rustsimhub_domain::CallReference {
+            id: sms.id.clone(),
+            line,
+        }]
+    };
+    assert!(matches!(
+        a.call_numbers(read.expose(), "realm".into(), lookup()),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        a.call_numbers(status.expose(), "realm".into(), lookup()),
+        Err(Error::Forbidden)
+    ));
+    assert!(a.sms_search(read.expose(), query(Some(line))).is_err());
+    assert_eq!(
+        a.sms_search(read.expose(), query(None)).unwrap().messages[0].id,
+        sms.id
+    );
+    assert_eq!(
+        a.sms_search(owner.expose(), query(Some(line)))
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
     assert_eq!(
         a.sms_detail(read.expose(), sms.id.clone()).unwrap().text,
         "secret synthetic body"
@@ -322,6 +356,7 @@ fn inbox_scope_and_live_revocation_protect_metadata_events_and_body() {
         .unwrap();
     assert!(a.inbox(read.expose(), None, 32).is_err());
     assert!(a.sms_detail(read.expose(), sms.id).is_err());
+    assert!(a.sms_search(read.expose(), query(None)).is_err());
     assert!(a.inbox_events(read.expose(), None, 32).is_err());
 }
 #[test]

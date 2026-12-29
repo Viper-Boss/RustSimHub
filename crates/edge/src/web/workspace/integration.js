@@ -972,12 +972,14 @@ export class DeviceIntegration {
       this.closeModal('finderModal');
       this.deviceBadge.reset();
       this.showRinging(null);
-      $('contactName').value=$('contactTel').value='';
-      $('contactEditor').hidden=true;
-      $('editContact').setAttribute('aria-expanded','false');
-      $('favoriteContacts').replaceChildren();
+      this.book?.reset();
+      this.library?.reset();
+      this.composeTools?.reset();
+      this.linkCheck?.reset();
+      this.smsSearch?.reset();
+      this.closeModal('composeModal');
+      $('smsRecipient').value=$('smsBody').value=$('messageSearch').value='';
       $('phoneRecordTools').open = $('recordingCard').open = false;
-      $('contactRows').replaceChildren();
       $('dialRegion').hidden=true;
       $('phone-number').value='';
       this.lastCallMetaArgs=null;
@@ -1794,13 +1796,16 @@ export class DeviceIntegration {
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
     if (!document.querySelector('#page-settings.active')) void this.deviceBadge.read();
-    void this.contacts();
+    this.linkCheck?.reset();
+    this.library?.reset();
+    void this.book?.load();
 
     this.systemPrev = this.trendSelection = this.trendUptime = null;
     this.resources = [];
     this.statusIssue = '';
     this.resetSmsOtp();
     this.resetCallNumberState({ clearCache: true, bumpAuth: true });
+    this.callNumberRealm = null;
     this.inboxVisibility = this.inboxCursor = this.callsCursor = null; this.inboxTotal = this.callsTotal = null;
     this.loadingMessages = this.loadingCalls = false;
     $('moreMessages').disabled = false; $('moreMessages').textContent = '加载更多短信';
@@ -1999,15 +2004,6 @@ export class DeviceIntegration {
     return (source?'本卡 '+source+' · ':'')+(roamingStates.has(this.registration)?'漫游中，建议使用 +国家或地区区号':'跨境拨号请带 + 和区号');
   }
   setupContacts() {
-    $('editContact').onclick=()=>{
-      const editor=$('contactEditor'); editor.hidden=!editor.hidden;
-      $('editContact').setAttribute('aria-expanded',String(!editor.hidden));
-    };
-    $('saveFavorite').onclick=()=>{
-      const name=$('contactName').value.trim(),tel=$('contactTel').value.replace(/[\s()-]/g,'');
-      if(!name||name.length>24||!/^\+?[0-9]{3,31}$/.test(tel))return this.toast('请填写姓名和有效号码','info');
-      void this.contacts(rows=>[{name,tel,star:true},...rows.filter(r=>r.tel!==tel)]);
-    };
     const update=()=>{
       const hint=$('dialRegion');
       hint.textContent=this.dialRegion($('phone-number').value);
@@ -2015,43 +2011,6 @@ export class DeviceIntegration {
     };
     $('phone-number').addEventListener('input',update);
     for(const id of ['c-ph-keys','c-ph-back','dialClear'])$(id).addEventListener('click',()=>queueMicrotask(update));
-  }
-  async contacts(change) {
-    if(!this.real||!this.api.db||!this.api.pin)return;
-    const key='contacts-v1:'+this.api.pin+':'+this.browserKey(),epoch=this.viewEpoch;
-    const clean=arr=>Array.isArray(arr)?arr.filter(r=>typeof r?.name==='string'&&r.name.length<=24&&typeof r.tel==='string'&&/^\+?[0-9]{3,31}$/.test(r.tel)).slice(0,100):[];
-    const gen=this.contactsGen=(this.contactsGen||0)+1;
-    try {
-      if(change)await this.api.atomicStored(key,stored=>{
-        if(!this.current(epoch))throw Error();
-        const rows=change(clean(stored));
-        if(rows.length>100)throw Error();
-        return rows;
-      });
-      const rows=clean(await this.api.stored(key));
-      if(!this.current(epoch)||gen!==this.contactsGen)return;
-      if(change)$('contactName').value=$('contactTel').value='';
-      const favorites=$('favoriteContacts'),list=$('contactRows');
-      favorites.replaceChildren();list.replaceChildren();
-      const button=(label,action)=>{
-        const el=document.createElement('button');el.type='button';el.className='button secondary';
-        el.textContent=label;el.onclick=action;return el;
-      };
-      for(const {name,tel,star} of rows){
-        const select=()=>{
-          const input=$('phone-number');
-          if(!this.current(epoch)||input.readOnly||this.activePage!=='phone')return;
-          input.value=tel;input.dispatchEvent(new Event('input'));input.focus();
-        };
-        if(star)favorites.append(button(name,select));
-        const row=document.createElement('div'),label=document.createElement('span');
-        label.textContent=name+' · '+tel;row.append(label,button('填入',select),
-          button(star?'取消收藏':'收藏',()=>this.contacts(all=>all.map(r=>r.tel===tel?{...r,star:!r.star}:r))),
-          button('移除',()=>this.contacts(all=>all.filter(r=>r.tel!==tel))));
-        list.append(row);
-      }
-      favorites.hidden = !favorites.children.length;
-    } catch {if(this.current(epoch))this.toast('浏览器联系人不可用或已达 100 条上限','info');}
   }
   clearSystemReadings() {
     // The shell survives logout. Drop the previous session's samples before
@@ -2156,6 +2115,8 @@ export class DeviceIntegration {
 
   onPage(page) {
     if (this.activePage !== page) {
+      this.smsSearch?.reset();
+      if (this.book) this.closeModal('contactsModal');
       this.copyNotice = null;
       this.toast?.dismiss?.('clipboard');
       this.toast?.dismiss?.('mobile-status');
@@ -2221,6 +2182,7 @@ export class DeviceIntegration {
     if (this.activePage === 'network' && page !== 'network') this.wifiBook?.reset();
     if (page !== this.activePage) this.resetForwardingHealth();
     this.activePage = page;
+    if (page === 'network') this.linkCheck?.render();
     this.showRinging(this.ringing);
     if (page === 'overview') void this.readForwardingHealth(true);
     if (page === 'phone') this.hydrateCallNumbers();
@@ -2362,6 +2324,7 @@ export class DeviceIntegration {
       this.renderNetwork({available:false,reason:network.reason?.message},basic);
       failures.push('网络');
     }
+    this.linkCheck?.render({responded,basic});
     if (publishCall && call.status!=='fulfilled') failures.push('通话');
     const issue = failures.join('、');
     $('syncTime').textContent = issue ? issue+'更新失败' : `刚刚 · ${new Date().toLocaleTimeString('zh-CN', { hour:'2-digit', minute:'2-digit' })}`;
@@ -2537,6 +2500,7 @@ export class DeviceIntegration {
       rows.splice(0);
       if (sms) {
         this.inboxTotal=this.inboxCursor=this.inboxVisibility=null;
+        this.smsSearch?.invalidate('暂无短信读取权限，请检查登录状态。');
         this.resetSmsOtp();
         this.smsRead.clear();
         this.closeMessage();
@@ -2544,6 +2508,9 @@ export class DeviceIntegration {
         $('#page-overview .metric-card:first-child .metric-bottom strong').textContent='—';
       } else {
         this.callsTotal=this.callsCursor=null;
+        this.callNumberRealm=null;
+        this.resetCallNumberState({clearCache:true});
+        this.library?.reset();
         this.closeCallDetail();
         this.syncCallPaging();
       }
@@ -2618,8 +2585,11 @@ export class DeviceIntegration {
     const fresh=new Map((page[sms?'messages':'calls'] || []).map(row=>[row.id,sms?this.mapMessage(row):this.mapCall(row)]));
     let changed=false;
     for (const row of sms?this.getMessages():this.getCalls()) {
-      const next=fresh.get(row.id), field=sms?'read':'label';
-      if (next && next[field]!==row[field]) { row[field]=next[field]; changed=true; }
+      const next=fresh.get(row.id);
+      if (!next || (!sms && next.line!==row.line)) continue;
+      for (const field of sms?['read']:['label','missed','kind','connected_at','ended_at']) {
+        if (next[field]!==row[field]) { row[field]=next[field]; changed=true; }
+      }
     }
     if (changed) this.renderRecordActions();
   }
@@ -3037,6 +3007,7 @@ export class DeviceIntegration {
     if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
         this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
       this.idleCallBadge = null;
+      if (oldLine) this.smsSearch?.invalidate('SIM 状态已变化，请重新搜索。');
       this.showRinging(null);
       this.lastCallHealth = null;
       this.roaming?.syncLine?.();
@@ -3103,6 +3074,7 @@ export class DeviceIntegration {
     $('simLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
     $('simEpoch').textContent = Number.isSafeInteger(line.line) ? String(line.line) : '—';
+    this.linkCheck?.render();
     if (this.real && this.activePage === 'phone' && line.status === 'ready' &&
         (line.line !== oldLine?.line || this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) &&
         this.getCalls().some(row => row.number === '号码未知' && (row.line === null || row.line === line.line))) {
@@ -3754,7 +3726,64 @@ export class DeviceIntegration {
     const view=callView(c);
     const line=Number.isSafeInteger(c?.line) ? c.line : null;
     const cached=view.number==='号码未知'?this.callNumbers?.get(this.callNumberKey(view.id, line)):null;
-    return {id:view.id,line,number:cached || view.number,label:c.missed===true?'未接来电 · '+(c.read?'已读':'未读'):view.label,ended:view.ended,live:view.live};
+    return {id:view.id,line,kind:view.kind,missed:c.missed===true,connected_at:c.connected_at,ended_at:c.ended_at,
+      number:cached || view.number,label:c.missed===true?'未接来电 · '+(c.read?'已读':'未读'):view.label,ended:view.ended,live:view.live};
+  }
+  async lookupCallNumbers(batch, realm, active, scope) {
+    const token=this.api.token;
+    const records=batch.map(({id,line})=>({id,line}));
+    const valid=()=>active() && this.activePage==='phone' && this.callNumberRealm===realm && !this.callNumberDenied;
+    try {
+      const result=await this.api.auth({op:'call_numbers',db_epoch:realm,records});
+      if (!valid()) return;
+      if (this.api.token!==token) { this.callNumberHydrateAgain=true; return; }
+      const items=result?.records;
+      // Validate every pair before touching any row, including the line and
+      // the position. A partial or mixed reply must never assign a name.
+      if (result?.db_epoch!==realm || !Array.isArray(items) || items.length!==records.length ||
+          items.some((item,i)=>item?.id!==records[i].id || item.line!==records[i].line ||
+            typeof item.number!=='string' || item.number.length>256)) throw Error('通话记录已变化');
+      const live=new Map(this.getCalls().map(row=>[row.id,row]));
+      this.callNumbers ??= new Map();
+      let changed=false;
+      for (const item of items) {
+        const row=live.get(item.id);
+        if (!row || row.line!==item.line || row.number!=='号码未知') continue;
+        const key=this.callNumberKey(row.id,row.line);
+        this.callNumberRetryAfter.delete(key);
+        const number=item.number.trim();
+        if (number || row.ended) {
+          if (this.callNumberChecked.size>=512) this.callNumberChecked.delete(this.callNumberChecked.values().next().value);
+          this.callNumberChecked.add(key);
+        } else {
+          // A ringing call can acquire its caller ID later.
+          this.callNumberRetryAfter.set(key,Date.now()+5000);
+        }
+        if (!number) continue;
+        if (this.callNumbers.size>=512) this.callNumbers.delete(this.callNumbers.keys().next().value);
+        this.callNumbers.set(key,number);
+        row.number=number;
+        changed=true;
+      }
+      if (changed) this.renderCalls();
+    } catch (error) {
+      if (!valid()) return;
+      if (token!==this.api.token) { this.callNumberHydrateAgain=true; return; }
+      if (['denied','owner_reauthentication_required'].includes(error?.coreCode) || [401,403].includes(error?.httpStatus)) {
+        this.callNumberDenied=true;
+        this.callNumberDeniedScope=scope;
+        this.callNumbers?.clear();
+        this.callNumberChecked.clear();
+        for (const row of this.getCalls()) row.number='号码未知';
+        if (this.callDetailId) this.closeCallDetail();
+        this.renderCalls();
+        return;
+      }
+      for (const row of batch) {
+        if (this.callNumberRetryAfter.size>=512) this.callNumberRetryAfter.delete(this.callNumberRetryAfter.keys().next().value);
+        this.callNumberRetryAfter.set(this.callNumberKey(row.id,row.line),Date.now()+15_000);
+      }
+    }
   }
   hydrateCallNumbers() {
     const { linePart, scope } = this.callNumberScope();
@@ -3789,6 +3818,12 @@ export class DeviceIntegration {
     (async()=>{
       let updated=false;
       try {
+        if (this.callNumberRealm) {
+          if (batch.every(row=>smsId.test(row.id) && Number.isSafeInteger(row.line) && row.line>0)) {
+            await this.lookupCallNumbers(batch,this.callNumberRealm,active,scope);
+          }
+          return;
+        }
         for (const row of batch) {
           if (!active() || this.activePage!=='phone' || this.callNumberDenied) break;
           const key=this.callNumberKey(row.id, row.line);
@@ -3853,7 +3888,10 @@ export class DeviceIntegration {
       page.cursor?.db_epoch!==this.inboxCursor?.db_epoch;
     const syncOtp=changedFolder || page.total!==this.inboxTotal || rows[0]?.id!==list[0]?.id;
     // Drop stale detail sources and fence pending pages before rendering.
-    if (changedFolder) this.resetSmsOtp();
+    if (changedFolder) {
+      if (this.inboxVisibility != null) this.smsSearch?.invalidate();
+      this.resetSmsOtp();
+    }
     const latestIds=new Set(list.map(message=>message.id));
     const preserve=!force && rows.length>16 && list.length===16 && typeof page.visibility_seq==='string' &&
       page.visibility_seq===this.inboxVisibility && typeof page.cursor?.db_epoch==='string' &&
@@ -3916,6 +3954,13 @@ export class DeviceIntegration {
     const list = Array.isArray(page.calls) ? page.calls : [];
     const rows = this.getCalls();
     const prevRows = rows.slice(), prevCursor = this.callsCursor;
+    const realm=page.number_lookup_api===true && smsId.test(page.cursor?.db_epoch) ? page.cursor.db_epoch : null;
+    if (prevCursor && prevCursor.db_epoch!==page.cursor?.db_epoch) {
+      this.resetCallNumberState({clearCache:true});
+      if (this.callDetailId) this.closeCallDetail();
+      this.library?.reset();
+    }
+    this.callNumberRealm=realm;
     // A cursor only describes this snapshot. Keep earlier pages when the
     // first page is still the same set in the same order, updating live calls.
     const preserve = !force && rows.length>16 && list.length===16 && page.total===this.callsTotal &&
@@ -3973,7 +4018,7 @@ export class DeviceIntegration {
     header.insertAdjacentHTML('beforeend', `
       <div class="detail-person">
         <span class="avatar green" aria-hidden="true">${icon('message')}</span>
-        <div><h2>${escapeHtml(sender)}</h2><p class="detail-date">${escapeHtml(date)}</p></div>
+        <div><h2>${escapeHtml(this.book?.find(sender)?.name || sender)}</h2>${this.book?.find(sender)?`<p class="detail-number">${escapeHtml(sender)}</p>`:''}<p class="detail-date">${escapeHtml(date)}</p></div>
       </div>
       <div class="detail-actions">
         <button class="button secondary" type="button" id="message-copy-body" ${canCopy?'':'hidden'}>${icon('copy')}复制正文</button>
@@ -3983,6 +4028,12 @@ export class DeviceIntegration {
     if (canCopy) panel.querySelector('#message-copy-body')?.addEventListener('click', () => {
       void this.copyText(detail.text,'短信正文已复制');
     });
+    if (this.book && header) {
+      const extra = document.createElement('div');
+      extra.className='desk-chips detail-people';
+      header.after(extra);
+      this.book.shortcuts(extra,sender,'sms');
+    }
     this.smsManager.select(id,detail);
     $('smsSelectionActions').hidden = false;
     try {
@@ -4229,6 +4280,7 @@ export class DeviceIntegration {
     this.callDetailLine=null;
     const card=$('callDetailCard');
     if (card) card.hidden=true;
+    if (this.book) $('callPersonActions').replaceChildren();
     const out=$('callDetailOutput');
     if (out) out.textContent='';
     if (this.lastCallDetailTrigger?.isConnected) {
@@ -4247,6 +4299,7 @@ export class DeviceIntegration {
     const current=()=>this.current(epoch) && generation===this.callDetailView && this.callDetailId===id &&
       this.activePage==='phone' && this.callNumberScope().scope===detailScope;
     $('callDetailCard').hidden=false;
+    if (this.book) $('callPersonActions').replaceChildren();
     $('callDetailOutput').textContent='正在读取通话详情…';
     try {
       let reply;
@@ -4288,7 +4341,8 @@ export class DeviceIntegration {
         this.callNumberDeniedScope=null;
         this.hydrateCallNumbers();
       }
-      $('callDetailOutput').textContent=[num || '号码未知',view.label,...this.voiceDetails(reply)].join('\n');
+      $('callDetailOutput').textContent=[this.book?.find(num)?.name, num || '号码未知',view.label,...this.voiceDetails(reply)].filter(Boolean).join('\n');
+      this.book?.shortcuts($('callPersonActions'),num,'call');
       if (!current()) return;
       if (!view.ended) return;
       try {

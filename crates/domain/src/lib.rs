@@ -8,6 +8,7 @@ pub fn canonical_sim_identifier(value: &str) -> Option<String> {
         .then(|| value.to_ascii_uppercase())
 }
 mod history;
+pub mod sms_search;
 pub mod usb_dns;
 pub use history::{HistoryCursor, HistoryEntity};
 mod nas;
@@ -24,6 +25,14 @@ pub use calls::{CallAction, CallLease, CallState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineEpoch(pub u64);
+
+/// Addresses an existing, visible history row. It never authorizes a call.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallReference {
+    pub id: String,
+    pub line: LineEpoch,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {

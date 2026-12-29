@@ -636,6 +636,50 @@ async fn workspace_asset(axum::extract::Path(asset): axum::extract::Path<String>
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/sip-phones.js"),
         ),
+        "contact-data.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/contact-data.js"),
+        ),
+        "contacts.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/contacts.js"),
+        ),
+        "desk-elements.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/desk-elements.js"),
+        ),
+        "inbox-search.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/inbox-search.js"),
+        ),
+        "styles/communications.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/communications.css"),
+        ),
+        "compose-tools.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/compose-tools.js"),
+        ),
+        "styles/compose-tools.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/compose-tools.css"),
+        ),
+        "call-library.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/call-library.js"),
+        ),
+        "styles/call-library.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/call-library.css"),
+        ),
+        "link-check.js" => (
+            "text/javascript; charset=utf-8",
+            include_str!("web/workspace/link-check.js"),
+        ),
+        "styles/link-check.css" => (
+            "text/css; charset=utf-8",
+            include_str!("web/workspace/styles/link-check.css"),
+        ),
         "feature-finder.js" => (
             "text/javascript; charset=utf-8",
             include_str!("web/workspace/feature-finder.js"),

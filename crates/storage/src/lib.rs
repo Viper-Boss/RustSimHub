@@ -55,12 +55,14 @@ mod call_notifications;
 pub use call_notifications::{CallNotification, CallNotificationKind, NasMissedPage};
 mod calls;
 pub use calls::{
-    CallEvent, CallEvents, CallHistoryStatus, CallIntent, CallObservation, CallOperation, CallPage,
-    CallRequest, CallSummary, RecentCallPage,
+    CallEvent, CallEvents, CallHistoryStatus, CallIntent, CallNumber, CallObservation,
+    CallOperation, CallPage, CallRequest, CallSummary, RecentCallPage,
 };
 mod inbox;
 mod inbox_management;
+mod inbox_search;
 pub use inbox_management::{SmsFolderStatus, SmsOtpFolderStatus, SmsOtpPage, SmsVisibility};
+pub use inbox_search::SmsSearchPage;
 mod indicator;
 pub use indicator::IndicatorSnapshot;
 mod outgoing;
