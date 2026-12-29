@@ -19,6 +19,10 @@ class UsbMaintenanceTests(unittest.TestCase):
         unit = (OVERLAY / "etc/systemd/system/rustsimhub-usb-maintenance.service").read_text()
         for entry in ("BindsTo=dev-ttyGS0.device", "TTYPath=/dev/ttyGS0", "StandardInput=tty", "StandardOutput=tty"):
             self.assertIn(entry, unit)
+        # Do not mark an executor stuck on a disconnected serial port as ready.
+        for key, value in (("Type", "exec"), ("TTYReset", "no"), ("TimeoutStartSec", "15s")):
+            self.assertEqual([line for line in unit.splitlines() if line.startswith(key + "=")],
+                             [key + "=" + value])
 
     def test_no_kernel_capabilities_or_raw_network_access(self):
         units = OVERLAY / "etc/systemd/system"
@@ -96,7 +100,7 @@ assert value.strip() == b"yes"
                 for line in unit.read_text().split("[Service]")[1].split("[Install]")[0].splitlines():
                     if not line or line.startswith("#") or line.split("=", 1)[0] in (
                             "Type", "ExecStart", "StandardInput", "StandardOutput", "StandardError",
-                            "TTYPath", "TTYReset", "Restart", "RestartSec"):
+                            "TTYPath", "TTYReset", "TimeoutStartSec", "Restart", "RestartSec"):
                         continue
                     self.assertIn(line.split("=", 1)[0], {
                         "User", "Group", "NoNewPrivileges", "CapabilityBoundingSet", "AmbientCapabilities",

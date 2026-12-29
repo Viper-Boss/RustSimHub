@@ -6,13 +6,16 @@ BindsTo=dev-ttyGS0.device
 After=dev-ttyGS0.device
 
 [Service]
-Type=simple
+Type=exec
+TimeoutStartSec=15s
 ExecStart=/usr/local/libexec/rustsimhub-usb-maintenance
 StandardInput=tty
 StandardOutput=tty
 StandardError=journal
 TTYPath=/dev/ttyGS0
-TTYReset=yes
+# A disconnected gadget can block terminal reset output before exec.
+# The maintenance loop sets raw mode and disables echo itself.
+TTYReset=no
 Restart=always
 RestartSec=1s
 # The NAS relay checks UID 0 and compares stdout with this character device.
