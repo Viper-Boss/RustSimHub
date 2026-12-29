@@ -533,7 +533,7 @@ class ContentTests(unittest.TestCase):
                      if line.startswith('python3 rustsimhub_release.py')] for text in guides]
         self.assertEqual(commands[0], commands[1])
         self.assertEqual({c[0] for c in commands[0]},
-                         {'verify', 'boards', 'backup', 'install', 'upgrade', 'recover'})
+                         {'verify', 'verify-app', 'boards', 'backup', 'install', 'upgrade', 'recover'})
         for command in commands[0]:
             rr.parser().parse_args(command)
 
