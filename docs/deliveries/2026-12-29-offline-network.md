@@ -52,3 +52,7 @@
 - `python -B tools/test-offline-network-contracts.py -v` 三项通过，零跳过。核对固定节点源码、仓内清单、协议实现和合成向量。
 - 在 PowerShell 设置 `$env:TZ='UTC'`，依次运行 `node tools/test-web-<名称>.mjs`，名称为 `ap-wifi`、`wifi`、`wifi-profiles`、`network`、`network-policy`、`nkn-status`、`nkn-product`、`usage-stats`、`usage-participation`、`workspace-state`。十组通过，另有 `node tools/link-check-checks.mjs` 通过。更新公开说明后再次运行统计与授权两组，均通过。
 - 本轮没有重新运行 Go SDK、隔离内核编排或设备服务。上表引用的既有交付和测试路径供审核，不计为本轮新执行。
+
+### AP-03 后续复核 · 日志释放
+
+首次并行回归曾在关闭后重开返回 Busy。增加 `journal_drop_releases_its_lock_even_if_a_child_inherited_the_descriptor`，在旧实现保留重复文件描述符可稳定复现。提交 `66ded692` 在 Journal 结束时显式解锁，删除临时测试等待。原持锁者在场时不能抢占，释放后可立即打开，关闭遗留副本不解锁新持有者。`cargo test -p rustsimhub-setup-ap --lib --all-features --offline --locked channel::files::tests -- --test-threads=8` 连跑 12 次，每轮 11 项通过。

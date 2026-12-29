@@ -4,9 +4,9 @@
 
 [#368](https://github.com/Viper-Boss/RustSimHub/pull/368) 和 [#369](https://github.com/Viper-Boss/RustSimHub/pull/369) 已依次合并，主线落点 `2285f254`。以合并后尚未完成、可离线分派且前置已完成的 38 项为本批范围。逐项复核和补测后完成 35 项。原 P0–P7 验收保持 **81.5%**。行动台账 **55/169**，剩余 **114** 项，另 9 项搁置或按需。
 
-- [通信、灯控与网页](deliveries/2026-12-29-offline-communications.md) 10 项、[网络与统计](deliveries/2026-12-29-offline-network.md) 9 项、[更新、恢复与 NAS](deliveries/2026-12-29-offline-release.md) 8 项、[蓝牙](deliveries/2026-12-29-offline-ble.md) 5 项、[权限与输入边界](deliveries/2026-12-29-offline-security.md) 3 项。历史成果按原验收条件核查，不重复计开发工时。本次从首笔合并至台账生成约 24 分钟，多组并行，未将经过时间平摊到旧任务。
-- 补上换接口后的蜂窝限额保护、测试中心失败提示及统计参与说明。新增配网保存、回执重开与协议帧测试。首次全量并行回归遇到配网日志刚关闭后重新打开偶发 Busy。只在测试释放锁后有界重试，同时断言持锁期间第二次打开必须失败。8 线程连跑 12 轮共 120 次通过。
-- WSL 隔离回环下 `cargo test --offline --workspace --locked --all-features --no-fail-fast` 最终 2,254 通过、44 默认忽略。另跑两项写满夹具通过。格式和全工作区严格 Clippy 通过。通信工作台浏览器模拟 390、1440 两档通过，8 个 ARM64 程序构建、隔离 QEMU 6 组通过。看板用 `python tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 24 项 Python 测试校验。
+- [通信、灯控与网页](deliveries/2026-12-29-offline-communications.md) 10 项、[网络与统计](deliveries/2026-12-29-offline-network.md) 9 项、[更新、恢复与 NAS](deliveries/2026-12-29-offline-release.md) 8 项、[蓝牙](deliveries/2026-12-29-offline-ble.md) 5 项、[权限与输入边界](deliveries/2026-12-29-offline-security.md) 3 项。历史成果按原验收条件核查，不重复计开发工时。本次从首笔合并至首版台账生成约 24 分钟，多组并行，未将经过时间平摊到旧任务。
+- 补上换接口后的蜂窝限额保护、测试中心失败提示及统计参与说明。新增配网保存、回执重开与协议帧测试。首次全量并行回归遇到配网日志刚关闭后重新打开偶发 Busy。后续在转发检查也复现描述符继承问题。提交 `66ded692` 改为完成后主动释放各自的锁，移除测试等待。配网日志 8 线程 12 轮共 132 次通过，升级崩溃矩阵 4 线程 15 轮共 60 次通过。
+- WSL 隔离回环下 `cargo test --offline --workspace --locked --all-features --no-fail-fast` 最终 2,256 通过、44 默认忽略。另跑两项写满夹具通过。格式和全工作区严格 Clippy 通过。通信工作台浏览器模拟 390、1440 两档通过，8 个 ARM64 程序构建、隔离 QEMU 6 组通过。看板用 `python tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 24 项 Python 测试校验。
 - 保留 AP-03 首次热点保存后整机回连、UPD-07 同版内核及原厂材料、SEC-05 通告与实际链接许可。后续新增可分派项为 NAS-06、UPD-03、SEC-02、REL-05、NKN-02/05、STAT-03/04、BLE1-03 和 BLE2-02，未混入本批。未签发、部署、启用蜂窝数据或真实收发。
 
 ### 前一轮通信工作台

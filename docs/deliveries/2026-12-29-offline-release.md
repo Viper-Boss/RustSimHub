@@ -132,3 +132,9 @@ python3 -B tools/performance/compare.py OLD_REPORT NEW_REPORT --old-sha OLD_SHA 
 | 扩展 | [家庭座机和多设备控制台](2026-12-27-reliable-console.md)、[通信工作台](2026-12-29-communications-desk.md)有离线及模拟回归。NAS 可选 | 实物座机、真实通信、生产更新及恢复仍有独立门槛。手机原生 App 不在首版范围 |
 
 本次只冻结候选和声明边界，不变更正式发行版本、支持承诺或部署状态。
+
+### UPD-06 后续复核 · 并行进程的锁生命周期
+
+PR #370 首轮 `37aa92df` 的一份云端测试在 `crash_matrix.rs` 检查旧版数据库拒绝结果时失败，另一份通过。该断言没有打印实际错误，不能只凭日志断定竞态。增加 `inspection_release_survives_a_duplicated_descriptor`，用一份重复描述符模拟子进程继承。原版在检查结束后重开返回 Busy，修复后正常。只读检查与队列写入共用 WriterLock，先结束 SQLite 读事务再显式释放原打开描述的锁。持锁时仍拒绝第二位写入者，关闭旧副本不影响新持锁者。未对 Forbidden 或 Busy 放宽判断。
+
+在 `66ded692` 上运行 `cargo test -p rustsimhub-forwarder --lib --locked --offline --all-features inspection::tests` 通过 10 项，`cargo test -p rustsimhub-update --test crash_matrix --all-features --locked --offline -- --test-threads=4` 连跑 15 次，每次通过 4 项，2 项按夹具设计忽略。
