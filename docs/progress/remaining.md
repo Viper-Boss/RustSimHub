@@ -1,12 +1,12 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T04:41:13.168028+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T05:11:19.633805+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
-本轮台账：**76/169** 动作已完成，按冻结工时中值加权 **48.2%**；另有9项搁置/按需动作不计入本轮分母。
+本轮台账：**79/169** 动作已完成，按冻结工时中值加权 **50.0%**；另有9项搁置/按需动作不计入本轮分母。
 
-剩余有效开发工时粗估 **100–246小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
+剩余有效开发工时粗估 **97–237小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
 
 看板入口：[GitHub Pages](https://viper-boss.github.io/RustSimHub-progress/) · [单文件HTML](index.html) · [结构化台账](progress.json)
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**BLE3-03 · 服务单元与开关预算**：下一动作已选定；按前置和验收推进。本批五项离线验收完成。新增一项离线工作，检查蓝牙服务单元与开关预算。NKN-08 和 STAT-08 需真实网络另验。未签发或安装固件。
+**BLE3-04 · 恶意帧/断连/崩溃测试**：下一动作已选定；按前置和验收推进。离线继续蓝牙异常帧、断开及崩溃恢复。AP-03 等手机首次配网后冷启动确认。SEC-07 保留通告和发行许可复核。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -300,14 +300,14 @@ python tools/progress/build.py --check
 
 ### [ ] AP-03 · 实现最终保存与回执
 
-- 状态：进行中
+- 状态：待用户
 - 动作：把已验证STA配置提交到持久连接，绑定本次checkpoint与Owner代次。
 - 验收：确认成功后重启仍可连接；保存失去确认能按操作ID核对。
 - 预计有效工时：2–4小时
 - 前置：AP-01
-- 配合/条件：可由代理继续离线推进
-- Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[VALIDATION-SETUP-STORAGE-GUARD-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md)、[2026-12-29-offline-network.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-network.md)
+- 配合/条件：用户配合、第二设备
+- Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
+- 证据：[VALIDATION-SETUP-STORAGE-GUARD-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md)、[2026-12-29-offline-network.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-network.md)、[2026-12-29-four-ap.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-four-ap.md)
 
 ### [ ] AP-04 · 错误密码与回退矩阵
 
@@ -874,7 +874,7 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 
 ## UPD · 签名应用、整机组合与更新
 
-原计划收尾 · 10个动作 · 已完成6个
+原计划收尾 · 10个动作 · 已完成7个
 
 UPD-01准入和UPD-04失败候选回选已有负责人完成记录；正式只读更新器入口已安装。7c33324同源材料仍未签名/无epoch，不可安装；维护授权、组合契约、掉电与完整镜像仍缺。
 
@@ -948,16 +948,16 @@ UPD-01准入和UPD-04失败候选回选已有负责人完成记录；正式只�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[2026-12-29-offline-release.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-release.md)
 
-### [ ] UPD-07 · 匹配boot/DTB/模块/固件
+### [x] UPD-07 · 匹配boot/DTB/模块/固件
 
-- 状态：进行中
+- 状态：已完成
 - 动作：核验固定内核、设备树、681原装模块及固件来源，消除混版组合。
 - 验收：制品可重建、哈希/依赖/权限一致；保护基带/NV/校准。
 - 预计有效工时：1–3小时
 - 前置：无跨动作硬依赖
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[2026-12-29-offline-release.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-release.md)
+- 证据：[2026-12-29-offline-release.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-release.md)、[2026-12-29-four-kernel.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-four-kernel.md)
 
 ### [ ] UPD-08 · 外部initramfs与新构建启动验证
 
@@ -1294,7 +1294,7 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 
 ## SEC · 权限、接口与依赖审查
 
-原计划收尾 · 7个动作 · 已完成4个
+原计划收尾 · 7个动作 · 已完成5个
 
 核心权限、隔离与失败矩阵已有代码证据；PR191新增候选入口仍默认关闭。完整攻击面、Root/密码协议/依赖审批与最终安全结论保持待审，不以隔离测试替代正式审计。
 
@@ -1345,16 +1345,16 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-public-artifact-scan.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-public-artifact-scan.md)、[2026-12-29-offline-security.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-security.md)
 
-### [ ] SEC-05 · 依赖、许可证与供应链
+### [x] SEC-05 · 依赖、许可证与供应链
 
-- 状态：进行中
+- 状态：已完成
 - 动作：核对锁定版本、通告、来源、AGPL义务、Go/NKN及Native第三方许可。
 - 验收：可追踪SBOM/许可证清单；不能声称依赖已全部Rust重写。
 - 预计有效工时：1–3小时
 - 前置：无跨动作硬依赖
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-managed-sdk-engine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-managed-sdk-engine.md)、[2026-12-29-offline-security.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-security.md)
+- 证据：[member-a-managed-sdk-engine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-managed-sdk-engine.md)、[2026-12-29-offline-security.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-offline-security.md)、[2026-12-29-four-security.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-four-security.md)
 
 ### [x] SEC-06 · 有界输入和协议模糊测试
 
@@ -1846,7 +1846,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## BLE3 · BLE · 低权限设备服务
 
-新增扩展 · 4个动作 · 已完成2个
+新增扩展 · 4个动作 · 已完成3个
 
 D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已被其完整包含并关闭。既有PR191候选入口保留，各自固定路径及默认关闭；真实射频、正式Root装配和完整生产预算未验收。
 
@@ -1876,16 +1876,16 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-six-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-ble.md)
 
-### [ ] BLE3-03 · 服务单元与开关预算
+### [x] BLE3-03 · 服务单元与开关预算
 
-- 状态：待做
+- 状态：已完成
 - 动作：设置低权限用户、资源/设备/地址族限制与缺硬件降级。
 - 验收：关闭清理广播/会话，无任意Root常驻；缺BLE时Core可正常启动。
 - 预计有效工时：1–3小时
 - 前置：BLE3-01、BLE3-02
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-four-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-four-ble.md)
 
 ### [ ] BLE3-04 · 恶意帧/断连/崩溃测试
 

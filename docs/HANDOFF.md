@@ -1,5 +1,17 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · #373 合并后的 4 项任务
+
+[#373](https://github.com/Viper-Boss/RustSimHub/pull/373) 修正手机 NKN 按钮触控尺寸后合并，主线 `131ea1bec57bb5dadef5506a079aa4fec801c379`，云端检查 16 成功、2 跳过、1 中性。[四路并行提交](https://github.com/Viper-Boss/RustSimHub/commit/9e13f925bdc474fee6ad2be00a91cf3272ce838d) 从合并至登记约 15 分钟，含等待，不叠加各路工时。
+
+- [BLE3-03](deliveries/2026-12-29-four-ble.md) 完成低权限服务约束和运行中开关撤销。隔离进程 10 个场景通过，无蓝牙环境的独立 UID Core 夹具 17 次通过。
+- [UPD-07](deliveries/2026-12-29-four-kernel.md) 两板原版 DTB、681 个模块和 1245 条依赖与同批公开物料一致。重建 UFI003 音频 DTB 和 boot 摘要，5 类故障被拒。未核验私有固件字节，FAT loop 挂载测试类跳过。
+- [SEC-05](deliveries/2026-12-29-four-security.md) 交付锁定清单、11 份 ARM64 程序的链接和依赖证据、许可证索引及通告匹配。两项只有许可声明。匹配结果和发行补证留在 SEC-07。
+- [AP-03](deliveries/2026-12-29-four-ap.md) 修复重启后误认、误删同 UUID 已变更配置。真实 NetworkManager 在隔离环境跨进程恢复原操作回执，三轮通过。按手机验收表 G1 改为待用户，保留原权重，剩余手机首次保存与设备冷启动无线回连不再列作离线工作。
+- WSL 隔离网络执行 `cargo test --offline --workspace --locked --all-features --no-fail-fast`，2,287 项通过，45 项按原条件忽略。工作区格式、严格 Clippy、入口清单、依赖 14 项、内核工具 28 项、离线交付 25 项通过。运行 `tools/progress/team.py --ref origin/main`、`update.py`、`build.py --check`、`test-dashboard.mjs` 和看板单测。
+
+行动台账 **79/169（50.0%）**，剩 90 项，估算 97–237 小时。22 项含离线工作，目前只有新增 BLE3-04 前置齐备。另 9 项搁置或按需。固定 P0–P7 **81.5%**。未连接设备、运行公网业务、正式签发或安装固件。
+
 ## 2026-12-29 · #372 合并后新增的 5 项离线验收
 
 [#372](https://github.com/Viper-Boss/RustSimHub/pull/372) 已合并至主线 `3f1a413c442330ccc23aedb90fcace650b8f5988`。修正了隔离测试目录在严格 umask 下对子进程不可达的问题。四路并行，[本批源码与测试](https://github.com/Viper-Boss/RustSimHub/commit/52b492cbdedbdf571acbf0e25ffd0564863e846a) 从合并至登记约 19 分钟，含等待，未重复计算并行工时。
