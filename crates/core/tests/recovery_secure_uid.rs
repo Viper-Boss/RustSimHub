@@ -52,13 +52,55 @@ impl SecurePortV1 for FixturePort {
     }
 }
 const BODY: &[u8] = br#"{"target_request_id":"00000000-0000-4000-8000-000000000099"}"#;
+// Authenticated but out-of-contract inputs. Only the finite error is returned.
+const REJECTED: &[(Action, &[u8], &str)] = &[
+    (Action::ReadStatus, br#"{"op":"sms_list"}"#, "invalid_input"),
+    (
+        Action::ReadStatus,
+        br#"{"op":"call_history"}"#,
+        "invalid_input",
+    ),
+    (
+        Action::ReadStatus,
+        br#"{"identity_seed":true}"#,
+        "invalid_input",
+    ),
+    (
+        Action::ReadStatus,
+        br#"{"channel":"ble","verified":true}"#,
+        "invalid_input",
+    ),
+    (Action::ReadStatus, br#"{"contract":2}"#, "invalid_input"),
+    (Action::ReadStatus, br#"[]"#, "invalid_input"),
+    (
+        Action::QueryOperation,
+        br#"{"target_request_id":"00000000-0000-4000-8000-000000000099","path":"fixture"}"#,
+        "invalid_input",
+    ),
+    (
+        Action::BeginWifi,
+        br#"{"ssid":"fixture","passphrase":"fixture-only","url":"https://example.invalid"}"#,
+        "invalid_input",
+    ),
+    (
+        Action::ConfirmWifi,
+        br#"{"trial_id":"absent"}"#,
+        "permission_denied",
+    ),
+    (
+        Action::CancelWifi,
+        br#"{"trial_id":"absent"}"#,
+        "permission_denied",
+    ),
+    (Action::Disconnect, br#"{}"#, "invalid_input"),
+];
 struct Fixture {
     auth: Arc<Mutex<Auth>>,
     grant: RecoveryGrant,
     owner: Token,
     sessions: Arc<SecureRecoverySessions>,
     _store: Store,
-    _dirs: Vec<tempfile::TempDir>,
+    dirs: Vec<tempfile::TempDir>,
 }
 fn private_dir() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
@@ -114,7 +156,7 @@ fn fixture() -> Fixture {
         owner: token,
         sessions,
         _store: s,
-        _dirs: vec![d, i, b, b9],
+        dirs: vec![d, i, b, b9],
     }
 }
 fn root() -> PathBuf {
@@ -135,12 +177,22 @@ fn isolated_secure_core() {
     runtime().block_on(async {
         assert_eq!(rustix::process::geteuid().as_raw(),1001);
         let root=root(); let f=fixture();
-        let guard=SourceGuard::new(Roles::new(1003,1004,1005,1002).unwrap()).unwrap();
+        let roles = || Roles::new(1003, 1004, 1005, 1002).unwrap();
+        assert!(SourceGuard::installed(roles(), 0).is_err());
+        assert!(SourceGuard::installed(roles(), u32::MAX).is_err());
+        let guard = SourceGuard::installed(roles(), 1002).unwrap();
         let listener=UnixListener::bind(root.join("core.sock")).unwrap();
         fs::set_permissions(root.join("core.sock"),fs::Permissions::from_mode(0o660)).unwrap();
         // Public out-of-band fixture provisioning only, never accepted from wire.
         fs::write(root.join("public.json"),serde_json::to_vec(&serde_json::json!({"pin":f.auth.lock().unwrap().public_key(),"generation":f.grant.generation})).unwrap()).unwrap();
         fs::set_permissions(root.join("public.json"),fs::Permissions::from_mode(0o640)).unwrap();
+        // The BLE UID is given the locations of the synthetic Core files,
+        // never their contents. Even knowing the names must not grant access.
+        for (dir, name) in [(0, "store.sqlite3"), (1, "identity.seed")] {
+            let path = f.dirs[dir].path().join(name);
+            assert!(path.is_file());
+            std::os::unix::fs::symlink(path, root.join(name)).unwrap();
+        }
         let audit=private_dir();
         rustsimhub_core::network_trial::provision::enable(audit.path()).unwrap();
         println!("SECURE_READY");
@@ -150,19 +202,32 @@ fn isolated_secure_core() {
             assert!(guard.accept(s).is_err());
             println!("UID_CASE denied_{uid}");
         }
-        for case in ["query", "wrong_pin", "tamper", "old_cipher", "disconnect", "revoked"] {
+        let (s,_) = listener.accept().await.unwrap();
+        let cred = s.peer_cred().unwrap();
+        assert_eq!((cred.uid(), cred.gid()), (1002, 1010));
+        assert!(guard.accept(s).is_err());
+        assert!(!guard.is_busy());
+        println!("UID_CASE denied_gid");
+        for case in ["query", "bounded", "wrong_pin", "tamper", "old_cipher", "disconnect", "revoked"] {
             let (s,_)=tokio::time::timeout(Duration::from_secs(10),listener.accept()).await.unwrap().unwrap();
             assert_eq!(s.peer_cred().unwrap().uid(),1002);
             let channel=RecoveryChannel::attach(&mut f.auth.lock().unwrap(),guard.accept(s).unwrap()).unwrap();
             let secure=channel.establish_secure(f.auth.clone(),f.sessions.clone()).await;
             if matches!(case,"wrong_pin"|"disconnect") { assert!(secure.is_err()); }
             else {
-                let secure=secure.unwrap();
+                let mut secure=secure.unwrap();
+                if case=="bounded" {
+                    for _ in REJECTED {
+                        let SecureApplicationStep::Continue(next) = secure.dispatch(f.auth.clone()).await.unwrap()
+                            else { panic!("denied command ended the channel unexpectedly") };
+                        secure=next;
+                    }
+                }
                 if case=="revoked" {
                     f.auth.lock().unwrap().revoke_recovery_key(f.owner.expose(),f.grant.independent_public_key,f.grant.generation,"00000000-0000-4000-8000-000000000002".into()).unwrap();
                 }
                 let result=secure.dispatch(f.auth.clone()).await;
-                if case=="query" { match result { Ok(SecureApplicationStep::Continue(_))=>{}, Err(e)=>panic!("actual Core query failed: {e}"), _=>panic!("query unexpectedly closed") } }
+                if matches!(case, "query"|"bounded") { match result { Ok(SecureApplicationStep::Continue(_))=>{}, Err(e)=>panic!("actual Core query failed: {e}"), _=>panic!("query unexpectedly closed") } }
                 else { assert!(result.is_err()); }
             }
             tokio::time::timeout(Duration::from_secs(2), async { while guard.is_busy() {tokio::task::yield_now().await;} }).await.unwrap();
@@ -215,11 +280,21 @@ fn isolated_secure_client() {
             if combined { 1006 } else { 1002 }
         );
         let case = std::env::var("RUSTSIMHUB_SECURE_CASE").unwrap();
+        if case == "bounded" {
+            for name in ["store.sqlite3", "identity.seed"] {
+                let error = fs::File::open(root().join(name)).unwrap_err();
+                assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+            }
+            println!("DENIED_PRIVATE_FILES 2");
+        }
         if case == "disconnect" {
             let _ = UnixStream::connect(root().join("core.sock")).await.unwrap();
             return;
         }
-        let (mut monitor, mut port) = if combined {
+        let fixed = case == "bounded"
+            && root().join("core.sock")
+                == std::path::Path::new(rustsimhub_ble::core_channel::CORE_SOCKET);
+        let (mut monitor, mut port) = if combined || fixed {
             (
                 None,
                 FixturePort::Deferred(OnDemandCorePort::new(1001).unwrap()),
@@ -292,6 +367,26 @@ fn isolated_secure_client() {
             .await,
         );
         session.open_binding_ack(&ack, now()).unwrap();
+        if case == "bounded" {
+            for (index, &(action, body, code)) in REJECTED.iter().enumerate() {
+                let request = session
+                    .seal_request([32 + index as u8; 16], action, body, now())
+                    .unwrap();
+                let SecureReply::Application(reply) =
+                    exchange(&mut port, InputKind::Command, request).await
+                else {
+                    panic!("missing sealed rejection");
+                };
+                let plaintext = session.open_response(reply.as_slice(), now()).unwrap();
+                let value: serde_json::Value = serde_json::from_slice(&plaintext).unwrap();
+                assert_eq!(
+                    value,
+                    serde_json::json!({"contract":1,"code":code}),
+                    "case {index}"
+                );
+            }
+            println!("DENIED_COMMANDS {} fixed={fixed}", REJECTED.len());
+        }
         let mut wire = session
             .seal_request([9; 16], Action::QueryOperation, BODY, now())
             .unwrap();
@@ -314,7 +409,7 @@ fn isolated_secure_client() {
                 OpaqueBytes::new(wire).unwrap(),
             )
             .await;
-        if case == "query" {
+        if matches!(case.as_str(), "query" | "bounded") {
             let wire = match result.unwrap() {
                 SecureReply::Application(b) => b.into_vec(),
                 _ => panic!("expected actual Core application reply"),
@@ -328,6 +423,27 @@ fn isolated_secure_client() {
             // A client close races the EOF monitor and deliberately cancels it.
             if combined {
                 drop(port);
+                return;
+            }
+            if fixed {
+                // Wait for Core to retire its side after the last scope check.
+                // The fixed port must not reopen the socket on EOF.
+                let extra = session
+                    .seal_request([10; 16], Action::QueryOperation, BODY, now())
+                    .unwrap();
+                let refused = port
+                    .receive(
+                        Epoch::new([1; 16], 1).unwrap(),
+                        Peer::from_backend_callback(
+                            ":1.2",
+                            "/org/bluez/hci0/dev_00_11_22_33_44_55",
+                        )
+                        .unwrap(),
+                        InputKind::Command,
+                        OpaqueBytes::new(extra).unwrap(),
+                    )
+                    .await;
+                assert!(refused.is_err());
                 return;
             }
             eof(monitor.as_mut().unwrap()).await;

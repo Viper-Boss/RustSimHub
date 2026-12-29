@@ -5,6 +5,7 @@ mod a3_sms_views;
 mod device_badge;
 mod legacy_binding;
 mod recovery_grants;
+mod usage_participation;
 mod usb_share;
 
 #[tokio::test]

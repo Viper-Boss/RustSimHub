@@ -98,6 +98,26 @@ USAGE_CHECKIN_NOTICES = 'THIRD-PARTY-NOTICES.txt'
 USAGE_CHECKIN_MODULE = 'tools/nkn-usage-checkin/'
 
 
+def check_usage_isolation(unit):
+    control = '/var/lib/rustsimhub/rustsimhub-v1/core/state/usage-checkin-control'
+    lines = [s.strip() for s in unit.decode('utf-8').splitlines()]
+    expected = {
+        'ConditionPathIsDirectory': control,
+        'ConditionPathExists': '!'+control+'/disabled',
+        'InaccessiblePaths': '/run/rustsimhub /var/lib/rustsimhub',
+        'BindReadOnlyPaths': control+':/run/rustsimhub-usage-control',
+        'DynamicUser': 'yes',
+        'ProtectSystem': 'strict',
+    }
+    for key, value in expected.items():
+        entries = [s.partition('=')[2].strip() for s in lines if s.partition('=')[0].strip() == key]
+        if key == 'ConditionPathExists':
+            assert entries == ['/var/lib/rustsimhub/rustsimhub-v1/system/installation.complete', value]
+        else:
+            assert entries == [value], 'missing or ambiguous statistics isolation: '+key
+    assert not any(s.partition('=')[0].strip() in ('BindPaths', 'ReadWritePaths') for s in lines)
+
+
 def install_usage_checkin(tree, artifacts, revision, application):
     manifest = json.loads(regular(artifacts/'build.json', 8192), object_pairs_hook=unique)
     assert type(manifest['format']) is int and manifest['format'] == 1
@@ -120,6 +140,8 @@ def install_usage_checkin(tree, artifacts, revision, application):
     for suffix in ('.service', '.timer'):
         name = USAGE_CHECKIN+suffix
         data = git('show', revision+':'+USAGE_CHECKIN_MODULE+name)
+        if suffix == '.service':
+            check_usage_isolation(data)
         outputs.append(('etc/systemd/system/'+name, data, 0o644))
     for path, data, mode in outputs:
         target = destination(tree, path)

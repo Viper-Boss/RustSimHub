@@ -175,6 +175,85 @@ func newHarness(t *testing.T) *harness {
 		&fixture{t: t, height: 10000, expires: make(map[string]uint32)}}
 }
 
+// Deliver a real synthetic response after the stop notification, even if
+// the underlying transport would normally abort on a cancelled context.
+type stopAtReply struct {
+	*fixture
+	method string
+	cancel context.CancelFunc
+}
+
+func (s stopAtReply) call(ctx context.Context, method string, params map[string]string, out any) error {
+	err := s.fixture.call(ctx, method, params, out)
+	if method == s.method {
+		s.cancel()
+	}
+	return err
+}
+
+func TestStopBeforeOrDuringLookupCannotStartSubmission(t *testing.T) {
+	for _, method := range []string{"before", "getnoncebyaddr", "getsubscription"} {
+		t.Run(method, func(t *testing.T) {
+			h := newHarness(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if method == "before" {
+				cancel()
+			}
+			err := checkIn(ctx, stopAtReply{h.chain, method, cancel}, h.dir, h.now)
+			if !errors.Is(err, context.Canceled) || h.chain.attempts != 0 {
+				t.Fatalf("stop left work running: %v, calls %v", err, h.chain.calls)
+			}
+			if method == "before" {
+				files, err := os.ReadDir(h.dir)
+				if err != nil || len(files) != 0 || len(h.chain.calls) != 0 {
+					t.Fatal("a stopped run must not create an identity or call the node")
+				}
+			} else if calls := h.chain.calls; len(calls) == 0 || calls[len(calls)-1] != method {
+				t.Fatalf("unexpected requests after stop: %v", calls)
+			}
+			if _, err := os.Stat(filepath.Join(h.dir, "state.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("late lookup created a renewal checkpoint")
+			}
+		})
+	}
+}
+
+func TestStopIgnoresLateSubmissionAndConfirmationButRetainsOriginalCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	runUntil := func(method string) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h.chain.calls = nil
+		err := checkIn(ctx, stopAtReply{h.chain, method, cancel}, h.dir, h.now)
+		if !errors.Is(err, context.Canceled) || h.chain.attempts != 1 ||
+			len(h.chain.calls) == 0 || h.chain.calls[len(h.chain.calls)-1] != method {
+			t.Fatalf("unexpected cancellation: %v, calls %v", err, h.chain.calls)
+		}
+	}
+	runUntil("sendrawtransaction")
+	first := h.state()
+	if first.Result != unknown || first.Pending == nil || first.Pending.Hash != h.chain.hash ||
+		first.Pending.Attempts != 1 || first.Pending.Nonce != h.chain.confirmed {
+		t.Fatal("missing original submission checkpoint")
+	}
+	h.chain.mine(windows[0])
+	h.now = h.now.Add(time.Minute)
+	runUntil("gettransaction")
+	second := h.state()
+	if second.Pending == nil || *second.Pending != *first.Pending || second.Result != unknown {
+		t.Fatal("a late confirmation changed the pending transaction")
+	}
+	for _, w := range windows {
+		h.chain.expires[w.topic] = h.chain.height + w.blocks
+	}
+	done := h.step(confirmed, false, 1)
+	if done.Pending != nil || len(h.chain.calls) < 2 || h.chain.calls[1] != "gettransaction" {
+		t.Fatal("restart did not reconcile the original transaction first")
+	}
+}
+
 func (h *harness) state() reportState {
 	h.Helper()
 	raw, err := readFile(filepath.Join(h.dir, "state.json"), 512)

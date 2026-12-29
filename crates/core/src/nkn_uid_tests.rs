@@ -144,6 +144,8 @@ fn isolated_nkn_core() {
         }
         for case in [
             "query",
+            "mobile_control",
+            "forwarding_control",
             "wrong_pin",
             "wrong_membership",
             "old_cipher",
@@ -183,6 +185,8 @@ fn isolated_nkn_core() {
                 if let Err(e) = result {
                     panic!("actual normal Core query failed: {e:?}");
                 }
+            } else if matches!(case, "mobile_control" | "forwarding_control") {
+                assert!(matches!(result, Err(nkn_host::Error::Authentication)));
             } else {
                 assert!(result.is_err(), "invalid source reached normal Core");
             }
@@ -331,10 +335,21 @@ pub(crate) fn isolated_nkn_client() {
             .unwrap();
         }
         let id = "00000000-0000-4000-8000-000000000001";
-        let body = serde_json::to_vec(
-            &serde_json::json!({"protocol":2,"id":id,"command":{"op":"health","token":token}}),
-        )
-        .unwrap();
+        // Valid wire commands and the token from this exact authenticated
+        // channel. Both local controls must close it before normal dispatch.
+        let command = match case.as_str() {
+            "mobile_control" => serde_json::json!({
+                "op":"prepare_mobile_data", "token":token, "version":"a".repeat(64)
+            }),
+            "forwarding_control" => serde_json::json!({
+                "op":"set_forwarding_enabled", "token":token, "expected_generation":1,
+                "request_id":id, "enabled":false
+            }),
+            _ => serde_json::json!({"op":"health","token":token}),
+        };
+        let body = serde_json::to_vec(&serde_json::json!({"protocol":2,"id":id,"command":command}))
+            .unwrap();
+        rustsimhub_wire::parse_auth_request(&body).unwrap();
         let mut wire = peer
             .seal_request([2; 16], Action::NormalCore, &body, now())
             .unwrap();

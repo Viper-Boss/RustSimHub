@@ -11,8 +11,7 @@ mod a2_tests;
 mod candidate;
 #[cfg(feature = "root-provider-candidate")]
 mod membership;
-#[cfg(feature = "root-provider-candidate")]
-mod participation;
+pub(crate) mod participation;
 #[derive(Clone)]
 pub(crate) struct Controller {
     #[cfg(feature = "root-provider-candidate")]
@@ -236,6 +235,8 @@ mod tests {
     async fn participation_original_rpc_is_passive_owner_only_and_durable_with_exact_receipts() {
         let mut f = Fixture::new();
         let path = f._state.path().join("usage-participation");
+        let control = f._state.path().join("usage-checkin-control");
+        let stop = control.join("disabled");
         let status = f
             .request(AuthCommand::UsageParticipationStatus {
                 token: f.token.clone(),
@@ -264,6 +265,7 @@ mod tests {
             assert_eq!(f.request(request).await["error"], "denied");
         }
         assert!(!path.exists());
+        assert!(!control.exists());
         let edit = |f: &Fixture, n, enabled, expected: &str| AuthCommand::UsageParticipationSet {
             token: f.token.clone(),
             enabled,
@@ -275,6 +277,7 @@ mod tests {
         let receipt = f.request(edit(&f, 501, true, "0")).await;
         assert_eq!(receipt["state"], "saved");
         assert_eq!(receipt["generation"], "1");
+        assert!(control.is_dir() && !stop.exists());
         assert_eq!(f.request(edit(&f, 501, true, "0")).await, receipt);
         assert!(f.controller.root().snapshot().unwrap().is_none());
         assert_eq!(
@@ -301,6 +304,7 @@ mod tests {
             .await;
         assert_eq!(off["enabled"], false);
         assert_eq!(off["disabled_generation"], "1");
+        assert!(stop.is_file());
         let old_instance = f.instance.clone();
         let mut auth = Auth::open(f._identity.path(), f._store.handle()).unwrap();
         let key = SigningKey::from_bytes(&[91; 32]);
@@ -331,6 +335,7 @@ mod tests {
             .await;
         assert_eq!(latest["enabled"], false);
         assert_eq!(latest["generation"], "2");
+        assert!(stop.is_file());
         assert!(!std::fs::read_to_string(path.join("state.json"))
             .unwrap()
             .contains("seed"));

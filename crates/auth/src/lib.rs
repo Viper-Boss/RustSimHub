@@ -534,6 +534,14 @@ impl Auth {
     pub fn recent_owner(&mut self, token: &str) -> Result<Principal> {
         self.owner(token)
     }
+    /// Participation changes are local-only. Keep the transport check in
+    /// Auth so feature unification in a consumer cannot bypass this rule.
+    pub fn recent_local_owner(&mut self, token: &str) -> Result<Principal> {
+        let principal = self.recent_owner(token)?;
+        #[cfg(feature = "nkn-session-candidate")]
+        self.nkn_root_authority(token)?.invalidate();
+        Ok(principal)
+    }
     /// Requires both a recent owner login and the network management scope.
     pub fn recent_network_owner(&mut self, token: &str) -> Result<Principal> {
         let owner = self.recent_owner(token)?;

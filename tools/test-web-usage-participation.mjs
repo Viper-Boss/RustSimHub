@@ -38,7 +38,7 @@ const sent=f=>f.calls.filter(c=>c.op==='usage_participation_set');
 }
 {
  const f=fixture();assert.equal(f.calls.length,0);assert.equal(f.panel.consent.checked,false);f.panel.consent.checked=true;await f.panel.save();
- assert.equal(sent(f).length,1);assert.equal(sent(f)[0].enabled,true);assert.equal(sent(f)[0].disclosure_version,1);assert.equal(f.pending,null);assert.equal(f.archives.length,1);assert.match(f.panel.state.textContent,/未开始上报/);
+ assert.equal(sent(f).length,1);assert.equal(sent(f)[0].enabled,true);assert.equal(sent(f)[0].disclosure_version,1);assert.equal(f.pending,null);assert.equal(f.archives.length,1);assert.match(f.panel.state.textContent,/已启用的配套计时器可在下次运行时签到/);
  f.panel.consent.checked=false;f.panel.crypto={randomUUID:()=>id.replace(/^1/,'2')};await f.panel.save();assert.equal(sent(f).length,2);assert.equal(sent(f)[1].enabled,false);assert.equal(sent(f)[1].disclosure_version,null);assert.match(f.panel.state.textContent,/不参与/);
  assert(f.calls.every(c=>c.op.startsWith('usage_participation_')),'No query/Root/SDK/sign/chain operation');
 }

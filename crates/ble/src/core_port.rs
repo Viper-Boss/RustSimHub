@@ -108,7 +108,7 @@ impl CoreEndpoint {
         }
         Ok((socket.dev(), socket.ino()))
     }
-    async fn open(&self) -> Result<Arc<UnixStream>, Error> {
+    pub(crate) async fn open_stream(&self) -> Result<UnixStream, Error> {
         let before = self.metadata()?;
         let stream = tokio::time::timeout(IO, UnixStream::connect(&self.path))
             .await
@@ -121,7 +121,10 @@ impl CoreEndpoint {
         {
             return Err(Error::Unavailable);
         }
-        Ok(Arc::new(stream))
+        Ok(stream)
+    }
+    async fn open(&self) -> Result<Arc<UnixStream>, Error> {
+        self.open_stream().await.map(Arc::new)
     }
     /// Probe actual metadata and kernel peer UID without sending any packet.
     /// Core must only publish this dedicated endpoint with its approved A port.

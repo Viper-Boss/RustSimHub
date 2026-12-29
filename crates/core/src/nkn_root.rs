@@ -24,6 +24,8 @@ use std::{
 const SOCKET: &str = "/run/rustsimhub-nkn-root/root.sock";
 #[cfg(feature = "usage-root-transport-candidate")]
 mod check_in;
+#[cfg(test)]
+mod group_tests;
 mod roles;
 mod status;
 #[cfg(feature = "usage-root-transport-candidate")]
@@ -582,13 +584,19 @@ pub fn authorized_ports(
             current.public_key(),
         )
     };
+    scoped_ports(auth, authority, policy_details(device)?)
+}
+fn scoped_ports(
+    auth: Arc<Mutex<Auth>>,
+    authority: NknRootAuthority,
+    details: PolicyDetails,
+) -> Result<(Root, Engine, Policy, Proof)> {
     let deadline = authority.deadline();
     let mut nonce = [0; 32];
     getrandom::fill(&mut nonce).map_err(|_| PortError::Unavailable)?;
     if nonce == [0; 32] {
         return Err(PortError::Denied);
     }
-    let details = policy_details(device)?;
     let policy = details.hash;
     let remaining = deadline
         .saturating_duration_since(Instant::now())

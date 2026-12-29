@@ -1,1 +1,95 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#13282a"><title>RustSimHub 恢复配置器</title><link rel="manifest" href="./manifest.webmanifest"><style>body{font:16px system-ui;background:#13282a;color:#edf8f6;margin:0}main{max-width:900px;padding:20px;margin:auto;overflow-wrap:anywhere}label{display:block;margin:12px 0}input{display:block;box-sizing:border-box;width:100%;font:inherit;padding:10px}button{font:inherit;min-height:44px;max-width:100%;white-space:normal;margin:4px;padding:8px}button:focus-visible,input:focus-visible{outline:3px solid #67e7c4;outline-offset:2px}li{margin:16px 0}p{white-space:pre-wrap}</style></head><body><main><h1>恢复配置器</h1><p>仅限已通过原可信管理渠道提前登记的恢复身份。生产认证后端由主线安装；本页不批准身份、不接管所有者。</p><p id="state" role="status" aria-live="polite"></p><label>可信渠道核对的完整设备公钥（64 个小写十六进制字符）<input id="pin" maxlength="64" autocomplete="off" spellcheck="false"></label><button id="connect" type="button" disabled>点击选择并连接设备</button><button id="disconnect" type="button" disabled>仅断开本地会话</button><label>Wi-Fi 名称<input id="ssid" autocomplete="off"></label><label>Wi-Fi 密码<input id="password" type="password" autocomplete="off" maxlength="64"></label><button id="begin" type="button" disabled>试连（尚未保存）</button><button id="confirm" type="button" disabled>明确确认保存</button><button id="cancel" type="button" disabled>明确取消本次试连</button><h2>本设备的原请求</h2><p>丢回复、刷新、断线后只查询原请求；not_found 也不是未执行证明。停止本地等待不会撤销设备已提交操作。页面隐藏时不查询。</p><ul id="requests"></ul><h2>离线资源</h2><p id="offline" role="status">首次离线需要此前成功缓存；生产后端未安装时不提供设备功能。</p><button id="update" type="button">无会话和未确认请求时请求更新</button><p>密码只保留在本次输入和调用的内存中，断开或隐藏页面会清空输入；不能声称安全擦除 JavaScript 内存。更新不自动刷新或重新提交请求。</p></main><script type="module" src="./src/app.js"></script></body></html>
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b1821">
+<title>RustSimHub · 蓝牙恢复</title>
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+:root{color-scheme:dark;--mint:#75e5c6;--line:#2a404e;--muted:#a8bfcb}
+*{box-sizing:border-box}
+body{font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;margin:0;color:#eff8fb;background:radial-gradient(ellipse at 16% 0,#14383e,transparent 45rem),#09151e}
+main{width:min(1024px,100%);padding:32px 24px;margin:auto;overflow-wrap:anywhere}
+header,.brand,.actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:26px}
+.brand{font-size:19px;font-weight:700}
+.badge{font-size:13px;padding:4px 12px;border-radius:20px;background:#133639;color:var(--mint);border:1px solid #245453}
+h1{font-size:clamp(26px,4vw,34px);margin:0;letter-spacing:.02em}
+h2{display:flex;gap:10px;align-items:center;font-size:19px;margin:0 0 12px}
+h2 span{font:600 13px monospace;letter-spacing:.08em;color:var(--mint)}
+p{margin:8px 0;color:var(--muted)}
+.grid{display:grid;grid-template-columns:minmax(0,1.13fr) minmax(0,1fr);gap:18px;margin:22px 0 18px;align-items:start}
+section,footer{min-width:0;padding:24px;background:#101f2b;border:1px solid var(--line);border-radius:18px}
+fieldset{min-width:0;padding:0;margin:0;border:0}
+label{display:block;font-weight:550;margin:14px 0}
+label small{font-weight:400;color:var(--muted)}
+input,textarea,button{border-radius:10px;border:1px solid #385161;font:inherit;min-height:44px}
+input,textarea{display:block;width:100%;padding:10px 12px;color:#f2fbfa;background:#09151e;margin-top:6px;font-weight:400}
+textarea,#pin,#binding-realm,#binding-grant{font:14px/1.5 ui-monospace,monospace}
+textarea{resize:vertical;overflow-wrap:anywhere}
+button{padding:9px 15px;background:#1e3444;color:#f0f9ff;cursor:pointer;font-weight:600;max-width:100%;white-space:normal}
+button.primary{background:var(--mint);border-color:transparent;color:#092923}
+button:disabled{cursor:default;opacity:.53}
+button:enabled:hover{filter:brightness(1.16)}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+details{padding:12px 0;border-block:1px solid var(--line);margin:16px 0}
+summary{cursor:pointer;color:var(--mint);font-weight:600}
+[role=status]{font-size:14px}
+#state,#binding-state:not(:empty){border-radius:10px;background:#162f3b;padding:11px 14px;margin:14px 0;color:#cfe6f2}
+#binding-state[data-ok=true]{color:var(--mint)}
+ul{list-style:none;padding:0;margin:0}
+li{border-top:1px solid var(--line);padding-top:8px;margin-top:12px}
+li button{margin:4px 8px 4px 0}
+footer{margin-top:18px;background:transparent}
+footer p{font-size:14px}
+@media(max-width:760px){main{padding:20px 14px}.grid{grid-template-columns:minmax(0,1fr);gap:14px}section,footer{padding:18px}header{margin-bottom:18px}.actions button{flex:auto}}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><img src="./assets/icon.svg" width="30" height="30" alt="">RustSimHub</div><span class="badge">蓝牙低功耗 · BLE</span></header>
+<h1>恢复设备的 Wi-Fi 连接</h1>
+<p>仅限提前登记的浏览器。请用 Windows 版 Chrome、Edge 或 Android 版 Chrome 打开，暂不支持 iPhone Safari。</p>
+<div class="grid">
+<section>
+<h2><span>01</span>核对设备</h2>
+<label>设备公钥 <small>· 从可信管理入口复制完整的 64 位小写十六进制值</small>
+<textarea id="pin" rows="3" maxlength="65" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="请输入已核对的设备公钥"></textarea></label>
+<!-- trusted-binding -->
+<p id="state" role="status" aria-live="polite">正在检查浏览器支持…</p>
+<div class="actions">
+<fieldset id="selection"><button id="connect" class="primary" type="button" disabled>选择蓝牙设备</button></fieldset>
+<button id="disconnect" type="button" disabled>断开连接</button>
+</div>
+</section>
+<section>
+<h2><span>02</span>连接 Wi-Fi</h2>
+<p>先试连，收到成功回执后再确认保存。断开蓝牙不会撤销已提交的操作。</p>
+<fieldset id="network" disabled>
+<label>Wi-Fi 名称<input id="ssid" autocomplete="off" placeholder="输入网络名称"></label>
+<label>Wi-Fi 密码<input id="password" type="password" autocomplete="off" maxlength="64" placeholder="输入网络密码"></label>
+<div class="actions">
+<button id="begin" class="primary" type="button" disabled>开始试连</button>
+<button id="confirm" type="button" disabled>确认保存</button>
+<button id="cancel" type="button" disabled>取消试连</button>
+</div>
+</fieldset>
+<p>密码不会存入本机记录。提交、断开或切到后台时会清空密码框。</p>
+</section>
+</div>
+<section>
+<h2><span>03</span>请求记录</h2>
+<p>断线或刷新后请查询原请求。查不到记录时也请先核对设备状态，避免重复提交。</p>
+<ul id="requests"></ul>
+</section>
+<footer>
+<h2>离线使用</h2>
+<p id="offline" role="status">首次使用需联网缓存页面。静态页面不包含设备授权。</p>
+<button id="update" type="button">检查离线资源更新</button>
+<p>有连接或待确认请求时暂停更新。更新不会自动刷新或重提请求。</p>
+</footer>
+</main>
+<script type="module" src="./src/app.js"></script>
+</body>
+</html>

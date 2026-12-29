@@ -1,7 +1,9 @@
 [Unit]
 Description=RustSimHub NKN installation statistics check-in
-After=network-online.target
+After=network-online.target rustsimhub-core.service
+ConditionPathIsDirectory=/var/lib/rustsimhub/rustsimhub-v1/core/state/usage-checkin-control
 ConditionPathExists=/var/lib/rustsimhub/rustsimhub-v1/system/installation.complete
+ConditionPathExists=!/var/lib/rustsimhub/rustsimhub-v1/core/state/usage-checkin-control/disabled
 
 [Service]
 Type=oneshot
@@ -18,6 +20,7 @@ PrivateTmp=yes
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6
 InaccessiblePaths=/run/rustsimhub /var/lib/rustsimhub
+BindReadOnlyPaths=/var/lib/rustsimhub/rustsimhub-v1/core/state/usage-checkin-control:/run/rustsimhub-usage-control
 MemoryMax=40M
 TasksMax=12
 TimeoutStartSec=40

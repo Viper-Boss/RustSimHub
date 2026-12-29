@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
-use rustsimhub_nkn_agent::{Owner, PortError};
+use rustsimhub_nkn_agent::{Owner, Phase, PortError};
 use rustsimhub_policy::{Kind, Principal, Scope};
 use rustsimhub_wire::NknOwner;
 use serde_json::json;
@@ -356,6 +356,27 @@ impl Inner {
     }
 }
 
+// Unknown can be the transition into cleanup (including a lost start ACK).
+// Give the original supervisor its stop window to reconcile. It owns the
+// mutation budget; polling never calls resume_cleanup or restarts a scope.
+fn keep_driving(
+    phase: Phase,
+    unknown_since: &mut Option<std::time::Instant>,
+    now: std::time::Instant,
+) -> bool {
+    match phase {
+        Phase::Unknown => {
+            now.saturating_duration_since(*unknown_since.get_or_insert(now))
+                < std::time::Duration::from_secs(5)
+        }
+        Phase::Disabled => false,
+        _ => {
+            *unknown_since = None;
+            true
+        }
+    }
+}
+
 // One owner of the original supervisor and original accepted-channel listener.
 pub(super) async fn drive(controller: Controller, ports: crate::nkn_business::CorePorts) {
     struct Close(Arc<Inner>);
@@ -375,6 +396,7 @@ pub(super) async fn drive(controller: Controller, ports: crate::nkn_business::Co
     let mut suppressed: Option<std::sync::Weak<super::membership::InstalledMembership>> = None;
     loop {
         controller.changed().await;
+        let mut unknown_since = None;
         loop {
             let host = controller.inner.clone();
             let snapshot = tokio::task::spawn_blocking(move || host.advance()).await;
@@ -386,20 +408,18 @@ pub(super) async fn drive(controller: Controller, ports: crate::nkn_business::Co
                 }
                 _ => break,
             };
-            if !matches!(
-                phase,
-                rustsimhub_nkn_agent::Phase::Starting
-                    | rustsimhub_nkn_agent::Phase::Ready
-                    | rustsimhub_nkn_agent::Phase::WaitingRetry
-                    | rustsimhub_nkn_agent::Phase::Stopping
-            ) {
+            if !keep_driving(phase, &mut unknown_since, std::time::Instant::now()) {
                 break;
+            }
+            if phase == Phase::Unknown {
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                continue;
             }
             let remote = root.owners().is_ok_and(|o| o.remote);
             if !remote {
                 suppressed = None;
             }
-            if phase == rustsimhub_nkn_agent::Phase::Ready && remote {
+            if phase == Phase::Ready && remote {
                 let key = controller
                     .inner
                     .membership
@@ -423,7 +443,24 @@ pub(super) async fn drive(controller: Controller, ports: crate::nkn_business::Co
                     // Fail closed on credential replacement; no reconnect/reopen loop.
                     let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
                     loop {
-                        tokio::select! {biased;_=tick.tick()=>{let original=key.clone();let host=controller.inner.clone();if !tokio::task::spawn_blocking(move||original.current()&&matches!(host.advance(),Ok(_)|Err(PortError::Unavailable))).await.unwrap_or(false){break}},_=&mut listener=>break}
+                        tokio::select! {biased;
+                            _ = tick.tick() => {
+                                let original = key.clone();
+                                let host = controller.inner.clone();
+                                let active = tokio::task::spawn_blocking(move || {
+                                    original.current() && match host.advance() {
+                                        Ok(Some(snapshot)) => matches!(
+                                            snapshot.phase,
+                                            Phase::Ready | Phase::Starting | Phase::WaitingRetry
+                                        ),
+                                        Err(PortError::Unavailable) => true,
+                                        _ => false,
+                                    }
+                                }).await.unwrap_or(false);
+                                if !active { break; }
+                            }
+                            _ = &mut listener => break,
+                        }
                     }
                     // A failed original listener needs OFF then a new explicit ON.
                     // OFF and ON can both complete between driver polls. Suppress
@@ -435,4 +472,25 @@ pub(super) async fn drive(controller: Controller, ports: crate::nkn_business::Co
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
     }
+}
+
+#[test]
+fn unknown_drives_original_cleanup_without_an_unbounded_poll_loop() {
+    use std::time::{Duration, Instant};
+    let start = Instant::now();
+    let mut since = None;
+    assert!(keep_driving(Phase::Unknown, &mut since, start));
+    for millis in [250, 2000, 4999] {
+        assert!(keep_driving(
+            Phase::Unknown,
+            &mut since,
+            start + Duration::from_millis(millis)
+        ));
+    }
+    assert!(!keep_driving(
+        Phase::Unknown,
+        &mut since,
+        start + Duration::from_secs(5)
+    ));
+    assert!(!keep_driving(Phase::Disabled, &mut since, start));
 }

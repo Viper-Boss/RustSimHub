@@ -1,6 +1,6 @@
 import { RecordActions } from './record-actions.js';
 import { bindBluetooth } from '/bluetooth.js';
-import { bindUsageCounts } from '/usage-stats.js';
+import { bindUsageCounts, UsageParticipationPanel, participationJournal } from '/usage-stats.js';
 import { ConfigurationIndicator } from '/indicator.js';
 import { ConfigurationState } from '/configuration-state.js';
 import { checkedWifiCatalogue, isNetworkTestLink, servingFrequencies } from '/network.js';
@@ -577,6 +577,15 @@ export class DeviceIntegration {
     });
     const common = { document, getToken:() => this.api.token, request:command => this.api.auth(command), confirm:message => window.confirm(message) };
     const storage = { stored:key => this.api.stored(key), atomicStored:(key, change) => this.api.atomicStored(key, change) };
+    this.participation = new UsageParticipationPanel({
+      ...common, ...participationJournal(storage), root:$('usageParticipation'),
+      getToken:() => this.real ? this.api.token : null,
+      login:async () => {
+        this.requireLogin();
+        if (this.testRunning || this.phoneBusy()) throw Error('请先结束测试或通话');
+        await this.api.loginApproved();
+      }
+    });
     this.apWifi = new ApConfigurator({
       ...common, discardButton:$('ap-wifi-discard'), ...apWifiJournal(storage), login:() => this.api.loginApproved(),
       blocked:() => !this.real || this.testRunning || this.phoneBusy() || this.wifiBusy || !!this.wifiReceipt() ||
@@ -621,7 +630,7 @@ export class DeviceIntegration {
       ...storage, getDevicePin, getDb:() => this.api.db, getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
     }) });
     this.nknPanel = new NknProductPanel({ ...common, root:$('nknControls'), ...nknJournal(storage) });
-    const resetAccess = () => { this.nasPanel.reset(); this.nknPanel.reset(); };
+    const resetAccess = () => { this.nasPanel.reset(); this.nknPanel.reset(); this.participation.reset(); };
     window.addEventListener('pagehide', resetAccess);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetAccess(); });
     this.forwardPanel = new ForwardingPanel({...common, ...forwardingStores.config});
@@ -967,6 +976,9 @@ export class DeviceIntegration {
       if (!this.real) return;
       this.viewEpoch++;
       this.real = false;
+      this.refreshNknTopbar?.suspend?.();
+      this.participation?.reset();
+      this.recentUsage = null;
       this.copyNotice = null;
       this.toast?.clear?.();
       this.closeModal('finderModal');
@@ -1792,6 +1804,8 @@ export class DeviceIntegration {
     if (!this.refreshNknTopbar) {
       const readUsage = signal => this.requestUsageCounts(signal);
       this.refreshNknTopbar = bindUsageCounts([$('nknTopbarCounts'), $('nknToolsCounts')], readUsage);
+    } else {
+      void this.refreshNknTopbar.resume?.();
     }
     $('.workspace-card').setAttribute('href', '#settings');
     this.onAuthenticated();
@@ -5583,17 +5597,16 @@ export class DeviceIntegration {
   }
 
   async requestUsageCounts(signal) {
-    if (!this.usageRequest && this.recentUsage?.expires > Date.now()) return this.recentUsage.response.clone();
-    if (!this.usageRequest) {
-      this.usageRequest = fetch('/api/usage-count/v1', {
-        method:'POST', headers:{ 'Content-Type':'application/json', 'X-RustSimHub-Request':'2' },
-        credentials:'omit', cache:'no-store', redirect:'error', body:'{}', signal
-      }).then(response => {
-        if (response.ok) this.recentUsage={response,expires:Date.now()+5000};
-        return response;
-      }).finally(() => { this.usageRequest=null; });
+    // The shared count panel owns the single active request and its cancellation.
+    if (this.recentUsage?.expires > Date.now() && !this.recentUsage.signal.aborted) {
+      return this.recentUsage.response.clone();
     }
-    return (await this.usageRequest).clone();
+    const response = await fetch('/api/usage-count/v1', {
+      method:'POST', headers:{ 'Content-Type':'application/json', 'X-RustSimHub-Request':'2' },
+      credentials:'omit', cache:'no-store', redirect:'error', body:'{}', signal
+    });
+    if (response.ok && !signal.aborted) this.recentUsage = {response:response.clone(), signal, expires:Date.now()+5000};
+    return response;
   }
 
   async copyText(value, message) {

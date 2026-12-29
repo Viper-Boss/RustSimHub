@@ -287,6 +287,47 @@ fn release_only_reporting_preserves_query_remote_and_manual_references() {
     });
 }
 #[test]
+fn last_statistics_reference_is_released_only_after_both_consumers_stop() {
+    for reporting_first in [true, false] {
+        let f = Fixture::new();
+        f.consent(true);
+        let store = f.statistics();
+        let signer = f.signer();
+        with_budget(store.clone(), |lease, budget, _| {
+            let c = reference_fixture(&f, &store, &signer, *lease.id(), true);
+            let token = signer.owner_token();
+            c.disable(token, Owner::Remote).unwrap();
+            c.disable(token, Owner::ManualEngine).unwrap();
+            assert_eq!(c.snapshot().unwrap().unwrap().references, 1);
+            let stop_reporting = || {
+                off(&f);
+                assert!(signer.check_current(&store, budget).is_err());
+                c.release_check_in(lease.id());
+            };
+            if reporting_first {
+                stop_reporting();
+                assert!(c.owners().unwrap().statistics);
+                assert_eq!(c.snapshot().unwrap().unwrap().references, 1);
+                c.disable(token, Owner::Statistics).unwrap();
+            } else {
+                c.disable(token, Owner::Statistics).unwrap();
+                assert!(!c.owners().unwrap().statistics);
+                assert_eq!(c.snapshot().unwrap().unwrap().references, 1);
+                assert!(signer.check_current(&store, budget).is_ok());
+                stop_reporting();
+            }
+            c.release_check_in(lease.id());
+            let run = c.run.lock().unwrap();
+            let run = run.as_ref().unwrap();
+            assert!(!run.statistics_query && run.check_in.is_none());
+            assert!(run.references.iter().all(Option::is_none));
+            assert_eq!(run.statistics_epoch, 2);
+            assert_eq!(run.supervisor.snapshot().references, 0);
+        });
+    }
+}
+
+#[test]
 fn query_off_preserves_reporting_and_reporting_off_does_not_require_live_auth() {
     let f = Fixture::new();
     f.consent(true);
@@ -380,6 +421,41 @@ fn completed_off_prevents_run_once_from_acquiring_or_changing_pending() {
     );
     assert!(root.snapshot().unwrap().is_none());
 }
+#[test]
+fn disabling_with_an_unconfirmed_transaction_keeps_the_original_checkpoint_for_each_window() {
+    use rustsimhub_usage_stats::protocol::RENEW_INTERVAL_SECS;
+    for window in Window::ALL {
+        let f = Fixture::new();
+        f.consent(true);
+        let store = f.statistics();
+        let root = Arc::new(Controller::new(f.auth.clone()));
+        let transport = StatisticsTransport::new(root.clone(), f.signer(), store.clone())
+            .unwrap()
+            .with_conflict_detector(Arc::new(AbsentStandalone));
+        let prepared_at = UsageClock.now_secs().unwrap() - RETRY_AFTER_SECS - 1;
+        let digest = [33 + window.index() as u8; 32];
+        let mut state = store.load().unwrap();
+        let slot = &mut state.windows[window.index()];
+        slot.period = Some(prepared_at / RENEW_INTERVAL_SECS);
+        slot.pending = Some(PendingTransaction {
+            digest,
+            prepared_at,
+        });
+        store.save(&state).unwrap();
+        off(&f);
+        assert!(matches!(
+            transport.run_once(window).unwrap(),
+            Outcome::Unknown { digest: saved, .. } if saved == digest
+        ));
+        assert!(root.snapshot().unwrap().is_none());
+        drop(store);
+        assert_eq!(
+            serde_json::to_value(f.reopen_statistics().load().unwrap()).unwrap(),
+            serde_json::to_value(state).unwrap()
+        );
+    }
+}
+
 #[test]
 fn restart_pending_is_preserved_when_installed_root_is_unavailable() {
     let f = Fixture::new();

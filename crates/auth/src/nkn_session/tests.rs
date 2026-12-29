@@ -94,6 +94,7 @@ fn client_remote_and_expired_owner_cannot_create_or_extend_root_authority() {
         .authorize(remote_owner.expose(), Scope::StatusRead)
         .is_ok());
     assert!(f.a.nkn_root_authority(remote_owner.expose()).is_err());
+    assert!(f.a.recent_local_owner(remote_owner.expose()).is_err());
     let digest = token_digest(f.owner.expose()).unwrap();
     f.a.sessions.get_mut(&digest).unwrap().authenticated = Instant::now() - crate::REAUTH_TTL;
     assert!(f.a.nkn_root_authority(f.owner.expose()).is_err());

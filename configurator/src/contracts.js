@@ -29,4 +29,5 @@ export function credentials(ssid,passphrase){need(typeof ssid==='string'&&typeof
 export const terminal=o=>o?.authoritative===true&&(o.state==='saved'&&o.settings_saved===true||o.state==='rolled_back'&&o.settings_saved===false&&o.rollback_verified===true);
 
 export const errors=['unsupported','permission_denied','not_preapproved','pin_mismatch','auth_failed','revoked','busy','invalid_input','protocol_error','transport_lost','deadline','unknown','unavailable'];
-export const errorCode=e=>errors.includes(e?.code)?e.code:errors.includes(e?.message)?e.message:'unknown';
+// Native chooser cancellation is a local UI event, not a new device reply code.
+export const errorCode=e=>e instanceof Error&&e.message==='selection_cancelled'?'selection_cancelled':errors.includes(e?.code)?e.code:errors.includes(e?.message)?e.message:'unknown';

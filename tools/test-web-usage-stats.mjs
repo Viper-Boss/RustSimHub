@@ -269,3 +269,104 @@ console.log('PASS NKN first uncached failure retries once at five seconds, respe
  assert.match(panel.status.textContent,/上次统计已过期/);
  console.log('PASS NKN refresh timer clears active cached counts at the configured expiry');
 }
+
+{
+ const entries = new Map();
+ const storage = () => ({getItem:key=>entries.get(key),setItem:(key,value)=>entries.set(key,value)});
+ const autoKey = 'rustsimhub-usage-counts-auto-v1';
+ const cacheKey = 'rustsimhub-usage-counts-v1';
+ let now = 100000;
+ const make = (storageProvider=storage) => {
+  const events = {}, timers = new Set(), requests = [];
+  const listen = (event,callback) => {events[event]=callback;};
+  const env = {
+   addEventListener:listen, document:{hidden:false,addEventListener:listen},
+   setTimeout(callback,delay) { const timer={callback,delay};timers.add(timer);return timer; },
+   clearTimeout(timer) {timers.delete(timer);}
+  };
+  const view = () => {
+   const toggle={type:'checkbox',addEventListener(event,handler){this[event]=handler;}};
+   const button={addEventListener(event,handler){this[event]=handler;}};
+   const status={}, cells=Array.from({length:3},()=>({textContent:'—'}));
+   return {toggle,button,status,cells,
+    querySelector:selector=>({'[data-count-auto]':toggle,'[data-refresh]':button,'[data-status]':status})[selector],
+    querySelectorAll:()=>cells};
+  };
+  const top=view(), tools=view();
+  const read=signal=>new Promise(resolve=>requests.push({signal,resolve}));
+  const login=bindUsageCounts([top,tools],read,{env,storage:storageProvider,now:()=>now});
+  const set=value=>{tools.toggle.checked=value;tools.toggle.change();};
+  return {login,events,timers,requests,set,top,tools};
+ };
+ const value=n=>({source:'domestic',counts:[n,n,n]});
+ const response=n=>({ok:true,json:async()=>value(n)});
+ const tick=()=>new Promise(setImmediate);
+ const first=make();
+ assert.equal(first.top.toggle.checked,true);
+ assert.equal(first.requests.length,1);
+ const [abandoned]=first.requests;
+ first.set(false);
+ assert.equal(first.top.toggle.checked,false);
+ assert.equal(entries.get(autoKey),'off');
+ assert.equal(abandoned.signal.aborted,true);
+ assert.equal(first.timers.size,0);
+ assert.equal(first.top.button.disabled,false);
+ assert.match(first.top.status.textContent,/自动查询已关闭/);
+ now+=300000;
+ first.events.visibilitychange();
+ await first.login();
+ assert.equal(first.requests.length,1);
+ const manual=first.tools.button.click();
+ abandoned.resolve(response(91));
+ await tick();
+ assert.equal(first.top.button.disabled,true);
+ assert.equal(entries.has(cacheKey),false);
+ first.requests[1].resolve(response(2));
+ await manual;
+ assert.equal(first.top.cells[0].textContent,'2');
+ assert.equal(first.timers.size,0);
+ const second=make();
+ assert.equal(second.tools.toggle.checked,false);
+ assert.equal(second.requests.length,0);
+ assert.match(second.tools.status.textContent,/关闭.*上次/);
+ now+=6000;
+ second.set(true);
+ let deliverBody;
+ second.requests[0].resolve({ok:true,json:()=>new Promise(resolve=>{deliverBody=resolve;})});
+ await tick();
+ first.set(false);
+ second.events.storage({key:autoKey,newValue:'off'});
+ assert.equal(second.requests[0].signal.aborted,true);
+ deliverBody(value(51));
+ await tick();
+ assert.deepEqual(JSON.parse(entries.get(cacheKey)).counts,[2,2,2]);
+ assert.equal(second.timers.size,0);
+ second.set(true);
+ const [oldRetry]=second.timers;
+ second.set(false);
+ assert.equal(second.timers.size,0);
+ now+=6000;
+ second.set(true);
+ await oldRetry.callback();
+ assert.equal(second.requests.length,2);
+ second.login.suspend();
+ assert.equal(second.requests[1].signal.aborted,true);
+ second.requests[1].resolve(response(37));
+ await tick();
+ assert.equal(second.timers.size,0);
+ assert.equal(second.top.cells[0].textContent,'2');
+ now+=6000;
+ const resumed=second.login.resume();
+ second.requests[2].resolve(response(7));
+ await resumed;
+ assert.equal(second.timers.size,1);
+ second.set(false);
+ assert.equal(second.timers.size,0);
+ const denied=make(()=>{throw Error('private storage disabled');});
+ denied.set(false);
+ assert.match(denied.top.status.textContent,/仅本页有效/);
+ assert.equal(denied.requests[0].signal.aborted,true);
+ await denied.login();
+ assert.equal(denied.requests.length,1);
+ console.log('PASS local query off persists, cancels fetch/body/retry, fences late replies across login and tabs, and preserves explicit manual reads');
+}

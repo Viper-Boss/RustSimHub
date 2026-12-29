@@ -41,6 +41,66 @@ impl CorePorts {
     }
 }
 static NEXT_MEDIA: AtomicU64 = AtomicU64::new(1u64 << 63);
+
+// A new local AuthCommand must not silently become remotely routable just
+// because it contains a token. The regular Core handler still enforces each
+// admitted command's own scope, line, operation and lease requirements.
+fn remote_token(command: &AuthCommand) -> Result<Option<&str>, BusinessOutcome> {
+    use AuthCommand::*;
+    match command {
+        Identity {} => Ok(None),
+        Health { token }
+        | Capabilities { token }
+        | LineStatus { token }
+        | SystemStatus { token }
+        | DeviceHealth { token, .. }
+        | DeviceBadgeStatus { token }
+        | NetworkStatus { token }
+        | DataRoamingStatus { token }
+        | NotificationRead { token, .. }
+        | PrepareSms { token, .. }
+        | SubmitSms { token, .. }
+        | SmsOperation { token, .. }
+        | Inbox { token, .. }
+        | InboxRecent { token, .. }
+        | InboxEvents { token, .. }
+        | SmsSearch { token, .. }
+        | SmsDetail { token, .. }
+        | SmsManagementStatus { token }
+        | SmsFolderStatus { token }
+        | SmsOtpStatus { token }
+        | SmsOtpRecent { token, .. }
+        | DeletedInbox { token, .. }
+        | DeletedSmsDetail { token, .. }
+        | DeleteSms { token, .. }
+        | RestoreSms { token, .. }
+        | SetSmsDeletedBatch { token, .. }
+        | ApplySmsFolder { token, .. }
+        | ApplySmsOtpFolder { token, .. }
+        | HistorySources { token }
+        | HistoryPage { token, .. }
+        | HistoryDetail { token, .. }
+        | Calls { token, .. }
+        | CallsRecent { token, .. }
+        | CallNumbers { token, .. }
+        | CallDetail { token, .. }
+        | CallEvents { token, .. }
+        | CallHistoryStatus { token }
+        | DeleteCallHistory { token, .. }
+        | ClearCallHistory { token, .. }
+        | CallStatus { token }
+        | PrepareCall { token, .. }
+        | SubmitCall { token, .. }
+        | CallOperation { token, .. }
+        | CancelPreparedCall { token, .. }
+        | RenewCall { token, .. }
+        | IssueMedia { token, .. }
+        | CheckMediaLease { token, .. }
+        | CheckMediaPreflight { token } => Ok(Some(token)),
+        _ => Err(BusinessOutcome::Denied),
+    }
+}
+
 pub struct NknBusinessPort {
     ports: CorePorts,
     scope: NknScope,
@@ -88,23 +148,13 @@ impl NknBusinessPort {
     async fn core_request(&mut self, body: &[u8]) -> Result<Vec<u8>, BusinessOutcome> {
         let request =
             rustsimhub_wire::parse_auth_request(body).map_err(|_| BusinessOutcome::Denied)?;
-        match &request.command {
-            AuthCommand::Challenge { .. }
-            | AuthCommand::Authenticate { .. }
-            | AuthCommand::SessionChallenge { .. }
-            | AuthCommand::RenewSession { .. } => return Err(BusinessOutcome::Denied),
-            AuthCommand::Identity {} => {}
-            _ => {
-                let command =
-                    serde_json::to_value(&request.command).map_err(|_| BusinessOutcome::Denied)?;
-                let token = command["token"].as_str().ok_or(BusinessOutcome::Denied)?;
-                self.ports
-                    .auth
-                    .lock()
-                    .map_err(|_| BusinessOutcome::Unavailable)?
-                    .check_nkn_token(&self.scope, token)
-                    .map_err(|_| BusinessOutcome::Denied)?;
-            }
+        if let Some(token) = remote_token(&request.command)? {
+            self.ports
+                .auth
+                .lock()
+                .map_err(|_| BusinessOutcome::Unavailable)?
+                .check_nkn_token(&self.scope, token)
+                .map_err(|_| BusinessOutcome::Denied)?;
         }
         // Same Core process, original parser, original dispatch/actors and
         // original request bytes/UUIDs. This pair is not an external socket or
@@ -254,5 +304,76 @@ impl BusinessPort<NknBinding> for NknBusinessPort {
         budget: &CallBudget,
     ) -> BusinessOutcome {
         self.execute(binding, body, budget, Service::CallMediaV1)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remote_commands_retain_their_original_token_and_local_controls_stay_local() {
+        use AuthCommand::*;
+        let token = || "session".to_owned();
+        assert!(matches!(remote_token(&Identity {}), Ok(None)));
+        for command in [
+            Health { token: token() },
+            LineStatus { token: token() },
+            InboxRecent {
+                token: token(),
+                before: None,
+                limit: 1,
+            },
+            SmsOperation {
+                token: token(),
+                operation_id: "id".into(),
+            },
+            CallStatus { token: token() },
+            CheckMediaPreflight { token: token() },
+        ] {
+            assert!(matches!(remote_token(&command), Ok(Some("session"))));
+        }
+        for command in [
+            OpenPairing { token: token() },
+            NknStatus { token: token() },
+            UsageStatsQuery {
+                token: token(),
+                window: "24h".into(),
+            },
+            PrepareMobileData {
+                token: token(),
+                version: "1".into(),
+            },
+            SetMobileData {
+                token: token(),
+                version: "1".into(),
+                enabled: true,
+                confirmation: None,
+            },
+            SetForwardingEnabled {
+                token: token(),
+                expected_generation: 1,
+                request_id: "id".into(),
+                enabled: true,
+            },
+            ForwardingQuickTest {
+                token: token(),
+                expected_generation: 1,
+                request_id: "id".into(),
+                target_id: "target".into(),
+            },
+            WifiBegin {
+                token: token(),
+                idempotency_key: "id".into(),
+                ssid: "test".into(),
+                passphrase: String::new(),
+                save_when_ready: false,
+            },
+        ] {
+            assert!(matches!(
+                remote_token(&command),
+                Err(BusinessOutcome::Denied)
+            ));
+        }
     }
 }

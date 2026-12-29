@@ -41,12 +41,10 @@ pub async fn run(auth: Arc<Mutex<Auth>>) -> Result<(), Box<dyn std::error::Error
     {
         return Err("untrusted recovery socket directory".into());
     }
-    let guard = SourceGuard::new(Roles::new(
-        roles.edge,
-        roles.forwarder,
-        roles.media,
-        roles.ble,
-    )?)?;
+    let guard = SourceGuard::installed(
+        Roles::new(roles.edge, roles.forwarder, roles.media, roles.ble)?,
+        roles.ble_gid,
+    )?;
     let sessions = Arc::new(SecureRecoverySessions::new());
     auth.lock()
         .map_err(|_| "Auth busy")?
