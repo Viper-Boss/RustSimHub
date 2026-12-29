@@ -83,10 +83,26 @@ def prepare(repo, previous, output, env, revision):
     return stage, record
 
 
+def pinned_module_files(name, version, module, pins, sums, baseline):
+    """Accept exactly the audited update or the unchanged historical entry."""
+    if name not in pins.UPDATES:
+        if baseline['version'] != version:
+            raise ValueError('license version changed')
+        return baseline['license_files']
+    if (version != pins.UPDATES[name] or 'Replace' in module or
+            not module.get('Sum') or not module.get('GoModSum') or
+            f"{name} {version} {module['Sum']}" not in sums or
+            f"{name} {version}/go.mod {module['GoModSum']}" not in sums):
+        raise ValueError('SDK update is not the locked Go module')
+    return pins.GO_LICENSES
+
+
 def notices(repo, stage, programs, output, env):
     """Verify whole-program module closure and the existing exact license hashes."""
     from arm_build_manifest import bounded_run, regular, sha, require
     baseline = json.loads((repo/'docs/dependencies/nkn-websocket-mask-candidate.json').read_text())
+    pins = load(repo/'tools/nkn-build/sdk-managed/notices.py', 'managed_notice_pins')
+    sums = set((repo/'tools/nkn-build/sdk-evaluation/go.sum').read_text().splitlines())
     known = {r['path']: r for r in baseline['compiled_modules']}
     own = 'github.com/Viper-Boss/RustSimHub/tools/nkn-engine'
     modules = set()
@@ -104,11 +120,11 @@ def notices(repo, stage, programs, output, env):
         info = json.loads(raw)
         require(info['Version'] == version, 'license module version mismatch')
         directory = Path(info.get('Replace', info)['Dir'])
-        files = [{'path': 'LICENSE', 'sha256': sha(regular(repo/'LICENSE', 128*1024))}] if name == own else known[name]['license_files']
         if name == own:
+            files = [{'path': 'LICENSE', 'sha256': sha(regular(repo/'LICENSE', 128*1024))}]
             directory = repo
         else:
-            require(known[name]['version'] == version, 'license version changed')
+            files = pinned_module_files(name, version, info, pins, sums, known[name])
         require(files, 'module license unavailable')
         for row in files:
             part = Path(row['path'])

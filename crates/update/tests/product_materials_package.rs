@@ -393,6 +393,15 @@ fn unchanged_old_ap_parser_refuses_the_new_finite_package() {
 
 #[test]
 fn actual_offline_encoder_binds_git_archive_and_signed_application_then_rust_verifies_output() {
+    verify_encoder(Profile::Legacy);
+}
+
+#[test]
+fn signed_nkn_group_requires_both_programs_and_the_fixed_service() {
+    verify_encoder(Profile::Product);
+}
+
+fn verify_encoder(profile: Profile) {
     use ed25519_dalek::Signer;
     let input = tempfile::tempdir().unwrap();
     let base = input.path();
@@ -417,7 +426,7 @@ fn actual_offline_encoder_binds_git_archive_and_signed_application_then_rust_ver
         .unwrap();
     assert!(archive.status.success());
     let source = product_materials::material_sha256(&archive.stdout);
-    let mut template = Bundle::new(Profile::Legacy);
+    let mut template = Bundle::new(profile);
     template.bindings.source_commit = revision.clone();
     template.bindings.source_archive_sha256 = source.clone();
     let programs = base.join("build/programs");
@@ -460,12 +469,27 @@ fn actual_offline_encoder_binds_git_archive_and_signed_application_then_rust_ver
         product_materials::material_sha256(&application);
     template.bindings.core_sha256 = product_materials::material_sha256(&support::elf());
     let mut hashes = serde_json::Map::new();
-    for (id, name) in [
+    let mut inputs = vec![
         (TargetId::ProfileConfig, "product-profile.json"),
         (TargetId::CoreDropin, "50-product-profile.conf"),
         (TargetId::Launcher, "rustsimhub-core-launcher"),
-    ] {
-        let raw = support::payload(id, &template.bindings);
+    ];
+    if profile.product() {
+        inputs.extend([
+            (TargetId::NknRoot, "nkn-root"),
+            (TargetId::NknSdk, "nkn-sdk-engine"),
+            (TargetId::NknUnit, "rustsimhub-nkn-root.service"),
+            (TargetId::ProductTmpfiles, "product.tmpfiles"),
+        ]);
+    }
+    for (id, name) in inputs {
+        // Optional real cross-built binaries are copied as opaque bytes only.
+        let raw = match (id, std::env::var_os("RSH_TEST_NKN_ARM64_DIR")) {
+            (TargetId::NknRoot | TargetId::NknSdk, Some(dir)) => {
+                fs::read(std::path::Path::new(&dir).join(name)).unwrap()
+            }
+            _ => support::payload(id, &template.bindings),
+        };
         if id.spec().executable {
             put(&programs.join(name), &raw);
             inventories.insert(name.into(),serde_json::json!({"sha256":product_materials::material_sha256(&raw),"bytes":raw.len()}));
@@ -474,7 +498,7 @@ fn actual_offline_encoder_binds_git_archive_and_signed_application_then_rust_ver
             hashes.insert(name.into(), product_materials::material_sha256(&raw).into());
         }
     }
-    put(&base.join("build/profile-build.json"),&serde_json::to_vec(&serde_json::json!({"format":1,"kind":"unsigned-product-profile","profile":"legacy-v1","revision":revision,"source_archive_sha256":source,"target":"aarch64-unknown-linux-gnu","signed":false,"installable":false,"epoch_assigned":false,"programs":inventories,"materials":hashes})).unwrap());
+    put(&base.join("build/profile-build.json"),&serde_json::to_vec(&serde_json::json!({"format":1,"kind":"unsigned-product-profile","profile":profile,"revision":revision,"source_archive_sha256":source,"target":"aarch64-unknown-linux-gnu","signed":false,"installable":false,"epoch_assigned":false,"programs":inventories,"materials":hashes})).unwrap());
     put(&base.join("roles.json"), support::FIXTURE_ROLE_POLICY);
     put(&base.join("product.seed"), &[93; 32]);
     let tool = repo.join("tools/product-install/package.py");
@@ -518,6 +542,33 @@ fn actual_offline_encoder_binds_git_archive_and_signed_application_then_rust_ver
         !invoke(&out).status.success(),
         "existing output must not be overwritten"
     );
+    if profile.product() {
+        verified.validate_role_materials(NKN_GID, BLE_GID).unwrap();
+        for (folder, name) in [
+            (&programs, "nkn-root"),
+            (&programs, "nkn-sdk-engine"),
+            (&materials, "rustsimhub-nkn-root.service"),
+        ] {
+            let path = folder.join(name);
+            let original = fs::read(&path).unwrap();
+            let mut changed = original.clone();
+            *changed.last_mut().unwrap() ^= 1;
+            put(&path, &changed);
+            let refused = base.join("refused-material");
+            assert!(!invoke(&refused).status.success());
+            assert!(!refused.exists());
+            put(&path, &original);
+        }
+        let payload = out.join(TargetId::NknSdk.payload_name());
+        fs::remove_file(&payload).unwrap();
+        assert!(verified.revalidate().is_err());
+        assert!(VerifiedProductMaterials::open(
+            &File::open(&out).unwrap(),
+            &template.public(),
+            &template.bindings
+        )
+        .is_err());
+    }
     let mut bad: serde_json::Value =
         serde_json::from_slice(&fs::read(base.join("build/profile-build.json")).unwrap()).unwrap();
     bad["revision"] = "f".repeat(40).into();

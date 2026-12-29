@@ -614,10 +614,38 @@
 .diagnostics-report summary { cursor: pointer; }
 .diagnostics-report .raw-output { max-height: 220px; overflow: auto; }
 .access-panel .inline-actions { flex-wrap: wrap; }
-#nknControls { display: flex; flex-wrap: wrap; gap: 8px; }
-#nknControls p { flex: 1 1 100%; margin: 4px 0; }
-#nknControls button { padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2); color: var(--text); font: inherit; }
+#nknControls { container:nkn / inline-size; display:grid; min-width:0; gap:10px; margin-top:14px; font-size:var(--font-secondary); }
+#nknControls p { margin:0; font-size:var(--font-caption); }
+#nknControls button { min-height:42px; min-width:0; padding:8px 10px; border:1px solid var(--border); border-radius:10px; background:var(--surface-2); color:var(--text); font:inherit; font-weight:600; }
 #nknControls button:disabled { opacity: .55; }
+#nknControls button:enabled:hover { border-color:var(--lime); }
+#nknControls .nkn-snapshot { display:flex; align-items:center; justify-content:space-between; gap:10px; color:var(--text-2); font-size:var(--font-caption); }
+#nknControls .nkn-link { display:inline-flex; align-items:center; gap:7px; padding:5px 10px; border-radius:20px; background:var(--surface-2); white-space:nowrap; }
+#nknControls .nkn-link::before { content:""; width:7px; height:7px; background:currentColor; border-radius:50%; }
+#nknControls .nkn-link:is([data-link=direct],[data-link=relay]) { color:var(--teal); background:rgba(var(--teal-rgb),.1); }
+#nknControls .nkn-link[data-link=offline] { color:var(--red); background:rgba(var(--red-rgb),.1); }
+#nknControls .nkn-metrics { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:1px; margin:0; overflow:hidden; background:var(--border-soft); border:1px solid var(--border-soft); border-radius:14px; }
+#nknControls .nkn-metrics div { padding:12px; background:var(--surface-2); }
+#nknControls .nkn-metrics dt { color:var(--text-2); font-size:var(--font-caption); }
+#nknControls .nkn-metrics dd { margin:6px 0 0; color:var(--text); font-size:clamp(15px,4.8cqi,21px); font-weight:650; font-variant-numeric:tabular-nums; }
+#nknControls .nkn-service { color:var(--text); }
+#nknControls .nkn-guidance { margin-top:-5px; }
+#nknControls .nkn-actions, #nknControls .nkn-pending:not([hidden]) { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); }
+#nknControls .nkn-actions button:first-child { color:var(--on-accent); background:var(--lime); border-color:transparent; }
+#nknControls .nkn-facts { margin:0; padding:10px 0; font-size:var(--font-caption); }
+#nknControls .nkn-facts p { margin:6px 0 0; }
+#nknControls .nkn-copy { width:100%; min-height:148px; resize:vertical; overflow:auto; font:12px/1.5 monospace; color:var(--text); background:var(--surface-2); border:1px solid var(--border); border-radius:10px; padding:10px; }
+#nknControls .nkn-owners>div { display:grid; align-items:center; grid-template-columns:1fr repeat(2,minmax(56px,20%)); gap:8px; padding:8px 0; border-top:1px solid var(--border-soft); }
+#nknControls .nkn-owners small { display:block; margin-top:3px; color:var(--text-2); font-size:var(--font-caption); }
+@container nkn (min-width:480px) {
+  #nknControls .nkn-metrics { grid-template-columns:repeat(4,minmax(0,1fr)); }
+  #nknControls .nkn-metrics dd { font-size:clamp(16px,3.5cqi,20px); }
+}
+@container nkn (max-width:284px) {
+  #nknControls .nkn-actions, #nknControls .nkn-pending:not([hidden]) { grid-template-columns:1fr; }
+  #nknControls .nkn-owners>div { grid-template-columns:1fr 50px 50px; gap:5px; }
+  #nknControls button { padding-inline:6px; }
+}
 
 .session-row > div { min-width: 0; overflow-wrap: anywhere; }
 .session-row .button, .session-device { flex-shrink: 0; }

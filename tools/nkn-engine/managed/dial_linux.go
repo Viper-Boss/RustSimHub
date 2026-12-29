@@ -44,11 +44,26 @@ type scopedDialer struct {
 	mu            sync.Mutex
 	closed        bool
 	connections   map[*scopedConn]struct{}
+	websocket     *scopedConn
 }
 type scopedConn struct {
 	net.Conn
-	owner *scopedDialer
-	once  sync.Once
+	owner   *scopedDialer
+	once    sync.Once
+	traffic *socketTraffic
+}
+
+// Only the SDK WebSocket gets this counter. HTTP, DNS and usage RPCs may
+// share the same dialer but never contribute to the observed totals.
+type socketTraffic struct {
+	rx, tx   atomic.Uint64
+	overflow atomic.Bool
+}
+
+func (s *socketTraffic) add(counter *atomic.Uint64, n int) {
+	if n > 0 && counter.Add(uint64(n)) < uint64(n) {
+		s.overflow.Store(true)
+	}
 }
 
 func (c *scopedConn) Close() error {
@@ -61,6 +76,9 @@ func (c *scopedConn) Read(data []byte) (int, error) {
 		return 0, ErrLaunch
 	}
 	n, e := c.Conn.Read(data)
+	if c.traffic != nil {
+		c.traffic.add(&c.traffic.rx, n)
+	}
 	if c.owner.lease.Check() != nil {
 		clear(data[:n])
 		return 0, ErrLaunch
@@ -72,6 +90,9 @@ func (c *scopedConn) Write(data []byte) (int, error) {
 		return 0, ErrLaunch
 	}
 	n, e := c.Conn.Write(data)
+	if c.traffic != nil {
+		c.traffic.add(&c.traffic.tx, n)
+	}
 	if c.owner.lease.Check() != nil {
 		return n, ErrLaunch
 	}
@@ -136,7 +157,20 @@ func (d *scopedDialer) wsDial(ctx context.Context, network, address string) (net
 		d.lease.Close()
 		return nil, ErrLaunch
 	}
-	return d.dial(ctx, network, address)
+	c, err := d.dial(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	owned, ok := c.(*scopedConn)
+	if !ok {
+		c.Close()
+		return nil, ErrLaunch
+	}
+	d.mu.Lock()
+	owned.traffic = &socketTraffic{}
+	d.websocket = owned
+	d.mu.Unlock()
+	return owned, nil
 }
 func (d *scopedDialer) dial(parent context.Context, network, address string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {

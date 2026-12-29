@@ -4,7 +4,11 @@ import {readFile} from 'node:fs/promises';
 const url=source=>'data:text/javascript;base64,'+Buffer.from(source).toString('base64');
 const status=url(await readFile(new URL('../crates/edge/src/web/nkn-status.js',import.meta.url)));
 const source=await readFile(new URL('../crates/edge/src/web/nkn-product.js',import.meta.url),'utf8');
-const {NknProductPanel,pendingInput,reportInput,archiveInput}=await import(url(source.replace("'./nkn-status.js'",JSON.stringify(status))));
+const {NknProductPanel,pendingInput,reportInput,archiveInput,nknTraffic}=await import(url(source.replace("'./nkn-status.js'",JSON.stringify(status))));
+assert.equal(nknTraffic(null),'未知');
+assert.equal(nknTraffic('0'),'0 B');
+assert.equal(nknTraffic('1536'),'1.5 KiB');
+assert.equal(nknTraffic('18446744073709551615'),'16 EiB');
 const ctx='a'.repeat(64),id='11111111-1111-4111-8111-111111111111';
 const report=(sequence=1)=>({available:true,configuration_api:true,remote_control_supported:false,revision:'0',provider:{contract:1,core_instance:ctx,owners:{manual:false,remote:false,statistics:false},supervisor_state:'ready',root_generation:1,original_process_exit_verified:false,status:{contract:1,source:'engine',generation:2,sequence,age_ms:20,enabled:'on',service:'running',path:'unknown',dht:'unknown',rx_bytes:null,tx_bytes:null,rtt_ms:null,peer_count:null,last_error:null}}});
 const record=()=>({format:1,id,owner:'manual_engine',enabled:true,expected_revision:'0',core_instance:ctx});
@@ -128,11 +132,35 @@ console.log('PASS: actual NKN product panel; durable CAS before mutation, exact 
  f.panel.request=async()=>{const v=report();v.provider.status.age_ms=5001;return v;};await run(f,g=>f.panel.diagnose(g));assert.equal(copies.length,1);f.panel.reset();
  console.log('PASS: one-click NKN diagnostics uses one passive status request, excludes identity/secrets, preserves unknown values, and refuses stale/failed/logout-late copies');
 }
+{
+ const f=fixture(),copies=[];
+ f.panel.copy=async text=>copies.push(JSON.parse(text));
+ f.panel.request=async c=>{
+  f.calls.push(c);
+  const v=report();
+  Object.assign(v.provider.status,{path:'relay',dht:'unknown',rx_bytes:'18446744073709551615',tx_bytes:'4096',peer_count:1,rtt_ms:8});
+  return v;
+ };
+ await run(f,g=>f.panel.diagnose(g));
+ assert.equal(f.calls.length,1);
+ assert.equal(copies[0].status.rx_bytes,'18446744073709551615');
+ assert.equal(copies[0].status.rtt_ms,8);
+ assert.equal(copies[0].status.peer_count,1);
+ assert.equal(copies[0].public_connectivity_verified,false);
+ assert.doesNotMatch(JSON.stringify(copies),/core_instance|token|request_id|endpoint|membership|aaaaaaaa/);
+ await run(f,g=>f.panel.diagnose(g));
+ assert.equal(copies.length,1,'unchanged sequence may not be copied as a new observation');
+ f.panel.reset();
+ console.log('PASS exact node traffic in diagnostics, no private fields, probe or replay');
+}
 if(process.argv[2]){
  const captured=JSON.parse(await readFile(process.argv[2],'utf8')).result.status;
  const parsed=reportInput(captured);
  assert.equal(parsed.provider.status.source,'engine');assert.equal(parsed.provider.status.service,'running');
- assert.equal(parsed.provider.status.dht,'unknown');assert.equal(parsed.provider.status.path,'unknown');
+ assert.equal(parsed.provider.status.dht,'unknown');assert.equal(parsed.provider.status.path,'relay');
+ assert.equal(parsed.provider.status.peer_count,1);
+ assert.ok(BigInt(parsed.provider.status.rx_bytes)>0n&&BigInt(parsed.provider.status.tx_bytes)>0n);
+ assert.ok(parsed.provider.status.rtt_ms>0);
  assert.deepEqual(parsed.provider.owners,{manual:true,remote:true,statistics:true});
  console.log('PASS: captured actual SDK/Root/Core report accepted by production JS contract; this serialization check does not refresh the captured sample');
 }

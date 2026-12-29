@@ -7,6 +7,7 @@ on:
       - 'tools/test-web-*.mjs'
       - 'tools/test-web-console-browser.py'
       - 'tools/test-web-usage-browser.py'
+      - 'tools/test-web-nkn-browser.py'
       - 'tools/test-web-call-recorder.py'
       - 'tools/web_mobile_audit.py'
       - '.github/workflows/console-browser.yml'
@@ -47,5 +48,6 @@ jobs:
           node tools/test-web-usage-stats.mjs
           node tools/test-web-usage-participation.mjs
           RSH_USAGE_ONLY=1 node tools/test-web-console-browser.mjs
+          RSH_NKN_ONLY=1 node tools/test-web-console-browser.mjs
           python tools/test-web-call-recorder.py
           node tools/test-web-console-browser.mjs

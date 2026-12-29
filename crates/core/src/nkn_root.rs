@@ -1084,9 +1084,13 @@ mod tests {
         assert_eq!(report.status.enabled, "on");
         assert_eq!(report.status.service, "running");
         assert_eq!(report.status.dht, "unknown");
-        assert_eq!(report.status.path, "unknown");
+        assert_eq!(report.status.path, "relay");
+        assert_eq!(report.status.peer_count, Some(1));
+        assert!(matches!(report.status.rtt_ms, Some(1..=60000)));
         assert!(report.status.age_ms.is_some_and(|n| n <= 1000));
-        assert!(report.status.rx_bytes.is_none());
+        for total in [report.status.rx_bytes, report.status.tx_bytes] {
+            assert!(total.unwrap().parse::<u64>().unwrap() > 0);
+        }
         assert!(report.owners.manual && report.owners.remote && report.owners.statistics);
         // The ephemeral observer closed after the read. The original owner FD,
         // shared SDK and all three references must still be live.

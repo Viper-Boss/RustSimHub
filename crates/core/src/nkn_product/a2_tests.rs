@@ -237,8 +237,13 @@ async fn kernel_remote() {
         .await
         .unwrap();
     assert_eq!(status["provider"]["status"]["service"], "running");
-    for field in ["rtt_ms", "peer_count", "rx_bytes", "tx_bytes"] {
-        assert!(status["provider"]["status"][field].is_null());
+    let sample = &status["provider"]["status"];
+    assert_eq!(sample["path"], "relay");
+    assert_eq!(sample["dht"], "unknown");
+    assert_eq!(sample["peer_count"], 1);
+    assert!(matches!(sample["rtt_ms"].as_u64(), Some(1..=60000)));
+    for field in ["rx_bytes", "tx_bytes"] {
+        assert!(sample[field].as_str().unwrap().parse::<u64>().unwrap() > 0);
     }
     fs::write("/tmp/a2-status.json", serde_json::to_vec(&status).unwrap()).unwrap();
     fs::write("/tmp/a2-break-membership", b"1").unwrap();

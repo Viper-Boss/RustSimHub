@@ -55,7 +55,7 @@ pub struct CallbackRequest {
     deadline: tokio::time::Instant,
 }
 impl CallbackRequest {
-    #[cfg(feature = "service")]
+    #[cfg(any(feature = "service", feature = "product-host-candidate"))]
     pub(crate) fn deadline(&self) -> tokio::time::Instant {
         self.deadline
     }

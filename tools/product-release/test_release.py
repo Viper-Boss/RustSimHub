@@ -38,6 +38,24 @@ def infos(email=False):
 
 
 class ProductRelease(unittest.TestCase):
+    def test_only_fixed_sdk_updates_and_both_checksums_are_accepted(self):
+        m = release.managed_stage
+        pins = m.load(Path(__file__).resolve().parents[1]/'nkn-build/sdk-managed/notices.py', 'test_pins')
+        info = {'Sum': 'archive', 'GoModSum': 'metadata'}
+        old = {'version': 'v0.1.0', 'license_files': ['old']}
+        for name, version in pins.UPDATES.items():
+            sums = {f'{name} {version} archive', f'{name} {version}/go.mod metadata'}
+            check = m.pinned_module_files
+            self.assertEqual(check(name, version, info, pins, sums, old), pins.GO_LICENSES)
+            for actual, module, hashes in [(old['version'], info, sums),
+                                           (version, dict(info, Replace={}), sums),
+                                           (version, info, {min(sums)}), (version, info, {max(sums)}),
+                                           (version, dict(info, Sum='wrong'), sums)]:
+                with self.assertRaises(ValueError):
+                    check(name, actual, module, pins, hashes, old)
+        with self.assertRaises(ValueError):
+            m.pinned_module_files('other', 'v1.0.0', info, pins, set(), old)
+
     def test_profiles_are_finite_and_health_interface_not_falsely_advertised(self):
         self.assertEqual(len(release.PROFILES), 6)
         for value in ['', 'shell', 'd-recovery-v1', 'product-health-v1', True, {}]:

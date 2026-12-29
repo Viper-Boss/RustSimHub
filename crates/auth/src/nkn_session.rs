@@ -105,6 +105,9 @@ impl Auth {
 #[derive(Clone)]
 pub struct NknScope {
     binding: NknBinding,
+    // Process-only, never serialized into the Noise transcript or membership
+    // reply. The wire credential is unusable on the ordinary Core socket.
+    channel_key: Arc<Zeroizing<[u8; 32]>>,
     live: Arc<AtomicBool>,
     deadline: Instant,
     proved: Instant,
@@ -113,6 +116,29 @@ pub struct NknScope {
 }
 pub type NknParentFence = Arc<dyn Fn() -> bool + Send + Sync>;
 impl NknScope {
+    fn local_token(&self, wire: &str) -> Result<Token> {
+        use hmac::{Hmac, Mac};
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.channel_key.as_ref().as_ref())
+            .map_err(|_| Error::Forbidden)?;
+        mac.update(b"RustSimHub/NknCoreToken/v1");
+        mac.update(&self.binding.session);
+        mac.update(&token_digest(wire)?);
+        let bytes = Zeroizing::new(<[u8; 32]>::from(mac.finalize().into_bytes()));
+        Ok(Token(Zeroizing::new(
+            bytes.iter().map(|b| format!("{b:02x}")).collect(),
+        )))
+    }
+    pub(super) fn same_channel(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.live, &other.live)
+            && self.binding == other.binding
+            && self.is_live()
+            && other.is_live()
+    }
+    pub(super) fn bind_media(&self, hash: Sha256) -> Sha256 {
+        hash.chain_update(b"\0RustSimHub/NknMedia/v1\0")
+            .chain_update(self.binding.source.connection)
+            .chain_update(self.binding.session)
+    }
     pub fn binding(&self) -> &NknBinding {
         &self.binding
     }
@@ -194,8 +220,10 @@ impl Auth {
             .issued
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| Error::Replay)?;
-        let token = self.issue_verified_session(scope.principal().clone())?;
-        let digest = token_digest(token.expose())?;
+        let token = Token(Zeroizing::new(crate::random_hex()?));
+        let local = scope.local_token(token.expose())?;
+        self.register_verified_session(scope.principal().clone(), &local)?;
+        let digest = token_digest(local.expose())?;
         if let Err(e) = self.check_nkn_scope(scope) {
             self.sessions.remove(&digest);
             return Err(e);
@@ -281,7 +309,12 @@ impl Auth {
     }
     /// Every token-bearing normal request must use a token created for this
     /// same opaque association, never a stolen token from another connection.
-    pub fn check_nkn_token(&mut self, scope: &NknScope, token: &str) -> Result<()> {
+    pub fn resolve_nkn_token(&mut self, scope: &NknScope, wire: &str) -> Result<Token> {
+        let local = scope.local_token(wire)?;
+        self.check_nkn_token(scope, local.expose())?;
+        Ok(local)
+    }
+    fn check_nkn_token(&mut self, scope: &NknScope, token: &str) -> Result<()> {
         self.check_nkn_scope(scope)?;
         self.session_principal(token)?;
         let bound = self
@@ -289,7 +322,7 @@ impl Auth {
             .get(&token_digest(token)?)
             .and_then(|s| s.nkn.as_ref())
             .ok_or(Error::Forbidden)?;
-        if bound.binding != scope.binding || !Arc::ptr_eq(&bound.live, &scope.live) {
+        if !bound.same_channel(scope) {
             return Err(Error::Forbidden);
         }
         Ok(())
@@ -445,7 +478,10 @@ impl NknSession {
                     &Signature::from_slice(&request.body[65..]).map_err(|_| Error::Forbidden)?,
                 )
                 .map_err(|_| Error::Forbidden)?;
+            let mut channel_key = Zeroizing::new([0; 32]);
+            getrandom::fill(channel_key.as_mut()).map_err(|_| Error::Entropy)?;
             s.scope = Some(NknScope {
+                channel_key: Arc::new(channel_key),
                 binding: NknBinding {
                     source: s.source.clone(),
                     member,

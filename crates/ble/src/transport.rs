@@ -90,7 +90,7 @@ impl<B: GattBackendV1, S: SecurePortV1> Transport<B, S> {
         self.io.is_some() || self.lifecycle.has_pending_backend()
     }
     /// Local output ownership only, never proof of peer receipt/authorization.
-    #[cfg(feature = "service")]
+    #[cfg(any(feature = "service", feature = "product-host-candidate"))]
     pub(crate) fn has_pending_notifications(&self) -> bool {
         self.io
             .as_ref()

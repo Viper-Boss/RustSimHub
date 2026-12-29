@@ -184,7 +184,10 @@ def run_one(binary, scenario):
             assert response['result']['nkn_sdk_linked'] is True
             assert response['result']['status']['generation'] == generation
             assert response['result']['status']['service'] == 'unknown'
-            assert response['result']['status']['rx_bytes'] is None
+            status = response['result']['status']
+            assert status['path'] == 'relay' and status['dht'] == 'unknown'
+            assert status['peer_count'] == 1 and 0 < status['rtt_ms'] <= 60000
+            assert all(0 < int(status[key]) < 2**64 for key in ('rx_bytes', 'tx_bytes'))
             if scenario == 'stop':
                 request = request.replace(b'"status"', b'"stop"')
                 os.write(input_write, struct.pack('>I', len(request)) + request)

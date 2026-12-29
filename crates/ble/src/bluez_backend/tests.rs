@@ -16,6 +16,8 @@ use zbus::{
     zvariant::{OwnedObjectPath, OwnedValue},
     Connection, Proxy,
 };
+#[cfg(feature = "product-host-candidate")]
+mod product_driver;
 const DEVICE: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
 fn epoch(n: u64) -> Epoch {
     Epoch::new([57; 16], n).unwrap()
@@ -25,6 +27,7 @@ struct Calls {
     rows: Mutex<Vec<&'static str>>,
     hold: AtomicBool,
     fail: AtomicBool,
+    fail_action: Mutex<Option<&'static str>>,
     started: tokio::sync::Notify,
     release: tokio::sync::Notify,
 }
@@ -35,7 +38,7 @@ impl Calls {
         if self.hold.load(Ordering::Acquire) {
             self.release.notified().await;
         }
-        if self.fail.load(Ordering::Acquire) {
+        if self.fail.load(Ordering::Acquire) || *self.fail_action.lock().unwrap() == Some(action) {
             return Err(zbus::fdo::Error::Failed("synthetic failure".into()));
         }
         Ok(())
