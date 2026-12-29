@@ -19,6 +19,57 @@ spec.loader.exec_module(compose)
 
 
 class CompositionPermissionsTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(os, 'O_NOFOLLOW'), 'Linux artifact checks')
+    def test_offline_inventory_has_no_extra_state_or_substitutions(self):
+        from unittest.mock import patch
+        profile = compose.offline_profile
+        with tempfile.TemporaryDirectory() as directory:
+            folder = pathlib.Path(directory)
+            header = bytearray(64)
+            header[:7] = b'\x7fELF\x02\x01\x01'
+            header[16], header[18], header[52] = 2, 183, 64
+            for name in profile.BINARIES:
+                (folder / name).write_bytes(header)
+            (folder / profile.NOTICE).write_bytes((profile.ROOT / 'licenses' / profile.NOTICE).read_bytes())
+            build = dict(revision='a'*40, target='aarch64-unknown-linux-gnu', development_fixtures=False,
+                         offline_only=True, database_schema=6, source_archive_sha256='b'*64,
+                         artifact_sha256=profile.inventory(folder))
+            manifest = folder / 'build.json'
+            with patch.object(profile, 'verify_source'):
+                def check(**updates):
+                    manifest.write_text(json.dumps({**build, **updates}))
+                    return profile.check(folder, build['revision'], folder / 'unused.tar')
+                self.assertEqual(check(), build)
+                for invalid in (dict(revision='c'*40), dict(offline_only=False), dict(owner='extra'),
+                                dict(artifact_sha256={}), dict(development_fixtures=True)):
+                    with self.assertRaises(ValueError):
+                        check(**invalid)
+                stray = folder / 'state.db'
+                stray.touch()
+                with self.assertRaises(ValueError):
+                    check()
+                stray.unlink()
+                worker = folder / 'rustsimhub-audio-alsa'
+                worker.write_bytes(header + b'changed')
+                with self.assertRaises(ValueError):
+                    check()
+                worker.unlink()
+                with self.assertRaises(ValueError):
+                    check()
+                worker.symlink_to(folder / 'rustsimhub-core')
+                with self.assertRaises(OSError):
+                    check()
+
+    def test_offline_profile_rejects_activation_before_opening_inputs(self):
+        for option in ('--signed-application', '--firstboot-ap-artifacts', '--usage-checkin-artifacts',
+                       '--native-artifacts', '--ab-boot-candidate', '--network-agent-artifacts'):
+            result = subprocess.run([sys.executable, '-B', str(TOOLS / 'compose-system-tree.py'),
+                                     '--base', '.', '--out', 'unused', '--artifacts', '.',
+                                     '--offline-profile', 'unused.tar', option, '.'],
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 2, result.stderr)
+            self.assertIn('Offline profile is exclusive', result.stderr)
+
     def test_restrictive_umask_keeps_program_parents_and_metadata_readable(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = pathlib.Path(temporary)

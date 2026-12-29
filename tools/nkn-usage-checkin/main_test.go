@@ -27,6 +27,7 @@ type fixture struct {
 	expires    map[string]uint32
 	lastSigned string
 	attempts   int
+	beforeSend func()
 	included   map[string]uint64
 	hash       string
 	down       string // method that cannot reach the node
@@ -56,6 +57,9 @@ func (f *fixture) call(_ context.Context, method string, params map[string]strin
 	case "getsubscription":
 		return json.Unmarshal([]byte(`{"expiresAt":`+uintText(f.expires[params["topic"]])+`}`), out)
 	case "sendrawtransaction":
+		if f.beforeSend != nil {
+			f.beforeSend()
+		}
 		f.attempts++
 		bytes, err := hex.DecodeString(params["tx"])
 		if err != nil {
@@ -130,6 +134,7 @@ func TestCheckInRetriesWithoutChangingTransactionAndRenewsEachWindow(t *testing.
 	if err := checkIn(context.Background(), chain, dir, now); err == nil {
 		t.Fatal("expected lost response")
 	}
+	now = now.Add(time.Minute)
 	for i, window := range windows {
 		run()
 		if chain.queued == nil || chain.queued.Topic != window.topic || chain.queued.Duration != window.blocks {
@@ -250,6 +255,7 @@ func TestOriginalIsResentUnchangedOnlyWhileItsNonceIsFree(t *testing.T) {
 	}
 	// The pool dropped it, for example after the node restarted.
 	h.chain.queued = nil
+	h.step(unknown, false, 2)
 	if s := h.step(submitted, false, 3); s.Pending.Hash != lost.Pending.Hash {
 		t.Fatal("resubmission replaced the original transaction")
 	}
@@ -319,7 +325,7 @@ func TestStateFromAndForThePreviousRelease(t *testing.T) {
 
 	at := time.Date(2026, 12, 23, 1, 2, 3, 123456789, time.FixedZone("", 8*3600))
 	body, _ := json.Marshal(reportState{CheckedAt: at, Since: at, Result: unavailable,
-		Pending: &pending{Window: 2, Nonce: ^uint64(0), Hash: strings.Repeat("a", 64), Missing: ^uint32(0)}})
+		Pending: &pending{Window: 2, Nonce: ^uint64(0), Hash: strings.Repeat("a", 64), Missing: ^uint32(0), Attempts: maxAttempts, LastAttempt: at}})
 	if len(body) > 512 {
 		t.Fatal("previous release cannot read the state", len(body))
 	}
@@ -329,4 +335,56 @@ func TestUnrecordedQueuedTransactionIsUnknownAndNeverSubmitsOver(t *testing.T) {
 	h := newHarness(t)
 	h.chain.queued = new(pb.Subscribe)
 	h.step(unknown, false, 0)
+}
+
+func TestLostReplyBackoffSurvivesRestartAndRollbackWithoutLosingConfirmation(t *testing.T) {
+	h := newHarness(t)
+	h.chain.beforeSend = func() {
+		s := h.state()
+		if s.Result != unknown || s.Pending == nil || int(s.Pending.Attempts) != h.chain.attempts+1 ||
+			!s.Pending.LastAttempt.Equal(h.now) || s.Pending.Hash == "" {
+			t.Fatal("submission before durable reservation")
+		}
+	}
+	h.chain.lost = true
+	first := h.step(unknown, true, 1)
+	start := h.now
+	// Each step reopens the persisted state. A past timestamp cannot speed
+	// up a retry or discard the reservation.
+	h.now = start.Add(-time.Hour)
+	if s := h.step(unknown, false, 1); *s.Pending != *first.Pending {
+		t.Fatal("rollback changed the pending transaction")
+	}
+	h.now = start
+	for minute, attempts := range []int{2, 2, 3, 3, 3, 3, 4, 4, 4} {
+		h.chain.lost = true
+		s := h.step(unknown, attempts > h.chain.attempts, attempts)
+		if int(s.Pending.Attempts) != attempts || s.Pending.Hash != first.Pending.Hash ||
+			!s.Since.Equal(first.Since) || h.chain.calls[1] != "gettransaction" {
+			t.Fatal("retry lost the original reservation", minute, h.chain.calls)
+		}
+	}
+	h.now = start.Add(24 * time.Hour)
+	h.step(unknown, false, 4)
+	h.chain.beforeSend = nil
+	h.chain.mine(windows[0])
+	h.chain.lost = false
+	if s := h.step(submitted, false, 5); s.Pending.Window != 1 || s.Pending.Attempts != 1 {
+		t.Fatal("late confirmation did not release the original reservation")
+	}
+}
+
+func TestRollbackCannotBypassCompletedCheckCooldown(t *testing.T) {
+	h := newHarness(t)
+	for _, w := range windows {
+		h.chain.expires[w.topic] = h.chain.height + w.blocks
+	}
+	done := h.step(confirmed, false, 0)
+	h.chain.height += blocksPerDay + 1
+	h.now = h.now.Add(-time.Hour)
+	if s := h.step(confirmed, false, 0); !s.CheckedAt.Equal(done.CheckedAt) || len(h.chain.calls) != 0 {
+		t.Fatal("rollback triggered a new check-in")
+	}
+	h.now = done.CheckedAt.Add(time.Hour)
+	h.step(submitted, false, 1)
 }

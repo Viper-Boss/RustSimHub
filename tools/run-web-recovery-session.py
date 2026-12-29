@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run actual Chromium/WASM/WebCrypto against a bounded synthetic native peer."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 import hashlib
 import json
-from pathlib import Path
-import select
+import os
+from pathlib import Path, PurePosixPath
 import subprocess
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,9 +15,14 @@ from playwright.sync_api import sync_playwright
 REPO = Path(__file__).resolve().parents[1]
 
 
-def run(binary, wasm, output):
-    peer = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+def run(binary, wasm, output, *, browser_path='/usr/bin/chromium', wsl_peer=False):
+    command = ['wsl.exe', '--exec', str(binary)] if wsl_peer else [str(binary)]
+    peer = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, start_new_session=os.name != 'nt')
     lock = threading.Lock()
+    # Windows select() only supports sockets. A single reader preserves ordering
+    # and the same three-second deadline for native and WSL anonymous pipes.
+    reader = ThreadPoolExecutor(max_workers=1)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *_):
@@ -53,9 +59,12 @@ def run(binary, wasm, output):
                 with lock:
                     peer.stdin.write(data + b'\n')
                     peer.stdin.flush()
-                    assert select.select([peer.stdout], [], [], 3)[0], 'owned native peer deadline'
-                    reply = peer.stdout.readline(8193)
-                    assert len(reply) <= 8192
+                    try:
+                        reply = reader.submit(peer.stdout.readline, 8193).result(timeout=3)
+                    except TimeoutError:
+                        peer.kill()
+                        raise
+                    assert reply.endswith(b'\n') and len(reply) <= 8192
                 self.send(reply, 'application/json')
             except Exception:
                 self.send(b'{"error":"fixture rejected"}', 'application/json')
@@ -65,7 +74,7 @@ def run(binary, wasm, output):
     thread.start()
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
+            browser = p.chromium.launch(executable_path=browser_path, headless=True)
             page = browser.new_page()
             page.goto(f'http://127.0.0.1:{server.server_port}/')
             page.wait_for_function('typeof runRecoverySessionChecks === "function"')
@@ -88,6 +97,7 @@ def run(binary, wasm, output):
         except subprocess.TimeoutExpired:
             peer.kill()
             peer.wait(timeout=3)
+        reader.shutdown()
 
 
 if __name__ == '__main__':
@@ -95,8 +105,13 @@ if __name__ == '__main__':
     parser.add_argument('--binary', required=True)
     parser.add_argument('--wasm', required=True)
     parser.add_argument('--output', required=True)
+    parser.add_argument('--browser', default='/usr/bin/chromium', help='Chromium or Edge executable')
+    parser.add_argument('--wsl-peer', action='store_true', help='Run an absolute Linux peer path via WSL on Windows')
     args = parser.parse_args()
+    binary = PurePosixPath(args.binary) if args.wsl_peer else Path(args.binary).absolute()
+    if args.wsl_peer and (os.name != 'nt' or not binary.is_absolute()):
+        parser.error('--wsl-peer requires Windows and an absolute Linux path')
     destination = Path(args.output).absolute()
     assert destination.is_relative_to(REPO / 'work') and not any(p.is_symlink() for p in [destination, *destination.parents])
     destination.mkdir(mode=0o700)
-    run(Path(args.binary).absolute(), Path(args.wasm).absolute(), destination)
+    run(binary, Path(args.wasm).absolute(), destination, browser_path=args.browser, wsl_peer=args.wsl_peer)

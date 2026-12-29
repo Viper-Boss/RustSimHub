@@ -4,7 +4,7 @@
 
 **把 SIM 卡留在 4G 棒子里，在浏览器里收短信、接电话。**
 
-[English](README.en.md)　·　[连接设备](#连接设备)　·　[家庭座机](docs/SIP-HOME-PHONES.md)　·　[配对 NAS](#接入-nassimhub)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
+[English](README.en.md)　·　[快速上手与升级 v1.235](docs/release/quick-start.md)　·　[连接设备](#连接设备)　·　[家庭座机](docs/SIP-HOME-PHONES.md)　·　[配对 NAS](#接入-nassimhub)　·　[实机记录](#实机记录)　·　[参与开发](#参与开发)
 
 [![Rust CI](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml/badge.svg?branch=main)](https://github.com/Viper-Boss/RustSimHub/actions/workflows/rust.yml)
 [![License](https://img.shields.io/badge/AGPL--3.0--only-006b62.svg)](LICENSE)
@@ -18,9 +18,9 @@
 
 </div>
 
-RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。把 SIM 卡插进棒子，通电并连上 Wi-Fi，即可用同一局域网内的手机或电脑访问控制台。**收件箱、通话记录和转发规则都留在棒子上。** 关掉浏览器，设备仍能按规则投递新消息。日常使用无需 NAS 或云端账号。
+RustSimHub 是一套运行在高通 MSM8916 设备上的开源通信固件。已安装的棒子用 USB 数据线连电脑即可打开控制台。连上 Wi-Fi 后，也能用同一局域网内的手机或电脑访问。**收件箱、通话记录和转发规则都留在棒子上。** 关掉浏览器，设备仍能按规则投递新消息。日常使用无需 NAS 或云端账号。
 
-> **开发预览**　目前在 UFI003_MB_V02 和 UFI001C 上验证。仓库提供源码和构建工具，通用刷机镜像仍在验收。项目免费开源，官方不售卖激活码。请认准 [Viper-Boss/RustSimHub](https://github.com/Viper-Boss/RustSimHub)。
+> **[v1.235 下载](https://github.com/Viper-Boss/RustSimHub/releases/tag/v1.235)**　提供 UFI003_MB_V02 和 UFI001C_MB_V01 的签名应用更新包。原厂设备请先看[初装与恢复限制](docs/release/quick-start.md)，本版没有整机刷写包。项目免费开源，官方不售卖激活码。
 
 ## 一张备用卡，三种日常用法
 

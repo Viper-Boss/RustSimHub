@@ -2,7 +2,7 @@
 //! Explicit synthetic crypto interoperability peer. No Auth/Owner/Core business
 //! receipt or production identity. Never installed or selected by a daemon.
 use ed25519_dalek::{Signer, SigningKey};
-use rustsimhub_recovery_session::{ClientHello, Context, CoreBinding, Session};
+use rustsimhub_recovery_session::{Action, ClientHello, Context, CoreBinding, Request, Session};
 use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 use zeroize::Zeroizing;
@@ -17,6 +17,22 @@ fn random<const N: usize>() -> Result<[u8; N], ()> {
     let mut value = [0; N];
     getrandom::fill(&mut value).map_err(|_| ())?;
     Ok(value)
+}
+
+// Validate the public T5 fixture independently of browser-side serialization.
+// Replies differ from the request so the ordinary echo path cannot pass this test.
+fn vector_response(request: &Request) -> Result<&'static [u8], ()> {
+    match (
+        request.action,
+        u128::from_be_bytes(request.id),
+        request.body.as_slice(),
+    ) {
+        (Action::ReadStatus, 0x0000_0000_0000_4000_8000_0000_0000_0001, b"abc") => Ok(b"ACK1"),
+        (Action::ReadStatus, 0x0000_0000_0000_4000_8000_0000_0000_0002, b"abcdefghi") => {
+            Ok(b"ACK2")
+        }
+        _ => Err(()),
+    }
 }
 fn main() {
     let mut key: Option<SigningKey> = None;
@@ -87,15 +103,20 @@ fn main() {
                         .map_err(|_| ())?;
                     Ok(json!({"wire":hex::encode(session.seal_binding_ack(now).map_err(|_| ())?)}))
                 }
-                "request" => {
+                op @ ("request" | "vector") => {
                     let session = session.as_mut().ok_or(())?;
                     let request = session
                         .open_request(&bytes(&value, "wire")?, now)
                         .map_err(|_| ())?;
+                    let (body, scope) = if op == "vector" {
+                        (vector_response(&request)?, "synthetic_crypto_vector_only")
+                    } else {
+                        (request.body.as_slice(), "synthetic_crypto_echo_only")
+                    };
                     let reply = session
-                        .seal_response(request.id, &request.body, now)
+                        .seal_response(request.id, body, now)
                         .map_err(|_| ())?;
-                    Ok(json!({"wire":hex::encode(reply),"scope":"synthetic_crypto_echo_only"}))
+                    Ok(json!({"wire":hex::encode(reply),"scope":scope}))
                 }
                 "close" => {
                     session = None;

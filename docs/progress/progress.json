@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T02:51:56.532465+00:00",
+  "updated_at": "2026-12-29T03:37:29.962270+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,38 +70,38 @@
     "task_id": "SEC-05",
     "title": "依赖、许可证与供应链",
     "state": "正在推进",
-    "description": "本批 38 项中已完成 35 项。剩余 3 项需核对依赖安全通告与许可、系统镜像来源和首次热点保存后的整机重连。另新解锁 10 项离线任务。未签发或安装固件。"
+    "description": "本轮 10 项离线验收已完成。新解锁 6 项，另有 3 项待补证。依赖通告及许可、整机来源和首次配网整机回连仍需核对。未签发或安装固件。"
   },
   "facts": [
     {
-      "label": "本批离线复核",
-      "value": "35/38 已完成",
-      "detail": "通信与网页 10、网络 9、升级与恢复 8、蓝牙 5、权限与输入 3。旧成果仅复核一次。"
+      "label": "本批离线验收",
+      "value": "10/10 已完成",
+      "detail": "恢复与权限 2 项、系统与发行 2 项、NKN 与统计 4 项、蓝牙 2 项。"
     },
     {
-      "label": "在做的三项",
-      "value": "首次配网、整机来源、依赖许可",
-      "detail": "待现场重启回连、原厂材料及通告与许可核对。"
+      "label": "下一批离线任务",
+      "value": "新增 6 项",
+      "detail": "NKN-04、NKN-06、STAT-06、BLE1-04、BLE3-02、BLE4-01。上一批 3 项仍需补证。"
     },
     {
       "label": "行动台账",
-      "value": "55/169 已完成",
-      "detail": "剩余 114 项，其中新增 10 项满足离线分派的前置。另有 9 项搁置或按需。"
+      "value": "65/169 已完成",
+      "detail": "剩余 104 项，其中 37 项含离线工作，9 项前置已完成。另有 9 项搁置或按需。"
     },
     {
       "label": "主线与候选",
-      "value": "依次合并 #368、#369",
-      "detail": "合并后主线为 2285f254。限额与控制台改动已离线复测，未发版。"
+      "value": "已合并 #370",
+      "detail": "主线 f788c12b。本批代码 c0836844 已离线复测，未签发或安装。"
     },
     {
       "label": "本轮软件回归",
-      "value": "2,256 项 Rust 测试通过",
-      "detail": "默认忽略 44 项。已复核进程继承锁、写满恢复、两档浏览器和 ARM64 隔离运行。"
+      "value": "2,260 项 Rust 测试通过",
+      "detail": "默认忽略 44 项。另完成 ARM64 隔离运行、系统镜像回读和两种板型的发行包验签。"
     },
     {
       "label": "固定验收",
       "value": "81.5%",
-      "detail": "未进行设备或真实通信测试，未调整权重。以下为历史记录。"
+      "detail": "设备、无线和实际升级验收单列，未调整权重。以下为历史记录。"
     },
     {
       "label": "历史 · LAN音频过期帧",
@@ -1902,11 +1902,13 @@
           "dependencies": [
             "NAS-05"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-next-auth.md"
+          ],
+          "completed_at": "2026-12-29T03:37:26.470079+00:00",
           "actual_hours": null
         },
         {
@@ -2030,11 +2032,13 @@
           "dependencies": [
             "UPD-02"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-next-system.md"
+          ],
+          "completed_at": "2026-12-29T03:37:26.783369+00:00",
           "actual_hours": null
         },
         {
@@ -2844,13 +2848,14 @@
           "dependencies": [
             "SEC-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-security-matrix.md"
+            "docs/deliveries/member-a-security-matrix.md",
+            "docs/deliveries/2026-12-29-next-auth.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:27.088399+00:00",
           "actual_hours": null
         },
         {
@@ -3083,11 +3088,13 @@
           "dependencies": [
             "REL-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
-          "evidence": [],
-          "completed_at": null,
+          "evidence": [
+            "docs/deliveries/2026-12-29-next-release.md"
+          ],
+          "completed_at": "2026-12-29T03:37:27.388939+00:00",
           "actual_hours": null
         },
         {
@@ -3165,13 +3172,14 @@
           "dependencies": [
             "NKN-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-managed-sdk-engine.md"
+            "docs/deliveries/member-a-managed-sdk-engine.md",
+            "docs/deliveries/2026-12-29-next-nkn.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:27.691459+00:00",
           "actual_hours": null
         },
         {
@@ -3232,14 +3240,15 @@
           "dependencies": [
             "NKN-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-a-bound-sessions-and-core-routing.md",
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-next-nkn.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:27.991856+00:00",
           "actual_hours": null
         },
         {
@@ -3449,14 +3458,15 @@
             "STAT-01",
             "STAT-02"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-a-stats-state-machine.md",
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-next-nkn.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:28.288394+00:00",
           "actual_hours": null
         },
         {
@@ -3472,13 +3482,14 @@
           "dependencies": [
             "STAT-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-stats-state-machine.md"
+            "docs/deliveries/member-a-stats-state-machine.md",
+            "docs/deliveries/2026-12-29-next-nkn.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:28.587519+00:00",
           "actual_hours": null
         },
         {
@@ -3760,13 +3771,14 @@
             "BLE1-01",
             "BLE1-02"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-next-ble.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:28.900952+00:00",
           "actual_hours": null
         },
         {
@@ -3839,14 +3851,15 @@
           "dependencies": [
             "BLE2-01"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-core-recovery-t5-results.md",
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-next-ble.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T03:37:29.225928+00:00",
           "actual_hours": null
         },
         {
@@ -7894,12 +7907,152 @@
         "docs/deliveries/2026-12-29-offline-network.md",
         "docs/deliveries/2026-12-29-offline-release.md"
       ]
+    },
+    {
+      "at": "2026-12-29T03:37:26.470079+00:00",
+      "type": "completed",
+      "title": "NAS-06 · 已完成：重复导入与恢复防重",
+      "detail": "历史游标绑定设备和恢复域。重复导入、部分恢复和旧游标拒绝通过，历史不进入发送队列。",
+      "task_ids": [
+        "NAS-06"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-next-auth.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:26.783369+00:00",
+      "type": "completed",
+      "title": "UPD-03 · 已完成：最新完整系统组合",
+      "detail": "14 个 ARM64 程序与 Opus 许可放入无设备数据的通用系统。离线 ext4 检查及回读通过，未启用可选服务。",
+      "task_ids": [
+        "UPD-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-next-system.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:27.088399+00:00",
+      "type": "completed",
+      "title": "SEC-02 · 已完成：鉴权/跨线路/重放矩阵",
+      "detail": "同一身份重新获批时原子取消上次授权的预备短信。权限、撤销、代次和重放拒绝通过，并发复跑 50 次。",
+      "task_ids": [
+        "SEC-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-security-matrix.md",
+        "docs/deliveries/2026-12-29-next-auth.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:27.388939+00:00",
+      "type": "completed",
+      "title": "REL-05 · 已完成：用户/维护/升级手册与发行包",
+      "detail": "新增入门与独立包验签。回读 1.235 两板发行文件并与 Rust 更新器对照测试，实机安装另验。",
+      "task_ids": [
+        "REL-05"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-next-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:27.691459+00:00",
+      "type": "completed",
+      "title": "NKN-02 · 已完成：ARM64离线构建与依赖清单",
+      "detail": "离线构建四对 ELF 逐字节一致。修复许可清单旧版本核对，17 个模块及运行库核验通过。",
+      "task_ids": [
+        "NKN-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-managed-sdk-engine.md",
+        "docs/deliveries/2026-12-29-next-nkn.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:27.991856+00:00",
+      "type": "completed",
+      "title": "NKN-05 · 已完成：成员证明、配对与撤销",
+      "detail": "复核成员证明映射和 Core 授权，拒绝隧道单独授权、撤销后访问和旧连接重放。",
+      "task_ids": [
+        "NKN-05"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-bound-sessions-and-core-routing.md",
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-next-nkn.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:28.288394+00:00",
+      "type": "completed",
+      "title": "STAT-03 · 已完成：链上订阅与确认实现",
+      "detail": "同笔签到最多提交四次，达到上限后只查确认。竞态与 ARM64 模拟各 10 项通过。",
+      "task_ids": [
+        "STAT-03"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-next-nkn.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:28.587519+00:00",
+      "type": "completed",
+      "title": "STAT-04 · 已完成：人数查询与缓存",
+      "detail": "复核有限查询、缓存、最后成功时间和离线未知展示，失败不冒充零。",
+      "task_ids": [
+        "STAT-04"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "docs/deliveries/2026-12-29-next-nkn.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:28.900952+00:00",
+      "type": "completed",
+      "title": "BLE1-03 · 已完成：Rust/浏览器跨语言向量",
+      "detail": "真实浏览器、WASM 与原生 Rust 互通 21 项通过，复核固定请求与独立应答、旧会话和错误设备身份。",
+      "task_ids": [
+        "BLE1-03"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-next-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:29.225928+00:00",
+      "type": "completed",
+      "title": "BLE2-02 · 已完成：强类型可信BLE通道",
+      "detail": "复核内核对端身份、受限恢复请求和普通 USB 拒绝，私有总线 17 个场景通过。",
+      "task_ids": [
+        "BLE2-02"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-core-recovery-t5-results.md",
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-next-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T03:37:29.962270+00:00",
+      "type": "state",
+      "title": "SEC-05 · 下一关卡：依赖、许可证与供应链",
+      "detail": "本轮 10 项离线验收已完成。新解锁 6 项，另有 3 项待补证。依赖通告及许可、整机来源和首次配网整机回连仍需核对。未签发或安装固件。",
+      "task_ids": [
+        "SEC-05"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "2285f2546684f90e8fd0f7de499af39a7835d626",
-    "generated_at": "2026-12-29T02:15:22.456761+00:00",
+    "source_revision": "f788c12b10aba8c60293651e2a91b7256f6f1240",
+    "generated_at": "2026-12-29T03:20:22.681740+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -7918,15 +8071,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 107337,
-            "tests": 62506,
-            "tooling": 12517,
+            "product": 107420,
+            "tests": 63001,
+            "tooling": 12813,
             "firmware": 1816
           },
-          "commits": 881,
-          "code_commits": 583,
-          "added": 202035,
-          "deleted": 11370
+          "commits": 886,
+          "code_commits": 587,
+          "added": 203033,
+          "deleted": 11441
         },
         "work": {
           "assigned_steps": 0,
@@ -8862,6 +9015,11 @@
             {
               "pr": 369,
               "head": "a4db84dc592c8ebafa2d8a091f011f595d552822",
+              "state": "MERGED"
+            },
+            {
+              "pr": 370,
+              "head": "ea3b996e7b8a6e813984b92c5a33f6dc8805bae6",
               "state": "MERGED"
             }
           ]
@@ -10030,7 +10188,7 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18709,
+        "product": 18700,
         "tests": 15060,
         "tooling": 2629,
         "firmware": 17
@@ -10041,9 +10199,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 176504,
-      "tests": 124010,
-      "tooling": 25709,
+      "product": 176578,
+      "tests": 124505,
+      "tooling": 26005,
       "firmware": 2130
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",

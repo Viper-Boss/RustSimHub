@@ -2,18 +2,18 @@
 
 [中文](install-and-recover.md)　·　[Compatibility and recovery](compatibility.md#english)　·　[Known limitations](known-limitations.md#english)　·　[Repository](../../README.en.md)
 
-`rustsimhub_release.py` is the single entry point for installing and recovering. It checks the release signature, the files and your full backup first, and prints the steps only when everything passes. Any mismatch stops it with a reason.
+**[Download v1.235](https://github.com/Viper-Boss/RustSimHub/releases/tag/v1.235)** for devices already running RustSimHub. It includes signed application packages for two boards, a public verification key and `SHA256SUMS.txt`. It has no first-install image, `release.json` or `release.sig`. Use `verify-app` for this release.
 
-The tool only checks. It opens no USB device, uses no network and writes nothing to a stick. RustFlashKit does the writing for installs and recoveries, and the stick's own web console does it for upgrades.
+`rustsimhub_release.py` checks local files without accessing USB, using the network or writing to the device. Use the device's web console for application updates. First installation and system recovery require matching files and RustFlashKit.
 
-> **Current state**　There is no official release with a signed manifest yet, and the release public key has not been published. The existing `ufi001c-ab-131-preview` has no `release.json`; check it with its own `SHA256SUMS.txt`. `verify`, `boards`, `install` and `upgrade` become usable for real releases once the key and a release with a manifest are published. `backup` and `recover` already work with your own backups.
+> The `verify`, `boards`, `install` and `upgrade` commands below require a signed release manifest. Skip these four commands for v1.235. The `backup` and `recover` commands work independently on your own full backup.
 
 ## Before you start
 
-1. Install Python 3.9 or newer. Nothing else is needed. On Windows, use `py` in place of `python3`.
-2. Download [`tools/release/rustsimhub_release.py`](../../tools/release/rustsimhub_release.py) from this repository. The single file is enough.
-3. Put the release files, `release.json` and `release.sig` in one empty folder.
-4. Get the release public key from a trusted channel other than the release itself. A key stored next to the files proves nothing.
+1. Install Python 3.9 or newer. No additional packages are needed. On Windows, you can substitute `python` for `python3`.
+2. Save the raw [`tools/release/rustsimhub_release.py`](../../tools/release/rustsimhub_release.py) file from the current repository. Open a terminal in its folder.
+3. For v1.235, put the matching application package, public key and `SHA256SUMS.txt` next to the script. Only for releases with a signed manifest, put the complete release, `release.json` and `release.sig` in a separate `downloads` subfolder.
+4. Confirm the public key fingerprint through an independent trusted channel. A key and checksum obtained from the same download page cannot establish the publisher's identity on their own.
 
 In the examples, `RELEASE_KEY` is the public key file or its 64 hex digits, and `BACKUP_SHA256` is the digest you noted when the backup was made.
 
@@ -26,7 +26,20 @@ Go by the marking on the circuit board. The chip, the case and the baseband labe
 
 Add `--lang en` for English only, or `--json` for machine-readable output. Exit code 0 means passed and 2 means refused.
 
-## Check the release files
+## Verify a v1.235 application package
+
+Check the package digest against its entry in `SHA256SUMS.txt`. The SHA-256 digest of that checksum file is `1fd6c8caa76ffc45ef2f2bfed1a1934769610e7c055483936721b806a504f0e7`. The SHA-256 fingerprint of the 32-byte public key is `b4d95be3c5ec8d2ab862a92b9529729e29531218906b9065b289cf916e46369f`. Stop if any check fails or you cannot independently confirm the key.
+
+Run just the line for your board. Replace `232` with the installed version number. For example, use `234` for 1.234.
+
+```sh
+python3 rustsimhub_release.py verify-app rustsimhub-ufi001c-235.rshapp --key rustsimhub-release.public --board ufi001c --current 232
+python3 rustsimhub_release.py verify-app rustsimhub-ufi003-v02-235.rshapp --key rustsimhub-release.public --board ufi003-v02 --current 232
+```
+
+After verification, open **Firmware update → Local update** in the web console. Check for database schema 6, adequate free space and a retained rollback version. Keep power connected until the device confirms the update. Skip the signed-manifest commands below.
+
+## Check the release files (signed manifests only)
 
 ```sh
 python3 rustsimhub_release.py verify downloads --key RELEASE_KEY
@@ -34,7 +47,7 @@ python3 rustsimhub_release.py verify downloads --key RELEASE_KEY
 
 This checks the manifest signature, the size and SHA-256 of every file, and the inner signature and board of each application package. Files outside the manifest are refused as well. RustFlashKit checks the `.rshpack` package's own signature again on import.
 
-## See the compatibility and recovery list
+## See the compatibility and recovery list (signed manifests only)
 
 ```sh
 python3 rustsimhub_release.py boards downloads --key RELEASE_KEY
@@ -50,7 +63,7 @@ A first install erases the old system. **Make a full eMMC backup and confirm tha
 python3 rustsimhub_release.py backup backup.img --sha256 BACKUP_SHA256 --storage 4
 ```
 
-This reads the whole backup and checks its digest, both partition tables, and that the baseband, NV, calibration and boot partitions are all there. Then check the install itself:
+This reads the whole backup and checks its digest, both partition tables, and the presence of the baseband, NV, calibration and boot partitions. Continue with the following check only if you have a signed release manifest and a matching system package.
 
 ```sh
 python3 rustsimhub_release.py install downloads --key RELEASE_KEY --board ufi001c --pcb UFI001C_MB_V01 --storage 4 --backup backup.img --backup-sha256 BACKUP_SHA256
@@ -58,7 +71,7 @@ python3 rustsimhub_release.py install downloads --key RELEASE_KEY --board ufi001
 
 When it passes, it prints the steps, the ways to recover and the known limitations for this board. It stops if the marking is not on the compatibility list, if there is no matching system package, if the backup has the wrong capacity, or if the backup shows an A/B system already.
 
-## Upgrade a stick that runs RustSimHub
+## Upgrade a stick that runs RustSimHub (signed manifests only)
 
 ```sh
 python3 rustsimhub_release.py upgrade downloads --key RELEASE_KEY --board ufi001c --storage 4 --current 206

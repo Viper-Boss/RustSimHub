@@ -40,6 +40,10 @@ const blocksPerDay = 4320
 // differ by a few blocks.
 const missingBlocks = 30
 
+// One initial attempt, then at most three retries after 1, 2 and 4 minutes.
+// Even when the budget is exhausted the timer keeps checking the original.
+const maxAttempts = 4
+
 // The four results a maintainer can tell apart in state.json and the journal.
 const (
 	unavailable = "node_unavailable" // no usable answer; says nothing about the chain
@@ -54,7 +58,9 @@ type pending struct {
 	Hash   string `json:"hash,omitempty"`
 	// Missing is the height at which the nonce was first seen spent without the
 	// transaction being visible.
-	Missing uint32 `json:"missing,omitempty"`
+	Missing     uint32    `json:"missing,omitempty"`
+	Attempts    uint8     `json:"attempts,omitempty"`
+	LastAttempt time.Time `json:"last_attempt,omitzero"`
 }
 
 // The file must stay readable by the previous release, which allows 512 bytes.
@@ -108,7 +114,7 @@ func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) 
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	if state.Pending == nil && !now.Before(state.CheckedAt) && now.Sub(state.CheckedAt) < time.Hour {
+	if state.Pending == nil && now.Sub(state.CheckedAt) < time.Hour {
 		return nil
 	}
 
@@ -244,6 +250,12 @@ func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *
 	}
 
 	p := state.Pending
+	// Reconcile first, even during a clock rollback. A free nonce and an
+	// absent transaction do not prove that the previous request failed.
+	if p.Attempts >= maxAttempts || p.Attempts > 0 &&
+		now.Sub(p.LastAttempt) < time.Minute<<(p.Attempts-1) {
+		return unknown, nil
+	}
 	raw, hash, err := sign(wallet, account.PubKey(), *p)
 	if err != nil {
 		return "", err
@@ -251,13 +263,14 @@ func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *
 	if p.Hash != "" && p.Hash != hash {
 		return unknown, errors.New("saved statistics transaction cannot be reproduced; not submitting another")
 	}
-	if p.Hash == "" {
-		p.Hash = hash
-		// Until a node answers, a crash or lost reply leaves the outcome open.
+	// Charge each attempt before I/O so restarts cannot reset the budget.
+	p.Hash, p.LastAttempt = hash, now
+	p.Attempts++
+	if state.Result != unknown {
 		state.Result, state.Since = unknown, now
-		if err := save(); err != nil {
-			return "", err
-		}
+	}
+	if err := save(); err != nil {
+		return "", err
 	}
 	var accepted string
 	if err := chain.call(ctx, "sendrawtransaction", map[string]string{"tx": hex.EncodeToString(raw)}, &accepted); err != nil {

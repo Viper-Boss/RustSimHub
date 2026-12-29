@@ -1,19 +1,19 @@
 # 安装、升级与恢复
 
-[English](install-and-recover.en.md)　·　[兼容性与恢复方式](compatibility.md)　·　[已知限制](known-limitations.md)　·　[仓库首页](../../README.md)
+[v1.235 快速上手](quick-start.md)　·　[English](install-and-recover.en.md)　·　[兼容性与恢复方式](compatibility.md)　·　[已知限制](known-limitations.md)　·　[仓库首页](../../README.md)
 
-`rustsimhub_release.py` 是安装与恢复的统一入口。它先核对发行签名、文件和整机备份，全部通过后才列出步骤。任何一项不符都会停止，并说明原因。
+**[v1.235 已发布](https://github.com/Viper-Boss/RustSimHub/releases/tag/v1.235)**，提供两种板型的签名应用包、验证公钥和 `SHA256SUMS.txt`。本版用于已安装 RustSimHub 的设备，没有初装整机包、`release.json` 或 `release.sig`。请先按[快速上手](quick-start.md)核对摘要和独立可信的公钥指纹，再用 `verify-app` 验签。
 
-工具只做检查，不连接 USB，不联网，也不写入设备。写入由 RustFlashKit（初装、恢复）和设备自己的网页（升级）完成。
+`rustsimhub_release.py` 只检查本地文件，不连接 USB，不联网，也不写入设备。应用升级在设备网页完成。初装和恢复另需匹配的材料及 RustFlashKit。
 
-> **目前的状态**　项目还没有带签名清单的正式发行，发行公钥也尚未公布。已有的 `ufi001c-ab-131-preview` 没有 `release.json`，请按它自带的 `SHA256SUMS.txt` 核对。等公布公钥并发布带清单的版本后，下面的 `verify`、`boards`、`install` 和 `upgrade` 才能用于真实发行。`backup` 和 `recover` 现在就能用于自己的备份。
+> 下文的 `verify`、`boards`、`install` 和 `upgrade` 仅适用于附有签名清单的发行目录。v1.235 不适用这四条命令。`backup` 和 `recover` 可独立检查自己的整机备份。
 
 ## 准备
 
-1. 安装 Python 3.9 或更新版本，不需要其他组件。Windows 上把下面的 `python3` 换成 `py`。
-2. 从本仓库下载 [`tools/release/rustsimhub_release.py`](../../tools/release/rustsimhub_release.py)，单个文件即可运行。
-3. 把发行文件、`release.json` 和 `release.sig` 放进同一个空目录。
-4. 从发布说明以外的可信渠道取得发行公钥。与发行文件放在一起的公钥不能证明任何事。
+1. 安装 Python 3.9 或更新版本，无需其他组件。Windows 上可用 `python` 代替下面的 `python3`。
+2. 从当前仓库下载 [`tools/release/rustsimhub_release.py`](../../tools/release/rustsimhub_release.py) 的原始文件，在脚本所在文件夹打开终端。
+3. v1.235 的应用包和公钥放在脚本旁。只有使用签名清单模式时，才将全套发行文件、`release.json` 和 `release.sig` 单独放入 `downloads` 子目录。
+4. 从独立可信渠道确认公钥。单靠发行附件中的公钥和摘要无法确认发布者。
 
 示例里的 `RELEASE_KEY` 是公钥文件或 64 位十六进制公钥，`BACKUP_SHA256` 是备份完成时记下的摘要。
 
@@ -26,7 +26,18 @@
 
 加 `--lang zh` 只显示中文，加 `--json` 输出机器可读结果。退出码 0 表示通过，2 表示拒绝。
 
-## 核对发行文件
+## 验证 v1.235 签名应用包
+
+只运行与本机板号匹配的一行。将 `232` 换成设备实际版本序号，例如 1.234 填 `234`。
+
+```sh
+python3 rustsimhub_release.py verify-app rustsimhub-ufi001c-235.rshapp --key rustsimhub-release.public --board ufi001c --current 232
+python3 rustsimhub_release.py verify-app rustsimhub-ufi003-v02-235.rshapp --key rustsimhub-release.public --board ufi003-v02 --current 232
+```
+
+验签通过后再到设备网页「固件更新 → 本地更新」检查数据库版本 6、可用空间及回退版本。保持供电，等待健康确认。无需再执行下方签名清单命令。
+
+## 核对发行文件（仅签名清单模式）
 
 ```sh
 python3 rustsimhub_release.py verify downloads --key RELEASE_KEY
@@ -34,7 +45,7 @@ python3 rustsimhub_release.py verify downloads --key RELEASE_KEY
 
 依次核对清单签名、每个文件的大小和 SHA-256、应用包内部签名与板型。目录里有清单以外的文件时也会拒绝。`.rshpack` 整机包自身的签名由 RustFlashKit 导入时再次核对。
 
-## 查看兼容与恢复清单
+## 查看兼容与恢复清单（仅签名清单模式）
 
 ```sh
 python3 rustsimhub_release.py boards downloads --key RELEASE_KEY
@@ -50,7 +61,7 @@ python3 rustsimhub_release.py boards downloads --key RELEASE_KEY
 python3 rustsimhub_release.py backup backup.img --sha256 BACKUP_SHA256 --storage 4
 ```
 
-这一步完整读一遍备份，核对摘要、两份分区表，以及基带、NV、校准和引导分区是否都在。然后检查安装条件：
+这一步完整读一遍备份，核对摘要、两份分区表，以及基带、NV、校准和引导分区是否都在。仅在发行目录含有签名清单及匹配的整机包时，才继续检查安装条件。
 
 ```sh
 python3 rustsimhub_release.py install downloads --key RELEASE_KEY --board ufi001c --pcb UFI001C_MB_V01 --storage 4 --backup backup.img --backup-sha256 BACKUP_SHA256
@@ -58,7 +69,7 @@ python3 rustsimhub_release.py install downloads --key RELEASE_KEY --board ufi001
 
 通过后会列出步骤，以及这块板子的恢复方式和已知限制。板号不在兼容清单里、没有适用的整机包、备份容量不符，或备份显示已经装过 A/B 系统，都会停止。
 
-## 升级已装好的设备
+## 升级已装好的设备（仅签名清单模式）
 
 ```sh
 python3 rustsimhub_release.py upgrade downloads --key RELEASE_KEY --board ufi001c --storage 4 --current 206

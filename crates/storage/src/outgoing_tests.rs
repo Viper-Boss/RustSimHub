@@ -143,6 +143,137 @@ fn revoke_and_reapprove_cannot_reuse_an_old_sending_generation() {
     h.cancel_unsent(op.id, p.id).unwrap();
 }
 #[test]
+fn reapproval_cancels_only_the_revoked_senders_drafts_and_fences_concurrent_replays() {
+    let (_d, s, owner, b) = fixture();
+    let h = s.handle();
+    let p = h
+        .approve_client(
+            owner.clone(),
+            [44; 32],
+            Kind::Nas,
+            mask(&[Scope::SmsSend]).unwrap(),
+        )
+        .unwrap();
+    let prepare = |principal: &rustsimhub_policy::Principal, key: &str| {
+        h.prepare_authorized(
+            draft(principal, &b, key),
+            principal.clone(),
+            b.clone(),
+            || true,
+        )
+        .unwrap()
+    };
+    let queued = prepare(&p, "same");
+    let other = prepare(&owner, "same");
+    let creating = prepare(&p, "creating");
+    let unknown = prepare(&p, "unknown");
+    let sent = prepare(&p, "sent");
+    for op in [&creating, &unknown, &sent] {
+        h.begin_authorized(op.id.clone(), p.clone(), b.clone(), || true)
+            .unwrap();
+    }
+    h.mark_unknown(&unknown.id, &p.id).unwrap();
+    h.mark_submitted(&sent.id, &p.id).unwrap();
+    h.revoke_client(owner.clone(), p.public_key).unwrap();
+    let before = h.cursor().unwrap();
+    let approve = || {
+        h.approve_client_if(
+            owner.clone(),
+            p.public_key,
+            p.kind,
+            p.scopes,
+            p.generation + 1,
+        )
+    };
+    let barrier = std::sync::Barrier::new(3);
+    let current = std::thread::scope(|scope| {
+        let race_approval = || {
+            barrier.wait();
+            approve()
+        };
+        let a = scope.spawn(race_approval);
+        let b_approval = scope.spawn(race_approval);
+        barrier.wait();
+        assert!(matches!(
+            h.begin_authorized(queued.id.clone(), p.clone(), b.clone(), || true),
+            Err(Error::Forbidden)
+        ));
+        match (a.join().unwrap(), b_approval.join().unwrap()) {
+            (Ok(current), Err(Error::Forbidden)) | (Err(Error::Forbidden), Ok(current)) => current,
+            _ => panic!("exactly one owner approval must commit"),
+        }
+    });
+    assert!(matches!(
+        h.begin_authorized(queued.id.clone(), current.clone(), b.clone(), || true),
+        Err(Error::InvalidTransition)
+    ));
+    let retry = prepare(&current, "same");
+    assert_eq!(retry.id, queued.id);
+    assert_eq!(retry.state, SmsState::Cancelled);
+    assert_eq!(prepare(&owner, "same"), other);
+    assert_eq!(prepare(&current, "creating").state, SmsState::Submitting);
+    assert_eq!(prepare(&current, "unknown").state, SmsState::Unknown);
+    assert_eq!(prepare(&current, "sent").state, SmsState::Submitted);
+    let events = h.events(before, 16).unwrap().events;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, "cancelled");
+    assert_eq!(events[0].operation_id.as_deref(), Some(queued.id.as_str()));
+    assert_eq!(events[0].line, queued.line);
+    assert_eq!(prepare(&current, "fresh").state, SmsState::Prepared);
+}
+
+#[test]
+fn failure_retiring_old_drafts_cannot_partially_reenable_the_sender() {
+    let (_d, s, owner, b) = fixture();
+    let h = s.handle();
+    let p = h
+        .approve_client(
+            owner.clone(),
+            [45; 32],
+            Kind::Client,
+            mask(&[Scope::SmsSend]).unwrap(),
+        )
+        .unwrap();
+    let op = h
+        .prepare_authorized(draft(&p, &b, "old"), p.clone(), b.clone(), || true)
+        .unwrap();
+    h.revoke_client(owner.clone(), p.public_key).unwrap();
+    let revoked = h.principal(p.public_key).unwrap().unwrap();
+    let before = h.cursor().unwrap();
+    h.call(|db| {
+        db.connection.execute_batch(
+            "CREATE TEMP TRIGGER deny_cancel AFTER UPDATE OF state ON sms_operations
+             WHEN NEW.state='cancelled' BEGIN SELECT RAISE(ABORT,'synthetic'); END;",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let approve = || {
+        h.approve_client_if(
+            owner.clone(),
+            p.public_key,
+            p.kind,
+            p.scopes,
+            revoked.generation,
+        )
+    };
+    assert!(approve().is_err());
+    assert_eq!(h.principal(p.public_key).unwrap(), Some(revoked.clone()));
+    assert_eq!(h.operation(&op.id, &p.id).unwrap(), op);
+    assert_eq!(h.cursor().unwrap(), before);
+    h.call(|db| {
+        db.connection.execute_batch("DROP TRIGGER deny_cancel")?;
+        Ok(())
+    })
+    .unwrap();
+    let current = approve().unwrap();
+    assert_eq!(
+        h.sender_operation(op.id, current).unwrap().state,
+        SmsState::Cancelled
+    );
+}
+
+#[test]
 fn crash_during_create_and_send_keeps_unknown_and_never_returns_a_new_permit() {
     for phase in ["creating", "sending"] {
         let (d, s, p, b) = fixture();

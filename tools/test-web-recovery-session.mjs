@@ -4,17 +4,17 @@ import init,{RecoverySessionClient} from '/wasm/rustsimhub_recovery_session.js';
 import {openBoundSession,openStoredRecoverySession} from '/configurator/src/crypto/secure-session.js';
 import {getOrCreateBinding,rememberGrant} from '/configurator/src/security/recovery-binding.js';
 import {createRecoveryBackend,UUID} from '/configurator/src/production-backend.js';
-import {fragments} from '/configurator/src/gatt-framing.js';
+import {fragments,Receiver} from '/configurator/src/gatt-framing.js';
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
 const hex=bytes=>Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('');
 const unhex=s=>Uint8Array.from(s.match(/../g)||[],v=>parseInt(v,16));
 async function peer(message){const response=await fetch('/peer',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(message)});const value=await response.json();if(value.error)throw Error('synthetic native peer rejected');return value;}
 async function keys(){const k=await crypto.subtle.generateKey({name:'Ed25519'},false,['sign','verify']);return {privateKey:k.privateKey,publicKey:hex(new Uint8Array(await crypto.subtle.exportKey('raw',k.publicKey)))};}
-async function fixture({pinChange=null,privateChange=null,hook=null,purpose=1}={}){
+async function fixture({pinChange=null,privateChange=null,hook=null,purpose=1,vectors=false}={}){
  const identity=await keys(),trusted=await peer({op:'reset'});let step=0,applicationCalls=0,closed=0;
  const options={wasm:{RecoverySessionClient},devicePin:pinChange?pinChange(trusted.device_pin):trusted.device_pin,clientPublicKey:identity.publicKey,privateKey:privateChange||identity.privateKey,generation:'1',purpose,
   closeTransport:()=>closed++,exchange:async(kind,wire)=>{
-   const op=kind===2?'request':['hello','finish_noise','client_binding'][step++];if(kind===2)applicationCalls++;
+   const op=kind===2?(vectors?'vector':'request'):['hello','finish_noise','client_binding'][step++];if(kind===2)applicationCalls++;
    const execute=async bytes=>unhex((await peer({op,wire:hex(bytes),now:0})).wire);
    return hook?hook({kind,op,wire,execute}):execute(wire);
   }};
@@ -53,6 +53,37 @@ async function gattFixture({tamper=false}={}){
 export async function runChecks(){
  await init({module_or_path:'/wasm/rustsimhub_recovery_session_bg.wasm'});
  const cases=[];const test=async(name,fn)=>{await fn();cases.push(name);};
+ await test('frozen T5 frames, payloads and UUIDs round trip through native and WASM sessions',async()=>{
+  // Same public frames as docs/team/interfaces/t5-vectors-v1.json and crates/ble/src/tests.rs.
+  // Only test inputs are fixed. Both ends still establish a fresh session.
+  const vectors=[
+   [1,'616263',['524201010100000001000300616263'],'41434b31'],
+   [2,'616263646566676869',['5242010102000000020009006162636465666768','52420101020001000200090069'],'41434b32'],
+  ];
+  const receiver=new Receiver(()=>0),f=await fixture({vectors:true}),session=await openBoundSession(f.options);
+  for(const [id,body,expected,ack] of vectors){
+   const frames=fragments(1,id,unhex(body));
+   assert(frames.map(hex).join('/')===expected.join('/'),'frozen frame encoding mismatch');
+   let exact;
+   for(const [i,frame] of expected.entries()){
+    exact=receiver.receive(1,unhex(frame));
+    if(i<expected.length-1)assert(exact===null,'partial vector completed early');
+   }
+   assert(hex(exact)===body,'frozen frame decoding mismatch');
+   const requestId='00000000-0000-4000-8000-00000000000'+id;
+   assert(hex(await session.request(1,exact,{requestId}))===ack,'frozen native response mismatch');
+  }
+  assert(f.calls===vectors.length&&session.cryptoBound,'unexpected retry or retired session');
+  session.close();
+ });
+ await test('native vector rejects mismatched request UUID, action or payload',async()=>{
+  for(const [action,body,id] of [[1,'616263',2],[2,'616263',1],[1,'616264',1]]){
+   const f=await fixture({vectors:true}),session=await openBoundSession(f.options);
+   const requestId='00000000-0000-4000-8000-00000000000'+id;
+   await rejects(()=>session.request(action,unhex(body),{requestId}),'native vector mismatch accepted');
+   assert(f.calls===1&&!session.cryptoBound&&f.closed===1,'native vector failure retried or stayed open');
+  }
+ });
  await test('actual WebCrypto nonexportable key; true native/WASM Unicode empty and maximum messages',async()=>{
   const f=await fixture();await rejects(()=>crypto.subtle.exportKey('pkcs8',f.identity.privateKey),'private key exported');
   const s=await openBoundSession(f.options);assert(s.cryptoBound,'not bound');
@@ -65,6 +96,11 @@ export async function runChecks(){
  });
  await test('wrong pinned device fails before any application message',async()=>{
   const f=await fixture({pinChange:pin=>pin.slice(0,62)+(pin.endsWith('00')?'01':'00')});await rejects(()=>openBoundSession(f.options),'wrong pin accepted');assert(f.calls===0&&f.closed===1,'pin failure did not close');
+ });
+ await test('valid Ed25519 pin from another device is refused before application traffic',async()=>{
+  const other=await keys(),f=await fixture({pinChange:()=>other.publicKey});
+  await rejects(()=>openBoundSession(f.options),'unrelated device pin accepted');
+  assert(f.calls===0&&f.closed===1,'unexpected traffic or open transport after pin mismatch');
  });
  await test('tampered encrypted device binding fails before client authority is adopted',async()=>{
   const f=await fixture({hook:async({op,wire,execute})=>{const reply=await execute(wire);if(op==='finish_noise')reply[reply.length-1]^=1;return reply;}});await rejects(()=>openBoundSession(f.options),'binding tamper accepted');assert(f.calls===0,'application after bad binding');

@@ -1,5 +1,18 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · #370 合并后新增的 10 项离线验收
+
+[#370](https://github.com/Viper-Boss/RustSimHub/pull/370) 已合并，基线 `f788c12b10aba8c60293651e2a91b7256f6f1240`。四路并行核验，产品及工具提交 [c0836844](https://github.com/Viper-Boss/RustSimHub/commit/c08368444cddf7e5d07642a2eef75597477dcecf)。从合并至登记约 21 分钟，含并行和等待时间，不重复折算单项工时。
+
+- [NAS-06、SEC-02](deliveries/2026-12-29-next-auth.md) 旧恢复域游标拒绝，授权恢复后旧短信草稿不可提交。
+- [NKN-02、NKN-05、STAT-03、STAT-04](deliveries/2026-12-29-next-nkn.md) 固定依赖重建、授权与统计回归，未确认签到限制重交次数。
+- [BLE1-03、BLE2-02](deliveries/2026-12-29-next-ble.md) 浏览器与原生互通及真实内核身份检查，未做无线实测。
+- [UPD-03](deliveries/2026-12-29-next-system.md) 干净系统组合、ext4 检查与文件回读。[REL-05](deliveries/2026-12-29-next-release.md) 两板型 v1.235 独立验签和[入门指南](release/quick-start.md)。
+
+`cargo fmt --all -- --check`、`cargo clippy --locked --offline --workspace --all-targets --all-features -- -D warnings` 通过。首次基线并行运行时 4 个文档测试目标报告依赖缺失。整合版改用独立构建目录并隔离外网，`cargo test --offline --workspace --locked --all-features --no-fail-fast` 通过 2,260 项，忽略 44 项，含文档目标，全量零失败。Cargo 提醒上游 proc-macro-error2 2.0.1 有未来兼容性警告。
+
+以 `python -B tools/progress/team.py --ref origin/main` 更新贡献快照，按原动作 ID 写入证据并重建清单。行动台账 **65/169**，按冻结估时加权 **39.8%**，剩余 **104** 项，另 9 项搁置或按需。新解锁 NKN-04、NKN-06、STAT-06、BLE1-04、BLE3-02、BLE4-01。AP-03、UPD-07、SEC-05 保留。固定里程碑仍为 **81.5%**。本轮没有签发、安装或设备验收。
+
 ## 2026-12-29 · 合并后离线核验
 
 [#368](https://github.com/Viper-Boss/RustSimHub/pull/368) 和 [#369](https://github.com/Viper-Boss/RustSimHub/pull/369) 已依次合并，主线落点 `2285f254`。以合并后尚未完成、可离线分派且前置已完成的 38 项为本批范围。逐项复核和补测后完成 35 项。原 P0–P7 验收保持 **81.5%**。行动台账 **55/169**，剩余 **114** 项，另 9 项搁置或按需。
