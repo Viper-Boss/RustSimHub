@@ -275,6 +275,47 @@ fn archive_pagination_rechecks_grants_generations_scopes_and_cursor_audience() {
 }
 
 #[test]
+fn regranting_the_same_generation_does_not_migrate_cursors_between_realms_or_devices() {
+    use rustsimhub_domain::{HistoryCursor, HistoryEntity as E};
+    use rustsimhub_policy::Kind;
+    let (root, _, archive, access) = reader_fixture();
+    let owner = principal(1, Kind::Owner);
+    let nas = principal(2, Kind::Nas);
+    let mut original = HistoryService::open(&archive, &access, [77; 32], REALM).unwrap();
+    original
+        .grant(&owner, &nas, SOURCE, None, &[E::Sms])
+        .unwrap();
+    let first = original.page(&nas, SOURCE, E::Sms, None, 1).unwrap();
+    let old: HistoryCursor = serde_json::from_value(first["cursor"].clone()).unwrap();
+    drop(original);
+    for (name, device, realm) in [
+        ("restored", [77; 32], "3419ebeb-60c4-4088-b96d-366c64fc868c"),
+        ("other-device", [78; 32], REALM),
+    ] {
+        let fresh = root.path().join(name);
+        fs::create_dir(&fresh).unwrap();
+        fs::set_permissions(&fresh, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut service = HistoryService::open(&archive, &fresh, device, realm).unwrap();
+        service
+            .grant(&owner, &nas, SOURCE, None, &[E::Sms])
+            .unwrap();
+        assert!(matches!(
+            service.page(&nas, SOURCE, E::Sms, Some(&old), 1),
+            Err(Error::Forbidden)
+        ));
+        let new = service.page(&nas, SOURCE, E::Sms, None, 1).unwrap();
+        assert_eq!(new["records"], first["records"]);
+        let cursor = serde_json::from_value(new["cursor"].clone()).unwrap();
+        drop(service);
+        let reopened = HistoryService::open(&archive, &fresh, device, realm).unwrap();
+        let next = reopened
+            .page(&nas, SOURCE, E::Sms, Some(&cursor), 1)
+            .unwrap();
+        assert_ne!(new["records"][0]["id"], next["records"][0]["id"]);
+    }
+}
+
+#[test]
 fn grants_survive_normal_restart_but_never_changed_identity_realm_or_archive() {
     use rustsimhub_domain::HistoryEntity as E;
     use rustsimhub_policy::Kind;

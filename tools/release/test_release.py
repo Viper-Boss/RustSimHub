@@ -330,6 +330,40 @@ class ReleaseTests(Base):
         with self.assertRaises(ValueError):
             self.make()
 
+    def test_standalone_package_without_release_directory(self):
+        for board, name in [('ufi003-v02', 'app-003.rshapp'), ('ufi001c', 'app-001.rshapp')]:
+            args = ['verify-app', self.folder / name, '--key', self.key.hex(), '--board', board]
+            code, out, _ = self.cli(*args, '--current', 206, '--json')
+            self.assertEqual(code, 0)
+            report = json.loads(out)
+            self.assertEqual((report['board'], report['epoch']), (board, 207))
+            self.assertFalse(report['device_written'])
+            self.assertNotIn('steps', report)
+            self.assertEqual(self.cli(*args, '--current', 207)[0], 2)
+            self.assertEqual(self.cli(*args, '--current', 208)[0], 2)
+
+    def test_standalone_rejects_invalid_schema_source_and_current(self):
+        path = self.folder / 'app-003.rshapp'
+        args = ['verify-app', path, '--key', self.key.hex(), '--board', 'ufi003-v02']
+        for current in (0, -1, 2 ** 64):
+            self.assertEqual(self.cli(*args, '--current', current)[0], 2)
+        for changes in (dict(schema_min=7), dict(schema_max=2 ** 32),
+                        dict(schema_min=True), dict(source_sha256='')):
+            with self.subTest(changes=changes):
+                path.write_bytes(application(self.sign, **changes))
+                self.assertEqual(self.cli(*args)[0], 2)
+
+    def test_standalone_rejects_wrong_board_untrusted_key_or_modified_payload(self):
+        path = self.folder / 'app-003.rshapp'
+        args = ['verify-app', path, '--key', self.key.hex(), '--board', 'ufi003-v02']
+        self.assertEqual(self.cli(*args[:-1], 'ufi001c')[0], 2)
+        other, _ = self.new_key('other.seed')
+        self.assertEqual(self.cli(*args[:3], other.hex(), *args[4:])[0], 2)
+        path.write_bytes(path.read_bytes()[:-1])
+        code, out, _ = self.cli(*args, '--json')
+        self.assertEqual(code, 2)
+        self.assertEqual(json.loads(out)['reason'], 'application')
+
     def test_upgrade_plan(self):
         self.make()
         args = ['upgrade', self.folder, '--key', self.key.hex(), '--storage', 4]

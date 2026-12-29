@@ -43,6 +43,7 @@ func TestMissingOrBrokenRepliesNeverMeanNotIncluded(t *testing.T) {
 		"web page":      {200, `<html>`, nil, false, true},
 		"HTTP error":    {502, envelope + `"error":{"code":-44001}}`, nil, false, true},
 		"unreachable":   {0, "", errors.New("no route"), false, true},
+		"timeout":       {0, "", context.DeadlineExceeded, false, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			chain := &rpcChain{client: &http.Client{Transport: replyWith(func(*http.Request) (int, string, error) {

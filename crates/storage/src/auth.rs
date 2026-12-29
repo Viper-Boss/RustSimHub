@@ -123,6 +123,27 @@ fn insert(conn: &Connection, key: [u8; 32], kind: Kind, scopes: u16) -> Result<P
     )?;
     principal(conn, &key)?.ok_or(Error::Database)
 }
+
+// Prepared SMS have no send_attempt yet, so no generation to check on submission.
+// While this principal is inactive, all of its drafts belong to a prior grant.
+// Retire them atomically with reapproval and preserve the original idempotency keys.
+fn retire_prior_drafts(tx: &Transaction<'_>, client: &str) -> Result<()> {
+    let events = tx.execute(
+        "INSERT INTO events(operation_id,line_epoch,kind)
+         SELECT id,line_epoch,'cancelled' FROM sms_operations
+         WHERE client_id=? AND state='prepared' ORDER BY id",
+        [client],
+    )?;
+    let retired = tx.execute(
+        "UPDATE sms_operations SET state='cancelled' WHERE client_id=? AND state='prepared'",
+        [client],
+    )?;
+    if retired != events {
+        return Err(Error::Database);
+    }
+    Ok(())
+}
+
 impl Handle {
     pub fn identity_public_key(&self) -> Result<Option<[u8; 32]>> {
         self.call(|db| {
@@ -251,6 +272,7 @@ impl Handle {
             } else {
                 let prior=principal(&tx,&key)?.ok_or(Error::Forbidden)?;
                 if prior.active || prior.kind==Kind::Owner || prior.generation!=expected_generation { return Err(Error::Forbidden); }
+                retire_prior_drafts(&tx, &prior.id)?;
                 tx.execute("UPDATE principals SET active=1,generation=generation+1,kind=?,scopes=? WHERE public_key=?",params![kind_text(kind),scopes,key.as_slice()])?;
                 principal(&tx,&key)?.ok_or(Error::Database)?
             };

@@ -15,6 +15,8 @@ pub struct HistoryService {
     _archive_file: File,
     archive: Connection,
     epoch: String,
+    device: [u8; 32],
+    realm: String,
     archive_stamp: (u64, i64, i64, i64, i64),
     _access_lock: File,
     _access_file: File,
@@ -140,6 +142,8 @@ impl HistoryService {
             _archive_file: archive_file,
             archive,
             epoch,
+            device,
+            realm: realm.to_owned(),
             archive_stamp,
             _access_lock: access_lock,
             _access_file: access_file,
@@ -275,7 +279,10 @@ impl HistoryService {
         };
         // Cursor is never authority; it must match the independently derived current audience.
         let mut hash = Sha256::new();
-        hash.update(b"RustSimHub.HistoryAudience.v1\0");
+        // Two restores of the same backup can reapprove the same key at the same generation.
+        hash.update(b"RustSimHub.HistoryAudience.v2\0");
+        hash.update(self.device);
+        hash.update(self.realm.as_bytes());
         hash.update(current.public_key);
         hash.update(current.generation.to_be_bytes());
         hash.update([entity.bit()]);

@@ -73,6 +73,7 @@ REASONS = {
     'revision': ('板号 {} 不在兼容清单里。已验证的硬件版本：{}。请核对电路板上的印字，不要仅凭芯片、外壳或基带型号判断。',
                  'Board marking {} is not on the compatibility list. Verified hardware: {}. Read '
                  'the marking on the circuit board; chip, case and baseband labels are not enough.'),
+    'current': ('当前版本序号必须是正整数且不超过 64 位。', 'Expected a positive 64-bit epoch.'),
     'rollback': ('发行里的应用版本 {} 不高于当前版本 {}，设备会拒绝安装。',
                  'Application {} is not newer than the installed {}. The stick refuses it.'),
     'backup_digest': ('备份摘要与记录不一致，不能用于恢复。请重新完整备份。',
@@ -364,6 +365,9 @@ def check_application(path, key, boards):
          and value['development_fixtures'] is False, 'format')
     good([value['board']] == boards, 'board')
     good(integer(value['epoch'], 1, 2 ** 64 - 1), 'epoch')
+    good(integer(value['schema_min'], 0, 2 ** 32 - 1)
+         and integer(value['schema_max'], value['schema_min'], 2 ** 32 - 1), 'schema')
+    good(type(value['source_sha256']) is str and HEX64.fullmatch(value['source_sha256']), 'source')
     names, offset = FORMAT_FILES[value['format']], 76 + length
     good(type(value['files']) is list and len(value['files']) == len(names), 'files')
     for entry, expected in zip(value['files'], names):
@@ -588,6 +592,12 @@ def show(report, lang, stream):
         for index in both:
             print((zh, en)[index], file=stream)
 
+    if report.get('action') == 'verify-app':
+        line(f'固件包验签通过，板型 {report["board"]}，版本序号 {report["epoch"]}。',
+             f'Package verified for {report["board"]}, epoch {report["epoch"]}.')
+        line(f'公钥 SHA-256：{report["key_sha256"]}', f'Public key SHA-256: {report["key_sha256"]}')
+        line('安装前仍须在设备上核对版本、数据库范围和可用空间。',
+             'The device must still check the version, database range and free space.')
     if report.get('release'):
         r = report['release']
         line(f'发行 {r["version"]}（{"预览版" if r["channel"] == "preview" else "正式版"}）签名有效，'
@@ -635,7 +645,16 @@ def show(report, lang, stream):
 
 
 def run(args):
+    if getattr(args, 'current', None) is not None:
+        need(integer(args.current, 1, 2 ** 64 - 1), 'current')
     report = {'action': args.action, 'passed': True, 'device_written': False}
+    if args.action == 'verify-app':
+        key = public_key(args.key)
+        epoch = check_application(args.package, key, [args.board])
+        if args.current is not None:
+            need(epoch > args.current, 'rollback', epoch, args.current)
+        report.update(board=args.board, epoch=epoch, key_sha256=hashlib.sha256(key).hexdigest())
+        return report
     if args.action in ('verify', 'boards', 'install', 'upgrade'):
         key = public_key(args.key)
         app_key = public_key(args.app_key) if args.app_key else key
@@ -702,6 +721,12 @@ def parser():
     image.add_argument('--sha256', required=True, help='备份时记录的摘要 · digest noted at backup')
     image.add_argument('--storage', type=int, choices=STORAGE, help='GB')
     sub = result.add_subparsers(dest='action', required=True)
+    standalone = sub.add_parser('verify-app', parents=[common],
+                                help='验签单个固件包 · verify one signed .rshapp')
+    standalone.add_argument('package', type=Path)
+    standalone.add_argument('--key', required=True, help='可信公钥文件或十六进制 · trusted key file or hex')
+    standalone.add_argument('--board', choices=tuple(BOARDS), required=True)
+    standalone.add_argument('--current', type=int, help='可选，已安装的版本序号 · installed epoch')
     sub.add_parser('verify', parents=[common, signed], help='核对全部发行文件 · check a release')
     sub.add_parser('backup', parents=[common, image], help='核对整机备份 · check a backup')
     sub.add_parser('boards', parents=[common, signed],

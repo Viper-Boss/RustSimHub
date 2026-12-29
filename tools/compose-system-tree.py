@@ -22,6 +22,7 @@ sys.path.insert(0,str(ROOT/'tools/firstboot-ap'))
 import firstboot_ap
 sys.path.insert(0,str(ROOT/'tools/system'))
 import web_boot_order
+import offline_profile
 from build_ab_boot_candidate import BOOT_BYTES, check_arm64_selector
 
 NAMES = ('rustsimhub-core', 'simhubctl', 'rustsimhub-edge', 'rustsimhub-update',
@@ -202,6 +203,8 @@ def install_ab(tree, boot_build, selector, overlay_hashes):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--offline-profile', type=pathlib.Path, metavar='SOURCE.tar',
+                        help='Audit inert ARM payloads only. Not an installable or signed image.')
     for name in ('base', 'artifacts', 'out'):
         parser.add_argument('--'+name, type=pathlib.Path, required=True)
     for name in ('signed-application','release-public','updater-artifacts'):
@@ -216,6 +219,13 @@ def main():
     parser.add_argument('--ab-boot-candidate', type=pathlib.Path, help='Verified internal A/B boot candidate directory')
     parser.add_argument('--ab-selector', type=pathlib.Path, help='ARM64 selector whose SHA-256 matches the boot candidate')
     args = parser.parse_args()
+    if args.offline_profile:
+        if (not __debug__ or any((args.signed_application, args.release_public, args.updater_artifacts,
+                                  args.native_artifacts, args.audio_modules, args.status_led_artifacts,
+                                  args.usage_checkin_artifacts, args.firstboot_ap_artifacts,
+                                  args.ab_boot_candidate, args.ab_selector, args.network_agent_artifacts))):
+            parser.error('Offline profile is exclusive and requires normal interpreter checks')
+        args.network_agent_artifacts = args.artifacts
     assert bool(args.ab_boot_candidate) == bool(args.ab_selector), 'A/B requires boot and selector together'
     assert not args.ab_boot_candidate or args.native_artifacts, 'A/B requires the complete signed application and native layers'
     startup = bool(args.signed_application)
@@ -229,7 +239,8 @@ def main():
     if args.out.exists() or args.out.is_symlink():
         parser.error('Output must be a new directory; failed output is retained')
     assert not git('status', '--porcelain', '--', 'firmware/system', 'firmware/base-system.lock.json',
-                   'tools/compose-system-tree.py', 'tools/application_package.py', 'tools/audio_modules.py',
+                   'tools/compose-system-tree.py', 'tools/system/offline_profile.py', 'tools/arm_build_manifest.py',
+                   'licenses/Opus-COPYING.txt', 'tools/application_package.py', 'tools/audio_modules.py',
                    'firmware/kernel/audio', 'tools/rootfs', 'tools/firstboot-ap',
                    'tools/nkn-usage-checkin', 'tools/system/build_ab_boot_candidate.py',
                    'native/ab-boot-control').strip(), 'Commit composition inputs first'
@@ -242,7 +253,12 @@ def main():
     assert manifest['lock']['sha256'] == lock_sha
     assert manifest['tree_sha256'] == base_tools.tree_hash(base / 'rootfs')[0]
     artifacts = args.artifacts.resolve(strict=True)
-    build = json.loads((artifacts / 'build.json').read_text())
+    if args.offline_profile:
+        build = offline_profile.check(artifacts, revision, args.offline_profile)
+    else:
+        build = json.loads((artifacts / 'build.json').read_text())
+        if 'offline_only' in build:
+            parser.error('Offline inputs may only be used with --offline-profile')
     assert build['target'] == 'aarch64-unknown-linux-gnu' and build['development_fixtures'] is False
     assert re.fullmatch('[a-f0-9]{40}', build['revision'])
     assert re.fullmatch('[a-f0-9]{64}', build['source_archive_sha256'])
@@ -303,7 +319,7 @@ def main():
     network_build = None
     if args.network_agent_artifacts:
         network = args.network_agent_artifacts.resolve(strict=True)
-        network_build = json.loads((network/'build.json').read_text())
+        network_build = build if args.offline_profile else json.loads((network/'build.json').read_text())
         assert network_build['revision'] == revision and network_build['target'] == 'aarch64-unknown-linux-gnu'
         assert base_tools.sha256_file(network/'rustsimhub-network-agent') == network_build['artifact_sha256']['rustsimhub-network-agent']
         assert 'AArch64' in subprocess.check_output(['readelf','-h',str(network/'rustsimhub-network-agent')],text=True)
@@ -373,11 +389,12 @@ def main():
             dropin.chmod(0o644)
             overlay_hashes[relative] = hashlib.sha256(data).hexdigest()
         slot = 'opt/rustsimhub/factory/'+build['source_archive_sha256']
-        for name in NAMES:
+        for name in (offline_profile.FILES if args.offline_profile else NAMES):
             target = destination(tree, slot+'/'+name)
             shutil.copyfile(artifacts / name, target)
             os.chown(target, 0, 0)
-            target.chmod(0o555)
+            target.chmod(0o444 if name == offline_profile.NOTICE else 0o555)
+            assert base_tools.sha256_file(target) == build['artifact_sha256'][name]
         write_metadata(tree, slot+'/build.json', build)
         if startup:
             published = publish_application(tree,signed,release,build['source_archive_sha256'],build.get('database_schema',5))
@@ -444,6 +461,13 @@ def main():
                      'media_configuration_required': bool(args.native_artifacts),
                      'kernel_audio_modules_installed': bool(audio_layer),
                      'board_boot_verified': False, 'private_data_included': False}
+        if args.offline_profile:
+            candidate['kind'] = 'offline-system-audit'
+            candidate['offline_only'] = True
+            candidate['inactive_payload_directory'] = slot
+            for name in ('network-agent', 'usb-share', 'mdns', 'status-led'):
+                binary = 'rustsimhub-' + name
+                assert base_tools.sha256_file(tree/'usr/libexec/rustsimhub'/binary) == build['artifact_sha256'][binary]
         if args.ab_boot_candidate:
             candidate['ab_system'] = install_ab(tree, args.ab_boot_candidate, args.ab_selector, overlay_hashes)
         if usage_layer:
