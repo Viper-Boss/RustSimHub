@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T14:43:56.897355+00:00",
+  "updated_at": "2026-12-29T16:37:23.597886+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,10 +67,10 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "STAB-04",
-    "title": "72小时组合稳定性",
+    "task_id": "WEB-04",
+    "title": "多端配对/撤销与证书交付",
     "state": "正在推进",
-    "description": "优先日常使用，暂缓其他扩展。1.239 继续原有 72 小时观测。登录重连、空闲查询及速率修复待部署。"
+    "description": "固件 1.240 已在四台设备确认。保留两版回退。日常使用优先，完整长测和其他扩展暂缓。"
   },
   "facts": [
     {
@@ -2758,7 +2758,8 @@
             "docs/deliveries/member-b-configurator.md",
             "docs/deliveries/2026-12-29-sim-web.md",
             "docs/deliveries/2026-12-29-381-field.md",
-            "docs/deliveries/2026-12-29-382-daily.md"
+            "docs/deliveries/2026-12-29-382-daily.md",
+            "docs/deliveries/2026-12-30-240-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
@@ -2767,7 +2768,7 @@
             "pending": "手机输入法和实际通话触控。"
           },
           "field": {
-            "tested": "从试点两入口取得网页，隔离 Edge 回放 10 组布局，长中文及密码交互未见横向溢出。",
+            "tested": "从试点两入口取得网页，隔离 Edge 回放 10 组布局，长中文及密码交互未见横向溢出。 四种手机宽度、六套主题的模拟页面通过。断线时禁用登录并显示重连按钮。",
             "pending": "仍需真实移动设备键盘、触控和焦点验证。"
           }
         },
@@ -2792,7 +2793,8 @@
             "docs/deliveries/2026-12-29-field-matrix.md",
             "docs/deliveries/2026-12-29-238-field.md",
             "docs/deliveries/2026-12-29-239-field.md",
-            "docs/deliveries/2026-12-29-381-field.md"
+            "docs/deliveries/2026-12-29-381-field.md",
+            "docs/deliveries/2026-12-30-240-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
@@ -2801,7 +2803,7 @@
             "pending": "桌面与 Android 实际授权、撤销及证书交付。"
           },
           "field": {
-            "tested": "四台两种板型共 199 份资源与固件匹配。入口身份通过，跨来源均被拒绝。另在隔离回放中验证身份异常阻止登录。",
+            "tested": "四台两种板型共 199 份资源与固件匹配。入口身份通过，跨来源均被拒绝。另在隔离回放中验证身份异常阻止登录。 1.240 在两种板型、四台设备确认，逐台核验双入口、身份、跨来源拒绝及 61 个页面资源。",
             "pending": "待真实跨端配对、撤权和证书交付。"
           }
         },
@@ -2937,12 +2939,13 @@
             "docs/deliveries/2026-12-29-field-perf.md",
             "docs/deliveries/2026-12-29-238-field.md",
             "docs/deliveries/2026-12-29-239-field.md",
-            "docs/deliveries/2026-12-29-382-daily.md"
+            "docs/deliveries/2026-12-29-382-daily.md",
+            "docs/deliveries/2026-12-30-240-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "运行 1.239 的试点在普通数据断开时，网络代理含子进程平均占单核 24.27%。候选减少重复查询并修正速率采样间隔，实际降幅待测。",
+            "tested": "试点网络代理含子进程 67.29 秒空闲短测平均占单核 18.55%。与原版 24.27% 的样本时长不同，保留长期性能验收。",
             "pending": "待最终候选的冷启动、通话峰值、接音延迟和功耗实测。"
           }
         },
@@ -2989,13 +2992,14 @@
           "passive_wait_hours": 72,
           "evidence": [
             "docs/deliveries/2026-12-29-381-field.md",
-            "docs/deliveries/2026-12-29-382-daily.md"
+            "docs/deliveries/2026-12-29-382-daily.md",
+            "docs/deliveries/2026-12-30-240-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "沿用原 72 小时窗口，前约两小时 241 次 HTTPS 探测和 121 次状态采样无漏采，无服务重启计数增长。仍需核对完整窗口。",
-            "pending": "待核对完整窗口、漏采、跨月计量、网络恢复与服务切换。"
+            "tested": "1.239 提前结束观测，约 3 小时 20 分，402 次 HTTPS 探测和 201 次状态采样无漏采。跳过完整 72 小时及跨月验收。",
+            "pending": "按要求跳过长测，未验收跨月、长时网络恢复和服务切换。"
           }
         },
         {
@@ -3128,12 +3132,13 @@
             "docs/deliveries/2026-12-29-238-field.md",
             "docs/deliveries/2026-12-29-maint-field.md",
             "docs/deliveries/2026-12-29-239-field.md",
-            "docs/deliveries/2026-12-29-381-field.md"
+            "docs/deliveries/2026-12-29-381-field.md",
+            "docs/deliveries/2026-12-30-240-field.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "field": {
-            "tested": "试点两轮复核 14 个单元、23 个线程。发现 SIM PIN 服务可写固件目录。候选只读挂载和密钥隔离已通过本地 systemd 测试。",
+            "tested": "试点两轮复核 14 个单元、23 个线程。发现 SIM PIN 服务可写固件目录。候选只读挂载和密钥隔离已通过本地 systemd 测试。 四台的 SIM PIN 服务已更新。试点实机核对固件目录只读及密钥目录隔离，未更改 SIM PIN。",
             "pending": "待实机复查权限、运行目录、物理串口及蓝牙。"
           }
         },
@@ -9079,12 +9084,82 @@
         "STAB-04"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T16:37:20.367387+00:00",
+      "type": "state",
+      "title": "STAB-02 · 状态更新：启动/RSS/CPU/延迟/功耗基线",
+      "detail": "试点网络代理含子进程 67.29 秒空闲短测平均占单核 18.55%。与原版 24.27% 的样本时长不同，保留长期性能验收。",
+      "task_ids": [
+        "STAB-02"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-240-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T16:37:21.013505+00:00",
+      "type": "state",
+      "title": "WEB-03 · 状态更新：手机窄屏与长中文布局",
+      "detail": "四种手机宽度、六套主题的模拟页面通过。断线时禁用登录并显示重连按钮。",
+      "task_ids": [
+        "WEB-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-240-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T16:37:21.652927+00:00",
+      "type": "state",
+      "title": "STAB-04 · 状态更新：72小时组合稳定性",
+      "detail": "1.239 提前结束观测，约 3 小时 20 分，402 次 HTTPS 探测和 201 次状态采样无漏采。跳过完整 72 小时及跨月验收。",
+      "task_ids": [
+        "STAB-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-240-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T16:37:22.292880+00:00",
+      "type": "state",
+      "title": "SEC-03 · 状态更新：Root单元与最小权限复核",
+      "detail": "四台的 SIM PIN 服务已更新。试点实机核对固件目录只读及密钥目录隔离，未更改 SIM PIN。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-240-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T16:37:22.945279+00:00",
+      "type": "state",
+      "title": "WEB-04 · 状态更新：多端配对/撤销与证书交付",
+      "detail": "1.240 在两种板型、四台设备确认，逐台核验双入口、身份、跨来源拒绝及 61 个页面资源。",
+      "task_ids": [
+        "WEB-04"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-240-field.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T16:37:23.597886+00:00",
+      "type": "state",
+      "title": "WEB-04 · 下一关卡：多端配对/撤销与证书交付",
+      "detail": "固件 1.240 已在四台设备确认。保留两版回退。日常使用优先，完整长测和其他扩展暂缓。",
+      "task_ids": [
+        "WEB-04"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "e68fb56a2a4379387aff5c8a1758932a3dbff49f",
-    "generated_at": "2026-12-29T14:35:36.790686+00:00",
+    "source_revision": "89bbab0f44556fa0ba5441f1d801ab6ca738ee8b",
+    "generated_at": "2026-12-29T16:29:31.870182+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -9103,15 +9178,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 110573,
-            "tests": 68144,
-            "tooling": 13837,
+            "product": 110681,
+            "tests": 68313,
+            "tooling": 13839,
             "firmware": 1954
           },
-          "commits": 912,
-          "code_commits": 604,
-          "added": 213191,
-          "deleted": 12278
+          "commits": 915,
+          "code_commits": 607,
+          "added": 213541,
+          "deleted": 12356
         },
         "work": {
           "assigned_steps": 0,
@@ -10113,6 +10188,11 @@
               "pr": 382,
               "head": "2855286b0a40264a096cbebb184a88f4721a6b80",
               "state": "MERGED"
+            },
+            {
+              "pr": 383,
+              "head": "78ecd18fa0a3f5e04efc5e5a16cfa73510ba1976",
+              "state": "MERGED"
             }
           ]
         }
@@ -10951,7 +11031,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 4125,
+            "product": 4107,
             "tests": 9711,
             "tooling": 1742,
             "firmware": 0
@@ -11280,7 +11360,7 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18666,
+        "product": 18665,
         "tests": 15049,
         "tooling": 2627,
         "firmware": 17
@@ -11291,9 +11371,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 179379,
-      "tests": 129528,
-      "tooling": 27011,
+      "product": 179468,
+      "tests": 129697,
+      "tooling": 27013,
       "firmware": 2265
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
