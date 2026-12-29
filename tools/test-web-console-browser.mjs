@@ -57,7 +57,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   if(mode.startsWith('topbar-basic-'))await new Promise(resolve=>setTimeout(resolve,120));
   return {schema:1,control_api:false,hardware_mutations:false,devices};
  }
- case 'sms_management_status':return {available:mode!=='records-otp-expired'&&(mode==='sms-management'||mode.startsWith('records')),otp_folder_api:mode.startsWith('records-otp')};
+ case 'sms_management_status':return {available:mode!=='records-otp-expired'&&(mode==='sms-management'||mode==='mobile-inbox'||mode.startsWith('records')),otp_folder_api:mode.startsWith('records-otp')};
  case 'sms_otp_recent':{
   assert(mode.startsWith('records-otp'));assert.equal(c.limit,16);
   const rows=otpFixtureIds().filter(n=>!c.before||n<Number(c.before.seq));
@@ -81,7 +81,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   const records=consoleData.deleted.sort((a,b)=>a-b).filter(n=>!c.after||n>Number(c.after.seq)).slice(0,c.limit);
   return {messages:records.map(n=>({...sms(n),id:fwId(n)})),cursor:{db_epoch:fwId(1),seq:String(records.at(-1)??c.after?.seq??0)}};
  }
- case 'deleted_sms_detail':return {sender:'模拟发件人',timestamp:'2026-12-11',text:'模拟回收站正文',data:[]};
+ case 'deleted_sms_detail':return {sender:'模拟发件人',timestamp:'2026-12-11',text:mode==='mobile-inbox'?longBody:'模拟回收站正文',data:[]};
  case 'delete_sms':case 'restore_sms':{
   const n=Number(c.sms_id.split('-').at(-1));assert.equal(c.sms_id,fwId(n));const deleted=c.op==='delete_sms';
   consoleData.deleted=consoleData.deleted.filter(id=>id!==n);if(deleted)consoleData.deleted.push(n);
@@ -499,7 +499,9 @@ let consoleData={head:40,deleted:[],visibility:'0',realm:'fixture',line:7,hidden
 let airsimData={enabled:true,pcm_rate:8000,pairings:[],window_seconds:null};
 let setupAvailable=false,ownerKey=null;
 let mobileData={enabled:false,version:'a'.repeat(64)};
-const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode==='sync-read'?{read:consoleData.summaryRead.includes(n)}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
+const longBody='长中文通知，核对正文与换行。'.repeat(24)+'\\n'+'A'.repeat(120)+'正文结束';
+const mobileLease=()=>({call_id:fwId(20),line:consoleData.line,boot:'b'.repeat(64),generation:1,expires_in_seconds:30});
+const sms=n=>({...(mode==='records-unread'?{read:false}:{}),...(mode==='sync-read'?{read:consoleData.summaryRead.includes(n)}:{}),...(mode.startsWith('comms-summary')&&n!==38?{read:consoleData.summaryRead.includes(n)||![39,41].includes(n)}:{}),id:mode==='sms-management'||mode==='mobile-inbox'||mode.startsWith('records')?fwId(n):String(n),line:n%2?7:6,binary:n===8,display:{sender:'长中文服务通知'.repeat(6),timestamp:n===40?'2001-01-01T01:02:03Z':n===39?'2026-02-30T00:00:00Z':'2026-11-11 12:00:00',preview:(mode.startsWith('records')&&n===3||mode.startsWith('comms-summary')&&n===39)?'验证码 482610':'通知'+n+'：这是很长的中文合成短信内容。'.repeat(28)}});
 function otpFixtureIds(){return Array.from({length:18},(_,index)=>36-index*2).filter(id=>!consoleData.deleted.includes(id));}
 function inboxPage(c){if(consoleData.denyInbox)return {error:'denied'};const rows=Array.from({length:consoleData.head},(_,i)=>consoleData.head-i).filter(n=>!consoleData.deleted.includes(n));const page=rows.filter(n=>!c.before||n<Number(c.before.seq)).slice(0,c.limit);const visibility=c.before&&mode==='changed-visibility'?String(Number(consoleData.visibility)+1):consoleData.visibility;return {messages:page.map(sms),total:rows.length,visibility_seq:visibility,cursor:{db_epoch:consoleData.realm,seq:String(page.at(-1)||0)}};}`);
 replace("case 'configuration_indicator':assert.equal(c.active,false);return {ok:true};","case 'configuration_indicator':assert.equal(typeof c.active,'boolean');assert.match(c.view_id,/^[a-f0-9-]{36}$/);return {ok:true,expires_in_seconds:25};");
@@ -515,7 +517,7 @@ replace("case 'line_status':return {status:'ready',line:7};",`case 'line_status'
 replace("if(!['identity','challenge','authenticate'].includes(c.op))", "if(!['identity','challenge','authenticate','setup_challenge','setup_finish','pair_challenge','pair_proof','nas_bluetooth'].includes(c.op))");
 replace("assert(await subtle.verify('Ed25519',key,new Uint8Array(c.signature),proof.transcript));return {token,expires_in_seconds:900};",
   "assert(await subtle.verify('Ed25519',key,new Uint8Array(c.signature),proof.transcript));if(mode==='records-otp-expired')mode='records-otp';return {token,expires_in_seconds:900};");
-replace("case 'identity':return {public_key:device,owner_setup_available:false};",`case 'identity':return {public_key:device,owner_setup_available:setupAvailable};
+replace("case 'identity':return {public_key:device,owner_setup_available:false};",`case 'identity':return {public_key:mode==='identity-changed'?device.map(n=>n^1):device,owner_setup_available:setupAvailable};
  case 'pair_challenge':{
   assert.deepEqual(c.scopes,['status.read','sms.read','calls.read']);assert.equal(c.kind,'client');assert.equal(c.token,undefined);
   const id=Buffer.from(webcrypto.getRandomValues(new Uint8Array(32))).toString('hex');
@@ -548,11 +550,12 @@ replace("case 'identity':return {public_key:device,owner_setup_available:false};
  `);
 replace("const value=JSON.parse(raw);mode=value.mode||'ready';","const value=JSON.parse(raw);mode=value.mode||'ready';if(value.reset){setupAvailable=mode==='setup-required';ownerKey=null;mobileData={enabled:false,version:'a'.repeat(64)};}if(value.consoleData)Object.assign(consoleData,value.consoleData);if(value.airsimData)Object.assign(airsimData,value.airsimData);");
 replace("case 'inbox':return {messages:[],cursor:null};","case 'inbox':return mode==='records-unread'?{messages:[sms(1)],cursor:null}:{messages:[],cursor:null};");
-replace("case 'inbox_recent':return {messages:[],cursor:null,total:0};","case 'inbox_recent':return inboxPage(c);\n case 'sms_detail':{if(mode.startsWith('records-otp')){const n=Number(c.sms_id.split('-').at(-1));return {summary:{id:c.sms_id,line:7},sender:'测试通知',timestamp:'2026-12-11 12:00:00',text:'验证码 '+(410000+n),data:[]};}if(mode==='sms-management')return {summary:{id:c.sms_id,line:7,duplicate_candidate:c.sms_id===fwId(40)?fwId(39):null},sender:'测试发件人',timestamp:'2026-12-11',text:c.sms_id===fwId(40)?'模拟当前短信':'模拟候选旧短信',data:[]};const data=sms(Number(c.sms_id)).display;return {summary:{id:mode==='wrong-message'?'mismatched':c.sms_id},sender:data.sender,timestamp:data.timestamp,text:data.preview,data:[]};}\n case 'notification_read':{if(mode==='comms-summary-denied'&&c.entity==='sms')return {error:'denied'};if(mode==='comms-summary'&&c.entity==='sms')consoleData.summaryRead.push(Number(c.record_id));return {ok:true};}");
+replace("case 'inbox_recent':return {messages:[],cursor:null,total:0};","case 'inbox_recent':return inboxPage(c);\n case 'sms_detail':{if(mode==='mobile-inbox')return {summary:{id:c.sms_id,line:7},sender:'长中文通知'.repeat(8),timestamp:'2026-12-11',text:longBody,data:[]};if(mode.startsWith('records-otp')){const n=Number(c.sms_id.split('-').at(-1));return {summary:{id:c.sms_id,line:7},sender:'测试通知',timestamp:'2026-12-11 12:00:00',text:'验证码 '+(410000+n),data:[]};}if(mode==='sms-management')return {summary:{id:c.sms_id,line:7,duplicate_candidate:c.sms_id===fwId(40)?fwId(39):null},sender:'测试发件人',timestamp:'2026-12-11',text:c.sms_id===fwId(40)?'模拟当前短信':'模拟候选旧短信',data:[]};const data=sms(Number(c.sms_id)).display;return {summary:{id:mode==='wrong-message'?'mismatched':c.sms_id},sender:data.sender,timestamp:data.timestamp,text:data.preview,data:[]};}\n case 'notification_read':{if(mode==='comms-summary-denied'&&c.entity==='sms')return {error:'denied'};if(mode==='comms-summary'&&c.entity==='sms')consoleData.summaryRead.push(Number(c.record_id));return {ok:true};}");
 replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]};",`case 'call_status':{
-  const live=mode==='phone-incoming'&&!phoneRejected;
+  const live=['phone-incoming','phone-mobile'].includes(mode)&&!phoneRejected;
+  const active=mode==='phone-mobile'&&consoleData.connected;
   if(mode==='calls-unavailable')return {available:false};
-  return {available:true,control_api:mode!=='calls-readonly',active_calls:live?1:0,live_calls:live?[{id:fwId(20),line:consoleData.line,availability:'observed',direction:1,state:'ringing_in',modem_state:3}]:[]};
+  return {available:true,control_api:mode!=='calls-readonly',active_calls:live?1:0,live_calls:live?[{id:fwId(20),line:consoleData.line,availability:'observed',direction:1,state:active?'active':'ringing_in',modem_state:active?4:3}]:[]};
  }
  case 'call_history_status':
   assert(mode.startsWith('records'));
@@ -578,8 +581,12 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   if(mode.startsWith('records')||mode.startsWith('comms-summary')){
    assert.equal(c.call_id,fwId(30));return {id:c.call_id,number:'0100000000',direction:1,state:'ended'};
   }
-  assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':'ringing_in',modem_state:phoneRejected?7:3};
+  assert.equal(c.call_id,fwId(20));return {id:c.call_id,line:consoleData.line,availability:'observed',number:'0100000000',state:phoneRejected?'ended':mode==='phone-mobile'&&consoleData.connected?'active':'ringing_in',modem_state:phoneRejected?7:mode==='phone-mobile'&&consoleData.connected?4:3};
  case 'prepare_call':
+  if(mode==='phone-mobile'&&!consoleData.connected){
+   assert.equal(c.call_id,fwId(20));assert.equal(c.action,'accept');assert.equal(c.line_epoch,consoleData.line);
+   return {operation:{id:fwId(22),call_id:c.call_id,line:c.line_epoch,state:'prepared'}};
+  }
   if(mode==='phone-review'){
    assert.equal(c.action,'dial');assert.equal(c.call_id,null);assert.equal(c.payload,'5550100');
    const id=fwId(60+manualPhone.size),op={id,call_id:null,line:consoleData.line,state:'prepared'};
@@ -588,7 +595,14 @@ replace("case 'call_status':return {available:true,active_calls:0,live_calls:[]}
   assert.equal(c.call_id,fwId(20));assert.equal(c.action,'hangup');assert.equal(c.line_epoch,consoleData.line);
   return {operation:{id:fwId(21),call_id:c.call_id,line:c.line_epoch,state:'prepared'}};
  case 'submit_call':
-  assert.equal(c.operation_id,fwId(21));assert.equal(c.lease,null);assert.equal(c.urgent,true);assert(!phoneRejected);phoneRejected=true;
+  if(mode==='phone-mobile'&&!consoleData.connected){
+   assert.equal(c.operation_id,fwId(22));assert.equal(c.lease,null);assert.equal(c.urgent,false);
+   consoleData.connected=true;
+   const operation={id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'};
+   manualPhone.set(operation.id,operation);
+   return {operation,lease:mobileLease()};
+  }
+  assert.equal(c.operation_id,fwId(21));assert.deepEqual(c.lease,mode==='phone-mobile'?mobileLease():null);assert.equal(c.urgent,true);assert(!phoneRejected);phoneRejected=true;
   return {operation:{id:c.operation_id,call_id:fwId(20),line:consoleData.line,state:'submitted'}};
  case 'cancel_prepared_call':{
   const op=manualPhone.get(c.operation_id);assert.equal(mode,'phone-review');assert.equal(op.state,'prepared');

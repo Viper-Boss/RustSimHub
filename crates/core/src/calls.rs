@@ -708,6 +708,9 @@ impl Worker {
                 .all(|l| l.summary.id != o.call_id || l.summary.modem_state == 7)
             {
                 let now = self.now();
+                // A remote hangup may arrive before the first media pulse.
+                // Retire both pending tickets and redeemed connections with the lease.
+                self.media.revoke();
                 let _ = self.book.release(&o.grant, &o.principal.id, now);
                 self.owned = None;
             }

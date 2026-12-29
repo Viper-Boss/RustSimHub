@@ -328,10 +328,55 @@ impl Handle {
         })
     }
     pub fn sms_detail(&self, id: String) -> Result<SmsDetail> {
+        self.visible_detail(id, false).map(|(detail, _)| detail)
+    }
+
+    /// Internal forwarding decision only. Do not expose purged parent IDs or
+    /// change the visible SMS summary. Read both facts in one SQLite snapshot.
+    pub fn forwarding_sms_detail(&self, id: String) -> Result<(SmsDetail, bool)> {
+        self.visible_detail(id, true)
+    }
+
+    fn visible_detail(&self, id: String, forwarding: bool) -> Result<(SmsDetail, bool)> {
         self.call(move |db| {
-        if Uuid::parse_str(&id).is_err() { return Err(Error::InvalidInput); }
-        db.connection.query_row("SELECT id,line_epoch,length(data)>0,duplicate_candidate,sender,timestamp,body,data FROM inbox WHERE id=? AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=inbox.id)",[id],|r|Ok(SmsDetail{summary:summary(r)?,sender:r.get(4)?,timestamp:r.get(5)?,text:r.get(6)?,data:r.get(7)?})).optional()?.ok_or(Error::NotFound)
-    })
+            if Uuid::parse_str(&id).is_err() {
+                return Err(Error::InvalidInput);
+            }
+            // Older stores already cleared candidate links on purge. Recover
+            // only exact, timestamped matches on the same SIM. Without a stamp
+            // a different source observed *after* purge can be a new message.
+            db.connection
+                .query_row(
+                    "SELECT i.id,i.line_epoch,length(i.data)>0,i.duplicate_candidate,
+                        i.sender,i.timestamp,i.body,i.data,
+                        CASE WHEN ?2 THEN EXISTS(
+                            SELECT 1 FROM inbox_detached_candidates d WHERE d.sms_id=i.id
+                        ) ELSE 0 END,
+                        CASE WHEN ?2 THEN EXISTS(
+                            SELECT 1 FROM inbox p JOIN inbox_purged x ON x.sms_id=p.id
+                            WHERE p.sim_fingerprint=i.sim_fingerprint
+                              AND p.content_hash=i.content_hash AND p.seq<i.seq
+                        ) ELSE 0 END
+                 FROM inbox i WHERE i.id=?1
+                  AND NOT EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id)",
+                    params![id, forwarding],
+                    |r| {
+                        let detail = SmsDetail {
+                            summary: summary(r)?,
+                            sender: r.get(4)?,
+                            timestamp: r.get(5)?,
+                            text: r.get(6)?,
+                            data: r.get(7)?,
+                        };
+                        let candidate = detail.summary.duplicate_candidate.is_some()
+                            || r.get::<_, bool>(8)?
+                            || (!detail.timestamp.trim().is_empty() && r.get::<_, bool>(9)?);
+                        Ok((detail, candidate))
+                    },
+                )
+                .optional()?
+                .ok_or(Error::NotFound)
+        })
     }
     /// A consumer can start at the committed tail without reading historical
     /// bodies. The realm and sequence are sampled on the same SQLite actor.

@@ -48,6 +48,9 @@ WHERE kind IN ('sms_deleted','sms_restored');
 CREATE TABLE IF NOT EXISTS inbox_purged (
     sms_id TEXT PRIMARY KEY REFERENCES inbox(id)
 ) STRICT;
+CREATE TABLE IF NOT EXISTS inbox_detached_candidates (
+    sms_id TEXT PRIMARY KEY REFERENCES inbox(id)
+) STRICT;
 CREATE TRIGGER IF NOT EXISTS inbox_purged_cannot_restore
 BEFORE DELETE ON inbox_tombstones
 WHEN EXISTS(SELECT 1 FROM inbox_purged WHERE sms_id=OLD.sms_id)
@@ -223,6 +226,12 @@ impl Handle {
                 // Older application versions cannot reopen a cleared record.
                 tx.execute("INSERT INTO inbox_purged(sms_id) SELECT t.sms_id FROM inbox_tombstones t WHERE NOT EXISTS(SELECT 1 FROM inbox_purged p WHERE p.sms_id=t.sms_id)", [])?;
                 tx.execute("UPDATE inbox SET sender='',timestamp='',body='',data=X'',duplicate_candidate=NULL WHERE id IN (SELECT sms_id FROM inbox_purged) AND (sender<>'' OR timestamp<>'' OR body<>'' OR length(data)>0 OR duplicate_candidate IS NOT NULL)", [])?;
+                // Preserve only the surviving candidate's identity, never the erased
+                // parent link. Even timestamp-less mirrors remain candidates if they
+                // were already observed before this purge.
+                tx.execute("DELETE FROM inbox_detached_candidates WHERE sms_id IN (SELECT sms_id FROM inbox_purged)", [])?;
+                tx.execute("INSERT OR IGNORE INTO inbox_detached_candidates(sms_id)
+                            SELECT id FROM inbox WHERE duplicate_candidate IN (SELECT sms_id FROM inbox_purged)", [])?;
                 tx.execute("UPDATE inbox SET duplicate_candidate=NULL WHERE duplicate_candidate IN (SELECT sms_id FROM inbox_purged)", [])?;
                 if live.trash > 0 {
                     tx.execute("INSERT INTO inbox_events(sms_id,line_epoch,kind) SELECT i.id,i.line_epoch,'sms_deleted' FROM inbox i JOIN inbox_purged p ON p.sms_id=i.id ORDER BY i.seq DESC LIMIT 1", [])?;
@@ -588,6 +597,51 @@ mod tests {
         assert!(db
             .execute("DELETE FROM inbox_tombstones WHERE sms_id=?", [id])
             .is_err());
+    }
+
+    #[test]
+    fn forwarding_recovers_timestamped_candidates_after_legacy_purge_without_exposing_parent() {
+        let (directory, store, owner, original) = fixture();
+        let h = store.handle();
+        let line = h.line_epoch().unwrap();
+        let mut mirror = message(line);
+        mirror.source = "mirror".into();
+        let mirrored = h.receive_sms(mirror).unwrap();
+        assert_eq!(mirrored.duplicate_candidate.as_ref(), Some(&original));
+        let mut undated = message(line);
+        undated.timestamp.clear();
+        undated.source = "no-stamp".into();
+        let old = h.receive_sms(undated).unwrap();
+        h.set_sms_deleted_batch(owner.clone(), vec![original, old.id], true)
+            .unwrap();
+        let snapshot = h.sms_folder_status(owner.clone()).unwrap();
+        h.apply_sms_folder(owner, snapshot.version, snapshot.head_seq, true)
+            .unwrap();
+        drop(h);
+        drop(store);
+        // An older release removed the link and had no surviving candidate table.
+        let db = Connection::open(directory.path().join("store.sqlite3")).unwrap();
+        db.execute_batch("DROP TABLE inbox_detached_candidates")
+            .unwrap();
+        drop(db);
+        let store = Store::open(directory.path()).unwrap();
+        let h = store.handle();
+        let (detail, duplicate) = h.forwarding_sms_detail(mirrored.id).unwrap();
+        assert!(duplicate);
+        assert!(detail.summary.duplicate_candidate.is_none());
+        let line = h
+            .observe_line(LineObservation {
+                backend: "fixture".into(),
+                fingerprint: Some([1; 32]),
+                status: LineStatus::Ready,
+            })
+            .unwrap()
+            .line;
+        let mut fresh = message(line);
+        fresh.timestamp.clear();
+        fresh.source = "new-source".into();
+        let fresh = h.receive_sms(fresh).unwrap();
+        assert!(!h.forwarding_sms_detail(fresh.id).unwrap().1);
     }
 
     #[test]

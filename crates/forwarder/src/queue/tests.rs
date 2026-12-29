@@ -1581,6 +1581,70 @@ fn synthetic_test_has_a_bounded_generation_history_and_keeps_unknown() {
 
 #[cfg(not(feature = "smtp-production-candidate"))]
 #[test]
+fn legacy_outbox_selection_preserves_confirmed_unknown_and_interrupted_attempts() {
+    use crate::OutboxCompatibilityAssessment::{MigrationRequired, ReadWrite};
+    for version in [1, 2, 3] {
+        let (directory, mut q) = enabled();
+        let mut attempts = Vec::new();
+        for (offset, state) in [Some(State::Confirmed), Some(State::Unknown), None]
+            .into_iter()
+            .enumerate()
+        {
+            q.ingest(&binding(), 1, head(6 + offset as u64), Some(&message()))
+                .unwrap();
+            let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+            if let Some(state) = state {
+                q.finish(&binding(), &claim, state).unwrap();
+            }
+            attempts.push(claim);
+        }
+        if version < 3 {
+            q.conn.execute_batch("DROP TABLE history_batches").unwrap();
+        }
+        if version == 1 {
+            q.conn
+                .execute_batch("ALTER TABLE jobs DROP COLUMN purpose")
+                .unwrap();
+        }
+        q.conn.pragma_update(None, "user_version", version).unwrap();
+        drop(q);
+        let probe = inspect_outbox(directory.path()).unwrap();
+        assert_eq!(
+            probe.assessment().unwrap(),
+            if version == 3 {
+                ReadWrite
+            } else {
+                MigrationRequired
+            }
+        );
+        drop(probe);
+        for _ in 0..2 {
+            let mut q = Queue::open(directory.path(), binding()).unwrap();
+            let receipts = q.receipts(0, 16).unwrap();
+            assert_eq!(receipts.len(), 3);
+            assert_eq!(q.event_cursor().unwrap().seq, "8");
+            assert!(q.claim(&binding(), 1, LineEpoch(2)).unwrap().is_none());
+            for (index, (receipt, attempt)) in receipts.iter().zip(&attempts).enumerate() {
+                assert_eq!(receipt.id, attempt.id);
+                assert_eq!(
+                    receipt.state,
+                    if index == 0 {
+                        State::Confirmed
+                    } else {
+                        State::Unknown
+                    }
+                );
+                assert!(q.finish(&binding(), attempt, State::Confirmed).is_err());
+            }
+        }
+        let current = inspect_outbox(directory.path()).unwrap();
+        assert_eq!(current.version().format, 3);
+        assert_eq!(current.assessment().unwrap(), ReadWrite);
+    }
+}
+
+#[cfg(not(feature = "smtp-production-candidate"))]
+#[test]
 fn format_one_migrates_only_after_binding_validation_preserving_sms_and_unknown() {
     let (d, mut q) = enabled();
     q.ingest(&binding(), 1, head(6), Some(&message())).unwrap();

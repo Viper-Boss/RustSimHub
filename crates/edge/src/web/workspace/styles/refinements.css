@@ -1706,10 +1706,10 @@ a.performance-tile:hover { border-color:var(--tone) }
   .app-shell :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])),
   .app-shell :is(.button, .text-link, .nav-item, .brand, .day-rate, #dayVoice),
   .login-page :is(button, summary, input:not([type="checkbox"])),
-  dialog :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height:44px; }
-  .app-shell :is(button, .button, .text-link), dialog button { min-width:44px; }
-  :is(.app-shell, .login-page, dialog) :is(input, select, textarea) { font-size:max(1rem, 16px) !important; }
-  .app-shell label:has(> input:is([type="checkbox"], [type="radio"])), dialog label:has(> input:is([type="checkbox"], [type="radio"])) { min-height:44px; align-items:center; }
+  :is(dialog, .modal-backdrop .modal) :is(button, select, summary, input:not([type="checkbox"], [type="radio"], [type="range"])) { min-height:44px; }
+  .app-shell :is(button, .button, .text-link), :is(dialog, .modal-backdrop .modal) button { min-width:44px; }
+  :is(.app-shell, .login-page, dialog, .modal-backdrop .modal) :is(input, select, textarea) { font-size:max(1rem, 16px) !important; }
+  .app-shell label:has(> input:is([type="checkbox"], [type="radio"])), :is(dialog, .modal-backdrop .modal) label:has(> input:is([type="checkbox"], [type="radio"])) { min-height:44px; align-items:center; }
   .app-shell label:not([class]):has(> input:is([type="checkbox"], [type="radio"])) { display:inline-flex; gap:8px; }
   .app-shell input[type="range"] { height:44px; }
   .app-shell .text-link { justify-content:center; }
@@ -1725,8 +1725,8 @@ a.performance-tile:hover { border-color:var(--tone) }
 }
 
 /* --keyboard is set while an on-screen keyboard covers the page (app.js). */
-.keyboard-open .modal-backdrop { bottom:var(--keyboard); }
-.keyboard-open .modal { max-height:calc(100dvh - var(--keyboard) - 40px); }
+.keyboard-open .modal-backdrop { top:var(--viewport-top); bottom:var(--keyboard); }
+.keyboard-open .modal { max-height:100%; }
 .keyboard-open .fw-dialog { bottom:var(--keyboard); }
 .keyboard-open .fw-dialog form { max-height:calc(100dvh - var(--keyboard) - 32px); }
 .keyboard-open .toast-container { bottom:calc(var(--keyboard) + 12px); }
