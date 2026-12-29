@@ -77,7 +77,9 @@ impl Monitor {
             // Repeat the network sample only for a due request, before
             // the final SMS, call and modem checks. Re-read owner intent
             // after those slow probes, immediately before submission.
-            let (devices, _, active) = super::collect_devices().ok()?;
+            let super::DeviceSample {
+                devices, active, ..
+            } = super::collect_devices().ok()?;
             if !active.is_empty() || !inactive_cellular(&devices) {
                 return None;
             }

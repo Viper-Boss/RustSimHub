@@ -191,7 +191,54 @@ pub(crate) fn default_apn(operator: &str) -> Option<&'static str> {
 
 type Nm<'a> = dyn FnMut(&[&str]) -> Result<String> + 'a;
 
-fn eligible_profile(nm: &mut Nm<'_>, fallback_operator: Option<&str>) -> Result<Option<Profile>> {
+fn live_device(
+    nm: &mut Nm<'_>,
+    enabled: bool,
+    connected: &str,
+    id: &str,
+) -> Result<Option<String>> {
+    let devices = nm(&[
+        "-t",
+        "--escape",
+        "no",
+        "-f",
+        "DEVICE,TYPE",
+        "device",
+        "status",
+    ])?;
+    let mut gsm = devices.lines().filter_map(|row| row.strip_suffix(":gsm"));
+    let Some(device) = gsm.next().filter(|name| interface_valid(name)) else {
+        return Ok(None);
+    };
+    if gsm.next().is_some() || enabled && connected != device {
+        return Ok(None);
+    }
+    let state = nm(&[
+        "-g",
+        "GENERAL.STATE,GENERAL.CON-UUID",
+        "device",
+        "show",
+        device,
+    ])?;
+    let mut fields = state.lines();
+    let number = fields
+        .next()
+        .and_then(|line| line.split_whitespace().next());
+    let active_id = fields.next().unwrap_or("");
+    if fields.next().is_some()
+        || !(enabled && number == Some("100") && active_id == id
+            || !enabled && number == Some("30") && blank(active_id))
+    {
+        return Ok(None);
+    }
+    Ok(Some(device.to_owned()))
+}
+
+fn eligible_profile(
+    nm: &mut Nm<'_>,
+    fallback_operator: Option<&str>,
+    idle_gsm: Option<&str>,
+) -> Result<Option<Profile>> {
     let catalogue = nm(&[
         "-t",
         "--escape",
@@ -299,52 +346,23 @@ fn eligible_profile(nm: &mut Nm<'_>, fallback_operator: Option<&str>) -> Result<
         }
         None => return Ok(None),
     };
-    let devices = nm(&[
-        "-t",
-        "--escape",
-        "no",
-        "-f",
-        "DEVICE,TYPE",
-        "device",
-        "status",
-    ])?;
-    let mut gsm = devices.lines().filter_map(|row| row.strip_suffix(":gsm"));
-    let Some(device) = gsm.next().filter(|name| interface_valid(name)) else {
-        return Ok(None);
+    let device = match idle_gsm {
+        Some(name) if !enabled => name.to_owned(),
+        _ => {
+            let Some(name) = live_device(nm, enabled, connected, id)? else {
+                return Ok(None);
+            };
+            name
+        }
     };
-    if gsm.next().is_some()
-        || enabled && connected != device
-        || !bound_device.is_empty() && bound_device != device
-    {
-        return Ok(None);
-    }
-    let state = nm(&[
-        "-g",
-        "GENERAL.STATE,GENERAL.CON-UUID",
-        "device",
-        "show",
-        device,
-    ])?;
-    let mut fields = state.lines();
-    let number = fields
-        .next()
-        .and_then(|line| line.split_whitespace().next());
-    let active_id = fields.next().unwrap_or("");
-    if fields.next().is_some()
-        || !(enabled && number == Some("100") && active_id == id
-            || !enabled && number == Some("30") && blank(active_id))
-    {
+    if !bound_device.is_empty() && bound_device != device {
         return Ok(None);
     }
     Ok(Some(Profile {
         uuid: id.to_owned(),
         apn,
-        device: device.to_owned(),
-        bound_device: if id.is_empty() {
-            device.to_owned()
-        } else {
-            bound_device
-        },
+        device: device.clone(),
+        bound_device: if id.is_empty() { device } else { bound_device },
         sim_operator,
         home_only,
         enabled,
@@ -362,6 +380,7 @@ pub(crate) struct Guard<'a> {
     pub quota_enabled: bool,
     pub blocked: bool,
     pub measured_interfaces: &'a [String],
+    pub idle_gsm: Option<&'a str>,
 }
 
 impl Guard<'_> {
@@ -401,6 +420,7 @@ pub(crate) struct Monitor {
     updated: Option<Instant>,
     observed_sim: String,
     observed_fallback: Option<String>,
+    observed_idle: Option<String>,
     status: Value,
     home_only_active: Option<String>,
 }
@@ -421,6 +441,7 @@ impl Monitor {
             updated: None,
             observed_sim: String::new(),
             observed_fallback: None,
+            observed_idle: None,
             status: json!({"available":false}),
             home_only_active: None,
         }
@@ -468,6 +489,7 @@ impl Monitor {
     ) -> Value {
         if request.is_none()
             && self.observed_sim == sim
+            && self.observed_idle.as_deref() == guard.idle_gsm
             && self.observed_fallback.as_deref() == fallback_operator
             && self
                 .updated
@@ -477,6 +499,7 @@ impl Monitor {
         }
         self.updated = Some(Instant::now());
         self.observed_sim = sim.to_owned();
+        self.observed_idle = guard.idle_gsm.map(str::to_owned);
         self.observed_fallback = fallback_operator.map(str::to_owned);
         self.status = self.update(sim, fallback_operator, request, guard, io);
         self.status.clone()
@@ -495,8 +518,18 @@ impl Monitor {
             return json!({"available":false,"reason":"普通数据操作记录不可用"});
         };
         let available_sim = digest(sim);
+        // A request always re-reads NetworkManager, including preflight and readback.
+        let idle = if request.is_none() {
+            guard.idle_gsm
+        } else {
+            None
+        };
         let mut current = available_sim
-            .then(|| eligible_profile(io.nm, fallback_operator).ok().flatten())
+            .then(|| {
+                eligible_profile(io.nm, fallback_operator, idle)
+                    .ok()
+                    .flatten()
+            })
             .flatten();
         if let Some(request) = request.filter(|r| {
             ledger.seen.len() < MAX_REQUESTS
@@ -546,7 +579,7 @@ fn change(
     if radio.sim != sim {
         return (Outcome::Rejected, None);
     }
-    let current = eligible_profile(io.nm, radio.fallback_operator())
+    let current = eligible_profile(io.nm, radio.fallback_operator(), None)
         .ok()
         .flatten();
     let Some(next) = current.as_ref() else {
@@ -570,7 +603,7 @@ fn change(
         if create_profile(io.nm, target, &request.request_id).is_err() {
             return (Outcome::Unknown, None);
         }
-        created = eligible_profile(io.nm, None).ok().flatten();
+        created = eligible_profile(io.nm, None, None).ok().flatten();
         let Some(profile) = created.as_ref().filter(|profile| {
             profile.uuid == request.request_id
                 && !profile.enabled
@@ -606,7 +639,7 @@ fn change(
     // Exactly one UUID-bound NM request. Even if the tool times out, only
     // report an observed outcome. Do not retry, roll back, or touch the radio.
     let _ = (io.nm)(&args);
-    let after = eligible_profile(io.nm, None)
+    let after = eligible_profile(io.nm, None, None)
         .ok()
         .flatten()
         .filter(|profile| {

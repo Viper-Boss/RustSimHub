@@ -2308,6 +2308,65 @@ def verify_firmware_panel(page, width):
     page.keyboard.press('Escape')
 
 
+def verify_login_recovery(browser):
+    fixture('ready', reset=True, consoleData=dict(head=40, deleted=[], visibility='0', realm='fixture', line=7))
+    ctx = browser.new_context(viewport=dict(width=320, height=568))
+    page = ctx.new_page()
+    page.set_default_timeout(6500)
+    calls, faults = [], []
+    def intercept(route):
+        request = route.request
+        if not request.url.startswith(origin + '/'):
+            return route.abort()
+        if request.url != origin + '/api/v2':
+            return route.continue_()
+        body = request.post_data_json
+        calls.append(body)
+        if body['command'] != {'op':'identity'}:
+            return route.abort()
+        fault = faults.pop(0) if faults else None
+        if fault == 'offline':
+            return route.abort('failed')
+        if fault == 'mismatch':
+            return route.fulfill(json=dict(protocol=2, id='wrong', result={}))
+        if fault:
+            return route.fulfill(status=fault, body='{}')
+        return route.continue_()
+    page.route('**/*', intercept)
+    login = page.locator('#passwordLogin')
+    retry = page.locator('#retryLoginConnection')
+    try:
+        faults.extend(['offline', 503])
+        page.goto(origin)
+        expect(retry).to_be_visible()
+        expect(login).to_be_disabled()
+        assert len(calls) == 2
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.locator('#loginUsername').fill('fixture-owner')
+        retry.click()
+        expect(login).to_be_enabled()
+        expect(retry).to_be_hidden()
+        assert page.locator('#loginUsername').input_value() == 'fixture-owner'
+        assert len(calls) == 3
+        faults.append('offline')
+        page.reload()
+        expect(login).to_be_enabled()
+        assert len(calls) == 5
+        for fault in (403, 'mismatch'):
+            faults.append(fault)
+            n = len(calls)
+            page.reload()
+            expect(page.locator('#loginStatus')).not_to_have_text('正在连接设备…')
+            expect(login).to_be_disabled()
+            expect(retry).to_be_hidden()
+            assert len(calls) == n + 1
+        assert len({x['id'] for x in calls}) == len(calls)
+        assert all(x['command'] == {'op':'identity'} for x in calls)
+        print('PASS login bootstrap: bounded recovery, manual retry, no replay on refusal or mismatch')
+    finally:
+        ctx.close()
+
+
 def verify_workspace(browser, desk_only=False):
     widths=tuple(map(int,os.getenv("RSH_WORKSPACE_WIDTHS","320,390,960,1440,1536,2400").split(",")))
     topbar_only = os.getenv('RSH_TOPBAR_ONLY') == '1'
@@ -3436,6 +3495,9 @@ with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.getenv('WEB3_WEB_CHROMIUM'),headless=True,args=['--no-sandbox','--disable-dev-shm-usage'])
     try:
         if os.getenv('RSH_MOBILE_ONLY')!='1':
+            verify_login_recovery(browser)
+            if os.getenv('RSH_LOGIN_RECOVERY_ONLY') == '1':
+                sys.exit(0)
             verify_workspace(browser)
             if all(os.getenv(key) != '1' for key in ('RSH_DESK_ONLY','RSH_WORKSPACE_ONLY','RSH_TOPBAR_ONLY')):
                 verify_workspace(browser, desk_only=True)

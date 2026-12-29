@@ -234,23 +234,30 @@ fn parse_counters(output: &str) -> Result<(u64, u64)> {
     }
     Ok((rx.ok_or("missing rx")?, tx.ok_or("missing tx")?))
 }
-fn counter_rates(
-    previous: Option<(u64, u64)>,
-    current: (u64, u64),
-    elapsed: Duration,
-) -> (Option<f64>, Option<f64>) {
-    let Some((rx, tx)) = previous else {
-        return (None, None);
-    };
-    if elapsed.is_zero() {
-        return (None, None);
-    }
-    let seconds = elapsed.as_secs_f64();
-    (
-        current.0.checked_sub(rx).map(|n| n as f64 / seconds),
-        current.1.checked_sub(tx).map(|n| n as f64 / seconds),
-    )
+// Pair each counter with its own read time. Radio probes before a read and
+// policy processing after it can both take a substantial part of a tick.
+#[derive(Default)]
+struct RateSampler {
+    last: Option<(Instant, (u64, u64))>,
 }
+
+impl RateSampler {
+    fn observe(&mut self, at: Instant, bytes: (u64, u64)) -> (Option<f64>, Option<f64>) {
+        let Some((previous, (rx, tx))) = self.last.replace((at, bytes)) else {
+            return (None, None);
+        };
+        let elapsed = at.saturating_duration_since(previous);
+        if elapsed.is_zero() {
+            return (None, None);
+        }
+        let seconds = elapsed.as_secs_f64();
+        (
+            bytes.0.checked_sub(rx).map(|n| n as f64 / seconds),
+            bytes.1.checked_sub(tx).map(|n| n as f64 / seconds),
+        )
+    }
+}
+
 fn quota_exhausted() -> Result<bool> {
     let v: Value = serde_json::from_str(&command(
         "/usr/sbin/nft",
@@ -608,7 +615,27 @@ fn mobile_data_radio(salt: &str) -> Result<crate::mobile_data::Radio> {
         data_interface,
     })
 }
-fn collect_devices() -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
+struct DeviceSample {
+    devices: Vec<Value>,
+    ifaces: Vec<String>,
+    active: Vec<String>,
+    idle_gsm: Option<String>,
+}
+
+// Only a unique, explicitly disconnected modem is safe to reuse for display.
+// Capture it before removing private connection identifiers from the report.
+fn idle_gsm_device(devices: &[Value]) -> Option<&str> {
+    let mut gsm = devices.iter().filter(|dev| dev["kind"] == "gsm");
+    let dev = gsm.next()?;
+    let name = dev["device"].as_str()?;
+    (gsm.next().is_none()
+        && interface_valid(name)
+        && dev["state"].as_str()?.split_whitespace().next() == Some("30")
+        && dev.get("connection_uuid")?.is_null())
+    .then_some(name)
+}
+
+fn collect_devices() -> Result<DeviceSample> {
     let raw = command(
         "/usr/bin/nmcli",
         &["-t", "-f", "GENERAL,IP4,IP6", "device", "show"],
@@ -675,6 +702,7 @@ fn collect_devices() -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
     if devices.len() > 16 {
         return Err("device catalogue too large".into());
     }
+    let idle_gsm = idle_gsm_device(&devices).map(str::to_owned);
     let mut ifaces = vec![];
     let mut active = vec![];
     for dev in &mut devices {
@@ -733,7 +761,12 @@ fn collect_devices() -> Result<(Vec<Value>, Vec<String>, Vec<String>)> {
     if ifaces.is_empty() {
         ifaces.push("wwan0".into());
     }
-    Ok((devices, ifaces, active))
+    Ok(DeviceSample {
+        devices,
+        ifaces,
+        active,
+        idle_gsm,
+    })
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -988,8 +1021,7 @@ pub fn run() -> Result<()> {
     }
     state.was_running = true;
     publish(BASE, "meter.json", &state, 0o600)?;
-    let mut previous = Instant::now();
-    let mut last_counter = None;
+    let mut rates = RateSampler::default();
     let mut last_radio = Instant::now() - Duration::from_secs(30);
     let mut radio = json!({"available":false});
     let mut ims = ImsMonitor::default();
@@ -1034,7 +1066,12 @@ pub fn run() -> Result<()> {
             }
             last_radio = Instant::now();
         }
-        let (devices, ifaces, active) = match collect_devices() {
+        let DeviceSample {
+            devices,
+            ifaces,
+            active,
+            idle_gsm,
+        } = match collect_devices() {
             Ok(v) => v,
             Err(_) => {
                 registration.interrupted();
@@ -1043,6 +1080,7 @@ pub fn run() -> Result<()> {
             }
         };
         let (rx, tx) = counters()?;
+        let (rate_rx, rate_tx) = rates.observe(Instant::now(), (rx, tx));
         account(&mut state, &boot, &sim, timestamp, rx, tx);
         let old = state.policy.clone();
         let request_before = state.last_request.clone();
@@ -1093,7 +1131,6 @@ pub fn run() -> Result<()> {
                 );
             }
         }
-        let (rate_rx, rate_tx) = counter_rates(last_counter, (rx, tx), previous.elapsed());
         if registration.network_idle(
             &devices,
             roam_request.is_some() || mobile_request.is_some() || !active.is_empty(),
@@ -1116,6 +1153,7 @@ pub fn run() -> Result<()> {
                 blocked: state.policy.enabled
                     && (state.uncertain || usage.limit_reached || usage.remaining_bytes == 0),
                 measured_interfaces: &ifaces,
+                idle_gsm: idle_gsm.as_deref(),
             },
             || mobile_data_radio(&state.salt),
         );
@@ -1158,8 +1196,6 @@ pub fn run() -> Result<()> {
             checkpoint_meter(BASE, &state)?;
             last_save = Instant::now();
         }
-        previous = tick;
-        last_counter = Some((rx, tx));
         thread::sleep(Duration::from_secs(2));
     }
 }
