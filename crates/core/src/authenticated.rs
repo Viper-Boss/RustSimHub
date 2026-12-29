@@ -198,6 +198,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             let mut page = serde_json::to_value(auth.calls_recent(&token, before, limit)?)
                 .map_err(|_| rustsimhub_auth::Error::InvalidInput)?;
             crate::status_led::annotate_missed(&mut page);
+            page["number_lookup_api"] = true.into();
             page
         }
         CallHistoryStatus { token } => serde_json::to_value(auth.call_history_status(&token)?)
@@ -210,6 +211,14 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
             through,
             expected,
         } => json!({"changed":auth.clear_call_history(&token,through,expected)?}),
+        CallNumbers {
+            token,
+            db_epoch,
+            records,
+        } => {
+            let numbers = auth.call_numbers(&token, db_epoch.clone(), records)?;
+            json!({"db_epoch":db_epoch, "records":numbers})
+        }
         CallDetail { token, call_id } => serde_json::to_value(auth.call_detail(&token, call_id)?)
             .map_err(|_| rustsimhub_auth::Error::InvalidInput)?,
         CallEvents {
@@ -528,6 +537,7 @@ pub(crate) async fn handle(
             | AuthCommand::SmsOtpRecent { .. }
             | AuthCommand::DeletedInbox { .. }
             | AuthCommand::CallsRecent { .. }
+            | AuthCommand::CallNumbers { .. }
             | AuthCommand::CallDetail { .. }
             | AuthCommand::CallHistoryStatus { .. }
             | AuthCommand::CallStatus { .. }
@@ -536,6 +546,7 @@ pub(crate) async fn handle(
     let call_history = matches!(
         request.command,
         AuthCommand::CallHistoryStatus { .. }
+            | AuthCommand::CallNumbers { .. }
             | AuthCommand::DeleteCallHistory { .. }
             | AuthCommand::ClearCallHistory { .. }
     );

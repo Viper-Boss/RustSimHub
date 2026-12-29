@@ -1,4 +1,10 @@
 import { RustSimHubAPI } from './api-client.js';
+import { bindComposeTools } from './compose-tools.js';
+import { bindCallLibrary, callDate } from './call-library.js';
+import { bindLinkCheck } from './link-check.js';
+import { bindContacts } from './contacts.js';
+import { contactNumber } from './contact-data.js';
+import { bindInboxSearch } from './inbox-search.js';
 import { bindFeatureFinder } from './feature-finder.js';
 import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from './integration.js';
 
@@ -94,12 +100,13 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
 
   function messageRow(message, compact = false) {
     const selected = !compact && message.id === activeMessageId;
-    const avatar = compact ? escapeHtml(message.from.slice(0, 1)) : icon('message');
+    const alias = integration.book?.find(message.from)?.name;
+    const avatar = alias || compact ? escapeHtml(Array.from(alias || message.from)[0] || '·') : icon('message');
     return `<button class="message-row ${selected ? 'selected' : ''}" data-message="${escapeHtml(message.id)}" type="button" ${selected ? 'aria-current="true"' : ''}>
       <span class="avatar ${message.color}" aria-hidden="true">${avatar}</span>
       <span class="message-main">
         <span class="message-title-line">
-          <span class="message-from">${escapeHtml(message.from)}</span>
+          <span class="message-from">${escapeHtml(alias ? alias+' · '+message.from : message.from)}</span>
           ${message.read===false?'<i class="unread-dot" role="img" aria-label="未读"></i>':''}
           <time class="message-time">${escapeHtml(message.time)}</time>
         </span>
@@ -133,8 +140,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
         !integration.smsOtp?.rows.some(m => m.id === activeMessageId)) {
       return integration.closeMessage();
     }
-    const query=$('#messageSearch').value.toLowerCase();
-    const matchesSearch=m=>!query || `${m.from} ${m.body}`.toLowerCase().includes(query);
+    const query=$('#messageSearch').value.trim().toLowerCase();
+    const matchesSearch=m=>!query || `${m.from} ${m.body} ${integration.book?.find(m.from)?.name || ''}`.toLowerCase().includes(query);
     const otpRows=(integration.smsOtp?.rows ?? messages.filter(m=>m.code)).filter(matchesSearch);
     const filtered=messageFilter==='otp' ? otpRows : messages.filter(m=>
       (messageFilter!=='unread'||m.read===false) && matchesSearch(m));
@@ -145,7 +152,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     workspace.classList.toggle('sms-selecting',selectionEnabled);
     workspace.classList.toggle('otp-api',integration.smsManager?.otpFolderApi===true);
     $('#messageList').innerHTML = filtered.length ? filtered.map(m=>selectionEnabled
-      ? `<label class="record-choice"><input type="checkbox" data-sms-select="${escapeHtml(m.id)}" ${selection.selected.sms.has(m.id)?'checked':''} ${selection.job || selection.needsReview('sms')?'disabled':''}><span><strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.preview)}</small></span></label>`
+      ? `<label class="record-choice"><input type="checkbox" data-sms-select="${escapeHtml(m.id)}" ${selection.selected.sms.has(m.id)?'checked':''} ${selection.job || selection.needsReview('sms')?'disabled':''}><span><strong>${displayNumber(m.from)}</strong><small>${escapeHtml(m.preview)}</small></span></label>`
       : messageRow(m)).join('')
       : `<div class="empty-state">${messageFilter==='otp'?'当前已加载短信中没有匹配的验证码': messageFilter==='unread' ?
           (messages.some(message=>message.read!==null)?'已加载短信中没有匹配的未读记录':'暂未读到短信的已读状态'):'没有找到匹配的短信'}</div>`;
@@ -171,7 +178,7 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     const node=$('#smsOtpList');
     node.innerHTML=rows.length ? rows.map(m=>`<div class="sms-otp-row">
       <button class="sms-otp-source" type="button" data-message="${escapeHtml(m.id)}" ${selecting?'disabled':''}>
-        <strong>${escapeHtml(m.from)}</strong><small>${escapeHtml(m.time)} · 查看原短信</small>
+        <strong>${displayNumber(m.from)}</strong><small>${escapeHtml(m.time)} · 查看原短信</small>
       </button>
       <button class="button secondary otp-copy" type="button" data-otp="${escapeHtml(m.id)}" aria-label="复制验证码 ${escapeHtml(m.code)}">${escapeHtml(m.code)}</button>
     </div>`).join('') : '<p class="sms-otp-empty">没有匹配的验证码</p>';
@@ -200,11 +207,16 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     });
   }
 
+  function displayNumber(raw) {
+    const name = integration.book?.find(raw)?.name;
+    return escapeHtml(name ? name+' · '+raw : raw);
+  }
+
   function renderSummary() {
     const node=$('#recentMessages');
     $('#summaryLink').setAttribute('href',summaryFilter==='call'?'#phone':'#messages');
     if (summaryFilter==='call') {
-      node.innerHTML=calls.slice(0,4).map(call=>`<button class="history-row history-detail-button" type="button" data-summary-call="${escapeHtml(call.id)}"><span class="history-icon ${call.live?'live':''}">${icon('phone')}</span><span><strong>${escapeHtml(call.number)}</strong><small>${escapeHtml(call.label)}</small></span></button>`).join('') ||
+      node.innerHTML=calls.slice(0,4).map(call=>`<button class="history-row history-detail-button" type="button" data-summary-call="${escapeHtml(call.id)}"><span class="history-icon ${call.live?'live':''}">${icon('phone')}</span><span><strong>${displayNumber(call.number)}</strong><small>${escapeHtml(call.label)}</small></span></button>`).join('') ||
         '<div class="empty-state">暂无通话记录</div>';
       showListNotice(node,'call');
       return;
@@ -219,8 +231,10 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
 
   function renderCalls() {
     const selection=integration.records;
-    $('#callHistory').innerHTML = calls.length ? calls.map(c => {
-      const body=`<span class="history-icon ${c.live?'live':''}">${icon('phone')}</span><span><strong>${escapeHtml(c.number)}</strong><small>${escapeHtml(c.label)}</small></span>`;
+    const visible=integration.library?.filter(calls) ?? calls;
+    $('#callHistory').innerHTML = calls.length ? visible.map(c => {
+      const date=callDate(c);
+      const body=`<span class="history-icon ${c.live?'live':c.missed?'missed':''}">${icon('phone')}</span><span><strong>${displayNumber(c.number)}</strong><small>${escapeHtml(c.label)}${date ? ' · '+escapeHtml(date) : ''}</small></span>`;
       if (selection?.modes.call && c.ended) return `<label class="history-row record-choice"><input type="checkbox" data-call-select="${escapeHtml(c.id)}" ${selection.selected.call.has(c.id)?'checked':''} ${selection.job || selection.needsReview('call')?'disabled':''}>${body}</label>`;
       return `<button class="history-row history-detail-button" type="button" data-call-detail="${escapeHtml(c.id)}">${body}</button>`;
     }).join('') : '<p class="muted-copy">没有通话记录</p>';
@@ -366,8 +380,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
       if (overlay.contains(previousFocus)) overlays.set(openOverlay, trigger);
     }
     overlay.classList.remove('open');
-    if (id === 'mobileDataModal' || id === 'finderModal') overlay.dispatchEvent(new Event('dismiss'));
-    if (id === 'composeModal') composerGeneration++;
+    if (['mobileDataModal','finderModal','archiveSearch','contactsModal'].includes(id)) overlay.dispatchEvent(new Event('dismiss'));
+    if (id === 'composeModal') { composerGeneration++; integration.composeTools?.reset(); }
     if (id === 'wifiModal') $('#wifiPassphrase').value = '';
     overlay.inert = false;
     updateOverlays();
@@ -437,6 +451,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     const unresolved=!integration.canStartSms();
     const hold=integration.smsHold();
     recipient.readOnly=body.readOnly=!!review || busy;
+    integration.book?.composeHints(!review && !busy && !unresolved);
+    integration.composeTools?.render();
     const issue=smsDraftIssue(recipient.value.trim(),body.value);
     $('#prepareSmsReview').disabled=!!hold || !!issue || unresolved || busy;
     $('#prepareSmsReview').hidden=!!review;
@@ -460,6 +476,37 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     openModal('composeModal');
   }
 
+  function composeTo(raw) {
+    if (!integration.real || document.hidden) return false;
+    const input=$('#smsRecipient'), content=$('#smsBody'), number=contactNumber(raw);
+    if (!number) { toast('这个发件人没有可回复的电话号码','info'); return false; }
+    if (integration.smsBusy || integration.reviewableSms() || !integration.canStartSms()) {
+      toast('请先核对已有操作，原短信和收件人已保留','info');
+      return false;
+    }
+    const changing = contactNumber(input.value) !== number;
+    if (changing && content.value && !confirm('编辑器里还有未发出的正文。保留这段正文，并将收件人改为 '+number+'？')) return false;
+    input.value=number;
+    if ($('#composeModal').classList.contains('open')) renderSmsComposer();
+    else openSmsComposer();
+    queueMicrotask(()=>{ if (topOverlay()?.id==='composeModal') content.focus(); });
+    return true;
+  }
+  function dialTo(raw) {
+    const number=contactNumber(raw);
+    if (!number || !integration.real || document.hidden) return false;
+    if (numberInput.readOnly || numberInput.disabled || keypad.dataset.mode==='call' || integration.phoneBusy()) {
+      toast('当前有通话操作，拨号盘保持不变','info');
+      return false;
+    }
+    if (numberInput.value && numberInput.value!==number && !confirm('将拨号盘中的号码换为 '+number+'？')) return false;
+    integration.smsSearch.reset();
+    if (integration.activePage!=='phone') { location.hash='phone'; setPage('phone'); }
+    numberInput.value=number;
+    numberInput.dispatchEvent(new Event('input'));
+    queueMicrotask(()=>numberInput.focus());
+    return true;
+  }
   $('#composeButton').addEventListener('click',openSmsComposer);
   $('#quickSmsButton').addEventListener('click',openSmsComposer);
   $('#pendingSmsReview').addEventListener('click',openSmsComposer);
@@ -563,9 +610,8 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     const action = e.target.closest('[data-detail-action]')?.dataset.detailAction;
     if (!action) return;
     if (action === 'reply') {
-      if (!integration.reviewableSms()) $('#smsRecipient').value=messages.find(m=>m.id===activeMessageId)?.from || '';
-      openSmsComposer();
-      $('#smsBody').focus();
+      const original=messages.find(m=>m.id===activeMessageId) || integration.smsOtp?.rows.find(m=>m.id===activeMessageId);
+      composeTo(original?.from);
     }
   });
 
@@ -647,6 +693,17 @@ import { DeviceIntegration, smsByteLength, smsDraftIssue, SMS_MAX_BYTES } from '
     if (link.hash === location.hash) closeSidebar(true);
   });
 
+  integration.book = bindContacts(integration, {
+    compose:composeTo, dial:dialTo, search:tel=>integration.smsSearch.open(tel,true),
+    changed:()=>{
+      renderMessages(); renderCalls(); renderSmsComposer();
+      integration.smsSearch?.aliases();
+    }
+  });
+  integration.smsSearch = bindInboxSearch(integration,{compose:composeTo});
+  integration.composeTools = bindComposeTools(integration,SMS_MAX_BYTES);
+  integration.library = bindCallLibrary(integration);
+  integration.linkCheck = bindLinkCheck(integration);
   const finder = bindFeatureFinder({
     available: () => integration.real && !topOverlay() && !document.querySelector('dialog[open]'),
     openModal, closeModal, closeSidebar, icon

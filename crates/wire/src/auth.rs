@@ -971,6 +971,11 @@ pub enum AuthCommand {
         through: rustsimhub_domain::InboxCursor,
         expected: usize,
     },
+    CallNumbers {
+        token: String,
+        db_epoch: String,
+        records: Vec<rustsimhub_domain::CallReference>,
+    },
     CallDetail {
         token: String,
         call_id: String,
@@ -1998,6 +2003,23 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::CallNumbers {
+            token,
+            db_epoch,
+            records,
+        } => {
+            if !lowercase_hex(token, 64)
+                || !canonical_uuid(db_epoch)
+                || !(1..=16).contains(&records.len())
+                || records.iter().enumerate().any(|(i, r)| {
+                    !canonical_uuid(&r.id)
+                        || !(1..=i64::MAX as u64).contains(&r.line.0)
+                        || records[..i].iter().any(|old| old.id == r.id)
+                })
+            {
+                return Err(invalid());
+            }
+        }
         AuthCommand::CallDetail { token, call_id } => {
             if token.len() != 64 || call_id.len() != 36 {
                 return Err(invalid());
@@ -2801,6 +2823,29 @@ mod tests {
             assert!(parse_auth_request(&serde_json::to_vec(&bad).unwrap()).is_err());
         }
     }
+    #[test]
+    fn call_number_lookup_rejects_ambiguous_batches() {
+        use serde_json::json;
+        let id = "11111111-1111-4111-8111-111111111111";
+        let row = json!({"id": id, "line":1});
+        let parses = |records: serde_json::Value| {
+            let data = json!({"protocol":2,"id":"numbers","command":{
+                "op":"call_numbers","token":"a".repeat(64),"db_epoch":id,"records":records}});
+            super::parse_auth_request(&serde_json::to_vec(&data).unwrap()).is_ok()
+        };
+        assert!(parses(json!([row])));
+        assert!(!parses(json!([])));
+        assert!(!parses(json!([row, row])));
+        assert!(!parses(json!([{"id":id,"line":0}])));
+        assert!(!parses(json!([{"id":id,"line":1,"hidden":true}])));
+        let mut batch: Vec<_> = (0..16)
+            .map(|i| json!({"id":format!("11111111-1111-4111-8111-{i:012}"),"line":1}))
+            .collect();
+        assert!(parses(json!(batch)));
+        batch.push(row);
+        assert!(!parses(json!(batch)));
+    }
+
     #[test]
     fn sms_search_bounds_and_pairs_cursors_without_accepting_private_identifiers() {
         use serde_json::json;

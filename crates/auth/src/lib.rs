@@ -251,6 +251,17 @@ impl Auth {
             .clear_call_history(owner, through, expected)
             .map_err(history_mutation_error)
     }
+    pub fn call_numbers(
+        &mut self,
+        token: &str,
+        db_epoch: String,
+        records: Vec<rustsimhub_domain::CallReference>,
+    ) -> Result<Vec<rustsimhub_storage::CallNumber>> {
+        self.authorize(token, Scope::CallsRead)?;
+        self.store
+            .call_numbers(db_epoch, records)
+            .map_err(history_mutation_error)
+    }
     pub fn call_detail(
         &mut self,
         token: &str,

@@ -32,6 +32,14 @@ pub struct CallPage {
     pub calls: Vec<CallSummary>,
     pub cursor: InboxCursor,
 }
+/// Explicit phone-page projection. Do not log numbers.
+#[derive(Serialize)]
+pub struct CallNumber {
+    pub id: String,
+    pub line: LineEpoch,
+    pub number: String,
+}
+
 /// Newest-first page for dashboards; like `CallPage` it never carries numbers.
 #[derive(Serialize)]
 pub struct RecentCallPage {
@@ -207,9 +215,17 @@ impl Handle {
             let upper = if before.is_some() { from } else { i64::MAX };
             let total: i64 = tx.query_row("SELECT COUNT(*) FROM calls WHERE NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id)", [], |r| r.get(0))?;
             let (calls, seq) = {
-                let mut stmt = tx.prepare("SELECT id,line_epoch,direction,state,reason,availability,seq FROM calls WHERE seq<? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=calls.id) ORDER BY seq DESC LIMIT ?")?;
+                let mut stmt = tx.prepare(
+                    "SELECT c.id,c.line_epoch,c.direction,c.state,c.reason,c.availability,c.seq,
+                            k.connected,k.ended
+                     FROM calls c LEFT JOIN call_clock k ON k.call_id=c.id AND k.continuous=1
+                     WHERE c.seq<? AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id)
+                     ORDER BY c.seq DESC LIMIT ?")?;
                 let rows = stmt.query_map(params![upper, limit as i64], |r| {
-                    Ok((read_recent_summary(r)?, r.get::<_, i64>(6)?))
+                    let mut summary = read_recent_summary(r)?;
+                    summary.connected_at = r.get(7)?;
+                    summary.ended_at = r.get(8)?;
+                    Ok((summary, r.get::<_, i64>(6)?))
                 })?;
                 let (mut calls, mut seq) = (vec![], from);
                 for row in rows {
@@ -225,6 +241,49 @@ impl Handle {
                 cursor: InboxCursor { db_epoch: epoch, seq: seq.to_string() },
                 total: total as u64,
             })
+        })
+    }
+    /// Explicit phone-page lookup. Do not put numbers into the general
+    /// recent list. Every row must still be visible in the original realm.
+    pub fn call_numbers(
+        &self,
+        db_epoch: String,
+        records: Vec<rustsimhub_domain::CallReference>,
+    ) -> Result<Vec<CallNumber>> {
+        if !(1..=16).contains(&records.len()) {
+            return Err(Error::InvalidInput);
+        }
+        self.call(move |db| {
+            let tx = db.connection.transaction()?;
+            let (realm, _) = super::inbox::position(&tx, None, "calls", records.len())?;
+            if realm != db_epoch {
+                return Err(Error::ResyncRequired);
+            }
+            let mut result = Vec::with_capacity(records.len());
+            {
+                let mut stmt = tx.prepare(
+                    "SELECT c.number FROM calls c WHERE c.id=? AND c.line_epoch=?
+                     AND NOT EXISTS(SELECT 1 FROM call_history_hidden h WHERE h.id=c.id)",
+                )?;
+                for record in records {
+                    if Uuid::parse_str(&record.id).is_err()
+                        || result.iter().any(|r: &CallNumber| r.id == record.id)
+                    {
+                        return Err(Error::InvalidInput);
+                    }
+                    let number = stmt
+                        .query_row(params![record.id, checked_line(record.line)?], |r| r.get(0))
+                        .optional()?
+                        .ok_or(Error::ResyncRequired)?;
+                    result.push(CallNumber {
+                        id: record.id,
+                        line: record.line,
+                        number,
+                    });
+                }
+            }
+            tx.commit()?;
+            Ok(result)
         })
     }
     pub fn call_history_status(&self, owner: Principal) -> Result<CallHistoryStatus> {

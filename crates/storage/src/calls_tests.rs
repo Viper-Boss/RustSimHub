@@ -414,6 +414,59 @@ fn console_recent_preserves_recorded_terminal_history_without_restoring_control(
 }
 
 #[test]
+fn explicit_number_lookup_is_bounded_and_fenced_while_recent_only_adds_continuous_time() {
+    use rustsimhub_domain::CallReference;
+    let (_dir, store, owner, context) = fixture();
+    let h = store.handle();
+    let observe = |name, state| {
+        h.observe_call(context.clone(), observation(name, state), || true)
+            .unwrap()
+    };
+    let row = observe("timeline", 1);
+    observe("timeline", 4);
+    observe("timeline", 7);
+    let old = observe("incomplete", 7);
+    let page = h.calls_recent(None, 16).unwrap();
+    assert!(page.calls.iter().all(|c| c.number.is_none()));
+    assert!(page.calls[0].connected_at.is_none() && page.calls[0].ended_at.is_none());
+    let detail = h.call_detail(row.id.clone()).unwrap();
+    assert!(detail.connected_at.is_some() && detail.ended_at.is_some());
+    assert_eq!(page.calls[1].connected_at, detail.connected_at);
+    assert_eq!(page.calls[1].ended_at, detail.ended_at);
+    let realm = page.cursor.db_epoch;
+    let first = CallReference {
+        id: row.id.clone(),
+        line: row.line,
+    };
+    let second = CallReference {
+        id: old.id,
+        line: old.line,
+    };
+    let records = vec![second.clone(), first.clone()];
+    let lookup = |items| h.call_numbers(realm.clone(), items);
+    let batch = lookup(records.clone()).unwrap();
+    assert_eq!(batch[0].id, second.id);
+    assert_eq!(batch[1].number, detail.number.unwrap());
+    assert!(matches!(lookup(vec![]), Err(Error::InvalidInput)));
+    assert!(matches!(
+        lookup(vec![first.clone(); 2]),
+        Err(Error::InvalidInput)
+    ));
+    assert!(matches!(
+        h.call_numbers("foreign".into(), records.clone()),
+        Err(Error::ResyncRequired)
+    ));
+    let mut wrong = first.clone();
+    wrong.line.0 += 1;
+    assert!(matches!(
+        lookup(vec![second, wrong]),
+        Err(Error::ResyncRequired)
+    ));
+    h.hide_calls(owner, vec![first.id]).unwrap();
+    assert!(matches!(lookup(records), Err(Error::ResyncRequired)));
+}
+
+#[test]
 fn clear_call_history_is_owner_confirmed_and_keeps_active_calls() {
     let (_dir, store, owner, context) = fixture();
     let h = store.handle();

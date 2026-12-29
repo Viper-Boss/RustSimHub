@@ -26,6 +26,14 @@ pub use calls::{CallAction, CallLease, CallState};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineEpoch(pub u64);
 
+/// Addresses an existing, visible history row. It never authorizes a call.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CallReference {
+    pub id: String,
+    pub line: LineEpoch,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PolicyError {
     Busy,

@@ -114,6 +114,14 @@ async fn console_distinguishes_auth_contention_from_a_rejected_session() {
             AuthCommand::CallHistoryStatus {
                 token: token.clone(),
             },
+            AuthCommand::CallNumbers {
+                token: token.clone(),
+                db_epoch: "11111111-1111-4111-8111-111111111111".into(),
+                records: vec![rustsimhub_domain::CallReference {
+                    id: "11111111-1111-4111-8111-111111111111".into(),
+                    line: rustsimhub_domain::LineEpoch(1),
+                }],
+            },
             AuthCommand::DeleteCallHistory {
                 token: token.clone(),
                 call_ids: vec!["11111111-1111-4111-8111-111111111111".into()],

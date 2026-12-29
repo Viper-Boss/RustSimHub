@@ -322,6 +322,20 @@ fn inbox_scope_and_live_revocation_protect_metadata_events_and_body() {
         visibility_seq: None,
     };
     assert!(a.sms_search(status.expose(), query(None)).is_err());
+    let lookup = || {
+        vec![rustsimhub_domain::CallReference {
+            id: sms.id.clone(),
+            line,
+        }]
+    };
+    assert!(matches!(
+        a.call_numbers(read.expose(), "realm".into(), lookup()),
+        Err(Error::Forbidden)
+    ));
+    assert!(matches!(
+        a.call_numbers(status.expose(), "realm".into(), lookup()),
+        Err(Error::Forbidden)
+    ));
     assert!(a.sms_search(read.expose(), query(Some(line))).is_err());
     assert_eq!(
         a.sms_search(read.expose(), query(None)).unwrap().messages[0].id,
