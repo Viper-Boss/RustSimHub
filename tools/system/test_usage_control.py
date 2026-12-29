@@ -14,32 +14,53 @@ UNIT = ROOT / 'tools/nkn-usage-checkin/rustsimhub-usage-checkin.service'
 CONTROL = '/run/rustsimhub-usage-control'
 
 
-@unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0 and shutil.which('bwrap'),
+@unittest.skipUnless(hasattr(os, 'geteuid') and os.geteuid() == 0 and shutil.which('unshare'),
                      'requires Linux root and isolated mount namespaces')
 class UsageControl(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.prepare_file = Path(tmp.name) / 'prepare'
-        self.prepare_file.write_bytes(PREPARE.read_bytes())
-        self.prepare_file.chmod(0o555)
         self.core = Path(tmp.name) / 'core'
         self.state = self.core / 'state'
         self.control = self.state / 'usage-checkin-control'
         for path in (self.core, self.state, self.core/'archive'):
             path.mkdir(mode=0o700)
             os.chown(path, 986, 986)
-        self.box = ['bwrap', '--unshare-ipc', '--unshare-uts', '--unshare-net', '--unshare-pid', '--die-with-parent', '--cap-add', 'CAP_SETUID', '--cap-add', 'CAP_SETGID', '--ro-bind', '/usr', '/usr',
-                    '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib',
-                    '--symlink', 'usr/lib64', '/lib64', '--dev', '/dev', '--proc', '/proc',
-                    '--tmpfs', '/var', '--dir', '/var/lib', '--dir', '/run', '--chdir', '/']
+        self.root = Path(tmp.name) / 'root'
+        self.root.mkdir(mode=0o755)
+        self.root.chmod(0o755)
+        for sub in ('usr/bin', 'usr/lib', 'usr/libexec/rustsimhub', 'var/lib/rustsimhub-core',
+                    'run/rustsimhub-usage-control'):
+            (self.root/sub).mkdir(parents=True, exist_ok=True)
+        for name in ('bin', 'lib'):
+            (self.root/name).symlink_to('usr/'+name)
+        (self.root/'prepare').write_bytes(PREPARE.read_bytes())
+        (self.root/'prepare').chmod(0o444)
+        (self.root/'usr/libexec/rustsimhub/rustsimhub-migrate').symlink_to('/usr/bin/true')
+
+    def isolated(self, uid, source, target, script):
+        # A single-ID user namespace cannot exercise two distinct host UIDs.
+        # Keep the host UID map and confine mounts to this disposable namespace.
+        subprocess.run(['unshare', '--mount', '--propagation', 'private', '--net',
+                        '--ipc', '--uts', '--pid', '--fork', '/bin/sh', '-ec', """
+            root=$1
+            for dir in /usr/bin /usr/lib /usr/lib64; do
+                if test -d "$dir"; then
+                    mkdir -p "$root$dir"
+                    mount -o bind,ro "$dir" "$root$dir"
+                fi
+            done
+            if test -d /lib64; then
+                mkdir -p "$root/lib64"
+                mount -o bind,ro /lib64 "$root/lib64"
+            fi
+            mount -o "$2" "$3" "$root$4"
+            exec chroot --userspec="$5:$5" --groups="$5" "$root" /bin/sh -ec "$6"
+        """, 'fixture', self.root, 'bind' if uid == 986 else 'bind,ro',
+                        source, target, str(uid), script], check=True)
 
     def prepare(self):
-        # Only the unrelated migration program is a placeholder.
-        subprocess.run([*self.box, '--tmpfs', '/usr/libexec', '--dir', '/usr/libexec/rustsimhub',
-                        '--ro-bind', '/usr/bin/true', '/usr/libexec/rustsimhub/rustsimhub-migrate',
-                        '--ro-bind', self.prepare_file, '/prepare', '--bind', self.core, '/var/lib/rustsimhub-core',
-                        'setpriv', '--reuid=986', '--regid=986', '--clear-groups', '/bin/sh', '-ec', 'umask 077; sh /prepare'], check=True)
+        self.isolated(986, self.core, '/var/lib/rustsimhub-core', 'umask 077; sh /prepare')
 
     def test_stop_visible_without_exposing_state(self):
         self.prepare()
@@ -56,11 +77,11 @@ class UsageControl(unittest.TestCase):
         source, destination = mapping.split(':')
         self.assertEqual(source, '/var/lib/rustsimhub/rustsimhub-v1/core/state/usage-checkin-control')
         self.assertEqual(destination, CONTROL)
-        subprocess.run([*self.box, '--ro-bind', self.control, destination, 'setpriv',
-                        '--reuid=61234', '--regid=61234', '--clear-groups', '/bin/sh', '-ec',
-                        'cd /run/rustsimhub-usage-control; test -f disabled; test ! -r disabled; '
-                        'test ! -w .; test ! -r .; test ! -e /var/lib/rustsimhub-core/state; '
-                        'test ! -e /var/lib/rustsimhub'], check=True)
+        self.isolated(61234, self.control, destination,
+                      'test "$(id -u)" = 61234; '
+                      'cd /run/rustsimhub-usage-control; test -f disabled; test ! -r disabled; '
+                      'test ! -w .; test ! -r .; test ! -e /var/lib/rustsimhub-core/state; '
+                      'test ! -e /var/lib/rustsimhub')
 
     def test_existing_ledger_cannot_implicitly_enable_legacy_timer(self):
         (self.state/'usage-participation').mkdir(mode=0o700)
