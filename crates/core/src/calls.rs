@@ -81,6 +81,8 @@ pub(crate) struct Worker {
     coordination: Arc<crate::coordination::Coordination>,
     #[cfg(test)]
     advance_ms: u64,
+    #[cfg(test)]
+    on_auth_contention: Option<std::sync::mpsc::Sender<()>>,
 }
 pub(crate) fn channel(
     auth: Arc<Mutex<Auth>>,
@@ -123,6 +125,8 @@ pub(crate) fn channel(
             coordination: crate::coordination::global(),
             #[cfg(test)]
             advance_ms: 0,
+            #[cfg(test)]
+            on_auth_contention: None,
         },
     )
 }
@@ -583,6 +587,16 @@ impl Worker {
         // Brief contention is not revocation. The deadline includes time in
         // the blocking queue; authorization itself still reads current state.
         let deadline = std::time::Instant::now() + Duration::from_millis(75);
+        // A test holder waits for an actual failed lock attempt before changing
+        // policy. Its SQLite commit must not race the production contention budget.
+        #[cfg(test)]
+        let mut on_contention = self.on_auth_contention.clone();
+        #[cfg(test)]
+        let deadline = if on_contention.is_some() {
+            std::time::Instant::now() + Duration::from_secs(2)
+        } else {
+            deadline
+        };
         tokio::task::spawn_blocking(move || loop {
             let remaining = deadline
                 .checked_duration_since(std::time::Instant::now())
@@ -597,6 +611,10 @@ impl Worker {
                 }
                 Err(std::sync::TryLockError::Poisoned(_)) => return Err("auth_unavailable"),
                 Err(std::sync::TryLockError::WouldBlock) => {
+                    #[cfg(test)]
+                    if let Some(release) = on_contention.take() {
+                        release.send(()).unwrap();
+                    }
                     std::thread::sleep(remaining.min(Duration::from_millis(2)));
                 }
             }
