@@ -16,10 +16,24 @@ class LedgerTests(unittest.TestCase):
         for module in self.fixture['modules']:
             for task in module['tasks']:
                 task.pop('simulation',None)
+                task.pop('field',None)
                 if module['scope']!='parked':task.update(status='todo',evidence=[],completed_at=None,actual_hours=None)
         for task in self.fixture['modules'][0]['tasks'][:2]:
             task.update(status='done',evidence=['docs/VALIDATION-FORWARDING-INSTALLER-X1M.md'],completed_at='2026-10-25T13:00:00+00:00')
         self.fixture=update.transition(self.fixture,'FWD-03','focus','Synthetic dependency frontier; not actual work.',now='2026-10-25T13:00:00+00:00')
+    def test_partial_field_result_needs_evidence_and_gap_without_credit(self):
+        t=self.fixture['modules'][0]['tasks'][2]
+        before=build.metrics(self.fixture)
+        t['field']={'tested':'实机只读','pending':'等待实测'}
+        with self.assertRaises(ValueError):build.validate(self.fixture)
+        t['evidence']=['docs/PROGRESS.md']
+        build.validate(self.fixture)
+        self.assertEqual(before,build.metrics(self.fixture))
+        done=update.transition(self.fixture,t['id'],'complete','补验通过',evidence=t['evidence'],actual_hours=1)
+        self.assertEqual(build.validate(done)[t['id']]['field']['pending'],'')
+        t['field']['pending']=''
+        with self.assertRaises(ValueError):build.validate(self.fixture)
+
     def test_simulation_has_evidence_limits_and_no_credit(self):
         before=build.metrics(self.fixture)
         t=self.fixture['modules'][0]['tasks'][2]

@@ -1,5 +1,16 @@
 # RustSimHub 当前接手入口
 
+## 2026-12-29 · 四台 1.237 实机核对
+
+[#376](https://github.com/Viper-Boss/RustSimHub/pull/376) 按固定 HEAD `9060489c905291e86a32cc17d66561fb9db42c10` 合并到 `d88341538baac7d534d802902bcba5d811ac5019`，17 项成功、2 项跳过。四路并行实测约 15 分钟，按经过时间计一次。现网固件仍为 1.237，本批只读，未安装合并版本。
+
+- [STAT-08](deliveries/2026-12-29-field-stat.md) 销项。四台设备对应 12 笔订阅均匹配主网区块，三个窗口计数 6、8、8。STAT-09 尚需验证关闭续订及原通信功能。
+- [SEC-03](deliveries/2026-12-29-field-sec.md) 未通过。两个板型的 USB 维护服务和一个板型的蓝牙模式服务权限过宽。先处理这些服务的最小权限和恢复验证。
+- [STAB-02](deliveries/2026-12-29-field-perf.md) 40 次 HTTPS 读取通过，仍缺最终候选的接音和通话负载测量。
+- [四台网页、NAS、LED 与剩余清单](deliveries/2026-12-29-field-matrix.md) 逐台核对网页 184 份、IP 和设备名入口，检查 NAS 匿名权限与指示灯输出。未拨号、发信、写配置、切网或新增签到。
+
+运行 `python -B tools/progress/team.py --ref origin/main`、`python -B tools/progress/build.py --check`、`node tools/progress/test-dashboard.mjs` 和 `python -B -m unittest discover -s tools/progress -p 'test_*.py'`，看板计算和 26 项单测通过。新增“本轮实机核对”筛选，8 项中 1 项满足全部条件。台账 81/169，按冻结估时加权 51.0%，余 88 项，其中 38 项前置已齐、50 项受前置限制。另 9 项搁置或按需。P0–P7 整体验收仍为 **81.5%**。
+
 ## 2026-12-29 · #375 合并与 89 项模拟核对
 
 [#375](https://github.com/Viper-Boss/RustSimHub/pull/375) 以 `01ae668f48cc8484292520c401c9208a3fb96afe` 合并到 `110998190c227c06dbe8f162ec714f0a4fdc21f5`，16 项成功、2 项跳过。[本批源码](https://github.com/Viper-Boss/RustSimHub/commit/3251883fc5069a2e2fa88a83878b75f5ed7bbf52)从合并至登记约 17 分钟，含等待，四路并行按实际经过时间计一次。
