@@ -39,8 +39,9 @@ export function selectModules(data, {query='',scope='all',condition='all'}={}) {
   return data.modules.filter(m=>scope==='all' ? m.scope!=='parked' : m.scope===scope).map(m=>{
     const moduleMatches=[m.id,m.title,m.summary,...m.paths].join(' ').toLocaleLowerCase().includes(term);
     const matches=m.tasks.filter(t=>{
-      const textMatch=!term||moduleMatches||[t.id,t.title,t.work,t.acceptance].join(' ').toLocaleLowerCase().includes(term);
+      const textMatch=!term||moduleMatches||[t.id,t.title,t.work,t.acceptance,t.simulation?.tested,t.simulation?.pending].join(' ').toLocaleLowerCase().includes(term);
       const conditionMatch=condition==='all'||(condition==='done'&&t.status==='done')||
+        (condition==='simulated'&&t.simulation&&!['done','parked'].includes(t.status))||
         (condition==='offline-ready'&&offlineReady(t,taskMap))||
         (condition==='offline'&&t.offline_delegable&&t.status!=='done'&&t.status!=='parked')||
         (condition==='assist'&&t.status!=='done'&&t.needs.some(n=>n!=='device'))||
@@ -362,6 +363,8 @@ function initialize() {
       const owner=owners.get(t.id),ownership=owner?.id==='lead'?(t.status==='done'?'主线项目归档；不据此推定代码作者。':'主线执行；真实环境、签名与最终验收按前置安排。'):owner?`${owner.name}负责任务书明确的离线子范围；主线审核、集成并安排实际环境验收。`:'搁置或按需范围，未分配执行。';
       const row=(label,text)=>div('task-row',element('b','',label),paragraph(text));
       const body=div('task-body',row('分工',ownership),row('动作',t.work),row('验收',t.acceptance),
+        t.simulation?row('模拟已测',t.simulation.tested):null,
+        t.simulation&&t.status!=='done'?row('还需验收',t.simulation.pending):null,
         row('前置',dependencyText),row('条件',needs),
         div('task-extra',span('动作原估时'+t.estimate_hours.map(number).join('–')+'有效小时','tag lavender'),
           t.passive_wait_hours?span('另有'+t.passive_wait_hours+'小时观测','tag gold'):null,

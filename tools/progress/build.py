@@ -67,6 +67,11 @@ def validate(data):
             require((module['scope'] == 'parked') == (task['status'] == 'parked'), 'parked scope must stay outside active denominator')
             if task['status'] == 'done':
                 require(task['evidence'] and task['completed_at'], 'done needs evidence and time: '+task['id'])
+            if 'simulation' in task:
+                sim=task['simulation']
+                require(isinstance(sim,dict) and set(sim)=={'tested','pending'} and task['evidence'], 'simulation needs evidence and limits')
+                for text in sim.values():
+                    require(isinstance(text,str) and 1<=len(text.strip())<=300 and len(text.splitlines())==1, 'simulation text')
             for evidence in task['evidence']:
                 public_evidence(evidence)
             tasks[task['id']] = task
@@ -137,6 +142,10 @@ def markdown(data):
                 '- 前置：'+('、'.join(t['dependencies']) or '无跨动作硬依赖'),
                 '- 配合/条件：'+('、'.join(needs[n] for n in t['needs']) or '可由代理继续离线推进'),
                 '- Claude离线接手：'+('可以；仍须提供SHA与本地验证报告' if t['offline_delegable'] else '可协助代码审查；本动作完整验收含实机/外部条件')]
+            if 'simulation' in t:
+                lines.append('- 模拟已测：'+t['simulation']['tested'])
+                if t['status']!='done':
+                    lines.append('- 还需验收：'+t['simulation']['pending'])
             if t['evidence']:
                 lines += ['- 证据：'+'、'.join('['+p.split('/')[-1]+']('+public_evidence(p)+')' for p in t['evidence'])]
             lines += ['']

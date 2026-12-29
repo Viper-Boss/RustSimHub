@@ -15,6 +15,17 @@ assert.equal(selectModules(data,{query:'不存在的完全随机任务'}).length
 assert.equal(selectModules(data,{condition:'done'}).reduce((sum,row)=>sum+row.matches.length,0),stats.done);
 const pendingOffline=selectModules(data,{condition:'offline-ready'}).flatMap(row=>row.matches);
 const allTasks=data.modules.flatMap(m=>m.tasks);
+const sample=JSON.parse(JSON.stringify(data));
+for(const m of sample.modules)for(const t of m.tasks){
+  delete t.simulation;
+  if(['FWD-01','FWD-02','FWD-03'].includes(t.id)){
+    t.status=t.id==='FWD-01'?'done':'needs_user';
+    t.simulation={tested:'virtual sample',pending:'check '+t.id};
+  }
+}
+const simulated=query=>selectModules(sample,{condition:'simulated',query}).flatMap(r=>r.matches.map(t=>t.id));
+assert.deepEqual(simulated(''),['FWD-02','FWD-03']);
+assert.deepEqual(simulated('check FWD-03'),['FWD-03']);
 const completeIds=new Set(allTasks.filter(t=>t.status==='done').map(t=>t.id));
 assert.deepEqual(pendingOffline.map(t=>t.id),allTasks.filter(t=>t.offline_delegable&&!['parked','done'].includes(t.status)&&t.dependencies.every(id=>completeIds.has(id))).map(t=>t.id));
 assert.equal(stats.offlineReady,pendingOffline.length);

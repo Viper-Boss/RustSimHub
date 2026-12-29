@@ -1,5 +1,7 @@
 # RustSimHub 开发进度看板
 
+选择“模拟已测 · 待验收”可查看已跑过隔离测试的剩余动作。展开后分别显示已测场景、仍需验收的条件及报告。该筛选不影响已完成数量或权重。
+
 在线地址：**https://viper-boss.github.io/RustSimHub-progress/**（以Pages部署成功及实际访问结果为准）。本目录只包含公开开发资料；最终发布产物严格限定为`index.html`、`progress.json`、`remaining.md`。
 
 - [打开单文件HTML](index.html)：动画、原计划进度、全部模块、逐动作验收、依赖、估时、筛选、按人任务清单及更新记录；下载后也可离线阅读。

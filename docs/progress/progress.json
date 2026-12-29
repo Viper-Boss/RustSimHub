@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T05:28:15.293392+00:00",
+  "updated_at": "2026-12-29T06:03:35.370168+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,41 +67,41 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "AP-03",
-    "title": "实现最终保存与回执",
+    "task_id": "CALL-01",
+    "title": "来电拒接与双方先挂断",
     "state": "下一动作已选定；按前置和验收推进",
-    "description": "BLE3-04 离线验收完成。21 项含离线工作，当前均有未完成的前置。等手机首次配网和设备冷启动验证自动回连，再核对原操作回执。"
+    "description": "下一次实机优先核对来电双方先挂、下一通声音和控制权释放。模拟已测的 38 项可在动作筛选中查看。"
   },
   "facts": [
     {
-      "label": "蓝牙异常恢复",
-      "value": "BLE3-04 已完成",
-      "detail": "限制在途回调，断开后旧会话失效。配网回退复查候选配置与检查点。"
+      "label": "模拟已测",
+      "value": "38 项待验收",
+      "detail": "18 项增加测试或隔离入口，20 项复跑既有用例。选择“模拟已测 · 待验收”可查看各项还差什么。"
     },
     {
-      "label": "离线任务",
-      "value": "0 项前置齐备",
-      "detail": "21 项含离线工作，均有未完成前置。BLE6-01 仍需 BLE0-04 和单独实机授权。"
+      "label": "本批修复",
+      "value": "通话、短信转发、手机弹窗",
+      "detail": "远端挂断即释放媒体，清空回收站后抑制重复转发，键盘弹出时保留操作区。"
     },
     {
       "label": "行动台账",
       "value": "80/169 已完成",
-      "detail": "剩余 89 项，另有 9 项搁置或按需。手机配网及冷启动回连仍待验。"
+      "detail": "剩余 89 项。除本批 38 项外，42 项前置未完成，9 项等待实机或外部环境。另 9 项搁置或按需。"
     },
     {
       "label": "主线与候选",
-      "value": "已合并 #374",
-      "detail": "主线 6cfbe861。本批源码 03267346，未签发或安装。"
+      "value": "已合并 #375",
+      "detail": "主线 11099819，模拟回归源码 3251883f。未签发或安装。"
     },
     {
-      "label": "本轮软件回归",
-      "value": "2302 项 Rust 测试通过",
-      "detail": "默认忽略 46 项。另跑隔离进程退出与 17 组独立用户配网场景。"
+      "label": "软件回归",
+      "value": "2311 项 Rust 测试通过",
+      "detail": "47 项默认忽略。另跑短信、NAS 隔离夹具与浏览器测试，不重复计数。"
     },
     {
       "label": "固定验收",
       "value": "81.5%",
-      "detail": "未调整权重，模拟蓝牙和网络服务不计为实机通过。以下为历史记录。"
+      "detail": "实机与外部验收仍待完成，未调整权重。以下为历史记录。"
     },
     {
       "label": "历史 · LAN音频过期帧",
@@ -372,9 +372,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "回环 HTTPS 确认后任务保持终态。",
+            "pending": "获准接收端实收一次与远端回执。"
+          }
         },
         {
           "id": "FWD-07",
@@ -418,9 +424,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "Telegram 长文本边界与 HTTP 限流错误处理分别通过。",
+            "pending": "获准账号实收和重启去重。"
+          }
         },
         {
           "id": "FWD-09",
@@ -439,10 +451,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-smtp-production-candidate.md"
+            "docs/deliveries/member-a-smtp-production-candidate.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "SMTP 队列实际调用发送器，七个命令边界撤权均停止。",
+            "pending": "获准邮箱递送和目标机关闭零连接。"
+          }
         },
         {
           "id": "FWD-10",
@@ -527,10 +544,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/VALIDATION-FORWARDING-CLOSE-RUNTIME-20261102.md"
+            "docs/VALIDATION-FORWARDING-CLOSE-RUNTIME-20261102.md",
+            "docs/deliveries/2026-12-29-sim-fwd.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "关闭前不提交 HTTP。已发送后迟到的 204 保持未知，重启不重发。",
+            "pending": "目标机并发关闭和最终进程退出。"
+          }
         },
         {
           "id": "FWD-14",
@@ -550,9 +572,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "DNS 阶段取消未提交，提交后中断重开未重放。",
+            "pending": "实机断网与指定出口恢复，核实无蜂窝旁路。"
+          }
         },
         {
           "id": "FWD-15",
@@ -592,9 +620,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-fwd.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "12 组关闭、换密钥、撤权和换卡检查均拒绝旧请求。",
+            "pending": "设备进程参数、日志脱敏与实际规则轮换。"
+          }
         },
         {
           "id": "FWD-17",
@@ -612,9 +646,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-fwd.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "清空回收站后保留副本不重复排队，新卡同内容独立处理。",
+            "pending": "实物换卡、双存储重观察与接收记录。"
+          }
         },
         {
           "id": "FWD-18",
@@ -634,9 +674,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "关闭或已运行时停止冷启动轮询，校验 PID、启动触发器和任务状态。",
+            "pending": "目标机断电再开机，核实无外发且电话和收件正常。"
+          }
         },
         {
           "id": "FWD-19",
@@ -657,9 +703,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "模拟冷启动等待可用网络，重试受限。",
+            "pending": "开启转发后真实断电再启动，确认单一工作进程和恢复投递。"
+          }
         },
         {
           "id": "FWD-20",
@@ -679,9 +731,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-fwd.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "模拟三种队列格式和两次重开，保留已确认和未知回执。",
+            "pending": "原发行包与 Root 配置实机回退。"
+          }
         },
         {
           "id": "FWD-21",
@@ -1042,9 +1100,15 @@
           "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-sms.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "两套身份经 HTTPS 同步 9 条消息和 5 个事件，重启后刷新一致。",
+            "pending": "真实浏览器断线重连及自动刷新已读状态。"
+          }
         },
         {
           "id": "SMS-02",
@@ -1165,9 +1229,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "模拟 SIM 写满保持未知，进程重启查询原请求且不重复发送。",
+            "pending": "指定目标和次数获准后做真实发送对账。"
+          }
         },
         {
           "id": "SMS-08",
@@ -1185,9 +1255,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-sms.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "隔离还原后旧游标、过期授权和草稿重发均被拒绝。",
+            "pending": "目标机恢复、换卡及委派网页组合。"
+          }
         },
         {
           "id": "SMS-09",
@@ -1246,9 +1322,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "远端先挂或通话对象消失时立即清理音频，后续通话可获得新许可。",
+            "pending": "运营商来电、拒接、双方先挂和实际麦克风释放。"
+          }
         },
         {
           "id": "CALL-02",
@@ -1266,9 +1348,15 @@
           "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "连续数字、星井键按序送达模拟后端，重复操作、保持和结束后不再发送。",
+            "pending": "实际语音菜单响应与短时挂断。"
+          }
         },
         {
           "id": "CALL-03",
@@ -1286,9 +1374,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "NAS 和浏览器两种权限身份轮流抢先接听与拨号。只有获权方可以挂断。",
+            "pending": "真实 NAS、浏览器与设备联调。"
+          }
         },
         {
           "id": "CALL-04",
@@ -1306,9 +1400,15 @@
           "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "本地音频套接字撤权和断开时关闭许可。",
+            "pending": "实际浏览器挂起、关页、注销后的声音与租约释放。"
+          }
         },
         {
           "id": "CALL-05",
@@ -1326,9 +1426,15 @@
           "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "持续音频欠载有界退出，断连和复用时旧媒体会话被拒。",
+            "pending": "设备上退出 Core 或 Media、PCM 故障与下一通恢复。"
+          }
         },
         {
           "id": "CALL-06",
@@ -1346,9 +1452,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0.5,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "会话续期保持原通话租约和媒体绑定。",
+            "pending": "实通跨越 15 分钟会话轮换，双向听音。"
+          }
         },
         {
           "id": "CALL-07",
@@ -1539,9 +1651,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "漫游确认绑定当前会话，错误 SIM、限额与竞争连接均拒绝。",
+            "pending": "流量卡、真实限额和 IMS 同时可用。"
+          }
         },
         {
           "id": "NET-05",
@@ -1563,9 +1681,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "限额边界、单向计数重置及账本重开通过。",
+            "pending": "真实流量采样、线路切换和断电。"
+          }
         },
         {
           "id": "NET-06",
@@ -1719,10 +1843,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-pr170-main-sync-20261103.md",
-            "docs/deliveries/2026-12-25-remote-call.md"
+            "docs/deliveries/2026-12-25-remote-call.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "转发媒体会话沿用本地授权检查。",
+            "pending": "真实 TURN 中继、双向听音、预算及到期清理。"
+          }
         },
         {
           "id": "REMOTE-06",
@@ -1744,10 +1873,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-25-remote-call.md"
+            "docs/deliveries/2026-12-25-remote-call.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "模拟中继断开可释放连接槽位。",
+            "pending": "真实外网切换、媒体重新授权与业务防重。"
+          }
         },
         {
           "id": "REMOTE-07",
@@ -1825,10 +1959,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md"
+            "docs/VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "Go 只读适配器四个读取契约和网页绑定状态通过。",
+            "pending": "原 NAS 页面直连目标机，核对权限、分页和线路。"
+          }
         },
         {
           "id": "NAS-03",
@@ -1848,9 +1987,15 @@
           "status": "needs_user",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "Go 控制客户端经 HTTPS 与 Core 核验回执丢失、重复提交、只读拒绝和撤权清理。",
+            "pending": "原 NAS 页面、真实设备和独立控制者闭环。"
+          }
         },
         {
           "id": "NAS-04",
@@ -2356,9 +2501,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "虚拟时间轴切换无连接、仅 Wi-Fi 和蜂窝在线三种底色。",
+            "pending": "实际网络连通性与灯色。"
+          }
         },
         {
           "id": "LED-02",
@@ -2378,10 +2529,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/VALIDATION-LED-SNAPSHOT-EXPIRY-20261102.md",
-            "docs/VALIDATION-LED-SNAPSHOT-INSTALL-20261102.md"
+            "docs/VALIDATION-LED-SNAPSHOT-INSTALL-20261102.md",
+            "docs/deliveries/2026-12-29-sim-voice.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "注入服务故障和过期采样，均转红，恢复后底色正常。",
+            "pending": "可恢复的实机服务故障与灯色。"
+          }
         },
         {
           "id": "LED-03",
@@ -2399,9 +2555,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "持续计数变化时青色显示 120 毫秒，两次起点相隔 5 秒。",
+            "pending": "实机有限读写与静置基线、日志核查。"
+          }
         },
         {
           "id": "LED-04",
@@ -2419,9 +2581,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "配置租约白色慢闪，过期后恢复当前网络状态。",
+            "pending": "真实 USB、网页退出、未授权操作与异常断线。"
+          }
         },
         {
           "id": "LED-05",
@@ -2439,9 +2607,15 @@
           "status": "needs_user",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "未读和未接同时出现时按 1.8 秒序列播放，租约到期停止。",
+            "pending": "配置过程中白灯压制真实未读提示的现场观察。"
+          }
         },
         {
           "id": "LED-06",
@@ -2459,9 +2633,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-voice.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "合成状态下验证升级提示、紫闪时序和过期清理。",
+            "pending": "已验签候选在实际升级和失败退出时的指示灯。"
+          }
         },
         {
           "id": "LED-07",
@@ -2557,10 +2737,15 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-b-configurator.md"
+            "docs/deliveries/member-b-configurator.md",
+            "docs/deliveries/2026-12-29-sim-web.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "四种窄屏、17 个页面、六套主题，长文本、弹窗平移及模拟挂断通过。",
+            "pending": "手机输入法和实际通话触控。"
+          }
         },
         {
           "id": "WEB-04",
@@ -2578,9 +2763,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-web.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "公钥变化、拒绝登录、离线和配对申请路径通过。",
+            "pending": "桌面与 Android 实际授权、撤销及证书交付。"
+          }
         },
         {
           "id": "WEB-05",
@@ -3592,9 +3783,15 @@
           "status": "todo",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-sim-matrix.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "模拟跨日重组后重新打开，仅查询原周期和摘要。",
+            "pending": "单独授权后再验证真实链上确认。"
+          }
         },
         {
           "id": "STAT-09",
@@ -3897,10 +4094,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-core-recovery-t5-results.md",
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "复验断连或撤权前后的确认与补偿，公共入口仍保持关闭。",
+            "pending": "AP-03 完成后核验无 USB 恢复接入和过期拒绝。"
+          }
         },
         {
           "id": "BLE2-04",
@@ -3920,10 +4122,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-core-recovery-t5-results.md",
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "竞争事务只能认领一次，重开后查询未知结果不再提交。",
+            "pending": "BLE2-03 完成后按实际恢复入口验证同一事务及取消矩阵。"
+          }
         }
       ]
     },
@@ -4098,10 +4305,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-b-configurator.md",
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "配置器模拟取消、确认、刷新和迟到回执，不自动重交。",
+            "pending": "BLE2-03 后联调完整接入与重连。"
+          }
         },
         {
           "id": "BLE4-03",
@@ -4120,10 +4332,15 @@
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "simulation": {
+            "tested": "配置器更新准入测试覆盖旧会话、并发点击和存储变化。",
+            "pending": "BLE4-02 后核对实际离线缓存和升级时身份保留。"
+          }
         },
         {
           "id": "BLE4-04",
@@ -8332,12 +8549,75 @@
         "AP-03"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T06:03:34.600341+00:00",
+      "type": "state",
+      "title": "已核对 89 项，38 项有模拟验证结果",
+      "detail": "合并后至登记约 17 分钟，四路并行按经过时间计一次。新增 18 项模拟覆盖，另外 20 项复跑已有用例。全部保留原实机与外部前置。",
+      "task_ids": [
+        "FWD-13",
+        "FWD-16",
+        "FWD-17",
+        "FWD-20",
+        "SMS-01",
+        "SMS-08",
+        "WEB-03",
+        "WEB-04",
+        "CALL-01",
+        "CALL-02",
+        "CALL-03",
+        "LED-01",
+        "LED-02",
+        "LED-03",
+        "LED-04",
+        "LED-05",
+        "LED-06",
+        "FWD-06",
+        "FWD-08",
+        "FWD-09",
+        "FWD-14",
+        "FWD-19",
+        "SMS-07",
+        "CALL-04",
+        "CALL-05",
+        "CALL-06",
+        "NET-04",
+        "NET-05",
+        "REMOTE-05",
+        "REMOTE-06",
+        "STAT-08",
+        "FWD-18",
+        "BLE2-03",
+        "BLE2-04",
+        "NAS-02",
+        "NAS-03",
+        "BLE4-02",
+        "BLE4-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-sim-matrix.md",
+        "docs/deliveries/2026-12-29-sim-voice.md",
+        "docs/deliveries/2026-12-29-sim-sms.md",
+        "docs/deliveries/2026-12-29-sim-fwd.md",
+        "docs/deliveries/2026-12-29-sim-web.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T06:03:35.370168+00:00",
+      "type": "state",
+      "title": "CALL-01 · 下一关卡：来电拒接与双方先挂断",
+      "detail": "下一次实机优先核对来电双方先挂、下一通声音和控制权释放。模拟已测的 38 项可在动作筛选中查看。",
+      "task_ids": [
+        "CALL-01"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "6cfbe861e12f92cc18c72e7a855ac6602cbafb6f",
-    "generated_at": "2026-12-29T05:19:04.864801+00:00",
+    "source_revision": "110998190c227c06dbe8f162ec714f0a4fdc21f5",
+    "generated_at": "2026-12-29T05:51:23.880736+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8356,15 +8636,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 109504,
-            "tests": 65829,
+            "product": 109714,
+            "tests": 66612,
             "tooling": 13512,
-            "firmware": 1834
+            "firmware": 1887
           },
-          "commits": 897,
-          "code_commits": 595,
-          "added": 209110,
-          "deleted": 11962
+          "commits": 899,
+          "code_commits": 596,
+          "added": 210181,
+          "deleted": 12116
         },
         "work": {
           "assigned_steps": 0,
@@ -9326,6 +9606,11 @@
               "pr": 374,
               "head": "425a02405a2f22554bac784d4a616243af3335e1",
               "state": "MERGED"
+            },
+            {
+              "pr": 375,
+              "head": "01ae668f48cc8484292520c401c9208a3fb96afe",
+              "state": "MERGED"
             }
           ]
         }
@@ -9564,7 +9849,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23784,
+            "product": 23780,
             "tests": 13504,
             "tooling": 5693,
             "firmware": 166
@@ -10472,8 +10757,8 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 22330,
-            "tests": 23189,
+            "product": 22240,
+            "tests": 23135,
             "tooling": 3113,
             "firmware": 131
           },
@@ -10504,10 +10789,10 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 178418,
-      "tests": 127283,
+      "product": 178534,
+      "tests": 128012,
       "tooling": 26687,
-      "firmware": 2148
+      "firmware": 2201
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {
