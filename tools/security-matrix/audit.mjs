@@ -115,7 +115,7 @@ export function policyCases() {
   const cases = [];
   const roles = ['rustsimhub-core', 'rustsimhub-edge', 'rustsimhub-media', 'rustsimhub-forwarder'];
   const allowed = ['org.freedesktop.ModemManager1.Messaging', 'org.freedesktop.ModemManager1.Voice',
-    'org.freedesktop.NetworkManager.network-control', 'org.freedesktop.NetworkManager.checkpoint-rollback',
+    'org.freedesktop.NetworkManager.wifi.scan', 'org.freedesktop.NetworkManager.network-control', 'org.freedesktop.NetworkManager.checkpoint-rollback',
     'org.freedesktop.NetworkManager.settings.modify.system'];
   for (const role of roles) {
     for (const id of [...allowed, 'org.freedesktop.ModemManager1.Device.Control', 'org.freedesktop.NetworkManager.enable-disable-network']) {

@@ -13,6 +13,9 @@ User=root
 ExecStart=/opt/rustsimhub/selected/rustsimhub-core --sim-pin-broker
 BindReadOnlyPaths=/run/rustsimhub-app/selected:/opt/rustsimhub/selected
 ReadWritePaths=/var/lib/rustsimhub/rustsimhub-v1/system
+# The broker creates system/sim-pin on first use. Keep the nested firmware store read-only.
+ReadOnlyPaths=-/var/lib/rustsimhub/rustsimhub-v1/system/app
+InaccessiblePaths=-/var/lib/rustsimhub/rustsimhub-v1/keys
 ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes

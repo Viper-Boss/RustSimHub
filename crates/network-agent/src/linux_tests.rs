@@ -482,3 +482,76 @@ fn every_roaming_registration_is_recognised_and_home_is_not() {
     }
     assert!(!roaming_registration(&json!({"available":false})));
 }
+
+#[test]
+fn periodic_meter_skips_only_exact_bytes_and_restores_a_missing_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let path = dir.path().join("meter.json");
+    let inode = || fs::metadata(&path).unwrap().ino();
+    let mut state = State::new("a".repeat(64));
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    let first = inode();
+    checkpoint_meter(base, &state).unwrap();
+    assert_eq!(inode(), first);
+
+    // A change outside of usage counters still has to survive a restart.
+    state.uncertain = true;
+    checkpoint_meter(base, &state).unwrap();
+    assert_ne!(inode(), first);
+    assert!(read_state(&path).unwrap().uncertain);
+    let canonical = fs::read(&path).unwrap();
+    fs::write(&path, serde_json::to_vec_pretty(&state).unwrap()).unwrap();
+    checkpoint_meter(base, &state).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), canonical);
+    fs::remove_file(&path).unwrap();
+    checkpoint_meter(base, &state).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), canonical);
+    let restored = inode();
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    assert_ne!(inode(), restored);
+}
+
+#[test]
+fn periodic_meter_preserves_corruption_and_rejects_unsafe_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let path = dir.path().join("meter.json");
+    let state = State::new("b".repeat(64));
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(checkpoint_meter(base, &state).is_err());
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&path, b"{").unwrap();
+    assert!(checkpoint_meter(base, &state).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"{");
+    fs::remove_file(&path).unwrap();
+    symlink("absent", &path).unwrap();
+    assert!(checkpoint_meter(base, &state).is_err());
+    assert!(path.is_symlink());
+}
+
+#[test]
+fn periodic_meter_still_retires_pending_writes_when_idle() {
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().to_str().unwrap();
+    let path = dir.path().join("meter.json");
+    let pending = dir.path().join(".meter.json.pending");
+    let state = State::new("a".repeat(64));
+    publish(base, "meter.json", &state, 0o600).unwrap();
+    let first = fs::metadata(&path).unwrap().ino();
+    fs::copy(&path, &pending).unwrap();
+    checkpoint_meter(base, &state).unwrap();
+    assert!(!pending.exists());
+    fs::copy(&path, &pending).unwrap();
+    fs::write(&pending, b"{").unwrap();
+    checkpoint_meter(base, &state).unwrap();
+    assert_eq!(
+        fs::read(dir.path().join(".meter.json.interrupted-1")).unwrap(),
+        b"{"
+    );
+    symlink("absent", &pending).unwrap();
+    assert!(checkpoint_meter(base, &state).is_err());
+    assert!(pending.is_symlink());
+    assert_eq!(fs::metadata(&path).unwrap().ino(), first);
+}
