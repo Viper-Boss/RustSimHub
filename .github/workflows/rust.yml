@@ -39,6 +39,7 @@ jobs:
         run: |
           python3 -m unittest tools.offline_delivery.test_delivery -v
           python3 -m unittest discover -s tools/kernel-artifact-audit -p 'test*.py'
+          python3 -m unittest discover -s tools/dependencies -p 'test*.py'
       - name: Release signing, install and recovery checks
         run: python3 tools/release/test_release.py
       - name: Separate normal NAS control candidate

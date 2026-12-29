@@ -2,6 +2,7 @@
 use super::*;
 mod commit;
 mod failure;
+mod real_restart;
 mod refresh;
 mod restart;
 mod scan;

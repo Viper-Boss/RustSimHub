@@ -37,11 +37,12 @@ pub(crate) fn status(intent: Intent, phase: Phase) -> Result<Status> {
 }
 struct Audit<'a> {
     worker: &'a Worker,
+    request: &'a Request,
     intent: Intent,
 }
 impl CommitAudit for Audit<'_> {
     fn consume(&self) -> Result<()> {
-        self.worker.journal.consume_commit(&self.intent)?;
+        self.worker.journal.consume_commit(self.request)?;
         self.worker.output.publish(
             Slot::StationCommitStatus,
             &status(self.intent.clone(), Phase::Saving)?,
@@ -87,6 +88,7 @@ pub(super) async fn execute<N: Network + CommitProvider, G: Guard + TrialGuard, 
         let mut session = network.commit_session(ap)?;
         let audit = Audit {
             worker,
+            request: &q,
             intent: intent.clone(),
         };
         let outcome = {

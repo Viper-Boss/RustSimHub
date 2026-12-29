@@ -99,7 +99,7 @@ class Directory:
             os.close(fd)
             raise
 
-    def read(self, name, limit):
+    def read(self, name, limit, *, expected_mode=None):
         try:
             parent, leaf = self.parent(name)
             try:
@@ -114,6 +114,8 @@ class Directory:
         try:
             before = os.fstat(fd)
             need(stat.S_ISREG(before.st_mode) and before.st_nlink == 1, 'regular_single_link')
+            if expected_mode is not None:
+                need(stat.S_IMODE(before.st_mode) == expected_mode, 'file_mode')
             need(0 <= before.st_size <= limit, 'file_budget')
             chunks, size = [], 0
             while True:

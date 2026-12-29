@@ -215,12 +215,19 @@ async fn saved_station_profile_survives_a_fresh_manager_without_replaying_activa
     }));
     let (_server, mut next) = fixture(reloaded.clone()).await;
     assert!(next
-        .settled_after_restart(&ap, Some(&station.uuid))
+        .settled_after_restart(
+            &ap,
+            Some(&station.uuid),
+            Some(crate::station_trial::station_identity(
+                &station.uuid,
+                station.ssid.as_bytes()
+            ))
+        )
         .await
         .unwrap());
     let (_server, mut foreign) = fixture(reloaded.clone()).await;
     assert!(!foreign
-        .settled_after_restart(&ap, Some("11111111-1111-4111-8111-111111111111"))
+        .settled_after_restart(&ap, Some("11111111-1111-4111-8111-111111111111"), None)
         .await
         .unwrap());
     let model = reloaded.lock().unwrap();

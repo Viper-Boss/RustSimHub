@@ -1,0 +1,72 @@
+{
+  "age-0.11.5": {
+    "files": {
+      "LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "LICENSE-MIT": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+    },
+    "repo": "https://github.com/str4d/rage",
+    "revision": "7f29934dc58e058e7a588ac3a9a7e946198a73a7"
+  },
+  "age-core-0.11.0": {
+    "files": {
+      "LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "LICENSE-MIT": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+    },
+    "repo": "https://github.com/str4d/rage",
+    "revision": "17446612f865c705e44fe392d9d41dd102fed137"
+  },
+  "asn1-rs-impl-0.2.0": {
+    "files": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "repo": "https://github.com/rusticata/asn1-rs",
+    "revision": "a20e5f7319c896737ad0f2557037817b91ad854f"
+  },
+  "cookie-factory-0.3.3": {
+    "files": {
+      "LICENSES/MIT.txt": "d09216dc1ea5f273997667935a8d6514d80f00b89fb6954ecc3a43e0a6e360de"
+    },
+    "repo": "https://github.com/rust-bakery/cookie-factory",
+    "revision": "d36b805dbd7dd65f2df947235c5bcc573afe2c76"
+  },
+  "fluent-langneg-0.13.1": {
+    "files": {
+      "LICENSE-APACHE": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+      "LICENSE-MIT": "016fcc02048817d628b04b140c54db290fd9d29a5e8a55b77871194e810716ac"
+    },
+    "repo": "https://github.com/projectfluent/fluent-langneg-rs",
+    "revision": "7fdc590466ea63ca2367ac10fb1b881fe561f1a8"
+  },
+  "intl_pluralrules-7.0.2": {
+    "files": {},
+    "repo": "https://github.com/zbraniecki/pluralrules",
+    "revision": "d0715d5b7cca72e228d6e6c4de154bd30dfdd06a"
+  },
+  "io_tee-0.1.1": {
+    "files": {},
+    "repo": "https://github.com/TheOnlyMrCat/io_tee",
+    "revision": "8a7adecebf3429cbc58a0368751d1851dfaf58ed"
+  },
+  "is-0.11.1": {
+    "files": {
+      "LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "repo": "https://github.com/algesten/str0m",
+    "revision": "95e5038c6f45de6646d8e3f4c2bca6207a5bedde"
+  },
+  "str0m-proto-0.7.0": {
+    "files": {
+      "LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "repo": "https://github.com/algesten/str0m",
+    "revision": "9b159720be773693dd561dec0fb20c6d7e4aa323"
+  },
+  "str0m-rust-crypto-0.6.0": {
+    "files": {
+      "LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "repo": "https://github.com/algesten/str0m",
+    "revision": "9b159720be773693dd561dec0fb20c6d7e4aa323"
+  }
+}

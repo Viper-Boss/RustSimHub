@@ -11,7 +11,7 @@ import sysconfig
 import time
 
 
-def launch(binary):
+def launch(binary, station=False):
     if os.getuid() == 0 or os.getuid() != os.geteuid():
         raise RuntimeError("run the outer test as an ordinary user")
     options = [
@@ -35,6 +35,8 @@ def launch(binary):
         lib = sysconfig.get_config_var("MULTIARCH")
         options += ["--ro-bind", str((Path(root) / "usr").resolve(strict=True)), "/nm",
                     "--setenv", "LD_LIBRARY_PATH", "/nm/lib/" + lib]
+    if station:
+        options += ["--setenv", "RSH_STATION_RESTART", "1"]
     options += ["/usr/bin/python3", "-I", "/fixture.py",
                 os.readlink("/proc/self/ns/net"), os.readlink("/proc/self/ns/user")]
     subprocess.run(options, check=True, timeout=35)
@@ -91,6 +93,27 @@ def inside(parent_net, parent_user):
         bus = dbus.bus.BusConnection(bus_address)
         name = "org.freedesktop.NetworkManager"
         binary = "/nm/sbin/NetworkManager" if Path("/nm").exists() else "/usr/sbin/NetworkManager"
+        if os.environ.get("RSH_STATION_RESTART") == "1":
+            Path("/run/rsh-wifi-lab").write_text("isolated")
+            owners = set()
+            for phase in ("write", "restart", "verify"):
+                with ExitStack() as service:
+                    daemon = start(service, binary, "--no-daemon", "--log-level=WARN", f"--config={conf}")
+                    wait_for(daemon, lambda: bus.name_has_owner(name))
+                    owner = bus.get_name_owner(name)
+                    if owner in owners:
+                        raise RuntimeError("old NetworkManager owner")
+                    owners.add(owner)
+                    obj = bus.get_object(name, "/org/freedesktop/NetworkManager")
+                    print("NetworkManager", obj.Get(name, "Version", dbus_interface=dbus.PROPERTIES_IFACE),
+                          phase, flush=True)
+                    subprocess.run(["/rsh-wifi-check", "--ignored", "station_commit_real_nm_restart",
+                                    "--nocapture", "--test-threads=1"], check=True, timeout=8,
+                                   env=dict(os.environ, RSH_STATION_PHASE=phase))
+                    if Path("/run/rsh-wifi-ok").read_text() != phase:
+                        raise RuntimeError("no completed station phase")
+                wait_for(proc, lambda: not bus.name_has_owner(name))
+            return
         daemon = start(stack, binary, "--no-daemon", "--log-level=WARN", f"--config={conf}")
         wait_for(daemon, lambda: bus.name_has_owner(name))
         obj = bus.get_object(name, "/org/freedesktop/NetworkManager")
@@ -107,5 +130,7 @@ if __name__ == "__main__":
         inside(*sys.argv[1:])
     elif len(sys.argv) == 2:
         launch(sys.argv[1])
+    elif len(sys.argv) == 3 and sys.argv[1] == "--station-commit":
+        launch(sys.argv[2], station=True)
     else:
         raise SystemExit("Run the ignored Wi-Fi preference test with Cargo.")

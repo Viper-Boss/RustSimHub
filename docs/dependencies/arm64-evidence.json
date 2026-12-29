@@ -1,0 +1,2544 @@
+{
+  "arm_source": "131ea1bec57bb5dadef5506a079aa4fec801c379",
+  "binaries": {
+    "nkn-root": {
+      "linked": {},
+      "needed": [],
+      "runtime": "1.27.3",
+      "sha256": "2d66944a06fcc3f026b816a03473709d11aeb1efb5307fb0569b8004bc00391f"
+    },
+    "nkn-sdk-engine": {
+      "linked": {
+        "github.com/golang/protobuf": {
+          "locally_patched": false,
+          "version": "v1.5.2"
+        },
+        "github.com/gorilla/websocket": {
+          "locally_patched": true,
+          "version": "v1.5.3"
+        },
+        "github.com/hashicorp/errwrap": {
+          "locally_patched": false,
+          "version": "v1.0.0"
+        },
+        "github.com/hashicorp/go-multierror": {
+          "locally_patched": false,
+          "version": "v1.0.0"
+        },
+        "github.com/imdario/mergo": {
+          "locally_patched": false,
+          "version": "v0.3.13"
+        },
+        "github.com/itchyny/base58-go": {
+          "locally_patched": false,
+          "version": "v0.0.5"
+        },
+        "github.com/nknorg/ncp-go": {
+          "locally_patched": true,
+          "version": "v1.0.5"
+        },
+        "github.com/nknorg/nkn-sdk-go": {
+          "locally_patched": true,
+          "version": "v1.4.8"
+        },
+        "github.com/nknorg/nkn/v2": {
+          "locally_patched": false,
+          "version": "v2.2.1-0.20240509224846-24ade56074a3"
+        },
+        "github.com/nknorg/nkngomobile": {
+          "locally_patched": false,
+          "version": "v0.0.0-20220615081414-671ad1afdfa9"
+        },
+        "github.com/patrickmn/go-cache": {
+          "locally_patched": false,
+          "version": "v2.1.0+incompatible"
+        },
+        "github.com/pbnjay/memory": {
+          "locally_patched": false,
+          "version": "v0.0.0-20190104145345-974d429e7ae4"
+        },
+        "golang.org/x/crypto": {
+          "locally_patched": false,
+          "version": "v0.52.0"
+        },
+        "golang.org/x/mobile": {
+          "locally_patched": false,
+          "version": "v0.0.0-20230301163155-e0f57694e12c"
+        },
+        "golang.org/x/sys": {
+          "locally_patched": false,
+          "version": "v0.45.0"
+        },
+        "google.golang.org/protobuf": {
+          "locally_patched": false,
+          "version": "v1.33.0"
+        }
+      },
+      "needed": [],
+      "runtime": "1.27.3",
+      "sha256": "27ee2897e4c4f76e6ac36924715d00689e91c8691ca6c0e54a5b61177536623f"
+    },
+    "public/rustsimhub-audio-alsa": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libasound.so.2",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "e715c96e858843220d155a18cb528c89f3277726c73b638071e0402c8ed53cc5"
+    },
+    "public/rustsimhub-core": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "5f02d9ba0a8924d6376ff68fca2357d1e0517abfa01b9eb37b5e754c88497932"
+    },
+    "public/rustsimhub-edge": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "cc2eb2b1b5aca40a1558a4468319727b46dc6d6126d574735326a38dce5b4781"
+    },
+    "public/rustsimhub-forwarder": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "b08619f45c11809a2b58eaeb565d5fd4c233507b041ebf30bb3e3b8ea81a1c39"
+    },
+    "public/simhubctl": {
+      "needed": [
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "a93029ddaf630aefa162e3cd6435f0ad30a8ba2d8abf3a2ba69d03d5b7ce3de1"
+    },
+    "resident/shared/rustsimhub-usb-share": {
+      "needed": [
+        "libc.so.6",
+        "libgcc_s.so.1"
+      ],
+      "sha256": "c2f9a3182363fc0ccc033d650837399f0b0f0eb4c83b9ea5b6ff4ecfd6432e56"
+    },
+    "resident/ufi001c/rustsimhub-update": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "85be84f03df70f77fcc52d70714d2405ff8303b1da15c4665e2a3b4ccb5b6245"
+    },
+    "resident/ufi003-v02/rustsimhub-update": {
+      "needed": [
+        "ld-linux-aarch64.so.1",
+        "libc.so.6",
+        "libgcc_s.so.1",
+        "libm.so.6"
+      ],
+      "sha256": "2f9b35f8d33a0e5f81465f7f4e34b4565bcb34f000dde7a1e1c094ba125dff33"
+    },
+    "rustsimhub-usage-checkin": {
+      "linked": {
+        "github.com/golang/protobuf": {
+          "locally_patched": false,
+          "version": "v1.5.2"
+        },
+        "github.com/google/uuid": {
+          "locally_patched": false,
+          "version": "v1.6.0"
+        },
+        "github.com/gorilla/websocket": {
+          "locally_patched": false,
+          "version": "v1.5.3"
+        },
+        "github.com/hashicorp/errwrap": {
+          "locally_patched": false,
+          "version": "v1.0.0"
+        },
+        "github.com/hashicorp/go-multierror": {
+          "locally_patched": false,
+          "version": "v1.0.0"
+        },
+        "github.com/imdario/mergo": {
+          "locally_patched": false,
+          "version": "v0.3.13"
+        },
+        "github.com/itchyny/base58-go": {
+          "locally_patched": false,
+          "version": "v0.0.5"
+        },
+        "github.com/nknorg/ncp-go": {
+          "locally_patched": false,
+          "version": "v1.0.5"
+        },
+        "github.com/nknorg/nkn-sdk-go": {
+          "locally_patched": false,
+          "version": "v1.4.8"
+        },
+        "github.com/nknorg/nkn/v2": {
+          "locally_patched": false,
+          "version": "v2.2.1-0.20240509224846-24ade56074a3"
+        },
+        "github.com/nknorg/nkngomobile": {
+          "locally_patched": false,
+          "version": "v0.0.0-20220615081414-671ad1afdfa9"
+        },
+        "github.com/patrickmn/go-cache": {
+          "locally_patched": false,
+          "version": "v2.1.0+incompatible"
+        },
+        "github.com/pbnjay/memory": {
+          "locally_patched": false,
+          "version": "v0.0.0-20190104145345-974d429e7ae4"
+        },
+        "github.com/pborman/uuid": {
+          "locally_patched": false,
+          "version": "v1.2.0"
+        },
+        "github.com/pion/datachannel": {
+          "locally_patched": false,
+          "version": "v1.6.4"
+        },
+        "github.com/pion/dtls/v3": {
+          "locally_patched": false,
+          "version": "v3.1.16"
+        },
+        "github.com/pion/ice/v4": {
+          "locally_patched": false,
+          "version": "v4.4.9"
+        },
+        "github.com/pion/interceptor": {
+          "locally_patched": false,
+          "version": "v0.1.51"
+        },
+        "github.com/pion/logging": {
+          "locally_patched": false,
+          "version": "v0.2.4"
+        },
+        "github.com/pion/mdns/v2": {
+          "locally_patched": false,
+          "version": "v2.2.2"
+        },
+        "github.com/pion/randutil": {
+          "locally_patched": false,
+          "version": "v0.1.0"
+        },
+        "github.com/pion/rtcp": {
+          "locally_patched": false,
+          "version": "v1.2.20"
+        },
+        "github.com/pion/rtp": {
+          "locally_patched": false,
+          "version": "v1.10.6"
+        },
+        "github.com/pion/sctp": {
+          "locally_patched": false,
+          "version": "v1.12.1"
+        },
+        "github.com/pion/sdp/v3": {
+          "locally_patched": false,
+          "version": "v3.0.20"
+        },
+        "github.com/pion/srtp/v3": {
+          "locally_patched": false,
+          "version": "v3.1.3"
+        },
+        "github.com/pion/stun/v4": {
+          "locally_patched": false,
+          "version": "v4.0.1"
+        },
+        "github.com/pion/transport/v5": {
+          "locally_patched": false,
+          "version": "v5.1.5"
+        },
+        "github.com/pion/turn/v5": {
+          "locally_patched": false,
+          "version": "v5.1.3"
+        },
+        "github.com/pion/webrtc/v4": {
+          "locally_patched": false,
+          "version": "v4.2.29"
+        },
+        "github.com/wlynxg/anet": {
+          "locally_patched": false,
+          "version": "v0.0.5"
+        },
+        "golang.org/x/crypto": {
+          "locally_patched": false,
+          "version": "v0.52.0"
+        },
+        "golang.org/x/mobile": {
+          "locally_patched": false,
+          "version": "v0.0.0-20230301163155-e0f57694e12c"
+        },
+        "golang.org/x/net": {
+          "locally_patched": false,
+          "version": "v0.55.0"
+        },
+        "golang.org/x/sys": {
+          "locally_patched": false,
+          "version": "v0.45.0"
+        },
+        "golang.org/x/time": {
+          "locally_patched": false,
+          "version": "v0.14.0"
+        },
+        "google.golang.org/protobuf": {
+          "locally_patched": false,
+          "version": "v1.33.0"
+        }
+      },
+      "needed": [],
+      "runtime": "1.25.7",
+      "sha256": "5fb35f4cb191b15b231a5087813554ec676fe51ec3afc8e45953f085e0d84017"
+    }
+  },
+  "debian": {
+    "gcc-14-base": {
+      "arch": "arm64",
+      "deb_sha256": "34ee90679b018c0e64234747a4c4c0ae6b7f63541115037465a8627c2dfbc594",
+      "deb_size": 49444,
+      "filename": "pool/main/g/gcc-14/gcc-14-base_14.2.0-19_arm64.deb",
+      "files": {
+        "usr/share/doc/gcc-14-base/copyright": "20390f8a6f3b1e4d7cb45dd8652dabb259bbef688cbad839bcdb0b9ba7252f79"
+      },
+      "name": "gcc-14-base",
+      "source": "gcc-14",
+      "source_version": "14.2.0-19",
+      "version": "14.2.0-19"
+    },
+    "libasound2t64": {
+      "arch": "arm64",
+      "deb_sha256": "9c808d819ccddc37c793dd3186c2ecd858b2feb2474cebb883f70386e7890d39",
+      "deb_size": 341632,
+      "filename": "pool/main/a/alsa-lib/libasound2t64_1.2.14-1+deb13u1_arm64.deb",
+      "files": {
+        "usr/lib/aarch64-linux-gnu/libasound.so.2.0.0": "9f8d4335961d3cacb1329bf2b94ba04248dfd729e1c99cc12c49e14f078f5bde",
+        "usr/share/doc/libasound2t64/copyright": "28615d5f059d212259b6a82f6326daf8753349df8dfbdcd108310460ed2ec04f"
+      },
+      "name": "libasound2t64",
+      "source": "alsa-lib",
+      "source_version": "1.2.14-1+deb13u1",
+      "version": "1.2.14-1+deb13u1"
+    },
+    "libc6": {
+      "arch": "arm64",
+      "deb_sha256": "8784eda966b189c777a384dac5ce009e8fc9b52d006926c5a013e7fa8aa688cc",
+      "deb_size": 2483572,
+      "filename": "pool/main/g/glibc/libc6_2.41-12+deb13u4_arm64.deb",
+      "files": {
+        "usr/lib/aarch64-linux-gnu/ld-linux-aarch64.so.1": "1b882eddacd494b060413a8aa4f0a4754ee3f84775e68cecbf8a86092b59cca6",
+        "usr/lib/aarch64-linux-gnu/libc.so.6": "70fa4c4cf57eabeb96097cce47582d02379c4cd1de3db3e98ade4dd7089a1b13",
+        "usr/lib/aarch64-linux-gnu/libm.so.6": "a8afb2d1f4a0c5e14c0fc82f794ec839eafe29738907aa92895410f57630bbe2",
+        "usr/share/doc/libc6/copyright": "f5788886720a2605a946e81d571e6c8162b09f58d2e2ceb8d36e5768fccd850d"
+      },
+      "name": "libc6",
+      "source": "glibc",
+      "source_version": "2.41-12+deb13u4",
+      "version": "2.41-12+deb13u4"
+    },
+    "libgcc-s1": {
+      "arch": "arm64",
+      "deb_sha256": "1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851",
+      "deb_size": 54104,
+      "filename": "pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb",
+      "files": {
+        "usr/lib/aarch64-linux-gnu/libgcc_s.so.1": "9a146967dc38c3820c5dc21c3209812655f66b6551264072b187bd0e787947e0"
+      },
+      "name": "libgcc-s1",
+      "source": "gcc-14",
+      "source_version": "14.2.0-19",
+      "version": "14.2.0-19"
+    }
+  },
+  "go_texts": {
+    "github.com/golang/protobuf@v1.5.2": {
+      "LICENSE": "8778a9fc1eaffb03ab873caae251df2d224f6b5502be8777d3cd573a4dd43903"
+    },
+    "github.com/google/uuid@v1.6.0": {
+      "LICENSE": "0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d"
+    },
+    "github.com/gorilla/websocket@v1.5.3": {
+      "LICENSE": "2be1b548b0387ca8948e1bb9434e709126904d15f622cc2d0d8e7f186e4d122d"
+    },
+    "github.com/hashicorp/errwrap@v1.0.0": {
+      "LICENSE": "bef1747eda88b9ed46e94830b0d978c3499dad5dfe38d364971760881901dadd"
+    },
+    "github.com/hashicorp/go-multierror@v1.0.0": {
+      "LICENSE": "a830016911a348a54e89bd54f2f8b0d8fffdeac20aecfba8e36ebbf38a03f5ff"
+    },
+    "github.com/imdario/mergo@v0.3.13": {
+      "LICENSE": "cb7684632b729955293cab8a0bbf4134d53d9532a30761c33c8a4878302a7bd3",
+      "testdata/license.yml": "4f72fe957ed4e04e7edd2980165e25158b8a26bbe875327d6b89637f6db60d51"
+    },
+    "github.com/itchyny/base58-go@v0.0.5": {
+      "LICENSE": "4d4a41f636575473572520d5aea82e2185f7b6e0d74009d419e8710a90f53650"
+    },
+    "github.com/nknorg/ncp-go@v1.0.5": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "github.com/nknorg/nkn-sdk-go@v1.4.8": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "github.com/nknorg/nkn/v2@v2.2.1-0.20240509224846-24ade56074a3": {
+      "LICENSE": "20707bee5430e2f5db0784438c1d5f697f3f91ec8b07eefc84a74ddb326a2353",
+      "chain/trie/LICENSE": "e9bd455b928c13d8859d20a0156b0a78ae3588d4e0f7aaf04c84cb7a734b9ed5"
+    },
+    "github.com/nknorg/nkngomobile@v0.0.0-20220615081414-671ad1afdfa9": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "github.com/patrickmn/go-cache@v2.1.0+incompatible": {
+      "LICENSE": "0070a164e0fc28e82739a764c37b38c56de796f9a8d1862b4413eb6978cd4e04"
+    },
+    "github.com/pbnjay/memory@v0.0.0-20190104145345-974d429e7ae4": {
+      "LICENSE": "f0e4a9d181cbbbc742355f1723a4273fff79d999fd4d65caa2dc92fbcc5937be"
+    },
+    "github.com/pborman/uuid@v1.2.0": {
+      "LICENSE": "0a8d61ed3cbfd5312326e8126c31ce9c627a283adc99131b56896d29ada04b2d"
+    },
+    "github.com/pion/datachannel@v1.6.4": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/dtls/v3@v3.1.16": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/ice/v4@v4.4.9": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/interceptor@v0.1.51": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/logging@v0.2.4": {
+      "LICENSE": "87272dba8c4fcf57101a3195f4f53f7b010b6e153b9b0977bb1a3f91acddf691"
+    },
+    "github.com/pion/mdns/v2@v2.2.2": {
+      "LICENSE": "83e4dd21429a91fb7cea67a476032a9641425e5355df2e0f589a738b6ec9fd2c"
+    },
+    "github.com/pion/randutil@v0.1.0": {
+      "LICENSE": "badaf9bc72e71d5a70e7604c636b5b7adf79b9cafc188688438105d2b1e54722"
+    },
+    "github.com/pion/rtcp@v1.2.20": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/rtp@v1.10.6": {
+      "LICENSE": "b85dcd3e453d05982552c52b5fc9e0bdd6d23c6f8e844b984a88af32570b0cc0"
+    },
+    "github.com/pion/sctp@v1.12.1": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/sdp/v3@v3.0.20": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/srtp/v3@v3.1.3": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/stun/v4@v4.0.1": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/transport/v5@v5.1.5": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/turn/v5@v5.1.3": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f"
+    },
+    "github.com/pion/webrtc/v4@v4.2.29": {
+      "LICENSE": "6483daf6c8aa2c8192528e60be098aa82dd18f6d7b96dc8246f4f7c3333fbf3f",
+      "test-wasm/LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067"
+    },
+    "github.com/wlynxg/anet@v0.0.5": {
+      "LICENSE": "6b8970dbe36fe214fd02b438c06daee19897708e435d761ecd18adc9ef7e7a05"
+    },
+    "golang.org/x/crypto@v0.52.0": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/mobile@v0.0.0-20230301163155-e0f57694e12c": {
+      "LICENSE": "2d36597f7117c38b006835ae7f537487207d8ec407aa9d9980794b2030cbc067",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/net@v0.55.0": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/sys@v0.45.0": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "golang.org/x/time@v0.14.0": {
+      "LICENSE": "911f8f5782931320f5b8d1160a76365b83aea6447ee6c04fa6d5591467db9dad",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    },
+    "google.golang.org/protobuf@v1.33.0": {
+      "LICENSE": "4835612df0098ca95f8e7d9e3bffcb02358d435dbb38057c844c99d7f725eb20",
+      "PATENTS": "96f408bfae65bf137fc2525d3ecb030271c50c1e90799f87abf8846d8dd505cc"
+    }
+  },
+  "inventory_sha256": "125a30ac5643d3cf364f463768e72140b7b924a3df310fb402c7c00649e3d954",
+  "license_pins_sha256": "7f109d37ad27360cfcc8b104f47bd843b31395f954d33229e38c4855ae74eee8",
+  "managed_input_revision": "3f1a413c442330ccc23aedb90fcace650b8f5988",
+  "managed_inputs_sha256": "b091eb778e995692475b52b85952128a10c3738c642dce5d7bd1728a2f465d1b",
+  "managed_notices_sha256": "203cbc7e9a11e0bc341dd2126877634534774de78f2b1dcf683c43254352ed5a",
+  "osv": {
+    "Go": {
+      "findings": [
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-3vm4-22fp-5rfm",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-45x7-px36-x8w8",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-8c26-wmh5-6g9v",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-cjjc-xp8v-855w",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-ffhg-7mh4-33c4",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-gwc9-m7rh-j2ww",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-r5c5-pr8j-pfp7",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-x3jr-pf6g-c48f",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GHSA-xhjq-w7xm-p8qj",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2020-0012",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2020-0013",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2021-0227",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2021-0356",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2022-0209",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2022-0229",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2022-0968",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2023-1992",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2024-2961",
+          "review"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2026-5932",
+          "match"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2026-6303",
+          "match"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2026-6354",
+          "match"
+        ],
+        [
+          "golang.org/x/crypto",
+          "v0.52.0",
+          "GO-2026-6355",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-2wp2-chmh-r934",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-39qc-96h7-956f",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-4r78-hx75-jjj2",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-5p4h-3377-7w67",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-69cg-p879-7622",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-83g2-8m93-v3w7",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-fcf9-6fv2-fc5v",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-h86h-8ppg-mxmh",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-hgr8-6h9x-f7q9",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-mv93-wvcp-7m7r",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GHSA-vfw5-hrgq-h5wf",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2020-0014",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2021-0078",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2021-0238",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0192",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0193",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0197",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0236",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0288",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0536",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2022-0969",
+          "review"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-5026",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-5942",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6603",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6610",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6611",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6612",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6617",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6860",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-6866",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-7051",
+          "match"
+        ],
+        [
+          "golang.org/x/net",
+          "v0.55.0",
+          "GO-2026-7052",
+          "match"
+        ],
+        [
+          "golang.org/x/sys",
+          "v0.45.0",
+          "GHSA-p782-xgp4-8hr8",
+          "review"
+        ],
+        [
+          "golang.org/x/sys",
+          "v0.45.0",
+          "GO-2022-0493",
+          "review"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4601",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4602",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4603",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4864",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4865",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4869",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4870",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4918",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4946",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4947",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4970",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4971",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4976",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4977",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4980",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4981",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4982",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-4986",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5026",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5037",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5038",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5039",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5856",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-5972",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6088",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6089",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6090",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6091",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6218",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6599",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6600",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6603",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6604",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6605",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6607",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6608",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6609",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6610",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6611",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6612",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6613",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6617",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6809",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-6859",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-7037",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-7039",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-7049",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-7051",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.25.7",
+          "GO-2026-7052",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-6859",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7037",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7038",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7039",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7049",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7051",
+          "match"
+        ],
+        [
+          "stdlib",
+          "1.27.3",
+          "GO-2026-7052",
+          "match"
+        ]
+      ],
+      "last_modified": "2026-12-28T16:00:03.447678642Z",
+      "records": 10292,
+      "sha256": "a5f418643eee8dd1aa0ed3d02123bd538fc926607ffe48c1c1585e93717af386"
+    },
+    "crates.io": {
+      "findings": [
+        [
+          "basic-toml",
+          "0.1.10",
+          "RUSTSEC-2026-0374",
+          "match"
+        ],
+        [
+          "crypto-bigint",
+          "0.5.5",
+          "RUSTSEC-2026-0387",
+          "match"
+        ],
+        [
+          "curve25519-dalek",
+          "4.1.3",
+          "RUSTSEC-2026-0620",
+          "match"
+        ],
+        [
+          "libsqlite3-sys",
+          "0.38.2",
+          "RUSTSEC-2026-0459",
+          "match"
+        ],
+        [
+          "proc-macro-error2",
+          "2.0.1",
+          "RUSTSEC-2026-0173",
+          "match"
+        ],
+        [
+          "rustix",
+          "1.1.5",
+          "RUSTSEC-2026-0486",
+          "match"
+        ],
+        [
+          "serde_json",
+          "1.0.154",
+          "RUSTSEC-2026-0649",
+          "match"
+        ],
+        [
+          "serde_json",
+          "1.0.154",
+          "RUSTSEC-2026-0650",
+          "match"
+        ],
+        [
+          "serde_json",
+          "1.0.154",
+          "RUSTSEC-2026-0659",
+          "match"
+        ],
+        [
+          "snow",
+          "0.10.0",
+          "RUSTSEC-2026-0626",
+          "match"
+        ],
+        [
+          "tokio",
+          "1.53.2",
+          "RUSTSEC-2026-0386",
+          "match"
+        ],
+        [
+          "url",
+          "2.5.8",
+          "RUSTSEC-2026-0592",
+          "match"
+        ],
+        [
+          "zbus",
+          "5.19.0",
+          "RUSTSEC-2026-0724",
+          "match"
+        ],
+        [
+          "zbus_names",
+          "4.3.4",
+          "RUSTSEC-2026-0371",
+          "match"
+        ],
+        [
+          "zvariant",
+          "5.15.0",
+          "RUSTSEC-2026-0370",
+          "match"
+        ],
+        [
+          "zvariant_derive",
+          "5.15.0",
+          "RUSTSEC-2026-0372",
+          "match"
+        ]
+      ],
+      "last_modified": "2026-12-28T22:45:02.683152268Z",
+      "records": 3373,
+      "sha256": "dde238d3bd417b992ad036b8589b80094e7e19194dab3d0e6c8cfb9f81a17bae"
+    }
+  },
+  "release_approved": false,
+  "runtime_bindings": {
+    "ld-linux-aarch64.so.1": [
+      "libc6",
+      "libc6"
+    ],
+    "libasound.so.2": [
+      "libasound2t64",
+      "libasound2t64"
+    ],
+    "libc.so.6": [
+      "libc6",
+      "libc6"
+    ],
+    "libgcc_s.so.1": [
+      "libgcc-s1",
+      "gcc-14-base"
+    ],
+    "libm.so.6": [
+      "libc6",
+      "libc6"
+    ]
+  },
+  "rust_declaration_only": [
+    "intl_pluralrules-7.0.2",
+    "io_tee-0.1.1"
+  ],
+  "rust_texts": {
+    "aead-0.5.2": {
+      "LICENSE-APACHE": "b1cf9a3333ca78152b859012cd4a804156e5243e9ca20ad1df7327ba5ea7405c",
+      "LICENSE-MIT": "949ab7b3e7140fee216f06fe3a2bd67d68dd511f8ea73c1e01c98cb348e9c8ae"
+    },
+    "aes-0.8.4": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "f7e8ab639afef15573680c97f796166835cbeb3865175882fea41c60d106b733"
+    },
+    "aes-gcm-0.10.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "3c0dfa33fd2e6976038555b52095699452653b1fcabe113074f14e0848a6b11e"
+    },
+    "age-0.11.5": {
+      "upstream/LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "upstream/LICENSE-MIT": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+    },
+    "age-core-0.11.0": {
+      "upstream/LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "upstream/LICENSE-MIT": "fe56c030c2d8c3404a37fe711cebb27ebea13d0aacf7e3524db4198335ad8cd1"
+    },
+    "alsa-0.12.1": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "3cc33f8e76680b9cba2e2a5bc94de5a92420045863ab2fadbef290a55b4d8530"
+    },
+    "alsa-sys-0.6.1": {
+      "LICENSE": "219766b3420f49f6204143c5f3ef750888fb6de29ce5f63e909f146e90b375a2"
+    },
+    "arc-swap-1.9.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "ff3f1cd12af8866d9bde961d6cc40df774cd131d484de31d3170c4b02b21a7b5"
+    },
+    "arrayvec-0.7.8": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "4da95ec4ecb65b738d470b7d762894ad9c97da93e6cbfb18b570fc2c96f4b871"
+    },
+    "asn1-rs-0.7.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "asn1-rs-derive-0.6.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "asn1-rs-impl-0.2.0": {
+      "upstream/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "upstream/LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "async-broadcast-0.7.2": {
+      "LICENSE-APACHE": "e4705ddab847449a2cdcb3c88b005ea10330aa249d9148ca2eef9c84c5d29895",
+      "LICENSE-MIT": "24e5860bf589d8501643e6ea51ffb3df66db2867492b09033d486183efbfa970"
+    },
+    "async-recursion-1.2.0": {
+      "LICENSE-APACHE": "b8601fc79bdf8d8088f0938bea861ffc63ed0eebbedf25f44ab2cf2e85bd7edc",
+      "LICENSE-MIT": "cdbd06e25b8c9c5d6019949d2de8123f56d29cee4166396423d2ba8c81700845"
+    },
+    "async-trait-0.1.92": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "atomic-waker-1.1.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE-THIRD-PARTY": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
+    },
+    "autocfg-1.5.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "27995d58ad5c1145c1a8cd86244ce844886958a35eb2b78c6b772748669999ac"
+    },
+    "aws-lc-rs-1.18.2": {
+      "LICENSE": "b50b376e7d24a0598488b730c3034ffcd0b58dd36c0913a24b9903a3cfd04bf7"
+    },
+    "aws-lc-sys-0.46.0": {
+      "LICENSE": "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e",
+      "aws-lc/LICENSE": "977c541bd25ffe36975dde25c028c0cd15ddf3d08243983b58e8a6a3d9447523",
+      "aws-lc/third_party/fiat/LICENSE": "43e358d7b6eb109d0f51f7b3a090fd82607965767c25fadee39e922475de2061"
+    },
+    "axum-0.8.9": {
+      "LICENSE": "6a13bc24a100a6812f053879ec51b126b103af7cda6dbf48c4188722da44da9f"
+    },
+    "axum-core-0.5.6": {
+      "LICENSE": "008c87afcd2e626eaf564093250bed06dd7efb5732113264bba3dda8f1c556a1"
+    },
+    "base16ct-0.2.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "0aa8963e105e8b6e02f634484145d4e5b0f42d0a6dd05c16f8148f033383adef"
+    },
+    "base64-0.21.7": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "0dd882e53de11566d50f8e8e2d5a651bcf3fabee4987d70f306233cf39094ba7"
+    },
+    "base64-0.23.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+    },
+    "base64ct-1.8.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "2d1c57bff28344b9e698f51063bc8509799cc4c99a4e0cf2aa3f7e7c3e1f9a9d"
+    },
+    "basic-toml-0.1.10": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "bech32-0.9.1": {
+      "src/lib.rs": "8a4efd91229148ea1e86234c9513628910a7419a3c8a6500e8ce18149b8f3a85"
+    },
+    "bit-vec-0.9.1": {
+      "LICENSE-APACHE": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+      "LICENSE-MIT": "f51ac2c59a222f7476ce507ca879960e2b64ea64bb2786eefdbeb7b0b538d1b7"
+    },
+    "bitflags-2.13.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "block-buffer-0.10.4": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "d5c22aa3118d240e877ad41c5d9fa232f9c77d757d4aac0c2f943afc0a95e0ef"
+    },
+    "block-buffer-0.12.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "98181e7249d0c01737645ec982499ce99a0f07eb8f7d625b8840d799d10dbc01"
+    },
+    "bytes-1.12.1": {
+      "LICENSE": "45f522cacecb1023856e46df79ca625dfc550c94910078bd8aec6e02880b3d42"
+    },
+    "cc-1.8.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "ccm-0.5.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "904801faf3f1850328af8e1aa1047b9190cc22ed40df5c87f2d93d17f847ef67"
+    },
+    "cfg-if-1.0.5": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "chacha20-0.10.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+    },
+    "chacha20-0.9.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b6f6f01b03ee7e93c0ae96d62ed39527e98a120fb951afc9de456a741ef3f204"
+    },
+    "chacha20poly1305-0.10.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "3c0dfa33fd2e6976038555b52095699452653b1fcabe113074f14e0848a6b11e"
+    },
+    "cipher-0.4.4": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "5c7bd92d1f096f12203dc1b601e3cb17484fa1b023e30b6b8edcc80e416237ec"
+    },
+    "cmake-0.1.58": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "combine-4.6.8": {
+      "LICENSE": "9bbc1b3dc4674a9ebb12c2a62f54fe3c08672539717f8d05828f684b6cc419a3"
+    },
+    "const-oid-0.10.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+    },
+    "const-oid-0.9.6": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "bada9e7ed8dc00d63502053c455d7c8d7575dfb7e8277a2a832531844d900682"
+    },
+    "cookie-factory-0.3.3": {
+      "upstream/LICENSES/MIT.txt": "d09216dc1ea5f273997667935a8d6514d80f00b89fb6954ecc3a43e0a6e360de"
+    },
+    "cpufeatures-0.2.17": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "ae9baa7beea910273c2f384c2a6b721fb7bd02bda3436074a1072e4ee689f985"
+    },
+    "cpufeatures-0.3.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+    },
+    "crc-3.4.0": {
+      "LICENSE-APACHE": "470355a7eed93fcc4281ec2e0f82ca3b94e7af1e4d83629f91de8cfac34d750e",
+      "LICENSE-MIT": "3488679340a49ecc34d342c4009d2dabf76f4a21f12aec2ca99b15805d656544"
+    },
+    "crc-catalog-2.5.0": {
+      "LICENSES/Apache-2.0.txt": "d3cdb764b98283ee7c3a3cea8d374e2a2957322374378d1f3263f4d512741fc3",
+      "LICENSES/MIT.txt": "5ef8fcfb6cccec8fcae043c834099a60c8b7406408db576e026d2b7e67dc5cf5"
+    },
+    "critical-section-1.2.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "fee6bdac4b917351332567b9fd5013c2ef3c847dd113fd6216cf28e96637a157"
+    },
+    "crypto-bigint-0.5.5": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "90c503b61dee04e1449c323ec34c229dfb68d7adcb96c7e140ee55f70fce2d8e"
+    },
+    "crypto-common-0.1.7": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897"
+    },
+    "crypto-common-0.2.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "d2e7ec5355c96eeade56b09187ceb48a6a30299da3ce7531a66d3d11405ab963"
+    },
+    "ctr-0.9.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "63af4bea227c94d021e99427f6ca3a4b8efddadcca93ab6130f708cf6138cf68"
+    },
+    "curve25519-dalek-4.1.3": {
+      "LICENSE": "cca0bd3c4fcdba74145ef9d49c62337e2c9fbf9368288f11d0547f1b0273219f"
+    },
+    "data-encoding-2.11.1": {
+      "LICENSE": "b68ad1a3367b825447089e1f8d6829b97f47a89eb78d2f4ebaef4672f5606186"
+    },
+    "der-0.7.10": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "ad64fcb9589f162720f3cc5010ad76ca6ad3764e11861f9192c489df176bb71d"
+    },
+    "der-parser-10.0.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "der_derive-0.7.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "bada9e7ed8dc00d63502053c455d7c8d7575dfb7e8277a2a832531844d900682"
+    },
+    "deranged-0.5.9": {
+      "LICENSE-Apache": "edd65bdd88957a205c47d53fa499eed8865a70320f0f03f6391668cb304ea376",
+      "LICENSE-MIT": "231c837c45eb53f108fb48929e488965bc4fcc14e9ea21d35f50e6b99d98685b"
+    },
+    "digest-0.10.7": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    "digest-0.11.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "af59cea35d7f5e2777a713b8d155d65efa2c339eb43f3c14e868c6ac8506edad"
+    },
+    "digest_auth-0.3.1": {
+      "LICENSE.txt": "29e5830e519e7884608e2159451a636396855307529eca0e0b89965d034e363b"
+    },
+    "dimpl-0.7.5": {
+      "LICENSE-APACHE.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "displaydoc-0.2.7": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "dunce-1.0.5": {
+      "LICENSE": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+    },
+    "ecdsa-0.16.9": {
+      "LICENSE-APACHE": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+      "LICENSE-MIT": "bdebaf9156a298f8fdab56dd26cb5144673de522d80f4c0d88e0039145f147f9"
+    },
+    "ed25519-2.2.3": {
+      "LICENSE-APACHE": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+      "LICENSE-MIT": "b3470648aff02beb36d7a53240fc9260ed80ed93bd43bace6b67d7ef7336ee33"
+    },
+    "ed25519-dalek-2.2.0": {
+      "LICENSE": "7a313964a6e050794d2ad57f4863c11f6bbe055c0ae6ce2cf3b9fc45150bada3"
+    },
+    "elliptic-curve-0.13.8": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "d27687b51f2874822c1530976b7e837eac4f308d94bf3dd42047011b7d437b47"
+    },
+    "endi-1.1.1": {
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "enumflags2-0.7.12": {
+      "LICENSE-APACHE": "41ba8a366e4129d0b7551f8b98211f59635b2e30c0a3c7845e828e2a7ce42064",
+      "LICENSE-MIT": "2e3edd2716fb15616e867bd53f724f0906732242e9ae76bb1faad1d88f7eeebd"
+    },
+    "enumflags2_derive-0.7.12": {
+      "LICENSE-APACHE": "68d7c3ae5b131ec533fb33a9fd63753eb82fac77d7597bb5058a5af07adf9f06",
+      "LICENSE-MIT": "d13669f0eaff9b7015bff0d8637297213b53d9f239826636c07a15633acf7052"
+    },
+    "equivalent-1.0.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "7365cc8878a1d7ce155a58c4ca09c3d7a6be413efa5334a80ea842912b669349"
+    },
+    "errno-0.3.14": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "8764a597675778ddfd4e25f81b08a05dbcf089ac05662df7613fe67f150e3aa2"
+    },
+    "event-listener-5.4.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "event-listener-strategy-0.5.4": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "fallible-iterator-0.3.0": {
+      "LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "LICENSE-MIT": "0816e154b159ba255c563f7c8c7df5bbb8cc5fc96f5ab8cf9f4743b4f41fe7eb"
+    },
+    "fallible-streaming-iterator-0.1.9": {
+      "LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "LICENSE-MIT": "8dcec5569a9be5b0e086c80faed6f1aefa670af0ec29cecc2f714303096887e0"
+    },
+    "fastrand-2.5.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "ff-0.13.1": {
+      "LICENSE-APACHE": "3708458dee7f359ac6c9c5558023ed481be87e5372c43ebd7f2ca7ad23c12026",
+      "LICENSE-MIT": "8d0c1d1d4b2bebf5b9211f0e883d5a482b7808f3ed31320da14ddee95811f4ef"
+    },
+    "find-crate-0.6.3": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "find-msvc-tools-0.1.14": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "flagset-0.4.7": {
+      "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+    },
+    "fluent-0.16.1": {
+      "LICENSE-APACHE": "5db2b182453ff32ed40f7da63589c9667a3f8bd8b16b1471b152caae56f77e45",
+      "LICENSE-MIT": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+    },
+    "fluent-bundle-0.15.3": {
+      "LICENSE-APACHE": "5db2b182453ff32ed40f7da63589c9667a3f8bd8b16b1471b152caae56f77e45",
+      "LICENSE-MIT": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+    },
+    "fluent-langneg-0.13.1": {
+      "upstream/LICENSE-APACHE": "b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1",
+      "upstream/LICENSE-MIT": "016fcc02048817d628b04b140c54db290fd9d29a5e8a55b77871194e810716ac"
+    },
+    "fluent-syntax-0.11.1": {
+      "LICENSE-APACHE": "5db2b182453ff32ed40f7da63589c9667a3f8bd8b16b1471b152caae56f77e45",
+      "LICENSE-MIT": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+    },
+    "foldhash-0.2.0": {
+      "LICENSE": "b1181a40b2a7b25cf66fd01481713bc1005df082c53ef73e851e55071b102744"
+    },
+    "form_urlencoded-1.2.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "20c7855c364d57ea4c97889a5e8d98470a9952dade37bd9248b9a54431670e5e"
+    },
+    "fs2-0.4.3": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "7b63ecd5f1902af1b63729947373683c32745c16a10e8e6292e2e2dcd7e90ae0"
+    },
+    "fs_extra-1.3.0": {
+      "LICENSE": "251ea8ccb1205ce5fa847d6e264d6b6753af62de2cecf2fd9abc0eb02c7c83fc"
+    },
+    "futures-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-channel-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-core-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-executor-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-io-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-lite-2.6.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE-THIRD-PARTY": "6226d0632e2e1a80c23597e964da9812ae193c535fe058154afb034e94167aa5"
+    },
+    "futures-macro-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-sink-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-task-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "futures-util-0.3.34": {
+      "LICENSE-APACHE": "275c491d6d1160553c32fd6127061d7f9606c3ea25abfad6ca3f6ed088785427",
+      "LICENSE-MIT": "6652c868f35dfe5e8ef636810a4e576b9d663f3a17fb0f5613ad73583e1b88fd"
+    },
+    "generic-array-0.14.7": {
+      "LICENSE": "c09aae9d3c77b531f56351a9947bc7446511d6b025b3255312d3e3442a9a7583"
+    },
+    "getrandom-0.2.17": {
+      "LICENSE-APACHE": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "LICENSE-MIT": "42fa16951ce7f24b5a467a40e5b449a1d41e662f97ca779864f053f39e097737"
+    },
+    "getrandom-0.3.4": {
+      "LICENSE-APACHE": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "LICENSE-MIT": "29e9fe5074bd27e0e5d5d110394fbbcd841baee2651a3c4b4560a632702cede4"
+    },
+    "getrandom-0.4.3": {
+      "LICENSE-APACHE": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "LICENSE-MIT": "523a42c25d245dde9c015f882cec7f4555aad883382a6cf19b4b7d9b2cd5419b"
+    },
+    "ghash-0.5.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "c0fabcc308b450cb6fe62c9f56fae6abbeb9768eb80d992484c857d744846c2e"
+    },
+    "group-0.13.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "hashbrown-0.17.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "ff8f68cb076caf8cefe7a6430d4ac086ce6af2ca8ce2c4e5a2004d4552ef52a2"
+    },
+    "hashlink-0.12.2": {
+      "LICENSE-APACHE": "c144680885b29e4719e2a51f0aab5439a1e02d980692b5aaf086cae12727f28b",
+      "LICENSE-MIT": "e915669a595b11a200873df8286561881b0e04932f6412a585db6297ba0bc97c"
+    },
+    "hex-0.4.3": {
+      "LICENSE-APACHE": "c6596eb7be8581c18be736c846fb9173b69eccf6ef94c5135893ec56bd92ba08",
+      "LICENSE-MIT": "f7bdb3426d045cd50efd4953026e3eb5a83d0199f458a075602611b9344da5b9"
+    },
+    "hickory-proto-0.26.3": {
+      "LICENSE-APACHE": "6b9522191b8cb7126b2d214edd7f782d2ccd83c467e9c03b8af9e0bf903b49b4",
+      "LICENSE-MIT": "dc470946f0a127507a9e577a20da1eb19eae0abc383b2be1f786f6427944f06c"
+    },
+    "hkdf-0.12.4": {
+      "LICENSE-APACHE": "59013a5c8d3a19c26a457579105915a5d51bb0c09d579f8cdedf12e4203c3018",
+      "LICENSE-MIT": "d288f9c9b4590446ec18c22ead8f8b5a12a3d4025b68f62dc9015063eb9cca69"
+    },
+    "hmac-0.12.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "9e0dfd2dd4173a530e238cb6adb37aa78c34c6bc7444e0e10c1ab5d8881f63ba"
+    },
+    "http-1.5.0": {
+      "LICENSE-APACHE": "8bb1b50b0e5c9399ae33bd35fab2769010fa6c14e8860c729a52295d84896b7a",
+      "LICENSE-MIT": "dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff"
+    },
+    "http-body-1.1.0": {
+      "LICENSE": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+    },
+    "http-body-util-0.1.5": {
+      "LICENSE": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+    },
+    "httparse-1.10.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3"
+    },
+    "httpdate-1.0.3": {
+      "LICENSE-APACHE": "4d10fe5f3aa176b05b229a248866bad70b834c173f1252a814ff4748d8a13837",
+      "LICENSE-MIT": "934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc"
+    },
+    "hybrid-array-0.4.15": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "70c9d40f1f9545c3f133b8a67206e89da850f6468eed072281bb3701514114a9"
+    },
+    "hyper-1.12.0": {
+      "LICENSE": "2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89"
+    },
+    "hyper-util-0.1.21": {
+      "LICENSE": "9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1"
+    },
+    "i18n-config-0.4.8": {
+      "LICENSE.txt": "a1d2bd09632724b23c62b05e2fd0dc26c5c9d21b409594cf7da1a1aba555f802"
+    },
+    "i18n-embed-0.15.4": {
+      "LICENSE.txt": "a1d2bd09632724b23c62b05e2fd0dc26c5c9d21b409594cf7da1a1aba555f802"
+    },
+    "i18n-embed-fl-0.9.4": {
+      "LICENSE.txt": "a1d2bd09632724b23c62b05e2fd0dc26c5c9d21b409594cf7da1a1aba555f802"
+    },
+    "i18n-embed-impl-0.8.4": {
+      "LICENSE.txt": "a1d2bd09632724b23c62b05e2fd0dc26c5c9d21b409594cf7da1a1aba555f802"
+    },
+    "icu_collections-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_locale_core-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_normalizer-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_normalizer_data-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_properties-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_properties_data-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "icu_provider-2.4.0": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "idna-1.1.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    },
+    "idna_adapter-1.2.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "8b43ce8accd61e9d370b5ca9e9c4f953279b5c239926c62315b40e24df51b726"
+    },
+    "indexmap-2.14.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
+    },
+    "inout-0.1.4": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "304b898acad7f02e03d6d8832d682a3b43ee729ab5d3a069af5a36979083b6b4"
+    },
+    "intl-memoizer-0.5.3": {
+      "LICENSE-APACHE": "5db2b182453ff32ed40f7da63589c9667a3f8bd8b16b1471b152caae56f77e45",
+      "LICENSE-MIT": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+    },
+    "intl_pluralrules-7.0.2": {},
+    "io_tee-0.1.1": {},
+    "ipnet-2.12.2": {
+      "LICENSE-APACHE": "87d9feb9238c6bd8e0024fc4733b06cff036f89f36d93b7df1c8a0549bbb7a5b",
+      "LICENSE-MIT": "47dc9ff29128ddfb4d6a0435383c9f89120bc374dbcc1dd00b933a0b28aa7865"
+    },
+    "is-0.11.1": {
+      "upstream/LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "itoa-1.0.18": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "jobserver-0.1.35": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "lazy_static-1.5.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "libc-0.2.190": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "123a331b5dbf04c30097fa43b8f858bc85df671fe776de498d01f3d6b7c1f69e"
+    },
+    "libsqlite3-sys-0.38.2": {
+      "LICENSE": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f",
+      "sqlcipher/LICENSE": "ea4fcb309f14a22065e1ea45362d494d320012249ed865fe9c7c0946db754131"
+    },
+    "linux-raw-sys-0.12.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-Apache-2.0_WITH_LLVM-exception": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "litemap-0.8.3": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "lock_api-0.4.14": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    "log-0.4.34": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "matchit-0.8.4": {
+      "LICENSE": "de701d0618d694feb1af90f02181a1763d9b0bdeb70a3a592781e529077dba65",
+      "LICENSE.httprouter": "162ce11ad71338d0a0c6ebaf5c48af72c6ae237b468859d3656fe2d9ed3f3a85"
+    },
+    "md-5-0.10.6": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "memchr-2.8.3": {
+      "COPYING": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "LICENSE-MIT": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+      "UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    "mime-0.3.17": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "df9cfd06d8a44d9a671eadd39ffd97f166481da015a30f45dfd27886209c5922"
+    },
+    "mime_guess-2.0.5": {
+      "LICENSE": "816000f9c28f7005d931c77636eb79fa7020071eb0f6e6a995515dfccd3559cb"
+    },
+    "minimal-lexical-0.2.1": {
+      "LICENSE-APACHE": "8173d5c29b4f956d532781d2b86e4e30f83e6b7878dce18c919451d6ba707c90",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE.md": "dbe1fff0fb1314b6af94f161511406275cf01c5a32441fbf24528a57a051d599"
+    },
+    "mio-1.2.4": {
+      "LICENSE": "07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b"
+    },
+    "nom-7.1.3": {
+      "LICENSE": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0"
+    },
+    "nom-8.0.0": {
+      "LICENSE": "4dbda04344456f09a7a588140455413a9ac59b6b26a1ef7cdf9c800c012d87f0"
+    },
+    "num-bigint-0.4.8": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "num-conv-0.2.2": {
+      "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "e2e245f2b566d0bfafb0f6a04c16b82d710c4e6e7d799e39bb4ef6e541b85b98"
+    },
+    "num-integer-0.1.47": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "num-traits-0.2.19": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "oid-registry-0.8.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "once_cell-1.21.4": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "opaque-debug-0.3.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "f59f5a78193597e04fd932ee9af86254d14d08be5c9d0e003ab888feccce2161"
+    },
+    "opus-0.4.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6b3b465fa69075348ee5ffc9ba6afa93402743a4a942a463404fac25257bd3ed"
+    },
+    "opusic-sys-0.7.5": {
+      "LICENSE": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+      "opus/COPYING": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551"
+    },
+    "ordered-stream-0.2.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "p256-0.13.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d"
+    },
+    "p384-0.13.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "02168781a5b59970e3da1784d2eb69f432598a3757f283dbffdafd9d483a9113"
+    },
+    "parking-2.2.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE-THIRD-PARTY": "9a6d7a3c1b8edcc706c4b6c37f8dae9a77f02c7f9051df603f975db136b55419"
+    },
+    "parking_lot-0.12.5": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    "parking_lot_core-0.9.12": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    "pbkdf2-0.12.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "8ea5cea8ddecc46a64a004406414d25529fca7eb71cfd8c0cfe49c343bff79c5"
+    },
+    "pem-4.0.0": {
+      "LICENSE.md": "b7c76ff4466a3aeb6a7d903e81b651335e97d64ecb857e2ee9812a36c6fd1acf"
+    },
+    "pem-rfc7468-0.7.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "90c503b61dee04e1449c323ec34c229dfb68d7adcb96c7e140ee55f70fce2d8e"
+    },
+    "percent-encoding-2.3.2": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    },
+    "pin-project-1.1.13": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "pin-project-internal-1.1.13": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "pin-project-lite-0.2.17": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "pkcs8-0.10.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "ad64fcb9589f162720f3cc5010ad76ca6ad3764e11861f9192c489df176bb71d"
+    },
+    "pkg-config-0.3.34": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "poly1305-0.8.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "6d99fffea918d1f7dfe567029c7bd21d6fcaf310ad28c44e6511a0e1f68c79ea"
+    },
+    "polyval-0.6.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "a291b6910744d262a9e953c3b5868d74510e20161359f649a11e1791fde84fcd"
+    },
+    "portable-atomic-1.15.0": {
+      "LICENSE-APACHE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "potential_utf-0.1.6": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "powerfmt-0.2.1": {
+      "LICENSE-Apache": "155420c6403d4e0fca34105e3c03fdd6939b64c393c7ec6f95f5b72c5474eab0",
+      "LICENSE-MIT": "070dbc7dda03a29296f2d58bdb9b7331af90f2abc9f31df22875d1eabaf29852"
+    },
+    "ppv-lite86-0.2.21": {
+      "LICENSE-APACHE": "0218327e7a480793ffdd4eb792379a9709e5c135c7ba267f709d6f6d4d70af0a",
+      "LICENSE-MIT": "4cada0bd02ea3692eee6f16400d86c6508bbd3bafb2b65fed0419f36d4f83e8f"
+    },
+    "primeorder-0.13.6": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "233b95ccbf90dc67e32f3e8995c489f6312d9191ebd141a931c3b684f1e3be6d"
+    },
+    "proc-macro-crate-3.5.0": {
+      "LICENSE-APACHE": "8ada45cd9f843acf64e4722ae262c622a2b3b3007c7310ef36ac1061a30f6adb",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "proc-macro-error-attr2-2.0.0": {
+      "LICENSE-APACHE": "6fd0f3522047150ca7c1939f02bc4a15662a4741a89bc03ae784eefa18caa299",
+      "LICENSE-MIT": "544b3aed1fd723d0cadea567affdcfe0431e43e18d997a718f9d67256b814fde"
+    },
+    "proc-macro-error2-2.0.1": {
+      "LICENSE-APACHE": "4665f973ccb9393807a7fb1264add6b3513d19abc6b357e4cb52c6fe59cc6a3b",
+      "LICENSE-MIT": "544b3aed1fd723d0cadea567affdcfe0431e43e18d997a718f9d67256b814fde"
+    },
+    "proc-macro2-1.0.107": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "quote-1.0.47": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "rand-0.10.3": {
+      "LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand-0.8.8": {
+      "LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand-0.9.5": {
+      "LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand_chacha-0.3.1": {
+      "LICENSE-APACHE": "aaff376532ea30a0cd5330b9502ad4a4c8bf769c539c87ffe78819d188a18ebf",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand_chacha-0.9.0": {
+      "LICENSE-APACHE": "35242e7a83f69875e6edeff02291e688c97caafe2f8902e4e19b49d3e78b4cab",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand_core-0.10.1": {
+      "LICENSE-APACHE": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51",
+      "LICENSE-MIT": "8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0"
+    },
+    "rand_core-0.6.4": {
+      "LICENSE-APACHE": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rand_core-0.9.5": {
+      "LICENSE-APACHE": "6df43f6f4b5d4587f3d8d71e45532c688fd168afa5fe89d571cb32fa09c4ef51",
+      "LICENSE-MIT": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+    },
+    "rcgen-0.14.10": {
+      "LICENSE": "debe6fed7ac143217c7f533759c54b14f18cd01d5fe195c51d83c2ae2d136cb4"
+    },
+    "regex-lite-0.1.9": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+    },
+    "rfc6979-0.4.0": {
+      "LICENSE-APACHE": "78779d420019e6b4630376af8e86b6b335ee8a2f89ede6e0411e0469a326aaa4",
+      "LICENSE-MIT": "bdebaf9156a298f8fdab56dd26cb5144673de522d80f4c0d88e0039145f147f9"
+    },
+    "ring-0.17.14": {
+      "LICENSE": "b3d734001a94efff3579978d953391aa7115f877657d25eb54037a43875d078a",
+      "LICENSE-BoringSSL": "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d",
+      "LICENSE-other-bits": "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f",
+      "src/polyfill/once_cell/LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "src/polyfill/once_cell/LICENSE-MIT": "6ee2ed6c77710de911761acd5fc1ad1da00f476beb1a7ef27e78c2d1858deafc",
+      "third_party/fiat/LICENSE": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
+    },
+    "rusqlite-0.40.2": {
+      "LICENSE": "c10c1f27337546471e5f7e4e97fdd398b35b9d4e126115dcd22de8d8e65abf6f"
+    },
+    "rust-embed-8.13.0": {
+      "LICENSE": "d517148a36db1081efe894d3534c5c3d2694d1fea434f8b0c5a5871016374495"
+    },
+    "rust-embed-impl-8.13.0": {
+      "LICENSE": "d517148a36db1081efe894d3534c5c3d2694d1fea434f8b0c5a5871016374495"
+    },
+    "rust-embed-utils-8.13.0": {
+      "LICENSE": "d517148a36db1081efe894d3534c5c3d2694d1fea434f8b0c5a5871016374495"
+    },
+    "rustc-hash-1.1.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "rustc-hash-2.1.3": {
+      "LICENSE-APACHE": "95bd3988beee069fa2848f648dab43cc6e0b2add2ad6bcb17360caf749802bcc",
+      "LICENSE-MIT": "30fefc3a7d6a0041541858293bcbea2dde4caa4c0a5802f996a7f7e8c0085652"
+    },
+    "rustc_version-0.4.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "c9a75f18b9ab2927829a208fc6aa2cf4e63b8420887ba29cdb265d6619ae82d5"
+    },
+    "rusticata-macros-4.1.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "rustix-1.1.5": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-Apache-2.0_WITH_LLVM-exception": "268872b9816f90fd8e85db5a28d33f8150ebb8dd016653fb39ef1f94f2686bc5",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "rustls-0.23.46": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-ISC": "7cfafc877eccc46c0e346ccbaa5c51bb6b894d2b818e617d970211e232785ad4",
+      "LICENSE-MIT": "709e3175b4212f7b13aa93971c9f62ff8c69ec45ad8c6532a7e0c41d7a7d6f8c"
+    },
+    "rustls-pki-types-1.15.1": {
+      "LICENSE-APACHE": "45fd05c4865e7c350b98ad7ac50e1b15462d49af4a91e9b0c9dd933dc9a69742",
+      "LICENSE-MIT": "9117d922e667125508dde62b02c1f57ed22f5ad21eb536aa2e2d99e1c796e639"
+    },
+    "rustls-webpki-0.103.16": {
+      "LICENSE": "5b698ca13897be3afdb7174256fa1574f8c6892b8bea1a66dd6469d3fe27885a"
+    },
+    "rustversion-1.0.23": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "salsa20-0.10.2": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "5f48cbaa21c857be3080d8e7bca0f55633a09c5fb7ba1ab3aa1360345a2bf525"
+    },
+    "same-file-1.0.6": {
+      "COPYING": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "LICENSE-MIT": "cb3c929a05e6cbc9de9ab06a4c57eeb60ca8c724bef6c138c87d3a577e27aa14",
+      "UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    "scopeguard-1.2.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "fb77f0a9c53e473abe5103c8632ef9f0f2874d4fb3f17cb2d8c661aab9cee9d7"
+    },
+    "scrypt-0.11.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "c995204cc6bad2ed67dd41f7d89bb9f1a9d48e0edd745732b30640d7912089a4"
+    },
+    "sctp-proto-0.10.6": {
+      "LICENSE-APACHE": "814d11eba59f964bca7e74ef94f0d1eff1d5f322f895fb9b5d7e06f77debf3b2",
+      "LICENSE-MIT": "7a6631daa22a9f1772e4a474ede9c3374a6c7a89b61c8b5973f7fd5ccd5cee8c"
+    },
+    "sec1-0.7.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "4a883ecc3bb1010faed542bf63d53e530fea5e5e12cf676aed588784298ba929"
+    },
+    "secrecy-0.10.3": {
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "1264c45618bccf48df48b9e9beefdc704dc094ddedccf5ddef0243a031b9e114"
+    },
+    "self_cell-0.10.3": {
+      "LICENSE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"
+    },
+    "self_cell-1.3.0": {
+      "LICENSE-APACHE": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+      "LICENSE-GPLv2": "f9c375a1be4a41f7b70301dd83c91cb89e41567478859b77eef375a52d782505"
+    },
+    "semver-1.0.28": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde-1.0.229": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde_core-1.0.229": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde_derive-1.0.229": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde_json-1.0.154": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde_path_to_error-0.1.20": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "serde_repr-0.1.21": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "sha1-0.10.7": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "sha2-0.10.9": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b4eb00df6e2a4d22518fcaa6a2b4646f249b3a3c9814509b22bd2091f1392ff1"
+    },
+    "sha2-0.11.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "831e0f43ad0bf014c1c4fec5767aae470434c1d66d6e671be2d823e729063e25"
+    },
+    "shlex-2.0.1": {
+      "LICENSE-APACHE": "553fffcd9b1cb158bc3e9edc35da85ca5c3b3d7d2e61c883ebcfa8a65814b583",
+      "LICENSE-MIT": "4455bf75a91154108304cb283e0fea9948c14f13e20d60887cf2552449dea3b1"
+    },
+    "signal-hook-registry-1.4.8": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "503558bfefe66ca15e4e3f7955b3cb0ec87fd52f29bf24b336af7bd00e946d5c"
+    },
+    "signature-2.2.0": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "b3470648aff02beb36d7a53240fc9260ed80ed93bd43bace6b67d7ef7336ee33"
+    },
+    "slab-0.4.12": {
+      "LICENSE": "8ce0830173fdac609dfb4ea603fdc002c2f4af0dc9b1a005653f5da9cf534b18"
+    },
+    "smallvec-1.16.3": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "0b28172679e0009b655da42797c03fd163a3379d5cfa67ba1f1655e974a2a1a9"
+    },
+    "snow-0.10.0": {
+      "LICENSE-APACHE": "25a9014ab0838dec94e22f7598e115e9e55b8360044ef6e30dcda5679d268275",
+      "LICENSE-MIT": "dd6a6177e441f98b36c8e0e92e399a90e94fe09c3fed92d8bf21fe00a840a6ed"
+    },
+    "socket2-0.6.5": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "spki-0.7.3": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "c995204cc6bad2ed67dd41f7d89bb9f1a9d48e0edd745732b30640d7912089a4"
+    },
+    "stable_deref_trait-1.2.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "5e05b024f653a5ce199e77cbbbd42fb5553562ec714b819421ed0c3e552a75d7"
+    },
+    "str0m-0.24.1": {
+      "LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b",
+      "src/packet/LICENSE-APACHE.txt": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2"
+    },
+    "str0m-proto-0.7.0": {
+      "upstream/LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "str0m-rust-crypto-0.6.0": {
+      "upstream/LICENSE-MIT.txt": "5b460f37be48ac4cf2181596181cc6cae432fc2caae05944873f380730829a4b"
+    },
+    "strsim-0.11.1": {
+      "LICENSE": "1e697ce8d21401fbf1bddd9b5c3fd4c4c79ae1e3bdf51f81761c85e11d5a89cd"
+    },
+    "subtle-2.6.1": {
+      "LICENSE": "d1fc1bc0d155df60b2e7705b6b2ae02a05c96f948e1cec6e2fb86360b09f346b"
+    },
+    "syn-2.0.119": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "syn-3.0.9": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "sync_wrapper-1.0.2": {
+      "LICENSE": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594"
+    },
+    "synstructure-0.13.2": {
+      "LICENSE": "219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59"
+    },
+    "synstructure-0.14.0": {
+      "LICENSE": "219920e865eee70b7dcfc948a86b099e7f4fe2de01bcca2ca9a20c0a033f2b59"
+    },
+    "tempfile-3.27.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "8b427f5bc501764575e52ba4f9d95673cf8f6d80a86d0d06599852e1a9a20a36"
+    },
+    "thiserror-1.0.69": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "thiserror-2.0.21": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "thiserror-impl-1.0.69": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "thiserror-impl-2.0.21": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "time-0.3.55": {
+      "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
+    },
+    "time-core-0.1.9": {
+      "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
+    },
+    "time-macros-0.2.32": {
+      "LICENSE-Apache": "0d542e0c8804e39aa7f37eb00da5a762149dc682d7829451287e11b938e94594",
+      "LICENSE-MIT": "2537228d9a1b44a5dc595241349cae7090b326c8de165aaf89bfddef4a00d0fc"
+    },
+    "tinystr-0.8.5": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "tinyvec-1.13.3": {
+      "LICENSE-APACHE.md": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT.md": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc",
+      "LICENSE-ZLIB.md": "84b34dd7608f7fb9b17bd588a6bf392bf7de504e2716f024a77d89f1b145a151"
+    },
+    "tokio-1.53.2": {
+      "LICENSE": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
+    },
+    "tokio-1.53.3": {
+      "LICENSE": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
+    },
+    "tokio-macros-2.7.2": {
+      "LICENSE": "0b83dc40cba89b9922bb84b0a9c7d2768ce37c1d7e138b7424fd4549915778c9"
+    },
+    "tokio-rustls-0.26.6": {
+      "LICENSE-APACHE": "cc117d90b498b32b11a886f279b359da16a73c3b01efbb2f5cc004b20262334e",
+      "LICENSE-MIT": "e20fa2b8e0a2565f24a792b94b4bf4b6c2b9d36f781d8a9516e218a036e6677a"
+    },
+    "toml-0.5.11": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+    },
+    "toml_datetime-1.1.2+spec-1.1.0": {
+      "LICENSE-APACHE": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+      "LICENSE-MIT": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
+    },
+    "toml_edit-0.25.17+spec-1.1.0": {
+      "LICENSE-APACHE": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+      "LICENSE-MIT": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
+    },
+    "toml_parser-1.1.5+spec-1.1.0": {
+      "LICENSE-APACHE": "249fdb6694467dd615b259f7ddde07be3f8ae5a72cecebb0e24f6629af4215fe",
+      "LICENSE-MIT": "6efb0476a1cc085077ed49357026d8c173bf33017278ef440f222fb9cbcb66e6"
+    },
+    "tower-0.5.3": {
+      "LICENSE": "4249c8e6c5ebb85f97c77e6457c6fafc1066406eb8f1ef61e796fbdc5ff18482"
+    },
+    "tower-layer-0.3.3": {
+      "LICENSE": "4249c8e6c5ebb85f97c77e6457c6fafc1066406eb8f1ef61e796fbdc5ff18482"
+    },
+    "tower-service-0.3.3": {
+      "LICENSE": "4249c8e6c5ebb85f97c77e6457c6fafc1066406eb8f1ef61e796fbdc5ff18482"
+    },
+    "tracing-0.1.44": {
+      "LICENSE": "898b1ae9821e98daf8964c8d6c7f61641f5f5aa78ad500020771c0939ee0dea1"
+    },
+    "tracing-attributes-0.1.31": {
+      "LICENSE": "898b1ae9821e98daf8964c8d6c7f61641f5f5aa78ad500020771c0939ee0dea1"
+    },
+    "tracing-core-0.1.36": {
+      "LICENSE": "898b1ae9821e98daf8964c8d6c7f61641f5f5aa78ad500020771c0939ee0dea1",
+      "src/spin/LICENSE": "58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79"
+    },
+    "try-lock-0.2.5": {
+      "LICENSE": "c816a0749cdc6bf062a5111c159723de51b2bfac66a1dac2655abd9e6b1583eb"
+    },
+    "type-map-0.5.1": {
+      "LICENSE-APACHE": "f70ebc7cddd5befd46ce2aa9a8782deb7b59ac9fd55e8c0e10647d1ac66cecd1",
+      "LICENSE-MIT": "b47fb719a40d9ef9c8e3be525c41ce129c46d613cfc96a91bddd7c19dcebf7a1"
+    },
+    "typenum-1.20.1": {
+      "LICENSE": "db11fec9946737df39ca3898d9cd8c10ec6f6c3a884a6802b0ad0b81b4e8f23a",
+      "LICENSE-APACHE": "516b24e051bf5630880ebbd55c40a25ce9552ebaf8970a53e8976eb70e522406",
+      "LICENSE-MIT": "a825bd853ab71619a4923d7b4311221427848070ff44d990da39b0b274c1683f"
+    },
+    "unic-langid-0.9.6": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "unic-langid-impl-0.9.6": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "unicase-2.10.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "4f6bd11a0f17fe5b085ace1daaedb7b002a08316850dd9577c246c6a68a68e8c"
+    },
+    "unicode-ident-1.0.27": {
+      "LICENSE-APACHE": "62c7a1e35f56406896d7aa7ca52d0cc0d272ac022b5d2796e7d6905db8a3636a",
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3",
+      "LICENSE-UNICODE": "f7db81051789b729fea528a63ec4c938fdcb93d9d61d97dc8cc2e9df6d47f2a1"
+    },
+    "universal-hash-0.5.1": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "6b50510a0400c72172355cc5d2ba0f2c5c2eb33149b8f96539dc345fdc484920"
+    },
+    "untrusted-0.7.1": {
+      "LICENSE.txt": "7abd9b6960dcf7d4d0a48606a5b71bfe37d472db68d70637f3a58a56785f1621"
+    },
+    "untrusted-0.9.0": {
+      "LICENSE.txt": "7abd9b6960dcf7d4d0a48606a5b71bfe37d472db68d70637f3a58a56785f1621"
+    },
+    "url-2.5.8": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "b38f11f6096706e6de553dabe2a7ed142d59b6fa8c97e290c67496154745cdd5"
+    },
+    "utf8_iter-1.0.4": {
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "3fa4ca83dcc9237839b1bdeb2e6d16bdfb5ec0c5ce42b24694d8bbf0dcbef72c"
+    },
+    "uuid-1.28.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "436bc5a105d8e57dcd8778730f3754f7bf39c14d2f530e4cde4bd2d17a83ec3d"
+    },
+    "vcpkg-0.2.15": {
+      "LICENSE-APACHE": "60c93a31f490375aadf64098b75f10715010379541021e00261045d7800611d3",
+      "LICENSE-MIT": "016d20f335060a70e79d9fcf8dfaa6201114d65d592211f4bdfb8ae9ca2bc1dc"
+    },
+    "version_check-0.9.5": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "b7e650f3fce5c53249d1cdc608b54df156a97edd636cf9d23498d0cfe7aec63e"
+    },
+    "walkdir-2.5.0": {
+      "COPYING": "01c266bced4a434da0051174d6bee16a4c82cf634e2679b6155d40d75012390f",
+      "LICENSE-MIT": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f",
+      "UNLICENSE": "7e12e5df4bae12cb21581ba157ced20e1986a0508dd10d0e8a4ab9a4cf94e85c"
+    },
+    "want-0.3.2": {
+      "LICENSE": "a65f5d0a945d267751344c95665945b90c030ea107faf5c85d518929886187da"
+    },
+    "winnow-1.0.4": {
+      "LICENSE-MIT": "cb5aedb296c5246d1f22e9099f925a65146f9f0d6b4eebba97fd27a6cdbbab2d"
+    },
+    "writeable-0.6.4": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "x25519-dalek-2.0.1": {
+      "LICENSE": "bebc725b8cb1ba1ed1798cb505cf31bf9bce4cbe942baf358b642666ba8186bd"
+    },
+    "x509-cert-0.2.5": {
+      "LICENSE-APACHE": "a9040321c3712d8fd0b09cf52b17445de04a23a10165049ae187cd39e5c86be5",
+      "LICENSE-MIT": "90c503b61dee04e1449c323ec34c229dfb68d7adcb96c7e140ee55f70fce2d8e"
+    },
+    "x509-parser-0.18.1": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "a5c61b93b6ee1d104af9920cf020ff3c7efe818e31fe562c72261847a728f513"
+    },
+    "yasna-0.6.0": {
+      "LICENSE-APACHE": "a60eea817514531668d7e00765731449fe14d059d3249e0bc93b36de45f759f2",
+      "LICENSE-MIT": "2a7df90e60fd5512b8bca35d3ce90e068f21c52d962855053fd1d9e2e7ca0f16"
+    },
+    "yoke-0.8.4": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "yoke-derive-0.8.4": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zbus-5.19.0": {
+      "LICENSE": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+    },
+    "zbus_macros-5.19.0": {
+      "LICENSE": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+    },
+    "zbus_names-4.3.4": {
+      "LICENSE": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+    },
+    "zcheapstr-1.1.0": {
+      "LICENSE": "59871bb1612f8a0569655c10b995636827eceab42c6578cebdc45ad2922e0142"
+    },
+    "zerocopy-0.8.62": {
+      "LICENSE-APACHE": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+      "LICENSE-BSD": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+      "LICENSE-MIT": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    },
+    "zerocopy-0.8.63": {
+      "LICENSE-APACHE": "9d185ac6703c4b0453974c0d85e9eee43e6941009296bb1f5eb0b54e2329e9f3",
+      "LICENSE-BSD": "83c1763356e822adde0a2cae748d938a73fdc263849ccff6b27776dff213bd32",
+      "LICENSE-MIT": "1a2f5c12ddc934d58956aa5dbdd3255fe55fd957633ab7d0d39e4f0daa73f7df"
+    },
+    "zerofrom-0.1.8": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zerofrom-derive-0.1.8": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zeroize-1.9.1": {
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "8c7516d4b27b1e495be5e38b612298b63de48d05f49cdac94f70f3cd70f8864b"
+    },
+    "zeroize_derive-1.5.0": {
+      "LICENSE-APACHE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "LICENSE-MIT": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+    },
+    "zerotrie-0.2.5": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zerovec-0.11.9": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zerovec-derive-0.11.7": {
+      "LICENSE": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+    },
+    "zmij-1.0.23": {
+      "LICENSE-MIT": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    },
+    "zvariant-5.15.0": {
+      "LICENSE": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+    },
+    "zvariant_derive-5.15.0": {
+      "LICENSE": "260e4ff3fc493695880c90774283eb1e3d018f898fabe655bbd52dd2cbd2fcad"
+    },
+    "zvariant_utils-4.2.0": {
+      "LICENSE": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+    }
+  },
+  "schema": 1,
+  "scope": "ARM default inventory plus observed ELF NEEDED and Go build info, not a release clearance",
+  "sources": {
+    "Cargo.lock": "cef7b30424a0b94a1ad77b0130e7a5c8d784f7dc024a93a9b30f24681add33cc",
+    "LICENSE": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0",
+    "docs/nkn/managed-programs-NOTICES.txt": "655533f3569189d93d21cab1980f6337d5cd02f50f40c5e040ff7440f07e9286",
+    "licenses/Opus-COPYING.txt": "01e1167d54a096d123cf6dfbbeb19587278845c6481d2d66d545669846079551",
+    "native/audio-alsa/Cargo.lock": "37cd409a7df40c7f21e832af24ad8371ace6529bea4380b62b4f0f1124b8688e",
+    "tools/go.mod": "d68967acaecbdae2d649ee1e5aef07f5b9d4be2a5087a4305b78fd48e919cbff",
+    "tools/go.sum": "4fb77d734ff2a7d03d7855a5e7050ece6cc4f52f50f8401b18537540c58f5811",
+    "tools/nas-adapter/go.mod": "95c5f399f546d481672680da1e4680b260ba32208f9114f34046a3ce45217c53",
+    "tools/nkn-engine/go.mod": "c81954c4db9f8b101744bf4f59ff92bffa6374c5b69f018ae7cab42ccda7f25c",
+    "tools/nkn-usage-checkin/go.mod": "c3c001c2ffcf521dbe6a041f1095435bd102a009e9b63816ee2d34427fd7686c",
+    "tools/nkn-usage-checkin/go.sum": "4fb77d734ff2a7d03d7855a5e7050ece6cc4f52f50f8401b18537540c58f5811"
+  },
+  "usage_notice_sha256": "d4e34e8dbb46663bf7b5c8253b1fa7529f79de304b00fbfbd1c9eab1249b7512"
+}
