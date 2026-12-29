@@ -252,6 +252,20 @@ def check():
             assert first.request(url) == (200, path.read_bytes()), path.name
         print(f"PASS ARM64 HTTPS, homepage and {len(assets)} static assets")
         first.login(key, pin_a)
+        search = {"field": "body", "term": "车票"}
+        inbox = first.rpc("sms_search", token=first.token, query=search)
+        assert inbox["messages"] == [] and inbox["has_more"] is False
+        recent = first.rpc("calls_recent", token=first.token, limit=16)
+        assert recent["number_lookup_api"] is True and recent["calls"] == []
+        query = {"db_epoch": recent["cursor"]["db_epoch"],
+                 "records": [{"id": "00000000-0000-4000-8000-000000000001", "line": 1}]}
+        status, data = first.request("/api/v2", {
+            "protocol": 2, "id": "gone", "command": {"op": "call_numbers", "token": first.token, **query},
+        })
+        assert status == 200 and json.loads(data)["result"] == {"ok": False, "error": "records_changed"}
+        first.rpc("call_numbers", token="0"*64, denied=True, **query)
+        first.rpc("sms_search", token="0"*64, denied=True, query=search)
+        print("PASS ARM64 SMS search, call projection, missing record and rejected sessions")
         rev = first.read(EMPTY)
         first.save(rev, label, "saved")
         saved = first.read(label)
