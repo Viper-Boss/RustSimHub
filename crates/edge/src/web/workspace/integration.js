@@ -629,7 +629,11 @@ export class DeviceIntegration {
     this.nasPanel = new NasBridgePanel({ ...common, getDevicePin, ...nasJournal({
       ...storage, getDevicePin, getDb:() => this.api.db, getEpoch:() => this.viewEpoch, current:epoch => this.requireCurrent(epoch)
     }) });
-    this.nknPanel = new NknProductPanel({ ...common, root:$('nknControls'), ...nknJournal(storage) });
+    this.nknPanel = new NknProductPanel({
+      ...common, root:$('nknControls'), ...nknJournal(storage), workspace:true,
+      request:command => this.api.auth(command, command.op === 'nkn_status' ? 3000 : undefined),
+      copy:text => navigator.clipboard.writeText(text)
+    });
     const resetAccess = () => { this.nasPanel.reset(); this.nknPanel.reset(); this.participation.reset(); };
     window.addEventListener('pagehide', resetAccess);
     document.addEventListener('visibilitychange', () => { if (document.hidden) resetAccess(); });

@@ -110,6 +110,11 @@ fn nkn_scope(
     let admission = device.verify_membership(&member, &wire).unwrap();
     let scope = device.scope().unwrap();
     let token = auth.lock().unwrap().issue_nkn_token(&scope).unwrap();
+    let token = auth
+        .lock()
+        .unwrap()
+        .resolve_nkn_token(&scope, token.expose())
+        .unwrap();
     client
         .open_response(
             &device.seal_membership_reply(admission, b"bound").unwrap(),
@@ -120,12 +125,33 @@ fn nkn_scope(
 }
 
 #[cfg(feature = "nkn-session-candidate")]
+async fn run_media_job(
+    worker: &mut Worker,
+    operation: impl std::future::Future<Output = Result<Value>>,
+) -> Result<Value> {
+    let drive = async {
+        let job = worker.media_jobs.recv().await.unwrap();
+        worker.handle_media(job).await;
+    };
+    tokio::join!(operation, drive).0
+}
+
+#[cfg(feature = "nkn-session-candidate")]
 #[tokio::test]
 async fn nkn_media_uses_original_ticket_owner_and_actual_permit_with_immediate_source_fence() {
     let mut f = fixture(false).await;
     f.worker.media_enabled = true;
     let (source, membership, scope, token) = nkn_scope(&f.worker.auth, 72);
-    let (foreign_source, foreign_membership, foreign, _) = nkn_scope(&f.worker.auth, 73);
+    let (foreign_source, foreign_membership, foreign, denied) = nkn_scope(&f.worker.auth, 73);
+    let (_second_source, _second_membership, second, other_token) = nkn_scope(&f.worker.auth, 72);
+    let check = |t: &str| AuthCommand::CheckMediaPreflight { token: t.into() };
+    let first = f.worker.process(check(&token)).await.unwrap();
+    assert_eq!(first, f.worker.process(check(&token)).await.unwrap());
+    assert_ne!(first, f.worker.process(check(&other_token)).await.unwrap());
+    assert_ne!(first, f.worker.process(check(&f.first)).await.unwrap());
+    assert!(f.worker.process(check(&denied)).await.is_err());
+    assert!(first.get("ticket").is_none() && f.worker.media.owner.is_none());
+    assert_eq!(f.data.creates.load(Ordering::SeqCst), 0);
     let id = prepare(
         &mut f.worker,
         &token,
@@ -137,6 +163,14 @@ async fn nkn_media_uses_original_ticket_owner_and_actual_permit_with_immediate_s
     .await;
     let value = submit(&mut f.worker, &token, &id, None).await.unwrap();
     let lease: CallLease = serde_json::from_value(value["lease"].clone()).unwrap();
+    let check = |t: &str| AuthCommand::CheckMediaLease {
+        token: t.into(),
+        lease: lease.clone(),
+    };
+    let first = f.worker.process(check(&token)).await.unwrap();
+    assert_ne!(first, f.worker.process(check(&other_token)).await.unwrap());
+    assert_ne!(first, f.worker.process(check(&f.first)).await.unwrap());
+    assert!(f.worker.process(check(&denied)).await.is_err());
     let value = f
         .worker
         .process(AuthCommand::IssueMedia {
@@ -150,36 +184,24 @@ async fn nkn_media_uses_original_ticket_owner_and_actual_permit_with_immediate_s
         serde_json::from_value(value).unwrap();
     let connection = 1u64 << 63;
     let controller = f.controller.clone();
-    let wrong = controller.nkn_media(
-        connection,
-        crate::media_ipc::Action::Redeem {
-            ticket: credentials.ticket,
-            peer_key: credentials.peer_key,
-        },
-        foreign,
-        std::time::Instant::now() + Duration::from_secs(2),
-    );
-    let drive = async {
-        let job = f.worker.media_jobs.recv().await.unwrap();
-        f.worker.handle_media(job).await;
+    let redeem = || crate::media_ipc::Action::Redeem {
+        ticket: credentials.ticket,
+        peer_key: credentials.peer_key,
     };
-    let (result, ()) = tokio::join!(wrong, drive);
-    assert!(result.is_err());
-    let valid = controller.nkn_media(
-        connection,
-        crate::media_ipc::Action::Redeem {
-            ticket: credentials.ticket,
-            peer_key: credentials.peer_key,
-        },
-        scope.clone(),
-        std::time::Instant::now() + Duration::from_secs(2),
+    let deadline = || std::time::Instant::now() + Duration::from_secs(2);
+    // A different principal, another Noise session for the *same* principal
+    // and a local connection all possess the exact ticket and peer key.
+    for wrong in [foreign, second] {
+        let op = controller.nkn_media(connection, redeem(), wrong, deadline());
+        assert_eq!(run_media_job(&mut f.worker, op).await, Err("media_denied"));
+    }
+    let local = controller.media(1, redeem());
+    assert_eq!(
+        run_media_job(&mut f.worker, local).await,
+        Err("media_denied")
     );
-    let drive = async {
-        let job = f.worker.media_jobs.recv().await.unwrap();
-        f.worker.handle_media(job).await;
-    };
-    let (result, ()) = tokio::join!(valid, drive);
-    assert!(result.is_ok());
+    let valid = controller.nkn_media(connection, redeem(), scope.clone(), deadline());
+    run_media_job(&mut f.worker, valid).await.unwrap();
     let permit = f.worker.media.fixture_permit().unwrap();
     permit.check(f.worker.now()).unwrap();
     // Retiring the real Noise session makes the very same media Permit fail
@@ -192,15 +214,85 @@ async fn nkn_media_uses_original_ticket_owner_and_actual_permit_with_immediate_s
         scope,
         std::time::Instant::now() + Duration::from_secs(2),
     );
-    let drive = async {
-        let job = f.worker.media_jobs.recv().await.unwrap();
-        f.worker.handle_media(job).await;
-    };
-    let (result, ()) = tokio::join!(late, drive);
-    assert!(result.is_err());
+    assert!(run_media_job(&mut f.worker, late).await.is_err());
     drop((membership, foreign_source, foreign_membership));
     assert_eq!(f.data.creates.load(Ordering::SeqCst), 1);
     assert_eq!(f.data.starts.load(Ordering::SeqCst), 1);
+    f.server.close().await.unwrap();
+}
+
+#[cfg(feature = "nkn-session-candidate")]
+#[tokio::test]
+async fn nkn_cannot_redeem_local_ticket_and_auth_revocation_immediately_fences_remote_permit() {
+    let mut f = fixture(false).await;
+    f.worker.media_enabled = true;
+    let (_source, _membership, scope, token) = nkn_scope(&f.worker.auth, 72);
+    let id = prepare(
+        &mut f.worker,
+        &f.first,
+        "nkn-local-ticket",
+        CallAction::Dial,
+        None,
+        "10010",
+    )
+    .await;
+    let value = submit(&mut f.worker, &f.first, &id, None).await.unwrap();
+    let lease: CallLease = serde_json::from_value(value["lease"].clone()).unwrap();
+    let issue = |token: String| AuthCommand::IssueMedia {
+        token,
+        lease: lease.clone(),
+        peer_key: [8; 32],
+    };
+    let redeem = |value| {
+        let c: rustsimhub_media::protocol::Credentials = serde_json::from_value(value).unwrap();
+        crate::media_ipc::Action::Redeem {
+            ticket: c.ticket,
+            peer_key: c.peer_key,
+        }
+    };
+    let ctl = f.controller.clone();
+    let remote = |value| {
+        ctl.nkn_media(
+            1u64 << 63,
+            redeem(value),
+            scope.clone(),
+            std::time::Instant::now() + Duration::from_secs(2),
+        )
+    };
+    let local = f.worker.process(issue(f.first.clone())).await.unwrap();
+    assert_eq!(
+        run_media_job(&mut f.worker, remote(local.clone())).await,
+        Err("media_denied")
+    );
+    run_media_job(&mut f.worker, ctl.media(1, redeem(local)))
+        .await
+        .unwrap();
+    run_media_job(
+        &mut f.worker,
+        ctl.media(1, crate::media_ipc::Action::Disconnect),
+    )
+    .await
+    .unwrap();
+    let credentials = f.worker.process(issue(token.clone())).await.unwrap();
+    run_media_job(&mut f.worker, remote(credentials))
+        .await
+        .unwrap();
+    let permit = f.worker.media.fixture_permit().unwrap();
+    permit.check(f.worker.now()).unwrap();
+    {
+        let mut auth = f.worker.auth.lock().unwrap();
+        let key = SigningKey::from_bytes(&[71; 32]);
+        let challenge = auth
+            .login_challenge(key.verifying_key().to_bytes())
+            .unwrap();
+        let owner = auth
+            .login_finish(&challenge.id, &key.sign(&challenge.transcript).to_bytes())
+            .unwrap();
+        auth.revoke(owner.expose(), scope.principal().public_key)
+            .unwrap();
+    }
+    assert!(permit.check(f.worker.now()).is_err());
+    assert!(f.worker.process(issue(token)).await.is_err());
     f.server.close().await.unwrap();
 }
 
@@ -1387,7 +1479,7 @@ async fn replay_of_cancelled_hangup_cannot_revoke_current_media() {
         .unwrap();
     f.worker.media.owner = Some(
         f.worker
-            .principal(&token, Scope::CallsControl)
+            .authorized(&token, Auth::authorize_media)
             .await
             .unwrap(),
     );

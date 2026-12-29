@@ -1,12 +1,12 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T04:09:02.015900+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T04:41:13.168028+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
-本轮台账：**71/169** 动作已完成，按冻结工时中值加权 **44.1%**；另有9项搁置/按需动作不计入本轮分母。
+本轮台账：**76/169** 动作已完成，按冻结工时中值加权 **48.2%**；另有9项搁置/按需动作不计入本轮分母。
 
-剩余有效开发工时粗估 **108–265小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
+剩余有效开发工时粗估 **100–246小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
 
 看板入口：[GitHub Pages](https://viper-boss.github.io/RustSimHub-progress/) · [单文件HTML](index.html) · [结构化台账](progress.json)
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**SEC-05 · 依赖、许可证与供应链**：正在推进。六项离线验收已完成。新解锁远程授权、NKN 诊断与交付、统计异常、BlueZ 注册五项，另三项待补证。固件未签发或安装。
+**BLE3-03 · 服务单元与开关预算**：下一动作已选定；按前置和验收推进。本批五项离线验收完成。新增一项离线工作，检查蓝牙服务单元与开关预算。NKN-08 和 STAT-08 需真实网络另验。未签发或安装固件。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -694,7 +694,7 @@ python tools/progress/build.py --check
 
 ## REMOTE · 远程HTTPS、信令与TURN
 
-原计划收尾 · 7个动作 · 已完成1个
+原计划收尾 · 7个动作 · 已完成2个
 
 SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TLS/中继worker集中PR170，已整合最新main待审核。公开网络、直连/中继及真实声音仍待外部环境和设备验收。
 
@@ -724,16 +724,16 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 证据：[member-a-bound-sessions-and-core-routing.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-bound-sessions-and-core-routing.md)
 
-### [ ] REMOTE-03 · 远程API权限与媒体预授权
+### [x] REMOTE-03 · 远程API权限与媒体预授权
 
-- 状态：待做
+- 状态：已完成
 - 动作：将真实远程通道加入显式绑定和授权，拒绝仅靠Origin/IP放行。
 - 验收：未配对/撤销/过期拒绝；普通隧道连接不自动获得短信/电话权限。
 - 预计有效工时：2–4小时
 - 前置：REMOTE-01、NKN-06
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-d-turn-source-admission.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-turn-source-admission.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-d-turn-source-admission.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-turn-source-admission.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-five-remote.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-remote.md)
 
 ### [ ] REMOTE-04 · NAT、IPv6和TLS-only矩阵
 
@@ -1451,7 +1451,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## NKN · NKNGuard原生远程接入
 
-新增扩展 · 11个动作 · 已完成6个
+新增扩展 · 11个动作 · 已完成8个
 
 实际Go SDK引擎和固定Root候选PR184、有限Core/媒体桥PR178已合并；PR191的真实状态/控制及隔离组合已由负责人合并。默认关闭，ARM交叉构建不等于ARM运行，公开网络与正式安装未验收。
 
@@ -1525,16 +1525,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-bound-sessions-and-core-routing.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-bound-sessions-and-core-routing.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-nkn.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-nkn.md)
 
-### [ ] NKN-07 · 状态、延迟与一键诊断页
+### [x] NKN-07 · 状态、延迟与一键诊断页
 
-- 状态：待做
+- 状态：已完成
 - 动作：展示直连/中继/DHT/不可达、收发量、延迟及有限错误。
 - 验收：状态来自真实引擎；本地邻居数不冒充用户数。
 - 预计有效工时：1–3小时
 - 前置：NKN-04
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-five-nkn.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-nkn.md)
 
 ### [ ] NKN-08 · 真实外网直连与中继
 
@@ -1556,16 +1556,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 
-### [ ] NKN-10 · 签名交付与故障回选
+### [x] NKN-10 · 签名交付与故障回选
 
-- 状态：待做
+- 状态：已完成
 - 动作：将引擎、Rust适配和有限Root材料纳入现有可信交付流程。
 - 验收：无第二套无签名更新器或管理后门；失败可回到兼容组。
 - 预计有效工时：2–4小时
 - 前置：NKN-04、UPD-02
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)
+- 证据：[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-five-release.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-release.md)
 
 ### [ ] NKN-11 · 用户流程及终验
 
@@ -1579,7 +1579,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## STAT · NKN近期活跃安装统计
 
-新增扩展 · 9个动作 · 已完成6个
+新增扩展 · 9个动作 · 已完成7个
 
 独立统计身份、持久单提交状态机和关闭引用管理已有交付；PR191补真实SDK/共享Root组合候选。默认关闭，公开主题/授权、链上实际提交/确认与真实关闭无PID仍须验收。
 
@@ -1653,16 +1653,16 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[2026-12-29-six-stats.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-stats.md)、[2026-12-29-six-control.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-six-control.md)
 
-### [ ] STAT-07 · 失败、到期和隔离测试
+### [x] STAT-07 · 失败、到期和隔离测试
 
-- 状态：待做
+- 状态：已完成
 - 动作：覆盖主题串用、密钥串用、重启、确认失败、过期、离线与时间变化。
 - 验收：无隐式AlwaysEnabled或普通数据探测；失败结果准确。
 - 预计有效工时：1–3小时
 - 前置：STAT-06
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)
+- 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[2026-12-29-five-stats.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-stats.md)
 
 ### [ ] STAT-08 · 获准后的真实NKN试验
 
@@ -1846,7 +1846,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## BLE3 · BLE · 低权限设备服务
 
-新增扩展 · 4个动作 · 已完成1个
+新增扩展 · 4个动作 · 已完成2个
 
 D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已被其完整包含并关闭。既有PR191候选入口保留，各自固定路径及默认关闭；真实射频、正式Root装配和完整生产预算未验收。
 
@@ -1854,16 +1854,16 @@ D线GATT/service、真实UID Core端口及安全恢复整合集中PR170；162已
 
 [范围来源](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/ble/README.md)
 
-### [ ] BLE3-01 · BlueZ GATT/广播适配
+### [x] BLE3-01 · BlueZ GATT/广播适配
 
-- 状态：待做
+- 状态：已完成
 - 动作：实现有限BlueZ D-Bus注册/撤销、连接生命周期和单会话预算。
 - 验收：Mock BlueZ可复现成功/失败/重启，错误不拖垮Core。
 - 预计有效工时：2–5小时
 - 前置：BLE1-04
 - 配合/条件：可由代理继续离线推进
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
-- 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)
+- 证据：[member-d-bluez-gatt-callbacks.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-bluez-gatt-callbacks.md)、[member-a-product-providers-complete.md](https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md)、[member-d-pr170-main-sync-20261103.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-d-pr170-main-sync-20261103.md)、[2026-12-29-five-ble.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-ble.md)
 
 ### [x] BLE3-02 · 限权IPC与Core绑定
 

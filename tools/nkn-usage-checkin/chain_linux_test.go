@@ -35,7 +35,7 @@ func TestMissingOrBrokenRepliesNeverMeanNotIncluded(t *testing.T) {
 	}{
 		"included":      {200, envelope + `"result":{"hash":"` + hash + `","nonce":7,"txType":"SUBSCRIBE_TYPE"}}`, nil, true, false},
 		"unknown":       {200, envelope + `"error":{"code":-44001,"message":"x"}}`, nil, false, false},
-		"other error":   {200, envelope + `"error":{"code":-45001}}`, nil, false, false},
+		"other error":   {200, envelope + `"error":{"code":-45001}}`, nil, false, true},
 		"other nonce":   {200, envelope + `"result":{"hash":"` + hash + `","nonce":8}}`, nil, false, true},
 		"other hash":    {200, envelope + `"result":{"hash":"` + strings.Repeat("cd", 32) + `","nonce":7}}`, nil, false, true},
 		"no result":     {200, envelope + `"result":null}`, nil, false, true},

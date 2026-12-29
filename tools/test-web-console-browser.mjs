@@ -630,6 +630,6 @@ replace("const result=await handle(body.command);",`if(body.command.op==='airsim
   }
   const result=await handle(body.command);`);
 replace("if(body.command.op==='nkn_status'&&mode==='held')await new Promise(resolve=>{held=resolve;});","if(body.command.op==='inbox_recent'&&body.command.before&&mode==='held')await new Promise(resolve=>{held=resolve;});");
-replace("./fixtures/web3-web/assembly-browser.py",process.env.RSH_USAGE_ONLY==='1'?'./test-web-usage-browser.py':'./test-web-console-browser.py');
+replace("./fixtures/web3-web/assembly-browser.py",process.env.RSH_NKN_ONLY==='1'?'./test-web-nkn-browser.py':process.env.RSH_USAGE_ONLY==='1'?'./test-web-usage-browser.py':'./test-web-console-browser.py');
 const temporary=new URL('./test-web-console-fixture-'+process.pid+'.mjs',import.meta.url);
 try{await writeFile(temporary,fixture);const child=spawn(process.execPath,[fileURLToPath(temporary)],{stdio:'inherit',env:process.env});assert.equal(await new Promise((resolve,reject)=>{child.on('error',reject);child.on('exit',resolve);}),0);}finally{await unlink(temporary).catch(()=>{});}

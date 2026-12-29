@@ -228,6 +228,10 @@ fn ready(f: &mut Fixture, key: &MembershipKey) -> (NknSession, Cipher, Token) {
     let returned: serde_json::Value =
         serde_json::from_slice(&peer.open_response(&reply, 8).unwrap()).unwrap();
     assert_eq!(returned["token"], token.expose());
+    assert!(f.a.authorize(token.expose(), Scope::StatusRead).is_err());
+    assert!(f.a.session_challenge(token.expose()).is_err());
+    assert!(f.a.resolve_nkn_token(&scope, f.owner.expose()).is_err());
+    let token = f.a.resolve_nkn_token(&scope, token.expose()).unwrap();
     (server, peer, token)
 }
 #[test]
@@ -276,6 +280,10 @@ fn cross_connection_bearer_is_rejected_and_renewal_cannot_escape_source_lifetime
     let c = f.a.session_challenge(token.expose()).unwrap();
     let sig = f.client.sign(&c.transcript).to_bytes();
     let next = f.a.renew_session(token.expose(), &c.id, &sig).unwrap();
+    assert_eq!(
+        f.a.sessions[&token_digest(next.expose()).unwrap()].deadline,
+        first.scope().unwrap().deadline()
+    );
     drop(first);
     assert!(f.a.authorize(token.expose(), Scope::StatusRead).is_err());
     assert!(f.a.authorize(next.expose(), Scope::StatusRead).is_err());
@@ -288,6 +296,47 @@ fn cross_connection_bearer_is_rejected_and_renewal_cannot_escape_source_lifetime
     );
 }
 #[test]
+fn expired_channel_retires_all_live_references_without_waiting_for_auth_pruning() {
+    let mut f = fixture();
+    let key = key();
+    let (server, _, token) = ready(&mut f, &key);
+    let mut expired = server.scope().unwrap();
+    let original = expired.clone();
+    expired.deadline = Instant::now();
+    assert!(f.a.check_nkn_scope(&expired).is_err());
+    assert!(!original.is_live());
+    assert!(f.a.authorize(token.expose(), Scope::StatusRead).is_err());
+}
+#[test]
+fn status_only_channel_cannot_gain_sms_calls_or_media_and_expiry_denies_status() {
+    let mut f = fixture();
+    let key = key();
+    let (server, _, token) = ready(&mut f, &key);
+    let scope = server.scope().unwrap();
+    f.a.check_nkn_token(&scope, token.expose()).unwrap();
+    for permission in [
+        Scope::SmsRead,
+        Scope::SmsSend,
+        Scope::CallsRead,
+        Scope::CallsControl,
+        Scope::MediaUse,
+    ] {
+        assert!(matches!(
+            f.a.authorize(token.expose(), permission),
+            Err(Error::Forbidden)
+        ));
+    }
+    assert!(f.a.authorize_media(token.expose()).is_err());
+    f.a.sessions
+        .get_mut(&token_digest(token.expose()).unwrap())
+        .unwrap()
+        .deadline = Instant::now();
+    assert!(scope.is_live());
+    assert!(f.a.check_nkn_token(&scope, token.expose()).is_err());
+    assert!(f.a.authorize(token.expose(), Scope::StatusRead).is_err());
+    assert!(f.a.session_challenge(token.expose()).is_err());
+}
+#[test]
 fn real_client_revocation_line_change_and_membership_retirement_fence_normal_tokens() {
     for cause in 0..3 {
         let mut f = fixture();
@@ -297,7 +346,8 @@ fn real_client_revocation_line_change_and_membership_retirement_fence_normal_tok
         match cause {
             0 => {
                 f.a.revoke(f.owner.expose(), f.client.verifying_key().to_bytes())
-                    .unwrap()
+                    .unwrap();
+                assert!(!scope.is_live());
             }
             1 => {
                 f.s.handle()

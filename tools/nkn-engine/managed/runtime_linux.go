@@ -22,6 +22,7 @@ type ownedSource struct {
 	mu           sync.Mutex
 	source       *sdkstatus.Source
 	lease        *Lease
+	transport    *scopedDialer
 	usageHTTP    *http.Client
 	transactions *usageTransactions
 }
@@ -66,7 +67,18 @@ func (s *ownedSource) Read(ctx context.Context, sequence uint32) (bridge.Status,
 	if s.source == nil || s.lease.Check() != nil {
 		return bridge.Status{}, ErrLaunch
 	}
-	return s.source.Read(ctx, sequence)
+	status, err := s.source.Read(ctx, sequence)
+	if err != nil {
+		return bridge.Status{}, err
+	}
+	// The Source is attached only after the SDK delivered OnConnect.
+	if s.transport != nil {
+		s.transport.observe(&status)
+	}
+	if ctx.Err() != nil || s.lease.Check() != nil {
+		return bridge.Status{}, ErrLaunch
+	}
+	return status, nil
 }
 
 // Run owns one Root-launched SDK process and its inherited stdio. Only the
@@ -80,7 +92,7 @@ func Run(lease *Lease, input, output *os.File) error {
 	defer func() { lease.Close(); input.Close(); output.Close() }()
 	dial := &scopedDialer{lease: lease, startDeadline: time.Now().Add(10 * time.Second), connections: make(map[*scopedConn]struct{})}
 	port := &relay{lease: lease}
-	source := &ownedSource{lease: lease, usageHTTP: newUsageHTTP(dial)}
+	source := &ownedSource{lease: lease, transport: dial, usageHTTP: newUsageHTTP(dial)}
 	if lease.launch.transactions == 1 {
 		if UsageTransactionProtocol() != 1 {
 			return ErrLaunch

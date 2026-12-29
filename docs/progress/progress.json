@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T04:09:02.015900+00:00",
+  "updated_at": "2026-12-29T04:41:13.168028+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,36 +67,36 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "SEC-05",
-    "title": "依赖、许可证与供应链",
-    "state": "正在推进",
-    "description": "六项离线验收已完成。新解锁远程授权、NKN 诊断与交付、统计异常、BlueZ 注册五项，另三项待补证。固件未签发或安装。"
+    "task_id": "BLE3-03",
+    "title": "服务单元与开关预算",
+    "state": "下一动作已选定；按前置和验收推进",
+    "description": "本批五项离线验收完成。新增一项离线工作，检查蓝牙服务单元与开关预算。NKN-08 和 STAT-08 需真实网络另验。未签发或安装固件。"
   },
   "facts": [
     {
       "label": "本批离线验收",
-      "value": "6/6 已完成",
-      "detail": "NKN 进程与远程访问 2 项、统计退出 1 项、蓝牙恢复 3 项。"
+      "value": "5/5 已完成",
+      "detail": "远程权限、NKN 诊断及签名交付、统计异常、蓝牙广播与连接管理。"
     },
     {
       "label": "下一批离线任务",
-      "value": "新增 5 项",
-      "detail": "REMOTE-03、NKN-07、NKN-10、STAT-07、BLE3-01。AP-03、SEC-05、UPD-07 仍待补证。"
+      "value": "新增 1 项",
+      "detail": "BLE3-03 服务单元与开关预算。AP-03、SEC-05、UPD-07 仍待补证。NKN-08 与 STAT-08 需真实网络验收。"
     },
     {
       "label": "行动台账",
-      "value": "71/169 已完成",
-      "detail": "剩余 98 项，其中 31 项含离线工作，8 项前置已完成。另有 9 项搁置或按需。"
+      "value": "76/169 已完成",
+      "detail": "剩余 93 项，其中 26 项含离线工作，4 项前置已完成。另有 9 项搁置或按需。"
     },
     {
       "label": "主线与候选",
-      "value": "已合并 #371",
-      "detail": "主线 132d3280。本批代码 c997b486 已离线复测，未签发或安装。"
+      "value": "已合并 #372",
+      "detail": "主线 3f1a413c。本批代码 52b492cb 已离线复测，未签发或安装。"
     },
     {
       "label": "本轮软件回归",
-      "value": "2267 项 Rust 测试通过",
-      "detail": "默认忽略 44 项。浏览器与原生恢复互通 22 项通过，另完成进程隔离和服务权限测试。"
+      "value": "2283 项 Rust 测试通过",
+      "detail": "默认忽略 44 项。另复核私有 D-Bus、进程隔离、受管 SDK、ARM64 统计和维护包恢复。"
     },
     {
       "label": "固定验收",
@@ -1659,14 +1659,15 @@
             "REMOTE-01",
             "NKN-06"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-turn-source-admission.md",
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-five-remote.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T04:41:10.786683+00:00",
           "actual_hours": null
         },
         {
@@ -3290,13 +3291,14 @@
           "dependencies": [
             "NKN-04"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-five-nkn.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T04:41:11.150921+00:00",
           "actual_hours": null
         },
         {
@@ -3358,13 +3360,14 @@
             "NKN-04",
             "UPD-02"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md"
+            "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+            "docs/deliveries/2026-12-29-five-release.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T04:41:11.482767+00:00",
           "actual_hours": null
         },
         {
@@ -3555,13 +3558,14 @@
           "dependencies": [
             "STAT-06"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/member-a-stats-state-machine.md"
+            "docs/deliveries/member-a-stats-state-machine.md",
+            "docs/deliveries/2026-12-29-five-stats.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T04:41:11.872831+00:00",
           "actual_hours": null
         },
         {
@@ -3943,15 +3947,16 @@
           "dependencies": [
             "BLE1-04"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-d-bluez-gatt-callbacks.md",
             "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-five-ble.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T04:41:12.293425+00:00",
           "actual_hours": null
         },
         {
@@ -8149,12 +8154,90 @@
         "SEC-05"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T04:41:10.786683+00:00",
+      "type": "completed",
+      "title": "REMOTE-03 · 已完成：远程API权限与媒体预授权",
+      "detail": "远程业务和媒体绑定原通道。核对未配对、过期、撤权、越权和跨通道拒绝。",
+      "task_ids": [
+        "REMOTE-03"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-turn-source-admission.md",
+        "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+        "docs/deliveries/2026-12-29-five-remote.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T04:41:11.150921+00:00",
+      "type": "completed",
+      "title": "NKN-07 · 已完成：状态、延迟与一键诊断页",
+      "detail": "显示当前中继节点收发量与内核往返延迟。缺少直连或 DHT 证据时显示未知，不把邻居数当用户数。",
+      "task_ids": [
+        "NKN-07"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-five-nkn.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T04:41:11.482767+00:00",
+      "type": "completed",
+      "title": "NKN-10 · 已完成：签名交付与故障回选",
+      "detail": "核对固定版本、许可证和签名链，验证 ARM64 引擎与启动程序打包，故障恢复逐件核对旧组。",
+      "task_ids": [
+        "NKN-10"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/2026-12-29-five-release.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T04:41:11.872831+00:00",
+      "type": "completed",
+      "title": "STAT-07 · 已完成：失败、到期和隔离测试",
+      "detail": "启动时先核对未决交易的身份、主题和序号。节点内部错误不触发重发。重启、到期和时间回退测试通过。",
+      "task_ids": [
+        "STAT-07"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-stats-state-machine.md",
+        "docs/deliveries/2026-12-29-five-stats.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T04:41:12.293425+00:00",
+      "type": "completed",
+      "title": "BLE3-01 · 已完成：BlueZ GATT/广播适配",
+      "detail": "修复断连与撤销时的事件等待。真实私有总线对接模拟 BlueZ，注册、失败、重启及单会话测试通过。",
+      "task_ids": [
+        "BLE3-01"
+      ],
+      "evidence": [
+        "docs/deliveries/member-d-bluez-gatt-callbacks.md",
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+        "docs/deliveries/2026-12-29-five-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T04:41:13.168028+00:00",
+      "type": "state",
+      "title": "BLE3-03 · 下一关卡：服务单元与开关预算",
+      "detail": "本批五项离线验收完成。新增一项离线工作，检查蓝牙服务单元与开关预算。NKN-08 和 STAT-08 需真实网络另验。未签发或安装固件。",
+      "task_ids": [
+        "BLE3-03"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "132d3280a90046ad3102b135268938119e143b41",
-    "generated_at": "2026-12-29T03:47:39.971118+00:00",
+    "source_revision": "3f1a413c442330ccc23aedb90fcace650b8f5988",
+    "generated_at": "2026-12-29T04:26:40.182890+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8173,15 +8256,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 107586,
-            "tests": 63290,
-            "tooling": 12971,
+            "product": 108374,
+            "tests": 64299,
+            "tooling": 12996,
             "firmware": 1816
           },
-          "commits": 888,
-          "code_commits": 589,
-          "added": 203678,
-          "deleted": 11466
+          "commits": 892,
+          "code_commits": 592,
+          "added": 205637,
+          "deleted": 11660
         },
         "work": {
           "assigned_steps": 0,
@@ -9128,6 +9211,11 @@
               "pr": 371,
               "head": "25b092944f392eea5f5da3b9ce5a1d77d8338d30",
               "state": "MERGED"
+            },
+            {
+              "pr": 372,
+              "head": "832f21093f532fdd46aca1f1aa73715f9de20865",
+              "state": "MERGED"
             }
           ]
         }
@@ -9366,9 +9454,9 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23989,
-            "tests": 13528,
-            "tooling": 5696,
+            "product": 23905,
+            "tests": 13508,
+            "tooling": 5694,
             "firmware": 166
           },
           "commits": 233,
@@ -9966,7 +10054,7 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 4130,
+            "product": 4128,
             "tests": 9713,
             "tooling": 1743,
             "firmware": 0
@@ -10274,8 +10362,8 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 22335,
-            "tests": 23200,
+            "product": 22332,
+            "tests": 23199,
             "tooling": 3113,
             "firmware": 131
           },
@@ -10297,7 +10385,7 @@
       "current_lines": {
         "product": 18700,
         "tests": 15059,
-        "tooling": 2629,
+        "tooling": 2627,
         "firmware": 17
       },
       "commits": 144,
@@ -10306,9 +10394,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 176740,
-      "tests": 124790,
-      "tooling": 26152,
+      "product": 177439,
+      "tests": 125778,
+      "tooling": 26173,
       "firmware": 2130
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",

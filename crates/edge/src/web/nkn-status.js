@@ -19,6 +19,10 @@ export function parseNknStatus(value){
 }
 const labels={enabled:{on:'开启',off:'关闭',unknown:'未知'},service:{stopped:'已停止',starting:'启动中',running:'运行中',stopping:'停止中',failed:'失败',unknown:'未知'},path:{direct:'直连',relay:'中继',offline:'离线',unknown:'未知'},dht:{connected:'已连接',disconnected:'未连接',unknown:'未知'}};
 const errors={engine_unavailable:'引擎不可用',deadline:'读取超时',protocol_error:'状态格式或上下文未确认',stale:'证据已陈旧',permission_denied:'读取权限被拒绝'};
+export function nknFieldLabel(field,value){
+ const table=field==='last_error'?errors:labels[field];
+ return table&&Object.hasOwn(table,value)?table[value]:'未知';
+}
 export function nknStatusText(value,age){
  let v;try{v=parseNknStatus(value);}catch{return 'NKN 状态未知；没有有效的状态证据';}
  const origin={engine:'引擎状态源',mock:'离线模拟（不代表真实设备）',unavailable:'状态源不可用'}[v.source];

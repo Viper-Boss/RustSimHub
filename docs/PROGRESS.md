@@ -1,5 +1,18 @@
 # 最新开发进度：2026-12-29
 
+## 2026-12-29 · #372 合并后新增的 5 项离线验收
+
+[#372](https://github.com/Viper-Boss/RustSimHub/pull/372) 已合并至主线 `3f1a413c442330ccc23aedb90fcace650b8f5988`。修正了隔离测试目录在严格 umask 下对子进程不可达的问题。四路并行，[本批源码与测试](https://github.com/Viper-Boss/RustSimHub/commit/52b492cbdedbdf571acbf0e25ffd0564863e846a) 从合并至登记约 19 分钟，含等待，未重复计算并行工时。
+
+- [REMOTE-03](deliveries/2026-12-29-five-remote.md) 将业务授权、媒体预授权与兑换限制在原认证连接。拒绝过期、撤权、跨连接及跨入口复用。通知已读、短信与通话记录修改只开放本机入口。断网独立 UID 夹具 17 次通过。
+- [NKN-07](deliveries/2026-12-29-five-nkn.md) 接入受管 SDK 的中继流量和节点往返延迟。直连与 DHT 无观测时显示未知。工作台三种宽度、七种配色浏览器回归通过。可写 cgroup 的专用隔离环境未运行。
+- [NKN-10](deliveries/2026-12-29-five-release.md) 修复固定依赖的许可证材料校验，使用 ARM64 引擎与启动程序、临时测试密钥和其余合成载荷验证维护包。故障恢复、写满与只读试验通过。
+- [STAT-07](deliveries/2026-12-29-five-stats.md) 修复未决交易与身份不匹配、节点内部错误误判。签到工具 Go 竞态检查与 ARM64 QEMU 各 18 项通过。
+- [BLE3-01](deliveries/2026-12-29-five-ble.md) 修复撤销广播、Core 断连与 BlueZ 重启时的等待。私有 D-Bus 和模拟 BlueZ 的 11 个新增场景连续四轮通过。
+- WSL 隔离网络中执行 `cargo test --offline --workspace --locked --all-features --no-fail-fast`，2283 项通过、44 项按原条件忽略。工作区格式与全特性全目标 Clippy 严格检查通过。按 `origin/main` 运行 `tools/progress/team.py`，用 `update.py` 登记，执行 `build.py --check`、`test-dashboard.mjs` 及看板 Python 测试。
+
+行动台账 **76/169（48.2%）**，剩余 93 项，估算 100–246 小时。26 项含离线工作，4 项前置已满足，其中新增 BLE3-03 蓝牙服务单元与开关预算。AP-03、UPD-07、SEC-05 仍待补证。另 9 项搁置或按需。固定 P0–P7 **81.5%**。NKN-08、STAT-08 留待真实网络验证。未触碰设备、启用蜂窝、正式签发或安装固件。
+
 ## 2026-12-29 · #371 合并后新增的 6 项离线验收
 
 [#371](https://github.com/Viper-Boss/RustSimHub/pull/371) 已合并，主线 `132d3280a90046ad3102b135268938119e143b41`。四路并行，代码与测试见 [c997b486](https://github.com/Viper-Boss/RustSimHub/commit/c997b48675c4716a5e902c0d6d455abc802de306)。合并至登记实耗约 26 分钟，含并行和等待，不重复计作各项工时。

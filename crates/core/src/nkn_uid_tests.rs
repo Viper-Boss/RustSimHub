@@ -146,6 +146,12 @@ fn isolated_nkn_core() {
             "query",
             "mobile_control",
             "forwarding_control",
+            "unpaired",
+            "sms_read",
+            "sms_send",
+            "call_read",
+            "call_control",
+            "media_preflight",
             "wrong_pin",
             "wrong_membership",
             "old_cipher",
@@ -185,7 +191,16 @@ fn isolated_nkn_core() {
                 if let Err(e) = result {
                     panic!("actual normal Core query failed: {e:?}");
                 }
-            } else if matches!(case, "mobile_control" | "forwarding_control") {
+            } else if matches!(
+                case,
+                "mobile_control"
+                    | "forwarding_control"
+                    | "sms_read"
+                    | "sms_send"
+                    | "call_read"
+                    | "call_control"
+                    | "media_preflight"
+            ) {
                 assert!(matches!(result, Err(nkn_host::Error::Authentication)));
             } else {
                 assert!(result.is_err(), "invalid source reached normal Core");
@@ -252,7 +267,7 @@ pub(crate) fn isolated_nkn_client() {
         } else {
             pin
         };
-        let key = SigningKey::from_bytes(&[72; 32]);
+        let key = SigningKey::from_bytes(&[if case == "unpaired" { 76 } else { 72 }; 32]);
         let context = Context::new(
             Purpose::NknControl,
             pin,
@@ -265,6 +280,10 @@ pub(crate) fn isolated_nkn_client() {
         let now = || origin.elapsed().as_millis() as u64;
         let mut peer = Session::client(context, 0, 30_000).unwrap();
         send(&mut stream, 1, &peer.write_client_hello(now()).unwrap()).await;
+        if case == "unpaired" {
+            eof(&mut stream).await;
+            return;
+        }
         let two = receive(&mut stream, 1).await;
         if case == "wrong_pin" {
             assert!(peer.read_handshake(&two, now()).is_err());
@@ -336,8 +355,20 @@ pub(crate) fn isolated_nkn_client() {
         }
         let id = "00000000-0000-4000-8000-000000000001";
         // Valid wire commands and the token from this exact authenticated
-        // channel. Both local controls must close it before normal dispatch.
+        // channel. A status-only peer cannot dispatch a local control,
+        // read messages/calls, poll a write operation, or preflight audio.
         let command = match case.as_str() {
+            "sms_read" => {
+                serde_json::json!({"op":"inbox_recent", "token":token, "before":null, "limit":1})
+            }
+            "sms_send" => {
+                serde_json::json!({"op":"sms_operation", "token":token, "operation_id":id})
+            }
+            "call_read" => serde_json::json!({"op":"call_status", "token":token}),
+            "call_control" => {
+                serde_json::json!({"op":"call_operation", "token":token, "operation_id":id})
+            }
+            "media_preflight" => serde_json::json!({"op":"check_media_preflight", "token":token}),
             "mobile_control" => serde_json::json!({
                 "op":"prepare_mobile_data", "token":token, "version":"a".repeat(64)
             }),

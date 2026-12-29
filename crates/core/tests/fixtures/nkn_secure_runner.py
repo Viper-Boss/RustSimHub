@@ -65,7 +65,9 @@ def run(binary):
             children.append((p, uid))
             wait(p)
             line(core, f'UID_CASE denied_{uid}')
-        cases = ['query', 'mobile_control', 'forwarding_control', 'wrong_pin', 'wrong_membership',
+        cases = ['query', 'mobile_control', 'forwarding_control', 'unpaired',
+                 'sms_read', 'sms_send', 'call_read', 'call_control', 'media_preflight',
+                 'wrong_pin', 'wrong_membership',
                  'old_cipher', 'old_token', 'tamper', 'disconnect', 'revoked']
         for case in cases:
             p = subprocess.Popen([binary, '--exact', 'nkn_uid_tests::isolated_nkn_client', '--ignored', '--nocapture', '--test-threads=1'],

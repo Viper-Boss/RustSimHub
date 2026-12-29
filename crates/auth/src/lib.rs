@@ -139,6 +139,48 @@ struct Session {
     #[cfg(feature = "nkn-session-candidate")]
     nkn: Option<nkn_session::NknScope>,
 }
+/// A media grant keeps the original transport as well as the paired identity.
+/// No caller-supplied channel identifier or second bearer is accepted.
+#[derive(Clone)]
+pub struct MediaAuthorization {
+    principal: Principal,
+    #[cfg(feature = "nkn-session-candidate")]
+    nkn: Option<nkn_session::NknScope>,
+}
+impl MediaAuthorization {
+    pub fn principal(&self) -> &Principal {
+        &self.principal
+    }
+    pub fn is_live(&self) -> bool {
+        #[cfg(feature = "nkn-session-candidate")]
+        if let Some(scope) = &self.nkn {
+            return scope.is_live();
+        }
+        true
+    }
+    /// Local binding bytes remain unchanged. Remote preflight and lease
+    /// receipts are unique to the authenticated connection, even for one key.
+    pub fn binding_digest(&self, context: &[u8]) -> Result<[u8; 32]> {
+        if !self.is_live() {
+            return Err(Error::Expired);
+        }
+        let hash = Sha256::new().chain_update(context);
+        #[cfg(feature = "nkn-session-candidate")]
+        let hash = match &self.nkn {
+            Some(scope) => scope.bind_media(hash),
+            None => hash,
+        };
+        Ok(hash.finalize().into())
+    }
+    #[cfg(feature = "nkn-session-candidate")]
+    pub fn matches_media_source(&self, source: Option<&nkn_session::NknScope>) -> bool {
+        match (&self.nkn, source) {
+            (None, None) => true,
+            (Some(original), Some(current)) => original.same_channel(current),
+            _ => false,
+        }
+    }
+}
 /// Raw opaque token is returned once, and never Debug. Engine stores SHA-256 only.
 pub struct Token(Zeroizing<String>);
 impl Token {
@@ -779,13 +821,21 @@ impl Auth {
     /// Shared allocator after a private possession-proof path checked the
     /// exact durable Principal. Never called from a peer's authorization flag.
     fn issue_verified_session(&mut self, current: Principal) -> Result<Token> {
+        let token = Token(Zeroizing::new(random_hex()?));
+        self.register_verified_session(current, &token)?;
+        Ok(token)
+    }
+    fn register_verified_session(&mut self, current: Principal, token: &Token) -> Result<()> {
         if self.sessions.len() >= 64 {
             return Err(Error::Busy);
         }
-        let token = Token(Zeroizing::new(random_hex()?));
+        let digest = token_digest(token.expose())?;
+        if self.sessions.contains_key(&digest) {
+            return Err(Error::Entropy);
+        }
         let now = Instant::now();
         self.sessions.insert(
-            token_digest(token.expose())?,
+            digest,
             Session {
                 principal: current,
                 deadline: now + SESSION_TTL,
@@ -794,7 +844,7 @@ impl Auth {
                 nkn: None,
             },
         );
-        Ok(token)
+        Ok(())
     }
     fn session_principal(&mut self, token: &str) -> Result<Principal> {
         self.prune(Instant::now());
@@ -817,6 +867,22 @@ impl Auth {
             return Err(Error::Forbidden);
         }
         Ok(current)
+    }
+    pub fn authorize_media(&mut self, token: &str) -> Result<MediaAuthorization> {
+        let principal = self.authorize(token, Scope::MediaUse)?;
+        if !allows(principal.scopes, Scope::CallsControl) {
+            return Err(Error::Forbidden);
+        }
+        Ok(MediaAuthorization {
+            principal,
+            #[cfg(feature = "nkn-session-candidate")]
+            nkn: self
+                .sessions
+                .get(&token_digest(token)?)
+                .ok_or(Error::Forbidden)?
+                .nkn
+                .clone(),
+        })
     }
     /// Proof-of-key continuation, not a new interactive owner authentication.
     /// Old bearers retain their original expiry for in-flight media polls;
@@ -866,11 +932,16 @@ impl Auth {
         if self.sessions.contains_key(&next_digest) {
             return Err(Error::Entropy);
         }
+        let deadline = Instant::now() + SESSION_TTL;
+        #[cfg(feature = "nkn-session-candidate")]
+        let deadline = nkn
+            .as_ref()
+            .map_or(deadline, |scope| deadline.min(scope.deadline()));
         self.sessions.insert(
             next_digest,
             Session {
                 principal: p,
-                deadline: Instant::now() + SESSION_TTL,
+                deadline,
                 authenticated,
                 #[cfg(feature = "nkn-session-candidate")]
                 nkn,
@@ -1018,7 +1089,16 @@ impl Auth {
     pub fn revoke(&mut self, token: &str, key: [u8; 32]) -> Result<()> {
         let owner = self.owner(token)?;
         self.store.revoke_client(owner, key)?;
-        self.sessions.retain(|_, s| s.principal.public_key != key);
+        self.sessions.retain(|_, s| {
+            if s.principal.public_key != key {
+                return true;
+            }
+            #[cfg(feature = "nkn-session-candidate")]
+            if let Some(scope) = &s.nkn {
+                scope.invalidate();
+            }
+            false
+        });
         self.challenges.retain(|_, p| p.key != key);
         Ok(())
     }

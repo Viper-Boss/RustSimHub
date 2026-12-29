@@ -458,10 +458,13 @@ fn distinct_signed_upgrade_backs_up_installed_bytes_and_retains_prior_history() 
     let first = f.open(false).unwrap().apply().unwrap().transaction;
     let before = f.bundle.source_files();
     let mut upgrade = Bundle::new(Profile::Recovery);
-    let mut launcher = fs::read(upgrade.path().join(TargetId::Launcher.payload_name())).unwrap();
-    launcher.extend_from_slice(b"second signed launcher build");
-    upgrade.replace_payload(TargetId::Launcher, &launcher);
-    upgrade.resign();
+    // A no-op engine update would not prove the old group can be restored.
+    let changed = [TargetId::Launcher, TargetId::NknRoot, TargetId::NknSdk];
+    for target in changed {
+        let mut bytes = fs::read(upgrade.path().join(target.payload_name())).unwrap();
+        bytes.extend_from_slice(format!("second signed {}", target.as_str()).as_bytes());
+        upgrade.replace_payload(target, &bytes);
+    }
     for (name, bytes) in upgrade.source_files() {
         put(
             f.root.path(),
@@ -474,6 +477,21 @@ fn distinct_signed_upgrade_backs_up_installed_bytes_and_retains_prior_history() 
     let mut installer = f.open(false).unwrap();
     let second = installer.apply().unwrap().transaction;
     assert_ne!(first, second);
+    for target in changed {
+        let installed = fs::read(f.path(target.spec().path)).unwrap();
+        assert_eq!(
+            installed,
+            fs::read(f.bundle.path().join(target.payload_name())).unwrap()
+        );
+        assert_ne!(
+            installed,
+            before
+                .iter()
+                .find(|(name, _)| name == target.payload_name())
+                .unwrap()
+                .1
+        );
+    }
     assert!(f.path(&format!("/var/lib/rustsimhub/rustsimhub-v1/system/product-install/transactions/{first}/journal.json")).exists());
     assert_eq!(
         installer.recover(true).unwrap().state,

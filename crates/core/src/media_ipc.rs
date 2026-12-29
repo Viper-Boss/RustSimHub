@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use rustsimhub_auth::MediaAuthorization;
 use rustsimhub_media::{
     protocol::{self, Command, Credentials, Reply},
     Authority, Context, Permit, Ticket,
 };
-use rustsimhub_policy::Principal;
 use serde_json::{json, Value};
 use std::{path::Path, time::Duration};
 use tokio::{
@@ -43,7 +43,7 @@ impl rustsimhub_media::RevocationFence for ScopeFence {
 #[derive(Default)]
 pub(crate) struct State {
     authority: Authority,
-    pub owner: Option<Principal>,
+    pub owner: Option<MediaAuthorization>,
     pub peer_key: [u8; 32],
     permit: Option<Permit>,
     connection: Option<u64>,
@@ -65,16 +65,21 @@ impl State {
             .map_err(|_| "media_denied")
     }
     pub fn expire(&mut self, now: u64) {
-        if self.permit.as_ref().is_some_and(|p| p.check(now).is_err()) {
+        if self.owner.as_ref().is_some_and(|owner| !owner.is_live())
+            || self.permit.as_ref().is_some_and(|p| p.check(now).is_err())
+        {
             self.revoke();
         }
     }
     pub fn issue(
         &mut self,
-        p: Principal,
+        p: MediaAuthorization,
         context: Context,
         now: u64,
     ) -> Result<Credentials, &'static str> {
+        if !p.is_live() {
+            return Err("media_denied");
+        }
         let ticket = self
             .authority
             .issue(context.clone(), now)

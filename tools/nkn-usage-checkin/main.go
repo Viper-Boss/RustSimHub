@@ -202,6 +202,23 @@ func checkIn(ctx context.Context, chain chainReader, dir string, now time.Time) 
 // a local failure that says nothing about the node or the chain.
 func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *nkn.Account,
 	state *reportState, now time.Time, save func() error) (string, error) {
+	// Check the reservation before contacting a node. A nonce or receipt
+	// for another identity or topic must never release the pending slot.
+	if p := state.Pending; p != nil {
+		tx, err := reservation(account.PubKey(), *p)
+		if err != nil {
+			return "", err
+		}
+		hash := tx.Hash()
+		expected := hex.EncodeToString(hash.ToArray())
+		if p.Hash == "" && p.Attempts == 0 && p.LastAttempt.IsZero() && p.Missing == 0 {
+			// Legacy reservations predate the stored transaction hash.
+			p.Hash = expected
+		}
+		if p.Hash != expected {
+			return unknown, errors.New("statistics reservation does not match the local identity and window")
+		}
+	}
 	var nonce nonceStatus
 	if err := rpc(ctx, chain, "getnoncebyaddr", map[string]string{"address": account.WalletAddress()}, &nonce); err != nil {
 		return unavailable, err
@@ -212,13 +229,6 @@ func renew(ctx context.Context, chain chainReader, wallet *nkn.Wallet, account *
 	subscriber := hex.EncodeToString(account.PubKey())
 
 	if p := state.Pending; p != nil {
-		if p.Hash == "" { // Written by the previous release.
-			_, hash, err := sign(wallet, account.PubKey(), *p)
-			if err != nil {
-				return "", err
-			}
-			p.Hash = hash
-		}
 		// Always look for the original transaction before doing anything else.
 		found, err := included(ctx, chain, *p)
 		if err != nil {
@@ -320,9 +330,9 @@ func included(ctx context.Context, chain chainReader, p pending) (bool, error) {
 	}
 	err := rpc(ctx, chain, "gettransaction", map[string]string{"hash": p.Hash}, &tx)
 	var rejected *rpcError
-	if errors.As(err, &rejected) {
-		// Usually "unknown transaction". No code needs special trust: the caller
-		// then repeats the identical transaction or waits after its nonce is spent.
+	// Only NKN's UNKNOWN_TRANSACTION permits reconciliation as absent.
+	// A generic node refusal must not consume a submission attempt.
+	if errors.As(err, &rejected) && rejected.method == "gettransaction" && rejected.code == -44001 {
 		return false, nil
 	}
 	if err != nil {
@@ -350,14 +360,22 @@ func subscribed(ctx context.Context, chain chainReader, w window, subscriber str
 	return uint64(*result.ExpiresAt) >= uint64(height)+uint64(w.blocks-blocksPerDay), nil
 }
 
-func sign(wallet *nkn.Wallet, key []byte, p pending) ([]byte, string, error) {
+func reservation(key []byte, p pending) (*transaction.Transaction, error) {
 	window := windows[p.Window]
 	tx, err := transaction.NewSubscribeTransaction(key, "", window.topic, window.blocks, "", p.Nonce, 0)
 	if err != nil {
-		return nil, "", errors.New("unable to prepare statistics subscription")
+		return nil, errors.New("unable to prepare statistics subscription")
 	}
 	// A retry of the same reservation must reuse the exact transaction.
 	tx.UnsignedTx.Attributes = nil
+	return tx, nil
+}
+
+func sign(wallet *nkn.Wallet, key []byte, p pending) ([]byte, string, error) {
+	tx, err := reservation(key, p)
+	if err != nil {
+		return nil, "", err
+	}
 	if err := wallet.SignTransaction(tx); err != nil {
 		return nil, "", errors.New("unable to sign statistics subscription")
 	}

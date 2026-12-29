@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Bounded call controller; all hardware mutations require a committed single-use intent.
 use crate::observer::Binding;
-use rustsimhub_auth::Auth;
+use rustsimhub_auth::{Auth, MediaAuthorization};
 use rustsimhub_domain::{CallAction, CallGrant, CallLease, CallLeases, LineEpoch, SmsState};
 use rustsimhub_policy::{Principal, Scope};
 use rustsimhub_storage::{CallIntent, CallObservation, CallRequest, CallSummary, Handle};
 use rustsimhub_wire::AuthCommand;
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     sync::{Arc, Mutex},
@@ -355,17 +354,14 @@ impl Worker {
         token: &str,
         lease: &CallLease,
         peer_key: [u8; 32],
-    ) -> Result<(Principal, rustsimhub_media::Context)> {
+    ) -> Result<(MediaAuthorization, rustsimhub_media::Context)> {
         if !self.writes || !self.media_enabled {
             return Err("media_disabled");
         }
-        let principal = self.principal(token, Scope::MediaUse).await?;
-        if principal != self.principal(token, Scope::CallsControl).await? {
-            return Err("media_denied");
-        }
-        self.validate_lease(&principal, lease, &lease.call_id)?;
-        let context = self.media_context(&principal, peer_key).await?;
-        Ok((principal, context))
+        let access = self.authorized(token, Auth::authorize_media).await?;
+        self.validate_lease(access.principal(), lease, &lease.call_id)?;
+        let context = self.media_context(access.principal(), peer_key).await?;
+        Ok((access, context))
     }
     fn media_rejection(&self, stage: &'static str, reason: &'static str) {
         let now = self.now();
@@ -374,6 +370,19 @@ impl Worker {
     async fn handle_media(&mut self, j: crate::media_ipc::Job) {
         use crate::media_ipc::Action;
         self.media.expire(self.now());
+        // Refuse a foreign source before it can consume the owner's one-use
+        // ticket or disturb a live permit. Disconnect is internal cleanup.
+        #[cfg(feature = "nkn-session-candidate")]
+        if !matches!(j.action, Action::Disconnect)
+            && !self
+                .media
+                .owner
+                .as_ref()
+                .is_some_and(|owner| owner.matches_media_source(j.nkn.as_ref().map(|b| &b.scope)))
+        {
+            let _ = j.reply.send(Err("media_denied"));
+            return;
+        }
         #[cfg(feature = "nkn-session-candidate")]
         if let Some(bound) = &j.nkn {
             if self.nkn_media_scope(bound).await.is_err() {
@@ -389,7 +398,7 @@ impl Worker {
             }
             action => {
                 let context = match self.media.owner.clone() {
-                    Some(p) => self.media_context(&p, self.media.peer_key).await,
+                    Some(p) => self.media_context(p.principal(), self.media.peer_key).await,
                     None => Err("media_denied"),
                 };
                 match context {
@@ -442,7 +451,8 @@ impl Worker {
     async fn nkn_media_scope(&self, bound: &crate::media_ipc::NknMediaScope) -> Result<()> {
         if std::time::Instant::now() >= bound.deadline
             || !bound.scope.is_live()
-            || self.media.owner.as_ref() != Some(bound.scope.principal())
+            || self.media.owner.as_ref().map(MediaAuthorization::principal)
+                != Some(bound.scope.principal())
         {
             return Err("media_denied");
         }
@@ -561,6 +571,14 @@ impl Worker {
             .ok_or("line_unavailable")
     }
     async fn principal(&self, token: &str, scope: Scope) -> Result<Principal> {
+        self.authorized(token, move |auth, t| auth.authorize(t, scope))
+            .await
+    }
+    async fn authorized<T: Send + 'static>(
+        &self,
+        token: &str,
+        check: impl FnOnce(&mut Auth, &str) -> rustsimhub_auth::Result<T> + Send + 'static,
+    ) -> Result<T> {
         let (a, t) = (self.auth.clone(), token.to_owned());
         // Brief contention is not revocation. The deadline includes time in
         // the blocking queue; authorization itself still reads current state.
@@ -575,7 +593,7 @@ impl Worker {
                     // Preserve the existing authorization/storage budget;
                     // only acquisition waits are bounded here. The caller's
                     // original RPC deadline is unchanged.
-                    return auth.authorize(&t, scope).map_err(|_| "denied");
+                    return check(&mut auth, &t).map_err(|_| "denied");
                 }
                 Err(std::sync::TryLockError::Poisoned(_)) => return Err("auth_unavailable"),
                 Err(std::sync::TryLockError::WouldBlock) => {
@@ -820,17 +838,15 @@ impl Worker {
                 if !self.writes || !self.media_enabled {
                     return Err("media_disabled");
                 }
-                let p = self.principal(&token, Scope::MediaUse).await?;
-                if p != self.principal(&token, Scope::CallsControl).await? {
-                    return Err("media_denied");
-                }
+                let access = self.authorized(&token, Auth::authorize_media).await?;
+                let p = access.principal();
                 self.refresh().await?;
                 let b = self.binding()?;
                 if !self.catalogue || !b.fresh().await {
                     return Err("line_unavailable");
                 }
                 if let Some(owned) = self.owned.as_ref() {
-                    if owned.principal != p
+                    if &owned.principal != p
                         || owned.cleanup_attempted
                         || self.book.validate(&owned.grant, &p.id, self.now()).is_err()
                     {
@@ -862,7 +878,9 @@ impl Worker {
                     p.generation,
                 ))
                 .map_err(|_| "media_denied")?;
-                let binding = Sha256::digest(bytes)
+                let binding = access
+                    .binding_digest(&bytes)
+                    .map_err(|_| "media_denied")?
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect::<String>();
@@ -879,7 +897,7 @@ impl Worker {
                 serde_json::to_value(self.media.issue(p, context, now)?).map_err(|_| "media_denied")
             }
             AuthCommand::CheckMediaLease { token, lease } => {
-                let (_, c) = match self.media_request(&token, &lease, [0; 32]).await {
+                let (access, c) = match self.media_request(&token, &lease, [0; 32]).await {
                     Ok(context) => context,
                     Err(error) => {
                         self.media_rejection("http_precheck", error);
@@ -899,7 +917,9 @@ impl Worker {
                     c.principal_generation,
                 ))
                 .map_err(|_| "media_denied")?;
-                let binding = Sha256::digest(binding)
+                let binding = access
+                    .binding_digest(&binding)
+                    .map_err(|_| "media_denied")?
                     .iter()
                     .map(|b| format!("{b:02x}"))
                     .collect::<String>();
