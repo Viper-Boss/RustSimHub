@@ -60,6 +60,20 @@ fn fixed_slot_cleanup_refuses_links_and_does_not_touch_other_slots() {
     assert!(v.read(Slot::Hint).unwrap().is_some());
 }
 #[test]
+fn journal_drop_releases_its_lock_even_if_a_child_inherited_the_descriptor() {
+    let (_d, directory) = dir(0o700);
+    let first = Journal::open(directory.clone()).unwrap();
+    let inherited = first._lock.try_clone().unwrap();
+    assert!(matches!(Journal::open(directory.clone()), Err(Error::Busy)));
+    drop(first);
+    let second = Journal::open(directory.clone()).unwrap();
+    drop(inherited);
+    assert!(matches!(Journal::open(directory.clone()), Err(Error::Busy)));
+    drop(second);
+    assert!(Journal::open(directory).is_ok());
+}
+
+#[test]
 fn root_journal_persists_unknown_and_never_replays_consumed_operations() {
     let (d, v) = dir(0o700);
     let j = Journal::open(v.clone()).unwrap();

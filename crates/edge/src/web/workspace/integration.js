@@ -3069,7 +3069,7 @@ export class DeviceIntegration {
       this.onSmsChange?.();
       this.phone.render();
       this.updateTestButtons();
-    }
+    } else if (oldLine?.radio?.registration !== line.radio?.registration) this.updateTestButtons();
     const label = LINE[line.status] || 'SIM 状态未知';
     $('simLineState').textContent = label;
     $('.connection-flow .flow-node:last-child small').textContent = label;
@@ -5381,17 +5381,31 @@ export class DeviceIntegration {
     this.pendingOperation = next;
     this.renderPendingOperation();
   }
+  communicationTestHold(kind) {
+    const phone = ['outgoing','incoming'].includes(kind);
+    if (!phone && kind !== 'sms') return '';
+    const hold = phone ? this.communicationHold() || this.phone.controlHold : this.smsHold();
+    if (hold) return hold;
+    // Older devices can omit registration. Only explicit restrictions block
+    // the test here. Device-side checks still apply after confirmation.
+    const registration = this.line?.radio?.registration;
+    if (registrationLabels.has(registration) && !isRegistered(registration))
+      return 'SIM '+registrationLabels.get(registration)+'，请等待注册';
+    if (phone && ['home-sms-only','roaming-sms-only'].includes(registration))
+      return '当前网络仅支持短信';
+    return phone && !this.mediaAvailable ? '设备暂未提供浏览器通话音频' : '';
+  }
   updateTestButtons() {
     for (const button of $$('[data-test]')) {
       const kind=button.dataset.test, phone=['outgoing','incoming'].includes(kind);
-      const hold=kind==='sms'?this.smsHold():phone?(this.communicationHold() || this.phone.controlHold):'';
-      const hint=kind==='sms' && button.querySelector?.('small');
+      const hold=this.communicationTestHold(kind);
+      const hint=(phone || kind==='sms') && button.querySelector?.('small');
       if (hint) {
-        button.dataset.smsHint ??= hint.textContent;
-        hint.textContent=hold || button.dataset.smsHint;
+        button.dataset.testHint ??= hint.textContent;
+        hint.textContent=hold || button.dataset.testHint;
       }
-      button.disabled=this.testRunning || !!hold || (phone&&!this.mediaAvailable);
-      if (phone||kind==='sms') button.title=hold||(phone&&!this.mediaAvailable?'设备暂未提供浏览器通话音频':'');
+      button.disabled=this.testRunning || !!hold;
+      if (phone||kind==='sms') button.title=hold;
     }
     $('testStop').disabled = !['outgoing','incoming'].includes(this.testTask);
   }
@@ -5421,11 +5435,15 @@ export class DeviceIntegration {
     this.requireLogin();
     if (this.testRunning) return;
     const phone = ['outgoing','incoming'].includes(kind);
-    if (kind === 'sms') this.requireSmsSending();
-    if (phone && this.phone.controlHold) throw Error(this.phone.controlHold);
-    if (phone && !this.mediaAvailable) throw Error('设备暂未提供浏览器通话音频');
-    if (kind !== 'check' && (this.phoneBusy() || this.phone.calls.length || this.smsBusy ||
-        this.apWifi.working || this.apWifi.managing || this.wifiBusy || this.wifiReceipt())) throw Error('请先结束正在进行的通话或配网操作');
+    const blocked = this.communicationTestHold(kind) ||
+      ((phone || kind === 'sms') && !this.canStartSms() && '请先在下方核对原操作，确认后再开始新测试') ||
+      (kind !== 'check' && (this.phoneBusy() || this.phone.calls.length || this.smsBusy ||
+        this.apWifi.working || this.apWifi.managing || this.wifiBusy || this.wifiReceipt()) && '请先结束正在进行的通话或配网操作');
+    if (blocked) {
+      $('testState').textContent = '未开始';
+      $('testReport').textContent = blocked;
+      throw Error(blocked);
+    }
     if (kind === 'sms' && !confirm('向 10010 发送一次 CXYE 查询余额？')) return;
     if (kind === 'forwarding' && !confirm('向已配置的 Bark 目标发送一次合成测试通知？')) return;
     if (phone && !confirm(kind === 'incoming' ? '开始等候并接听本次新来电？' : '拨打 10010 并在约 30 秒后自动挂断？')) return;
@@ -5438,6 +5456,7 @@ export class DeviceIntegration {
     this.updateTestButtons();
     $('testState').textContent = '进行中';
     $('testReport').textContent = '正在读取设备状态…';
+    let outcome;
     try {
       if (kind === 'check') {
         const health = await this.api.auth({op:'health'});
@@ -5453,7 +5472,7 @@ export class DeviceIntegration {
       } else if (kind === 'sms' || phone) {
         await this.restorePendingOperation();
         this.requireCurrent(epoch);
-        if (this.pendingOperation && !['submitted','cancelled','failed'].includes(this.pendingOperation.state))
+        if (!this.canStartSms())
           throw Error('请先在下方核对原操作，确认后再开始新测试');
         // CallTest.start requests a microphone immediately. Recheck the device
         // after confirmation, before handing over to the audio controller.
@@ -5464,10 +5483,14 @@ export class DeviceIntegration {
           });
           this.requireCurrent(epoch);
           this.renderCallStatus(status);
-          if (this.phone.controlHold) throw Error(this.phone.controlHold);
+          const hold = this.communicationTestHold(kind);
+          if (hold) throw Error(hold);
         }
         if (phone && this.stopTestRequested) $('testReport').textContent = '已停止通话测试。';
-        else if (phone) await this.callTest.start(kind);
+        else if (phone) {
+          await this.callTest.start(kind);
+          outcome = this.callTest.outcome;
+        }
         else {
           await this.sendSms('10010','CXYE',true);
           this.requireCurrent(epoch);
@@ -5475,7 +5498,11 @@ export class DeviceIntegration {
           await this.refreshLists();
         }
       }
-      if (this.current(epoch)) $('testState').textContent = '已结束';
+      if (this.current(epoch)) {
+        $('testState').textContent = !phone ? '已结束' :
+          !this.canStartSms() || outcome?.uncertain ? '待核对' :
+          outcome?.failed ? '未通过' : this.stopTestRequested ? '已停止' : '已结束';
+      }
     } catch (error) {
       if (this.current(epoch)) {
         $('testReport').textContent = error.message;

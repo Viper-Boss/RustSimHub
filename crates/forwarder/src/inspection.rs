@@ -27,7 +27,7 @@ pub struct OutboxInspection {
     version: OutboxVersion,
     // Drop SQLite (and its read transaction) before releasing the writer lock.
     _connection: Connection,
-    _lock: File,
+    _lock: crate::queue::WriterLock,
     _database: File,
 }
 
@@ -136,6 +136,9 @@ fn inspect_outbox_inner(directory: &Path, offline: bool) -> Result<OutboxInspect
     }
     let lock = owned_file(&directory.join(".writer.lock"), 0)?;
     lock.try_lock_exclusive().map_err(|_| Error::Busy)?;
+    // A sibling process can inherit this descriptor until exec. Explicitly
+    // release this open description after SQLite closes, including on errors.
+    let lock = crate::queue::WriterLock(lock);
     no_sidecars(directory)?;
     let path = directory.join("outbox.sqlite3");
     let mut database = owned_file(&path, 32 * 1024 * 1024)?;

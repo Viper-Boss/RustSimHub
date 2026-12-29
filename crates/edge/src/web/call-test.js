@@ -105,6 +105,7 @@ export class CallTest {
   if(this.running)return;
   if(!['outgoing','incoming'].includes(mode))return;
   this.incoming=mode==='incoming';
+  this.outcome=null;
   const generation=(this.generation||0)+1;this.generation=generation;
   this.running=true;this.cancelled=false;this.finishing=null;this.lease=null;this.stream=null;this.dialStarted=false;this.error=null;this.endedObserved=false;this.callActiveAt=null;this.audioDelayMs=null;this.uncertainDial=null;
   this.aborted=new Promise((_,reject)=>{this.abort=()=>reject(Error('测试已停止'));});this.aborted.catch(()=>{});
@@ -238,6 +239,7 @@ export class CallTest {
     if(!confirmed)confirmed=await this.confirmEnded(lease);
    }
    await closing;this.running=false;
+   this.outcome={uncertain:this.dialStarted&&!confirmed,failed:!!this.error};
    const cleanup=this.dialStarted&&!confirmed?'；挂断尚未确认，设备租约到期后清理，请勿立即重拨':'';
    const ended=alreadyEnded?'电话已结束':'电话已挂断';
    // A successful dial submission and hangup do not prove the call connected.

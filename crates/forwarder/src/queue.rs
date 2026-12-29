@@ -191,7 +191,7 @@ pub struct Queue {
     policy_cache: RefCell<Option<CachedPolicy>>,
     history_deadlines: std::collections::HashMap<String, Instant>,
 }
-struct WriterLock(File);
+pub(super) struct WriterLock(pub(super) File);
 impl Drop for WriterLock {
     fn drop(&mut self) {
         // close alone retains flock ownership while a dup/fork-inherited open

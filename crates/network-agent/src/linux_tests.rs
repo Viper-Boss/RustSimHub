@@ -404,6 +404,68 @@ fn waiting_for_the_clock_is_not_a_gap_unless_the_sim_changed() {
 }
 
 #[test]
+fn switching_interfaces_never_reopens_an_exhausted_kernel_quota() {
+    let now = 1_800_000_000;
+    let sim = "a".repeat(64);
+    let mut state = State::new("b".repeat(64));
+    state.policy.enabled = true;
+    state.policy.limit_bytes = 100;
+    state.sample("one", &sim, now, 70, 20).unwrap();
+    let mut usage = state.report(now).unwrap();
+    let first = interface_quota(&mut state, &mut usage, true, None, || unreachable!());
+    assert_eq!(first, Some(10));
+    let initial = rules(&["wwan0".into(), "wwan1".into()], first, false).unwrap();
+    assert_eq!(initial.matches("add quota").count(), 1);
+    assert_eq!(initial.matches("quota name cap drop").count(), 4);
+    assert!(!initial.contains("add counter"));
+    for local in ["wlan0", "usb0"] {
+        assert!(rules(&["wwan0".into(), local.into()], first, false).is_err());
+    }
+    // The last packet exceeded the allowance, so it was never counted.
+    let exhausted = interface_quota(&mut state, &mut usage, true, first, || Ok(true));
+    assert_eq!(exhausted, Some(0));
+    assert!(usage.limit_reached);
+    assert_eq!(usage.remaining_bytes, 0);
+    let replacement = rules(&["wwan2".into()], exhausted, false).unwrap();
+    assert_eq!(replacement.matches("\"wwan2\" drop").count(), 2);
+    assert!(!replacement.contains("counter name"));
+    assert!(!replacement.contains("wwan0"));
+    // No new byte deltas. A second interface change must still remain closed.
+    state.sample("one", &sim, now + 2, 70, 20).unwrap();
+    let mut next = state.report(now + 2).unwrap();
+    assert_eq!(next.total_bytes, 90);
+    let closed = interface_quota(&mut state, &mut next, true, exhausted, || unreachable!());
+    assert_eq!(closed, Some(0));
+    assert!(next.limit_reached);
+    // A new policy or period does not inherit a previous kernel observation.
+    let mut fresh = state.report(now + 2).unwrap();
+    let reopened = interface_quota(&mut state, &mut fresh, true, None, || unreachable!());
+    assert_eq!(reopened, Some(10));
+}
+
+#[test]
+fn failed_quota_read_keeps_the_ledger_and_closes_rebuilt_links() {
+    let now = 1_800_000_000;
+    let mut state = State::new("b".repeat(64));
+    state.sample("one", &"a".repeat(64), now, 1, 2).unwrap();
+    let mut usage = state.report(now).unwrap();
+    let off = interface_quota(&mut state, &mut usage, true, None, || unreachable!());
+    assert_eq!(off, None);
+    state.policy.enabled = true;
+    let blocked = interface_quota(&mut state, &mut usage, true, Some(100), || {
+        Err("missing quota".into())
+    });
+    assert_eq!(blocked, Some(0));
+    assert!(usage.uncertain && usage.limit_reached);
+    let mut reloaded: State = serde_json::from_slice(&serde_json::to_vec(&state).unwrap()).unwrap();
+    let mut after = reloaded.report(now).unwrap();
+    assert!(after.uncertain && after.limit_reached);
+    assert_eq!(after.total_bytes, 3);
+    let closed = interface_quota(&mut reloaded, &mut after, true, None, || unreachable!());
+    assert_eq!(closed, Some(0));
+}
+
+#[test]
 fn every_roaming_registration_is_recognised_and_home_is_not() {
     for (value, expected) in [
         ("roaming", true),
