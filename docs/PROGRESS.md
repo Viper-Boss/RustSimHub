@@ -1,5 +1,16 @@
 # 最新开发进度：2026-12-29
 
+## 2026-12-29 · #371 合并后新增的 6 项离线验收
+
+[#371](https://github.com/Viper-Boss/RustSimHub/pull/371) 已合并，主线 `132d3280a90046ad3102b135268938119e143b41`。四路并行，代码与测试见 [c997b486](https://github.com/Viper-Boss/RustSimHub/commit/c997b48675c4716a5e902c0d6d455abc802de306)。合并至登记实耗约 26 分钟，含并行和等待，不重复计作各项工时。
+
+- [NKN-04、NKN-06](deliveries/2026-12-29-six-nkn.md) 停止结果不明时继续核实退出。远程请求限制在允许的路由和命令内。
+- [STAT-06](deliveries/2026-12-29-six-stats.md) 分开管理浏览器自动查询与设备签到。旧回执不能恢复已停用的签到。现有设备还需匹配的 [Core、签到程序及系统服务](deliveries/2026-12-29-six-control.md)。
+- [BLE1-04、BLE3-02](deliveries/2026-12-29-six-ble.md) 冻结有限恢复命令，核对内核身份和固定端点。[BLE4-01](deliveries/2026-12-29-six-web.md) 完成恢复公钥登记、用户选择设备和异常断开处理，浏览器与原生对端互通 22/22。
+- WSL 隔离网络中运行 `cargo test --offline --workspace --locked --all-features --no-fail-fast`，2267 项通过、44 项按原条件忽略。全工作区格式与严格 Clippy 通过。Core 无默认特性检查通过。控制台最后一轮调整后复跑 Edge 全特性 118 项通过、3 项忽略。工作台回归覆盖 320 至 2400 像素，另跑最终统计面板三宽度、移动端六主题。看板运行 `tools/progress/build.py --check`、`test-dashboard.mjs` 和 Python 单测。
+
+行动台账 **71/169（44.1%）**，剩余 98 项，估算 108–265 小时。31 项含离线工作，8 项前置已满足。新增 REMOTE-03、NKN-07、NKN-10、STAT-07、BLE3-01，另有 AP-03、UPD-07、SEC-05 待补证。9 项搁置或按需。固定 P0–P7 **81.5%**。未签发或安装固件，未实测公网、实体蓝牙及设备换网。
+
 ## 2026-12-29 · #370 合并后新增的 10 项离线验收
 
 [#370](https://github.com/Viper-Boss/RustSimHub/pull/370) 已合并，基线 `f788c12b10aba8c60293651e2a91b7256f6f1240`。四路并行核验，产品及工具提交 [c0836844](https://github.com/Viper-Boss/RustSimHub/commit/c08368444cddf7e5d07642a2eef75597477dcecf)。从合并至登记约 21 分钟，含并行和等待时间，不重复折算单项工时。
