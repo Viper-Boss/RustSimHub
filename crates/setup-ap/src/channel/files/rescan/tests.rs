@@ -42,7 +42,7 @@ fn rescan_intent_is_immutable_and_restart_cannot_reconsume_it() {
     j.consume_rescan(&intent).unwrap();
     assert!(j.consume_rescan(&intent).is_err());
     drop(j);
-    let j = super::super::tests::reopen(dir);
+    let j = Journal::open(dir).unwrap();
     assert!(j.rescan_consumed(&intent).unwrap());
     assert!(j.rescan_pending().unwrap() == Some(intent.clone()));
     let mut altered = intent.clone();
@@ -149,7 +149,7 @@ fn refusal_is_one_atomic_decision_survives_restart_and_does_not_consume_scan_bud
     );
     j.ensure_rescans_closed(&r.binding).unwrap();
     drop(j);
-    let j = super::super::tests::reopen(dir);
+    let j = Journal::open(dir).unwrap();
     let saved = j.rescan_result(&intent).unwrap().unwrap();
     assert!(saved.phase == Phase::Refused && saved.refusal == Some(Refusal::Conflict));
     let mut changed = intent;

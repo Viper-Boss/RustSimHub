@@ -112,6 +112,20 @@ fn real_writer_lock_is_mutually_exclusive_in_both_directions() {
 }
 
 #[test]
+fn inspection_release_survives_a_duplicated_descriptor() {
+    let d = fixture();
+    let probe = inspect_outbox(d.path()).unwrap();
+    let inherited = probe._lock.0.try_clone().unwrap();
+    assert!(matches!(Queue::open(d.path(), binding()), Err(Error::Busy)));
+    drop(probe);
+    let successor = Queue::open(d.path(), binding()).unwrap();
+    drop(inherited);
+    assert!(matches!(inspect_outbox(d.path()), Err(Error::Busy)));
+    drop(successor);
+    assert!(inspect_outbox(d.path()).is_ok());
+}
+
+#[test]
 fn missing_lock_database_and_directory_never_initialize_anything() {
     let d = fixture();
     for name in [".writer.lock", "outbox.sqlite3"] {

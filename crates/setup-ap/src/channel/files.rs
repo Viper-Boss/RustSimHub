@@ -207,6 +207,14 @@ pub struct Journal {
     dir: Directory,
     _lock: File,
 }
+impl Drop for Journal {
+    fn drop(&mut self) {
+        // No journal operation remains. A forked child may still hold a copy
+        // until exec; release this description without waiting for its close.
+        let _ = FileExt::unlock(&self._lock);
+    }
+}
+
 impl Journal {
     pub(crate) fn trial_consumed(&self, intent: &super::station::Intent) -> Result<bool> {
         let name = format!("{}.intent", intent.key()?);

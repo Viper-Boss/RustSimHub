@@ -54,7 +54,7 @@ fn only_exact_successful_trial_admits_confirmation_and_durable_consumption_survi
     assert!(!text.contains("synthetic") && !text.contains("ssid") && !text.contains("passphrase"));
     assert!(j.consume_commit(&intent).is_err());
     drop(j);
-    let j = reopen(dir);
+    let j = Journal::open(dir).unwrap();
     assert!(j.commit_consumed(&intent).unwrap());
     assert!(j.commit_result(&intent).unwrap().is_none());
     assert!(j.consume_commit(&intent).is_err());
@@ -85,7 +85,7 @@ fn saved_operation_can_be_queried_by_a_fresh_process_without_resubmitting() {
         let path = Path::new(&path);
         let m = fs::metadata(path).unwrap();
         let dir = Directory::open(path, m.uid(), m.gid(), 0o700).unwrap();
-        let journal = reopen(dir);
+        let journal = Journal::open(dir).unwrap();
         let mut original: commit::Intent =
             serde_json::from_str(&std::env::var("RSH_TEST_AP_SAVED_INTENT").unwrap()).unwrap();
         let result = journal.commit_result(&original).unwrap().unwrap();
@@ -159,7 +159,7 @@ fn interrupted_saved_receipt_completion_only_finishes_metadata_never_replays_con
     )
     .unwrap();
     drop(j);
-    let j = reopen(dir);
+    let j = Journal::open(dir).unwrap();
     assert!(j.pending().unwrap().is_some());
     j.finish_commit(&j.commit_result(&intent).unwrap().unwrap())
         .unwrap();

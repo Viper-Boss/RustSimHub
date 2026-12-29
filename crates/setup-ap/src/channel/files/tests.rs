@@ -1,22 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 mod commit;
-
-// A concurrent test spawning a child can keep the old flock alive between
-// fork and exec. Retry only opening our own freshly dropped test directory.
-// Production admission and assertions about a live lock remain nonblocking.
-pub(super) fn reopen(dir: Directory) -> Journal {
-    let start = std::time::Instant::now();
-    loop {
-        match Journal::open(dir.clone()) {
-            Err(Error::Busy) if start.elapsed() < std::time::Duration::from_millis(500) => {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
-            other => return other.unwrap(),
-        }
-    }
-}
-
 use crate::channel::tests::binding;
 fn dir(mode: u32) -> (tempfile::TempDir, Directory) {
     let d = tempfile::tempdir().unwrap();
@@ -76,10 +60,23 @@ fn fixed_slot_cleanup_refuses_links_and_does_not_touch_other_slots() {
     assert!(v.read(Slot::Hint).unwrap().is_some());
 }
 #[test]
+fn journal_drop_releases_its_lock_even_if_a_child_inherited_the_descriptor() {
+    let (_d, directory) = dir(0o700);
+    let first = Journal::open(directory.clone()).unwrap();
+    let inherited = first._lock.try_clone().unwrap();
+    assert!(matches!(Journal::open(directory.clone()), Err(Error::Busy)));
+    drop(first);
+    let second = Journal::open(directory.clone()).unwrap();
+    drop(inherited);
+    assert!(matches!(Journal::open(directory.clone()), Err(Error::Busy)));
+    drop(second);
+    assert!(Journal::open(directory).is_ok());
+}
+
+#[test]
 fn root_journal_persists_unknown_and_never_replays_consumed_operations() {
     let (d, v) = dir(0o700);
     let j = Journal::open(v.clone()).unwrap();
-    assert!(matches!(Journal::open(v.clone()), Err(Error::Busy)));
     let b = binding();
     j.consume(&b).unwrap();
     assert!(j.pending().unwrap().is_some());
@@ -96,7 +93,7 @@ fn root_journal_persists_unknown_and_never_replays_consumed_operations() {
     };
     assert!(j.finish_closed(&unknown, 2000).is_err());
     drop(j);
-    let j = reopen(v.clone());
+    let j = Journal::open(v.clone()).unwrap();
     assert!(j.pending().unwrap().is_some());
     let mut other = b.clone();
     other.request_id = "00000000-0000-4000-8000-000000000009".into();
@@ -115,7 +112,7 @@ fn root_journal_persists_unknown_and_never_replays_consumed_operations() {
         .path()
         .join(format!("{}.consumed", b.journal_key().unwrap()))
         .is_file());
-    let j = reopen(v);
+    let j = Journal::open(v).unwrap();
     assert!(j.consume(&b).is_err());
     j.consume(&other).unwrap();
 }
@@ -136,7 +133,7 @@ fn station_intent_is_immutable_password_free_and_survives_restart_without_replay
     assert!(!text.contains("synthetic") && !text.contains("passphrase"));
     assert!(j.consume_trial(&intent).is_err());
     drop(j);
-    let j = reopen(dir);
+    let j = Journal::open(dir).unwrap();
     assert!(j.trial_consumed(&intent).unwrap());
     assert!(j.trial_result(&intent).unwrap().is_none());
     assert!(j.consume_trial(&intent).is_err());
