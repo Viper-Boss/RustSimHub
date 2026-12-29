@@ -14,17 +14,23 @@ export function publicURL(value) {
 export function calculate(data) {
   const active=data.modules.filter(m=>m.scope!=='parked').flatMap(m=>m.tasks);
   const done=active.filter(t=>t.status==='done'), remaining=active.filter(t=>t.status!=='done');
+  const taskMap=new Map(active.map(t=>[t.id,t]));
   const totalWeight=active.reduce((sum,t)=>sum+midpoint(t),0), doneWeight=done.reduce((sum,t)=>sum+midpoint(t),0);
   return {original:data.original_milestones.reduce((sum,m)=>sum+m.done_points,0),total:active.length,done:done.length,remaining:remaining.length,
     parked:data.modules.filter(m=>m.scope==='parked').reduce((sum,m)=>sum+m.tasks.length,0),
     weighted:totalWeight ? doneWeight/totalWeight*100 : 100,
     hours:[0,1].map(i=>remaining.reduce((sum,t)=>sum+t.estimate_hours[i],0)),
     offline:remaining.filter(t=>t.offline_delegable).length,
+    offlineReady:remaining.filter(t=>offlineReady(t,taskMap)).length,
     assisted:remaining.filter(t=>t.needs.some(n=>!['device'].includes(n))).length};
 }
 
 export function dependencyReady(task, taskMap) {
   return task.dependencies.every(id=>taskMap.get(id)?.status==='done');
+}
+
+function offlineReady(task, taskMap) {
+  return task.offline_delegable && !['done','parked'].includes(task.status) && dependencyReady(task,taskMap);
 }
 
 export function selectModules(data, {query='',scope='all',condition='all'}={}) {
@@ -35,6 +41,7 @@ export function selectModules(data, {query='',scope='all',condition='all'}={}) {
     const matches=m.tasks.filter(t=>{
       const textMatch=!term||moduleMatches||[t.id,t.title,t.work,t.acceptance].join(' ').toLocaleLowerCase().includes(term);
       const conditionMatch=condition==='all'||(condition==='done'&&t.status==='done')||
+        (condition==='offline-ready'&&offlineReady(t,taskMap))||
         (condition==='offline'&&t.offline_delegable&&t.status!=='done'&&t.status!=='parked')||
         (condition==='assist'&&t.status!=='done'&&t.needs.some(n=>n!=='device'))||
         (condition==='actionable'&&['todo','ready','in_progress'].includes(t.status)&&dependencyReady(t,taskMap)&&t.needs.every(n=>n==='device'));
@@ -281,7 +288,7 @@ function initialize() {
     byId('original-remaining').textContent=number(100-value.original);byId('original-bar').style.width=value.original+'%';
     byId('sprint-percent').textContent=value.weighted.toFixed(1);byId('sprint-bar').style.width=value.weighted+'%';
     byId('done-fraction').textContent=`${value.done} / ${value.total} 已完成`;byId('remaining-count').textContent=value.remaining;byId('parked-count').textContent=`另${value.parked}项搁置`;
-    byId('module-count').textContent=`${data.modules.filter(m=>m.scope!=='parked').length}个当前模块 · ${value.offline}项可离线推进`;
+    byId('module-count').textContent=`${data.modules.filter(m=>m.scope!=='parked').length}个模块 · 离线项 ${value.offline} · 其中 ${value.offlineReady} 项前置已完成`;
     byId('snapshot-time').textContent='更新于 '+date(data.updated_at);byId('baseline-label').textContent=data.baseline_version;
     byId('focus-id').textContent=data.focus.task_id;byId('focus-title').textContent=data.focus.title;byId('focus-description').textContent=data.focus.description;
     byId('focus-flags').replaceChildren(span(data.focus.state,'tag mint'),span('凭实际证据推进','tag'));
