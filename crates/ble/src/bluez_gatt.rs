@@ -114,6 +114,9 @@ struct Publication {
     scope: CallbackScope,
     epoch: Epoch,
     requests: mpsc::Sender<CallbackRequest>,
+    // Bound callbacks before the first asynchronous owner/Device1 query.
+    // The separate host slot still limits submitted operations to one.
+    ingress: Semaphore,
     slot: Arc<Semaphore>,
     peer_scope: OnceLock<PeerScope>,
     #[cfg(feature = "bluez-notify-fd")]
@@ -274,6 +277,7 @@ impl CharacteristicObject {
         options: HashMap<String, OwnedValue>,
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<Vec<u8>> {
+        let _admission = self.admit()?;
         tokio::time::timeout(
             Duration::from_millis(DBUS_CALL_MS),
             self.read_value_inner(options, header),
@@ -287,6 +291,7 @@ impl CharacteristicObject {
         options: HashMap<String, OwnedValue>,
         #[zbus(header)] header: Header<'_>,
     ) -> zbus::fdo::Result<()> {
+        let _admission = self.admit()?;
         tokio::time::timeout(
             Duration::from_millis(DBUS_CALL_MS),
             self.write_value_inner(bytes, options, header),
@@ -295,6 +300,7 @@ impl CharacteristicObject {
         .unwrap_or_else(|_| Err(unavailable()))
     }
     async fn start_notify(&self, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
+        let _admission = self.admit()?;
         tokio::time::timeout(
             Duration::from_millis(DBUS_CALL_MS),
             self.unsupported_notify(header),
@@ -303,6 +309,7 @@ impl CharacteristicObject {
         .unwrap_or_else(|_| Err(unavailable()))
     }
     async fn stop_notify(&self, #[zbus(header)] header: Header<'_>) -> zbus::fdo::Result<()> {
+        let _admission = self.admit()?;
         tokio::time::timeout(
             Duration::from_millis(DBUS_CALL_MS),
             self.unsupported_notify(header),
@@ -312,6 +319,12 @@ impl CharacteristicObject {
     }
 }
 impl CharacteristicObject {
+    fn admit(&self) -> zbus::fdo::Result<tokio::sync::SemaphorePermit<'_>> {
+        self.publication
+            .ingress
+            .try_acquire()
+            .map_err(|_| unavailable())
+    }
     async fn read_value_inner(
         &self,
         options: HashMap<String, OwnedValue>,
@@ -325,13 +338,18 @@ impl CharacteristicObject {
             .check_owner(header.sender().map(|s| s.as_str()))
             .await
             .map_err(|_| denied())?;
-        if !matches!(
-            self.kind,
-            Characteristic::DeviceInfo | Characteristic::Result
-        ) {
-            return Err(denied());
-        }
         let options = Options::parse(options, false).map_err(|_| invalid())?;
+        // Reject bad reads before the opt-in host reserves its only peer.
+        let info = match self.kind {
+            Characteristic::DeviceInfo => Some(
+                manifest::DEVICE_INFO
+                    .get(usize::from(options.offset)..)
+                    .ok_or_else(invalid)?,
+            ),
+            Characteristic::Result if options.offset == 0 => None,
+            Characteristic::Result => return Err(invalid()),
+            _ => return Err(denied()),
+        };
         let peer =
             Peer::from_backend_callback(&owner, options.device.as_str()).map_err(|_| invalid())?;
         self.publication
@@ -341,18 +359,12 @@ impl CharacteristicObject {
         if !self.publication.matches_peer(&peer) {
             return Err(denied());
         }
-        if self.kind == Characteristic::DeviceInfo {
-            let bytes = manifest::DEVICE_INFO
-                .get(usize::from(options.offset)..)
-                .ok_or_else(invalid)?;
+        if let Some(bytes) = info {
             self.publication
                 .check(Some(&owner))
                 .await
                 .map_err(|_| denied())?;
             return Ok(bytes.to_vec());
-        }
-        if options.offset != 0 {
-            return Err(invalid());
         }
         let completion = self
             .publication
@@ -446,18 +458,7 @@ impl Options {
     fn parse(mut values: HashMap<String, OwnedValue>, write: bool) -> Result<Self, Error> {
         let device = OwnedObjectPath::try_from(values.remove("device").ok_or(Error::InvalidInput)?)
             .map_err(|_| Error::InvalidInput)?;
-        let suffix = device
-            .as_str()
-            .strip_prefix("/org/bluez/hci0/dev_")
-            .ok_or(Error::InvalidInput)?;
-        let parts: Vec<_> = suffix.split('_').collect();
-        if parts.len() != 6
-            || parts
-                .iter()
-                .any(|s| s.len() != 2 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
-        {
-            return Err(Error::InvalidInput);
-        }
+        crate::bluez_peer::validate_device(device.as_str())?;
         let offset = values
             .remove("offset")
             .map(u16::try_from)
@@ -510,6 +511,7 @@ pub struct GattExport {
     lease: OnceLock<PeerLease>,
 }
 impl GattExport {
+    #[cfg(any(test, feature = "bluez-backend"))]
     pub(crate) async fn publish_with_peer_requests(
         control: &BluezControl,
         epoch: Epoch,
@@ -533,6 +535,7 @@ impl GattExport {
             scope: control.callback_scope(),
             epoch,
             requests,
+            ingress: Semaphore::new(Characteristic::ALL.len()),
             slot: Arc::new(Semaphore::new(1)),
             peer_scope: OnceLock::new(),
             #[cfg(feature = "bluez-notify-fd")]
@@ -660,6 +663,7 @@ impl GattExport {
         }
         result
     }
+    #[cfg(feature = "bluez-backend")]
     pub(crate) fn wait_peer_lost(&self) -> crate::ports::Pending<()> {
         match self.lease.get() {
             Some(peer) => peer.wait_lost(),

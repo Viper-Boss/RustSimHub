@@ -297,14 +297,13 @@ impl Drop for CheckGuard<'_> {
         }
     }
 }
-fn validate_device(device: &str) -> Result<(), Error> {
+pub(crate) fn validate_device(device: &str) -> Result<(), Error> {
     let suffix = device
         .strip_prefix("/org/bluez/hci0/dev_")
         .ok_or(Error::InvalidInput)?;
-    let parts: Vec<_> = suffix.split('_').collect();
-    if parts.len() != 6
-        || parts
-            .iter()
+    if suffix.len() != 17
+        || suffix
+            .split('_')
             .any(|s| s.len() != 2 || !s.bytes().all(|b| b.is_ascii_hexdigit()))
     {
         return Err(Error::InvalidInput);

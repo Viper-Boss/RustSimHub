@@ -101,6 +101,11 @@ impl<'a> Gatt<'a> {
             .map_err(|_| ())?;
             reply.map_err(|error| { eprintln!("candidate_write_failed auth={auth} input={input} fragment={index} error={error}"); })?;
         }
+        if !auth && root().join("control/send_control").exists() {
+            // Release the backend after the last write, before waiting for a
+            // response. The single actor cannot claim a command while held.
+            write("control/release_ready", &serde_json::json!(true));
+        }
         let socket = if auth { &self.auth } else { &self.result };
         let mut value = Vec::new();
         let mut index = 0;
@@ -280,6 +285,7 @@ pub async fn run(bus: &Connection) -> PeerHold<'_> {
     assert_eq!(reply["state"], "starting");
     assert_eq!(reply["settings_saved"], false);
     let trial = reply["trial_id"].as_str().unwrap().to_owned();
+    wait("backend/ready_held").await;
     tokio::time::timeout(Duration::from_secs(4), async {
         loop {
             let reply = client
@@ -301,8 +307,16 @@ pub async fn run(bus: &Connection) -> PeerHold<'_> {
     .await
     .unwrap();
     if case() == "disconnect" {
+        write("control/release_ready", &serde_json::json!(true));
         return PeerHold { gatt };
     }
+    if case() == "ble_crash_ready" {
+        write("control/crash_ble", &serde_json::json!(true));
+        wait("control/ble_killed").await;
+        write("control/release_ready", &serde_json::json!(true));
+        return PeerHold { gatt };
+    }
+    write("control/send_control", &serde_json::json!(true));
     if case() == "replay" {
         assert!(client.send_wire(&mut gatt, &begin).await.is_err());
         return PeerHold { gatt };
@@ -311,16 +325,7 @@ pub async fn run(bus: &Connection) -> PeerHold<'_> {
         write("control/revoke", &serde_json::json!(true));
         wait("core/revoked").await;
     }
-    if matches!(
-        case().as_str(),
-        "confirm" | "cancel" | "revoke_after_save" | "normal_usb_denied" | "rollback_unknown"
-    ) {
-        // Hold the outside backend's read-only readiness check, not Core work.
-        // The actual control claim is queued before this read is released.
-        write("control/hold_ready", &serde_json::json!(true));
-        wait("backend/ready_held").await;
-    }
-    let action = if matches!(case().as_str(), "cancel" | "rollback_unknown") {
+    let action = if case() == "cancel" || case().starts_with("rollback_") {
         Action::CancelWifi
     } else {
         Action::ConfirmWifi
@@ -328,9 +333,9 @@ pub async fn run(bus: &Connection) -> PeerHold<'_> {
     let reply = client
         .send(&mut gatt, action, &serde_json::json!({"trial_id":trial}))
         .await;
-    if case().starts_with("revoke_") {
+    if case().starts_with("revoke_") || case() == "ble_crash_saving" {
         assert!(reply.is_err());
-    } else if case() == "rollback_unknown" {
+    } else if case().starts_with("rollback_") {
         let reply = reply.unwrap();
         assert_eq!(reply["state"], "unknown");
         assert_eq!(reply["authoritative"], false);
@@ -366,8 +371,15 @@ pub async fn run(bus: &Connection) -> PeerHold<'_> {
         assert_eq!(reply["authoritative"], true);
         assert_eq!(
             reply["settings_saved"],
-            matches!(case().as_str(), "confirm" | "normal_usb_denied")
+            matches!(
+                case().as_str(),
+                "confirm" | "normal_usb_denied" | "ble_crash_saved"
+            )
         );
+        if case() == "ble_crash_saved" {
+            write("control/crash_ble", &serde_json::json!(true));
+            wait("control/ble_killed").await;
+        }
     }
     // Retain this descriptor until Core has completed the post-write check.
     tokio::time::sleep(Duration::from_millis(100)).await;

@@ -1018,9 +1018,28 @@ impl ProvisionBackend for NmProvision {
         .await
         .map_err(|_| Error::Busy)?;
         restored?;
-        if self.activation_uncertain {
+        // A successful Delete/CheckpointDestroy reply and a disconnected
+        // radio do not prove that a temporary or partly persisted candidate
+        // is gone. Never turn residual state into rollback_verified=true.
+        if self.activation_uncertain || self.checkpoint_present().await? {
             Err(Error::Forbidden)
         } else {
+            if let Some(profile) = &self.profile {
+                let profiles: Vec<OwnedObjectPath> = nm
+                    .proxy(
+                        &b.owner,
+                        "/org/freedesktop/NetworkManager/Settings",
+                        "org.freedesktop.NetworkManager.Settings",
+                    )
+                    .await?
+                    .call("ListConnections", &())
+                    .await
+                    .map_err(|_| Error::Io)?;
+                if profiles.len() > 64 || profiles.contains(profile) {
+                    return Err(Error::Forbidden);
+                }
+                nm.owner_fence(b).await?;
+            }
             Ok(())
         }
     }

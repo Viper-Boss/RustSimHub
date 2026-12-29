@@ -301,6 +301,37 @@ async fn t5_reopened_saved_history_and_abandoned_claim_preserve_original_ids() {
     }
 }
 #[tokio::test]
+async fn expired_ready_trial_rejects_delayed_confirmation_and_reopen_only_returns_rollback() {
+    let _serial = SERIAL.lock().await;
+    let f = fixture(1000);
+    let old = connect(&f);
+    let p = Arc::new(Probe::new());
+    let trial = started(start(&f, &old, 1, p.clone()).await.unwrap());
+    drop(ready_state().await);
+    let delayed = write(&f, &old, 2, RecoveryAction::ConfirmWifi, Some(&trial));
+    assert_eq!(drained().await, State::RolledBack);
+    assert!(control_recovery(f.auth.clone(), delayed).await.is_err());
+    assert!(row(&f, 2).is_none());
+    assert_eq!(&*p.effects.lock().unwrap(), &["temporary", "restore"]);
+    old.invalidate();
+    drop(old);
+    *ACTIVE.lock().await = None;
+    let f = reopen(f);
+    let fresh = connect(&f);
+    let op = query(&f, &fresh, 3, 1).await;
+    assert_eq!(op["operation"]["trial_id"], trial);
+    assert_eq!(op["operation"]["state"], "rolled_back");
+    assert_eq!(op["operation"]["rollback_verified"], true);
+    assert_eq!(op["operation"]["settings_saved"], false);
+    let confirm = write(&f, &fresh, 4, RecoveryAction::ConfirmWifi, Some(&trial));
+    assert!(control_recovery(f.auth.clone(), confirm).await.is_err());
+    assert!(row(&f, 4).is_none());
+    let replay = start(&f, &fresh, 1, p.clone()).await;
+    assert!(!matches!(replay, Ok(RecoveryReply::Started { .. })));
+    assert_eq!(&*p.effects.lock().unwrap(), &["temporary", "restore"]);
+    assert_eq!(TRIALS.available_permits(), 1);
+}
+#[tokio::test]
 async fn t5_reconnection_cannot_extend_or_authorize_original_saving_actor() {
     let _serial = SERIAL.lock().await;
     let f = fixture(40000);

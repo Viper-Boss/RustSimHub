@@ -160,6 +160,99 @@ async fn held_input(listener: UnixListener, received: Arc<Notify>) {
 }
 
 #[tokio::test]
+async fn unpolled_request_cannot_open_an_ipc_channel_after_loss_or_cancellation() {
+    use crate::{
+        framing::{InputKind, OpaqueBytes},
+        ports::{Peer, SecurePortV1},
+    };
+    let epoch = Epoch::new([73; 16], 1).unwrap();
+    let peer = Peer::from_backend_callback(":1.42", DEVICE).unwrap();
+    let input = || OpaqueBytes::new(b"synthetic-only".to_vec()).unwrap();
+    for action in ["fence", "disconnect", "cancel", "drop"] {
+        let (_dir, mut port, listener) = core().await;
+        let request = port.receive(epoch, peer.clone(), InputKind::Auth, input());
+        let second = port.receive(epoch, peer.clone(), InputKind::Auth, input());
+        let stale = match action {
+            "fence" => {
+                port.fence().close();
+                request
+            }
+            "disconnect" => {
+                port.disconnected(epoch, peer.clone()).await.unwrap();
+                request
+            }
+            "cancel" => {
+                drop(request);
+                port.receive(epoch, peer.clone(), InputKind::Auth, input())
+            }
+            _ => {
+                drop(port);
+                request
+            }
+        };
+        assert_eq!(bounded(stale).await.unwrap_err(), Error::StaleContext);
+        // The overlapped call stays rejected even after the first one drains.
+        assert_eq!(bounded(second).await.unwrap_err(), Error::Busy);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
+async fn oversized_core_response_exits_epoch_and_unregisters_without_reopening() {
+    use tokio::io::AsyncWriteExt;
+    let bus = Bus::new().await;
+    let calls = Arc::new(Calls::default());
+    let b = bluez(&bus, calls.clone()).await;
+    let (c, name) = control(&bus, &b).await;
+    let (_dir, port, listener) = core().await;
+    let running = tokio::spawn(run(c, port, [75; 16], std::future::pending()));
+    bounded(calls.ready.notified()).await;
+    write(&b, &name).await;
+    let (mut socket, _) = bounded(listener.accept()).await.unwrap();
+    let mut request = [0; 9];
+    bounded(socket.read_exact(&mut request)).await.unwrap();
+    socket.write_u32(u32::MAX).await.unwrap();
+    assert_eq!(bounded(socket.read(&mut [0])).await.unwrap(), 0);
+    let error = bounded(running).await.unwrap().unwrap_err();
+    assert_eq!(format!("{error:?}"), "Protocol");
+    assert_eq!(*calls.rows.lock().unwrap(), [0, 1, 2, 3]);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn fence_before_first_frame_is_permanent_even_after_explicit_cleanup() {
+    use crate::{
+        framing::{InputKind, OpaqueBytes},
+        ports::{Peer, SecurePortV1},
+    };
+    let (_dir, mut port, listener) = core().await;
+    let epoch = Epoch::new([74; 16], 1).unwrap();
+    let peer = Peer::from_backend_callback(":1.42", DEVICE).unwrap();
+    port.fence().close();
+    port.disconnected(epoch, peer.clone()).await.unwrap();
+    let request = port.receive(
+        epoch,
+        peer,
+        InputKind::Auth,
+        OpaqueBytes::new(vec![1]).unwrap(),
+    );
+    assert_eq!(bounded(request).await.unwrap_err(), Error::StaleContext);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(20), listener.accept())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn explicit_policy_is_strict_bounded_object_with_fixed_endpoint() {
     let good = br#"{"format":1,"core_uid":1001,"ble_uid":1002,"ble_gid":1002}"#;
     assert_eq!(

@@ -4,7 +4,7 @@
 //! One fresh port per accepted BLE link; no retries or implicit reconnect.
 use crate::{
     core_port::CoreEndpoint,
-    framing::{InputKind, OpaqueBytes},
+    framing::{InputKind, OpaqueBytes, MESSAGE_BYTES},
     ports::{Epoch, Peer, Pending, SecurePortV1, SecureReply},
     Error,
 };
@@ -262,11 +262,11 @@ impl SecurePortV1 for CoreRecoveryPort {
                     .write_all(bytes.as_slice())
                     .await
                     .map_err(|_| Error::Backend)?;
-                let len = stream.read_u32().await.map_err(|_| Error::Backend)?;
-                if !(3..=2050).contains(&len) {
+                let len = stream.read_u32().await.map_err(|_| Error::Backend)? as usize;
+                if !(3..=MESSAGE_BYTES + 2).contains(&len) {
                     return Err(Error::Protocol);
                 }
-                let mut wire = vec![0; len as usize];
+                let mut wire = vec![0; len];
                 stream
                     .read_exact(&mut wire)
                     .await
@@ -340,6 +340,85 @@ mod tests {
         let (client, server) = UnixStream::pair().unwrap();
         let uid = client.peer_cred().unwrap().uid();
         (CoreRecoveryPort::attach(client, uid).unwrap(), server)
+    }
+    #[tokio::test]
+    async fn truncated_or_out_of_budget_core_reply_closes_without_echo_or_retry() {
+        let marker = b"synthetic-credential-canary";
+        let mut truncated = vec![1, 1];
+        truncated.extend_from_slice(marker);
+        let mut wrong_kind = truncated.clone();
+        wrong_kind[1] = 2;
+        for (len, body, expected) in [
+            (0, &[][..], Error::Protocol),
+            (2, &[], Error::Protocol),
+            (MESSAGE_BYTES as u32 + 3, &[], Error::Protocol),
+            (u32::MAX, &[], Error::Protocol),
+            (
+                wrong_kind.len() as u32,
+                wrong_kind.as_slice(),
+                Error::Protocol,
+            ),
+            (
+                MESSAGE_BYTES as u32 + 2,
+                truncated.as_slice(),
+                Error::Backend,
+            ),
+        ] {
+            let (mut port, mut server) = pair();
+            let (epoch, peer) = context();
+            let request = port.receive(
+                epoch,
+                peer.clone(),
+                InputKind::Auth,
+                OpaqueBytes::new(marker.to_vec()).unwrap(),
+            );
+            let remote = async {
+                let mut input = vec![0; marker.len() + 6];
+                server.read_exact(&mut input).await.unwrap();
+                let mut response = len.to_be_bytes().to_vec();
+                response.extend_from_slice(body);
+                server.write_all(&response).await.unwrap();
+                server.shutdown().await.unwrap();
+            };
+            let (result, ()) = tokio::join!(request, remote);
+            assert_eq!(result.unwrap_err(), expected);
+            assert_eq!(
+                port.receive(
+                    epoch,
+                    peer,
+                    InputKind::Auth,
+                    OpaqueBytes::new(vec![1]).unwrap()
+                )
+                .await
+                .unwrap_err(),
+                Error::StaleContext
+            );
+            assert_eq!(server.read(&mut [0]).await.unwrap(), 0);
+        }
+    }
+
+    #[tokio::test]
+    async fn maximum_core_reply_stays_opaque_at_the_exact_budget() {
+        let (mut port, mut server) = pair();
+        let (epoch, peer) = context();
+        let input = OpaqueBytes::new(vec![0x55; MESSAGE_BYTES]).unwrap();
+        let request = port.receive(epoch, peer.clone(), InputKind::Auth, input);
+        let remote = async {
+            let len = server.read_u32().await.unwrap();
+            assert_eq!(len as usize, MESSAGE_BYTES + 2);
+            let mut data = vec![0; len as usize];
+            server.read_exact(&mut data).await.unwrap();
+            server.write_u32(len).await.unwrap();
+            server.write_all(&data).await.unwrap();
+        };
+        let (result, ()) = tokio::join!(request, remote);
+        let reply = result.unwrap();
+        assert_eq!(
+            format!("{reply:?}"),
+            format!("Handshake(OpaqueBytes {{ length: {MESSAGE_BYTES}, .. }})")
+        );
+        port.disconnected(epoch, peer).await.unwrap();
+        assert_eq!(server.read(&mut [0]).await.unwrap(), 0);
     }
     #[tokio::test]
     async fn actual_descriptor_relay_has_three_handshake_steps_then_encrypted_application() {

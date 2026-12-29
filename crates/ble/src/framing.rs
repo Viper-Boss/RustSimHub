@@ -33,15 +33,16 @@ impl Budget {
 }
 
 /// Intentionally redacts bytes even when a containing error/context is logged.
+/// Do not retain spare capacity from an upstream decoder in a bounded queue.
 #[derive(PartialEq, Eq)]
-pub struct OpaqueBytes(Vec<u8>);
+pub struct OpaqueBytes(Box<[u8]>);
 
 impl OpaqueBytes {
     pub fn new(bytes: Vec<u8>) -> Result<Self, Error> {
         if bytes.is_empty() || bytes.len() > MESSAGE_BYTES {
             return Err(Error::InvalidInput);
         }
-        Ok(Self(bytes))
+        Ok(Self(bytes.into_boxed_slice()))
     }
 
     pub fn as_slice(&self) -> &[u8] {
@@ -49,7 +50,7 @@ impl OpaqueBytes {
     }
 
     pub fn into_vec(self) -> Vec<u8> {
-        self.0
+        self.0.into_vec()
     }
 }
 
@@ -242,9 +243,12 @@ impl Assembler {
     ) -> Result<Option<Message>, Error> {
         options.validate()?;
         self.check_clock(now_ms)?;
-        // A mid-message MTU increase/decrease cannot change its fragment layout.
+        // Preserve the initial layout, but never exceed a smaller live ATT limit.
         let budget = self.partial.as_ref().map_or(current_budget, |p| p.budget);
-        if frame.len() <= HEADER_BYTES || frame.len() > budget.attribute_bytes() {
+        if frame.len() <= HEADER_BYTES
+            || frame.len() > budget.attribute_bytes()
+            || frame.len() > current_budget.attribute_bytes()
+        {
             return Err(Error::Protocol);
         }
         if frame[..3] != [b'R', b'B', 1] {

@@ -153,8 +153,8 @@ impl Link {
     }
     fn close(&self) {
         self.live.store(false, Ordering::Release);
-        if let Ok(s) = self.stream.lock() {
-            if let Some(s) = s.as_ref() {
+        if let Ok(mut s) = self.stream.lock() {
+            if let Some(s) = s.take() {
                 let _ = socket2::SockRef::from(s.as_ref()).shutdown(Shutdown::Both);
             }
         }
@@ -168,6 +168,22 @@ impl Drop for Link {
 struct State {
     link: Mutex<Option<Arc<Link>>>,
     busy: AtomicBool,
+    fenced: AtomicBool,
+}
+impl State {
+    fn disconnect(&self, epoch: Epoch, peer: &Peer) -> Result<(), Error> {
+        let mut slot = self.link.lock().map_err(|_| Error::Unknown)?;
+        if slot
+            .as_ref()
+            .is_some_and(|l| l.epoch != epoch || &l.peer != peer)
+        {
+            return Err(Error::StaleContext);
+        }
+        if let Some(link) = slot.take() {
+            link.close();
+        }
+        Ok(())
+    }
 }
 /// At most one epoch/peer and one I/O operation. Dead links remain dead until
 /// an explicit matching disconnect; no retry/rekey/command replay is hidden.
@@ -176,13 +192,15 @@ pub struct UnixSecurePort {
     state: Arc<State>,
 }
 /// An owning runtime can fence I/O immediately on a BlueZ disconnect/stop,
-/// before waiting for the transport's late operation cleanup. Denial only.
+/// before waiting for the transport's late operation cleanup. This permanently
+/// revokes this runtime's port, even if no request has been polled yet.
 #[derive(Clone)]
 pub struct UnixPortFence {
     state: Arc<State>,
 }
 impl UnixPortFence {
     pub fn close(&self) {
+        self.state.fenced.store(true, Ordering::Release);
         if let Ok(s) = self.state.link.lock() {
             if let Some(s) = s.as_ref() {
                 s.close();
@@ -194,6 +212,37 @@ struct Io {
     state: Arc<State>,
     link: Arc<Link>,
     completed: bool,
+}
+impl Io {
+    fn reserve(state: &Arc<State>, epoch: Epoch, peer: Peer) -> Result<Self, Error> {
+        let mut slot = state.link.lock().map_err(|_| Error::Unknown)?;
+        if state.fenced.load(Ordering::Acquire) {
+            return Err(Error::StaleContext);
+        }
+        if state.busy.load(Ordering::Acquire) {
+            return Err(Error::Busy);
+        }
+        let link = slot.get_or_insert_with(|| {
+            Arc::new(Link {
+                epoch,
+                peer: peer.clone(),
+                live: AtomicBool::new(true),
+                stream: Mutex::new(None),
+            })
+        });
+        if link.epoch != epoch || link.peer != peer {
+            return Err(Error::StaleContext);
+        }
+        link.check()?;
+        // Reservations are serialized under the slot lock. Only Drop can
+        // release busy, including when a future never receives its first poll.
+        state.busy.store(true, Ordering::Release);
+        Ok(Self {
+            state: state.clone(),
+            link: link.clone(),
+            completed: false,
+        })
+    }
 }
 impl Drop for Io {
     fn drop(&mut self) {
@@ -216,20 +265,14 @@ impl UnixSecurePort {
             state: Arc::new(State {
                 link: Mutex::new(None),
                 busy: AtomicBool::new(false),
+                fenced: AtomicBool::new(false),
             }),
         })
-    }
-    fn close_all(&self) {
-        if let Ok(s) = self.state.link.lock() {
-            if let Some(s) = s.as_ref() {
-                s.close();
-            }
-        }
     }
 }
 impl Drop for UnixSecurePort {
     fn drop(&mut self) {
-        self.close_all();
+        self.fence().close();
     }
 }
 async fn read_exact(s: &UnixStream, mut data: &mut [u8]) -> Result<(), Error> {
@@ -264,42 +307,15 @@ impl SecurePortV1 for UnixSecurePort {
         kind: InputKind,
         bytes: OpaqueBytes,
     ) -> Pending<SecureReply> {
-        let state = self.state.clone();
+        // Bind before returning: shutdown can precede the first poll.
+        let reservation = match Io::reserve(&self.state, epoch, peer) {
+            Ok(io) => io,
+            Err(error) => return Box::pin(std::future::ready(Err(error))),
+        };
         let endpoint = self.endpoint.clone();
         Box::pin(async move {
-            state
-                .busy
-                .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-                .map_err(|_| Error::Busy)?;
-            // Release busy on every path, including a poisoned state lock.
-            let link = match state.link.lock() {
-                Ok(mut s) => match s.as_ref() {
-                    Some(l) if l.epoch == epoch && l.peer == peer => l.clone(),
-                    Some(_) => {
-                        state.busy.store(false, Ordering::Release);
-                        return Err(Error::StaleContext);
-                    }
-                    None => {
-                        let l = Arc::new(Link {
-                            epoch,
-                            peer,
-                            live: AtomicBool::new(true),
-                            stream: Mutex::new(None),
-                        });
-                        *s = Some(l.clone());
-                        l
-                    }
-                },
-                Err(_) => {
-                    state.busy.store(false, Ordering::Release);
-                    return Err(Error::Unknown);
-                }
-            };
-            let mut io = Io {
-                state,
-                link: link.clone(),
-                completed: false,
-            };
+            let mut io = reservation;
+            let link = &io.link;
             let result = tokio::time::timeout(IO, async {
                 link.check()?;
                 let existing = link.stream.lock().map_err(|_| Error::Unknown)?.clone();
@@ -307,8 +323,9 @@ impl SecurePortV1 for UnixSecurePort {
                     Some(s) => s,
                     None => {
                         let s = endpoint.open().await?;
+                        let mut slot = link.stream.lock().map_err(|_| Error::Unknown)?;
                         link.check()?;
-                        *link.stream.lock().map_err(|_| Error::Unknown)? = Some(s.clone());
+                        *slot = Some(s.clone());
                         s
                     }
                 };
@@ -352,19 +369,7 @@ impl SecurePortV1 for UnixSecurePort {
         })
     }
     fn disconnected(&mut self, epoch: Epoch, peer: Peer) -> Pending<()> {
-        let state = self.state.clone();
-        Box::pin(async move {
-            let mut s = state.link.lock().map_err(|_| Error::Unknown)?;
-            if s.as_ref()
-                .is_some_and(|l| l.epoch != epoch || l.peer != peer)
-            {
-                return Err(Error::StaleContext);
-            }
-            if let Some(l) = s.take() {
-                l.close();
-            }
-            Ok(())
-        })
+        Box::pin(std::future::ready(self.state.disconnect(epoch, &peer)))
     }
 }
 

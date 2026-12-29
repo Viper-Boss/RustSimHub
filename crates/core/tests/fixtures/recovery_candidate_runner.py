@@ -3,6 +3,7 @@
 """One private broker and three actual UID roles; disposable container only."""
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import time
@@ -10,6 +11,7 @@ import time
 ROOT = Path('/fixture')
 assert os.getuid() == 0 and os.environ.get('RUSTSIMHUB_RECOVERY_CANDIDATE_FIXTURE') == '1'
 case = os.environ['RUSTSIMHUB_RECOVERY_CASE']
+crash = case in ('ble_crash_ready', 'ble_crash_saving', 'ble_crash_saved')
 # The cap-limited controller reads only role-group result files. Children get
 # their explicit groups below; BLE never inherits these supplementary groups.
 os.setgroups([1002, 1003])
@@ -47,7 +49,8 @@ def launch(name, uid, command):
 def wait(path, seconds=18):
     end = time.monotonic() + seconds
     while not path.exists():
-        assert all(p.poll() in (None, 0) for p, _, _ in children), 'role failed before ' + str(path)
+        assert all(p.poll() in (None, 0) or (crash and uid == 1002 and p.returncode == -signal.SIGKILL)
+                   for p, uid, _ in children), 'role failed before ' + str(path)
         assert time.monotonic() < end, 'timeout: ' + str(path)
         time.sleep(0.01)
 
@@ -58,21 +61,42 @@ try:
     for name, uid in [('core', 1001), ('backend', 1003), ('ble', 1002)]:
         launch(name, uid, ['/input/recovery-test', '--ignored', '--exact', name + '_role', '--nocapture', '--test-threads=1'])
     proofs = {}
+    if crash:
+        wait(ROOT / 'control/crash_ble')
+        ble = next(p for p, uid, _ in children if uid == 1002)
+        assert ble.poll() is None
+        # Only a same-UID helper in this disposable PID namespace can stop
+        # the fixture's own child. No elevated process-signalling capability.
+        subprocess.run(['python3', '-c', 'import os,signal,sys;os.kill(int(sys.argv[1]),signal.SIGKILL)', str(ble.pid)],
+                       user=1002, group=1002, extra_groups=[], check=True, timeout=2)
+        assert ble.wait(timeout=3) == -signal.SIGKILL
+        assert not (ROOT / 'ble/done.json').exists()
+        (ROOT / 'control/ble_killed').touch()
+        proofs['ble'] = {'uid': 1002, 'exit_signal': 'SIGKILL', 'clean_shutdown': False}
     for name in ('core', 'ble', 'backend'):
+        if crash and name == 'ble':
+            continue
         wait(ROOT / name / 'done.json', 25)
         proofs[name] = json.loads((ROOT / name / 'done.json').read_text())
-    for process, _, _ in children[1:]:
-        assert process.wait(timeout=3) == 0
+    for process, uid, _ in children[1:]:
+        assert process.wait(timeout=3) == (-signal.SIGKILL if crash and uid == 1002 else 0)
     assert proofs['core']['actual_auth_and_secure_session'] and proofs['core']['original_network_lock_released']
-    assert proofs['ble']['actual_non_test_service'] and proofs['ble']['actual_fixed_core_port']
-    assert proofs['backend']['gatt_and_advertisement_unregistered'] and not proofs['backend']['wwan_or_gsm_mutation']
+    if crash:
+        assert proofs['core']['established'] and proofs['backend']['service_owner_gone']
+    else:
+        assert proofs['ble']['actual_non_test_service'] and proofs['ble']['actual_fixed_core_port']
+        assert proofs['backend']['gatt_and_advertisement_unregistered']
+    assert not proofs['backend']['wwan_or_gsm_mutation']
+    for log in ROOT.glob('*.log'):
+        assert b'SYNTHETIC_NATIVE' not in log.read_bytes()
     print(json.dumps({'fixture': 'actual-d-gatt-a-candidate-core-wifi', 'case': case, 'proofs': proofs,
                       'actors_capabilities': [], 'production_roles_installed': False,
                       'external_backends': ['private BlueZ/HCI peer', 'NetworkManager', 'ModemManager'],
                       'core_auth_wifi_actor_or_crypto_mocked': False}, sort_keys=True), flush=True)
 except BaseException:
     for path in sorted(ROOT.glob('*.log')):
-        print(path.name, path.read_text()[-12000:], flush=True)
+        print(path.name, path.read_text()[-12000:].replace('SYNTHETIC_NATIVE_PASSWORD', '[redacted]')
+              .replace('SYNTHETIC_NATIVE', '[redacted]'), flush=True)
     raise
 finally:
     for process, uid, log in children:

@@ -320,15 +320,129 @@ fn flood_during_inflight_secure_work_closes_connection_without_cancelling_or_rei
         write(&mut t, &connection, 2, InputKind::Auth, 4),
         Err(Error::Busy)
     );
+    for _ in 0..4096 {
+        assert_eq!(
+            write(&mut t, &connection, 2, InputKind::Auth, 4),
+            Err(Error::StaleContext)
+        );
+    }
+    assert!(t.link.is_none());
+    assert_eq!(c.lock().unwrap().calls, ["app", "adv", "secure", "close"]);
+    assert_eq!(Arc::strong_count(&gate), 2);
     *gate.lock().unwrap() = Some(Ok(SecureReply::Handshake(
         OpaqueBytes::new(b"late".to_vec()).unwrap(),
     )));
     drive(&mut t, 5);
+    assert_eq!(Arc::strong_count(&gate), 1);
     assert_eq!(c.lock().unwrap().received.len(), 1);
     assert!(c.lock().unwrap().notifications.is_empty());
     assert_eq!(t.last_error(), Some(Error::Busy));
     t.stop(6).unwrap();
     drive(&mut t, 7);
+}
+
+#[test]
+fn maximum_partial_and_flooded_stale_connection_do_not_retain_transport_work() {
+    use crate::framing::{MAX_FRAGMENTS, MESSAGE_BYTES};
+    let (mut t, control) = fixture();
+    let connection = connect(&mut t);
+    let send = |t: &mut Transport<Mock, Mock>, link: &Connection, index, now| {
+        t.write(
+            link,
+            Characteristic::AuthExchange,
+            WriteOptions::REQUEST,
+            now,
+            &frame(
+                1,
+                1,
+                index,
+                MAX_FRAGMENTS as u16,
+                MESSAGE_BYTES as u16,
+                b"fixture!",
+            ),
+        )
+    };
+    for index in 0..MAX_FRAGMENTS - 1 {
+        send(&mut t, &connection, index as u16, 3).unwrap();
+    }
+    assert!(t.deadline_ms().is_some());
+    assert!(t.io.is_none());
+    let close = Arc::new(Mutex::new(None));
+    control.lock().unwrap().close_gate = Some(close.clone());
+    t.disconnected(&connection, 4).unwrap();
+    assert!(t.link.is_none());
+    for _ in 0..4096 {
+        assert_eq!(
+            send(&mut t, &connection, (MAX_FRAGMENTS - 1) as u16, 5),
+            Err(Error::StaleContext)
+        );
+        assert_eq!(
+            t.connected(connection.epoch(), connection.peer().clone(), 5),
+            Err(Error::Busy)
+        );
+    }
+    assert_eq!(control.lock().unwrap().calls, ["app", "adv", "close"]);
+    *close.lock().unwrap() = Some(Ok(()));
+    assert_eq!(drive(&mut t, 6), State::Advertising);
+    assert!(!t.has_pending_work());
+    assert_eq!(t.deadline_ms(), None);
+    let fresh = t
+        .connected(connection.epoch(), connection.peer().clone(), 7)
+        .unwrap();
+    assert_ne!(fresh, connection);
+    assert_eq!(send(&mut t, &connection, 0, 8), Err(Error::StaleContext));
+    assert_eq!(
+        send(&mut t, &fresh, (MAX_FRAGMENTS - 1) as u16, 8),
+        Err(Error::Protocol)
+    );
+    t.stop(9).unwrap();
+    drive(&mut t, 10);
+    assert!(t.is_quiescent());
+    assert!(control.lock().unwrap().received.is_empty());
+}
+
+#[test]
+fn immediate_maximum_reply_yields_and_disconnect_discards_the_rest() {
+    use crate::framing::{MAX_FRAGMENTS, MESSAGE_BYTES};
+    let (mut t, control) = fixture();
+    let connection = connect(&mut t);
+    control.lock().unwrap().secure_gate = Some(Arc::new(Mutex::new(Some(Ok(
+        SecureReply::Application(OpaqueBytes::new(vec![0x5a; MESSAGE_BYTES]).unwrap()),
+    )))));
+    write(&mut t, &connection, 1, InputKind::Command, 3).unwrap();
+    assert_eq!(drive(&mut t, 4), State::Connected);
+    // One secure completion and at most seven immediately-ready notifications.
+    let sent = control.lock().unwrap().notifications.len();
+    assert!((1..=7).contains(&sent));
+    assert!(sent < MAX_FRAGMENTS);
+    assert_eq!(t.link.as_ref().unwrap().outbox.len(), 1);
+    assert_eq!(t.read_result(&connection, 0).unwrap().as_slice().len(), 20);
+    let notify = Arc::new(Mutex::new(None));
+    control.lock().unwrap().notify_gate = Some(notify.clone());
+    drive(&mut t, 5);
+    t.disconnected(&connection, 6).unwrap();
+    assert!(t.link.is_none());
+    assert_eq!(t.read_result(&connection, 0), Err(Error::StaleContext));
+    for _ in 0..4096 {
+        assert_eq!(
+            write(&mut t, &connection, 2, InputKind::Command, 7),
+            Err(Error::StaleContext)
+        );
+    }
+    assert_eq!(control.lock().unwrap().received.len(), 1);
+    assert_eq!(control.lock().unwrap().notifications.len(), sent + 1);
+    *notify.lock().unwrap() = Some(Ok(()));
+    drive(&mut t, 8);
+    assert!(!t.has_pending_work());
+    assert_eq!(Arc::strong_count(&notify), 1);
+    assert_eq!(control.lock().unwrap().notifications.len(), sent + 1);
+    let fresh = t
+        .connected(connection.epoch(), connection.peer().clone(), 9)
+        .unwrap();
+    assert_eq!(t.read_result(&fresh, 0), Err(Error::Unavailable));
+    t.stop(10).unwrap();
+    drive(&mut t, 11);
+    assert!(t.is_quiescent());
 }
 
 #[test]

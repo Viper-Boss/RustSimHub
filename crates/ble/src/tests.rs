@@ -431,6 +431,65 @@ fn negotiated_budget_is_frozen_until_current_message_finishes() {
 }
 
 #[test]
+fn every_short_prefix_and_extra_byte_closes_the_partial_message() {
+    for budget in [
+        Budget::INITIAL,
+        Budget::negotiated_att_mtu(u16::MAX).unwrap(),
+    ] {
+        let payload = vec![0x5b; budget.payload_bytes()];
+        let total = (2 * payload.len()) as u16;
+        let first = frame(1, 1, 0, 2, total, &payload);
+        let mut last = frame(1, 1, 1, 2, total, &payload);
+        last.push(0xff);
+        for n in (0..budget.attribute_bytes()).chain([last.len()]) {
+            let mut assembler = Assembler::new();
+            assert_eq!(receive(&mut assembler, budget, 0, &first), Ok(None));
+            assert_eq!(
+                receive(&mut assembler, budget, 1, &last[..n]),
+                Err(Error::Protocol)
+            );
+            assert!(assembler.is_closed());
+            assert_eq!(assembler.deadline_ms(), None);
+            assert_eq!(
+                receive(&mut assembler, budget, 2, &first),
+                Err(Error::StaleContext)
+            );
+        }
+    }
+}
+
+#[test]
+fn frozen_fragment_layout_cannot_override_a_smaller_live_attribute_limit() {
+    let mut assembler = Assembler::new();
+    let large = Budget::negotiated_att_mtu(247).unwrap();
+    let first = frame(1, 1, 0, 2, 241, &[0x55; 232]);
+    let last = frame(1, 1, 1, 2, 241, &[0x55; 9]);
+    assert_eq!(receive(&mut assembler, large, 0, &first), Ok(None));
+    assert_eq!(
+        receive(&mut assembler, Budget::INITIAL, 1, &last),
+        Err(Error::Protocol)
+    );
+    assert_eq!(assembler.deadline_ms(), None);
+}
+
+#[test]
+fn queued_payloads_do_not_retain_upstream_spare_capacity_or_expose_bytes() {
+    let mut source = Vec::with_capacity(MESSAGE_BYTES * 128);
+    source.extend_from_slice(b"fixture!");
+    let reply = SecureReply::Application(OpaqueBytes::new(source).unwrap());
+    assert_eq!(
+        format!("{reply:?}"),
+        "Application(OpaqueBytes { length: 8, .. })"
+    );
+    let SecureReply::Application(payload) = reply else {
+        unreachable!();
+    };
+    let bytes = payload.into_vec();
+    assert_eq!(bytes.capacity(), bytes.len());
+    assert_eq!(bytes.len(), 8);
+}
+
+#[test]
 fn full_id_space_never_wraps_or_reuses_a_message_identifier() {
     let mut assembler = Assembler::new();
     let mut outbox = Outbox::new();

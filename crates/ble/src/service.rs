@@ -169,8 +169,13 @@ impl Driver {
     fn poll_runtime(&mut self, cx: &mut std::task::Context<'_>) -> Result<State, Error> {
         let now = self.now();
         let state = self.transport.poll(cx, now)?;
+        // An immediate close can return to Advertising within this poll. The
+        // one-epoch driver must still stop with the original transport error.
+        if let Some(error) = self.transport.last_error() {
+            return Err(error);
+        }
         if matches!(state, State::Unknown | State::Disabled | State::Stopping) {
-            return Err(self.transport.last_error().unwrap_or(Error::Unknown));
+            return Err(Error::Unknown);
         }
         if self.callbacks.is_none() {
             match self.host.take_callbacks(self.epoch) {
