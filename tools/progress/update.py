@@ -29,6 +29,8 @@ def transition(data, key, command, note, evidence=(), actual_hours=None, state=N
             return data
         build.require(all(tasks[x]['status']=='done' for x in task['dependencies']), 'complete dependencies first')
         task.update(status='done',completed_at=at,evidence=list(evidence),actual_hours=actual_hours)
+        if 'field' in task:
+            task['field']['pending']=''
         title=key+' · 已完成：'+task['title']
     elif command=='focus':
         build.require(task['status']!='done', 'choose an unfinished focus action')

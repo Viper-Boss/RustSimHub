@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T06:03:35.370168+00:00",
+  "updated_at": "2026-12-29T06:39:07.349417+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,10 +67,10 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "CALL-01",
-    "title": "来电拒接与双方先挂断",
-    "state": "下一动作已选定；按前置和验收推进",
-    "description": "下一次实机优先核对来电双方先挂、下一通声音和控制权释放。模拟已测的 38 项可在动作筛选中查看。"
+    "task_id": "SEC-03",
+    "title": "Root单元与最小权限复核",
+    "state": "正在推进",
+    "description": "先收紧 USB 维护和蓝牙模式服务权限，复查恢复入口与整组退出。1.237 实机核对 8 项，1 项完整通过，7 项有缺口。"
   },
   "facts": [
     {
@@ -1955,18 +1955,23 @@
           "dependencies": [
             "NAS-01"
           ],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md",
-            "docs/deliveries/2026-12-29-sim-matrix.md"
+            "docs/deliveries/2026-12-29-sim-matrix.md",
+            "docs/deliveries/2026-12-29-field-matrix.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "simulation": {
             "tested": "Go 只读适配器四个读取契约和网页绑定状态通过。",
             "pending": "原 NAS 页面直连目标机，核对权限、分页和线路。"
+          },
+          "field": {
+            "tested": "已配对 NAS 的就绪和版本接口返回 200。未登录请求设备、短信列表、会话及通话记录均返回 401。",
+            "pending": "用已授权的原 NAS 页面核对设备状态、短信详情、通话记录、线路权限和分页。"
           }
         },
         {
@@ -2502,13 +2507,18 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-sim-voice.md"
+            "docs/deliveries/2026-12-29-sim-voice.md",
+            "docs/deliveries/2026-12-29-field-matrix.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "simulation": {
             "tested": "虚拟时间轴切换无连接、仅 Wi-Fi 和蜂窝在线三种底色。",
             "pending": "实际网络连通性与灯色。"
+          },
+          "field": {
+            "tested": "四台均已连接 Wi-Fi，普通蜂窝数据未开启，初始灯控输出均为蓝色。",
+            "pending": "目视灯色，换卡后再测蜂窝、双网、离线和无互联网状态。"
           }
         },
         {
@@ -2556,13 +2566,18 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-sim-voice.md"
+            "docs/deliveries/2026-12-29-sim-voice.md",
+            "docs/deliveries/2026-12-29-field-matrix.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "simulation": {
             "tested": "持续计数变化时青色显示 120 毫秒，两次起点相隔 5 秒。",
             "pending": "实机有限读写与静置基线、日志核查。"
+          },
+          "field": {
+            "tested": "四台各采样 60 秒。两台复测 20 次青色脉冲时整盘读写计数均有增加，灯控最近 10 分钟无日志。",
+            "pending": "指定写入与目视核对仍未进行，需复核 90 毫秒样本及后台读写的影响。"
           }
         },
         {
@@ -2764,13 +2779,18 @@
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-sim-web.md"
+            "docs/deliveries/2026-12-29-sim-web.md",
+            "docs/deliveries/2026-12-29-field-matrix.md"
           ],
           "completed_at": null,
           "actual_hours": null,
           "simulation": {
             "tested": "公钥变化、拒绝登录、离线和配对申请路径通过。",
             "pending": "桌面与 Android 实际授权、撤销及证书交付。"
+          },
+          "field": {
+            "tested": "四台 IP 与设备名入口、原证书和身份公钥核对通过，跨来源请求均被拒绝。逐台核对网页资源，共 184 份。",
+            "pending": "还需真实桌面和 Android 配对、撤权及证书交付。"
           }
         },
         {
@@ -2901,10 +2921,15 @@
           "passive_wait_hours": 0,
           "evidence": [
             "docs/VALIDATION-LED-BUS-INSTALL-20261102.md",
-            "docs/deliveries/member-b-performance-window.md"
+            "docs/deliveries/member-b-performance-window.md",
+            "docs/deliveries/2026-12-29-field-perf.md"
           ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "field": {
+            "tested": "两台实机采样 76 轮，40 次 HTTPS 读取全部成功。一台本次系统启动完成用时 37.742 秒。",
+            "pending": "最终候选仍缺通话负载、接音延迟和可比基线。功耗未知。"
+          }
         },
         {
           "id": "STAB-03",
@@ -3070,12 +3095,18 @@
           "dependencies": [
             "SEC-01"
           ],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-field-sec.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "field": {
+            "tested": "两种板型的 28 个运行单元已核对。两台 USB 维护服务和一台蓝牙模式服务以 root 持有全部 41 项能力。",
+            "pending": "逐项削减权限，验证维护和恢复入口、蓝牙、整组停服，复核底层授权规则差异。"
+          }
         },
         {
           "id": "SEC-04",
@@ -3780,17 +3811,22 @@
           "dependencies": [
             "STAT-07"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
+            "docs/deliveries/2026-12-29-field-stat.md",
             "docs/deliveries/2026-12-29-sim-matrix.md"
           ],
-          "completed_at": null,
-          "actual_hours": null,
+          "completed_at": "2026-12-29T06:39:05.955111+00:00",
+          "actual_hours": 0.16,
           "simulation": {
             "tested": "模拟跨日重组后重新打开，仅查询原周期和摘要。",
             "pending": "单独授权后再验证真实链上确认。"
+          },
+          "field": {
+            "tested": "4 台 1.237 设备的 12 笔订阅交易均在 NKN 主网核对入块，三窗口有效订阅数为 6、8、8。",
+            "pending": ""
           }
         },
         {
@@ -3808,12 +3844,18 @@
           "dependencies": [
             "STAT-08"
           ],
-          "status": "todo",
+          "status": "in_progress",
           "offline_delegable": false,
           "passive_wait_hours": 0,
-          "evidence": [],
+          "evidence": [
+            "docs/deliveries/2026-12-29-field-stat.md"
+          ],
           "completed_at": null,
-          "actual_hours": null
+          "actual_hours": null,
+          "field": {
+            "tested": "逐台读取统计接口。首轮三台成功、一台返回 503；该台两次复查成功。四台最终均与主网计数一致。",
+            "pending": "须验证真实页面、关闭前后续订和原通信功能，未停用现有签到。"
+          }
         }
       ]
     },
@@ -8612,12 +8654,76 @@
         "CALL-01"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T06:39:05.955111+00:00",
+      "type": "completed",
+      "title": "STAT-08 · 已完成：获准后的真实NKN试验",
+      "detail": "四台设备对应的 12 笔订阅交易已从官方主网逐笔确认。未新增签到。",
+      "task_ids": [
+        "STAT-08"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-field-stat.md",
+        "docs/deliveries/2026-12-29-sim-matrix.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T06:39:06.448310+00:00",
+      "type": "state",
+      "title": "STAT-09 · 状态更新：统计页面、关闭验收与文档",
+      "detail": "四台统计接口均已读回，曾有一次 503。关闭与原通信回归尚待验证。",
+      "task_ids": [
+        "STAT-09"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-field-stat.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T06:39:06.870102+00:00",
+      "type": "state",
+      "title": "SEC-03 · 状态更新：Root单元与最小权限复核",
+      "detail": "核对 28 个运行单元。USB 维护及蓝牙模式服务能力过宽，需整改复测。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-field-sec.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T06:39:07.349417+00:00",
+      "type": "state",
+      "title": "1.237 实机核对 · 四台设备、两种板型",
+      "detail": "184 份网页资源和 40 次性能请求通过。NAS 未登录访问受限。两台青灯复测时磁盘计数均增长。未部署新版。",
+      "task_ids": [
+        "STAB-02",
+        "WEB-04",
+        "NAS-02",
+        "LED-01",
+        "LED-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-field-matrix.md",
+        "docs/deliveries/2026-12-29-field-perf.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T06:39:07.349417+00:00",
+      "type": "state",
+      "title": "SEC-03 · 下一关卡：Root单元与最小权限复核",
+      "detail": "先收紧 USB 维护和蓝牙模式服务权限，复查恢复入口与整组退出。1.237 实机核对 8 项，1 项完整通过，7 项有缺口。",
+      "task_ids": [
+        "SEC-03"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "110998190c227c06dbe8f162ec714f0a4fdc21f5",
-    "generated_at": "2026-12-29T05:51:23.880736+00:00",
+    "source_revision": "d88341538baac7d534d802902bcba5d811ac5019",
+    "generated_at": "2026-12-29T06:38:49.980125+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8636,15 +8742,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 109714,
-            "tests": 66612,
-            "tooling": 13512,
+            "product": 110223,
+            "tests": 67614,
+            "tooling": 13673,
             "firmware": 1887
           },
-          "commits": 899,
-          "code_commits": 596,
-          "added": 210181,
-          "deleted": 12116
+          "commits": 901,
+          "code_commits": 598,
+          "added": 211946,
+          "deleted": 12173
         },
         "work": {
           "assigned_steps": 0,
@@ -9610,6 +9716,11 @@
             {
               "pr": 375,
               "head": "01ae668f48cc8484292520c401c9208a3fb96afe",
+              "state": "MERGED"
+            },
+            {
+              "pr": 376,
+              "head": "9060489c905291e86a32cc17d66561fb9db42c10",
               "state": "MERGED"
             }
           ]
@@ -10778,8 +10889,8 @@
     ],
     "unmapped": {
       "current_lines": {
-        "product": 18675,
-        "tests": 15050,
+        "product": 18666,
+        "tests": 15049,
         "tooling": 2627,
         "firmware": 17
       },
@@ -10789,9 +10900,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 178534,
-      "tests": 128012,
-      "tooling": 26687,
+      "product": 179034,
+      "tests": 129013,
+      "tooling": 26848,
       "firmware": 2201
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",

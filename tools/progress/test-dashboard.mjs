@@ -18,6 +18,7 @@ const allTasks=data.modules.flatMap(m=>m.tasks);
 const sample=JSON.parse(JSON.stringify(data));
 for(const m of sample.modules)for(const t of m.tasks){
   delete t.simulation;
+  delete t.field;
   if(['FWD-01','FWD-02','FWD-03'].includes(t.id)){
     t.status=t.id==='FWD-01'?'done':'needs_user';
     t.simulation={tested:'virtual sample',pending:'check '+t.id};
@@ -26,6 +27,12 @@ for(const m of sample.modules)for(const t of m.tasks){
 const simulated=query=>selectModules(sample,{condition:'simulated',query}).flatMap(r=>r.matches.map(t=>t.id));
 assert.deepEqual(simulated(''),['FWD-02','FWD-03']);
 assert.deepEqual(simulated('check FWD-03'),['FWD-03']);
+const field=query=>selectModules(sample,{condition:'field',query}).flatMap(r=>r.matches.map(t=>t.id));
+assert.deepEqual(field(''),[]);
+sample.modules[0].tasks[0].field={tested:'measured',pending:''};
+sample.modules[0].tasks[1].field={tested:'measured',pending:'remaining work'};
+assert.deepEqual(field('measured'),['FWD-01','FWD-02']);
+assert.deepEqual(field('remaining work'),['FWD-02']);
 const completeIds=new Set(allTasks.filter(t=>t.status==='done').map(t=>t.id));
 assert.deepEqual(pendingOffline.map(t=>t.id),allTasks.filter(t=>t.offline_delegable&&!['parked','done'].includes(t.status)&&t.dependencies.every(id=>completeIds.has(id))).map(t=>t.id));
 assert.equal(stats.offlineReady,pendingOffline.length);

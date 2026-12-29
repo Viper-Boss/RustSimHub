@@ -1,12 +1,12 @@
 # RustSimHub 完整剩余行动台账
 
-快照：2026-12-29T06:03:35.370168+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
+快照：2026-12-29T06:39:07.349417+00:00 · 基线：remaining-v1.1-2026-10-26-dependency
 
 原P0–P7：**81.5%**，剩余 **18.5** 个验收点。新增X1/X2/X3/BLE独立保留，不混入旧分母。
 
-本轮台账：**80/169** 动作已完成，按冻结工时中值加权 **50.6%**；另有9项搁置/按需动作不计入本轮分母。
+本轮台账：**81/169** 动作已完成，按冻结工时中值加权 **51.0%**；另有9项搁置/按需动作不计入本轮分母。
 
-剩余有效开发工时粗估 **96–234小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
+剩余有效开发工时粗估 **95–232小时**。工时折合天数不含换卡、真人听音、第二设备、服务器及单独BLE授权等待；长测等待可以与其他开发重叠。
 
 看板入口：[GitHub Pages](https://viper-boss.github.io/RustSimHub-progress/) · [单文件HTML](index.html) · [结构化台账](progress.json)
 
@@ -21,7 +21,7 @@ python tools/progress/build.py --check
 
 ## 当前关卡
 
-**CALL-01 · 来电拒接与双方先挂断**：下一动作已选定；按前置和验收推进。下一次实机优先核对来电双方先挂、下一通声音和控制权释放。模拟已测的 38 项可在动作筛选中查看。
+**SEC-03 · Root单元与最小权限复核**：正在推进。先收紧 USB 维护和蓝牙模式服务权限，复查恢复入口与整组退出。1.237 实机核对 8 项，1 项完整通过，7 项有缺口。
 
 ## FWD · 短信转发 · 独立服务
 
@@ -865,7 +865,7 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 
 ### [ ] NAS-02 · 原NAS页面真实只读回归
 
-- 状态：待做
+- 状态：进行中
 - 动作：通过正式桥接读取设备状态、收件箱、详情、通话记录与分页。
 - 验收：与v2同一数据/线路权限；原页面可见真实结果。
 - 预计有效工时：0.5–1.5小时
@@ -873,8 +873,9 @@ SDK/Root、普通Core/媒体授权桥及PR191候选已合并；D线真实TURN/TL
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：Go 只读适配器四个读取契约和网页绑定状态通过。
-- 还需验收：原 NAS 页面直连目标机，核对权限、分页和线路。
-- 证据：[VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md)、[2026-12-29-sim-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-matrix.md)
+- 本轮实机：已配对 NAS 的就绪和版本接口返回 200。未登录请求设备、短信列表、会话及通话记录均返回 401。
+- 还需验收：用已授权的原 NAS 页面核对设备状态、短信详情、通话记录、线路权限和分页。
+- 证据：[VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-NAS-MANAGEMENT-PANEL-20261102.md)、[2026-12-29-sim-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-matrix.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)
 
 ### [ ] NAS-03 · NAS电话控制适配
 
@@ -1142,8 +1143,9 @@ UPD-01准入和UPD-04失败候选回选已有负责人完成记录；正式只�
 - 配合/条件：用户配合、换有流量卡
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：虚拟时间轴切换无连接、仅 Wi-Fi 和蜂窝在线三种底色。
-- 还需验收：实际网络连通性与灯色。
-- 证据：[2026-12-29-sim-voice.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-voice.md)
+- 本轮实机：四台均已连接 Wi-Fi，普通蜂窝数据未开启，初始灯控输出均为蓝色。
+- 还需验收：目视灯色，换卡后再测蜂窝、双网、离线和无互联网状态。
+- 证据：[2026-12-29-sim-voice.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-voice.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)
 
 ### [ ] LED-02 · 故障红色与优先级
 
@@ -1168,8 +1170,9 @@ UPD-01准入和UPD-04失败候选回选已有负责人完成记录；正式只�
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：持续计数变化时青色显示 120 毫秒，两次起点相隔 5 秒。
-- 还需验收：实机有限读写与静置基线、日志核查。
-- 证据：[2026-12-29-sim-voice.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-voice.md)
+- 本轮实机：四台各采样 60 秒。两台复测 20 次青色脉冲时整盘读写计数均有增加，灯控最近 10 分钟无日志。
+- 还需验收：指定写入与目视核对仍未进行，需复核 90 毫秒样本及后台读写的影响。
+- 证据：[2026-12-29-sim-voice.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-voice.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)
 
 ### [ ] LED-04 · 配置白色租约及退出
 
@@ -1276,8 +1279,9 @@ B线32步材料及主线日常/测试、回执和NAS面板保持；PR191补实�
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：公钥变化、拒绝登录、离线和配对申请路径通过。
-- 还需验收：桌面与 Android 实际授权、撤销及证书交付。
-- 证据：[2026-12-29-sim-web.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-web.md)
+- 本轮实机：四台 IP 与设备名入口、原证书和身份公钥核对通过，跨来源请求均被拒绝。逐台核对网页资源，共 184 份。
+- 还需验收：还需真实桌面和 Android 配对、撤权及证书交付。
+- 证据：[2026-12-29-sim-web.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-web.md)、[2026-12-29-field-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-matrix.md)
 
 ### [x] WEB-05 · 一键测试错误分支
 
@@ -1341,7 +1345,9 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 - 前置：STAB-01
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
-- 证据：[VALIDATION-LED-BUS-INSTALL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-LED-BUS-INSTALL-20261102.md)、[member-b-performance-window.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-performance-window.md)
+- 本轮实机：两台实机采样 76 轮，40 次 HTTPS 读取全部成功。一台本次系统启动完成用时 37.742 秒。
+- 还需验收：最终候选仍缺通话负载、接音延迟和可比基线。功耗未知。
+- 证据：[VALIDATION-LED-BUS-INSTALL-20261102.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/VALIDATION-LED-BUS-INSTALL-20261102.md)、[member-b-performance-window.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-b-performance-window.md)、[2026-12-29-field-perf.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-perf.md)
 
 ### [x] STAB-03 · 24小时初步稳定性
 
@@ -1418,13 +1424,16 @@ STAB-03按负责人后来记录沿用用户接受的6.4小时样本，不冒称2
 
 ### [ ] SEC-03 · Root单元与最小权限复核
 
-- 状态：待做
+- 状态：进行中
 - 动作：核对用户、能力、目录、设备、地址族、polkit、credential及整组停止。
 - 验收：新服务无多余Root常驻或任意NET_ADMIN；实际进程属性留证。
 - 预计有效工时：1–3小时
 - 前置：SEC-01
 - 配合/条件：代理实机
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
+- 本轮实机：两种板型的 28 个运行单元已核对。两台 USB 维护服务和一台蓝牙模式服务以 root 持有全部 41 项能力。
+- 还需验收：逐项削减权限，验证维护和恢复入口、蓝牙、整组停服，复核底层授权规则差异。
+- 证据：[2026-12-29-field-sec.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-sec.md)
 
 ### [x] SEC-04 · 秘密与公开产物扫描
 
@@ -1671,7 +1680,7 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 
 ## STAT · NKN近期活跃安装统计
 
-新增扩展 · 9个动作 · 已完成7个
+新增扩展 · 9个动作 · 已完成8个
 
 独立统计身份、持久单提交状态机和关闭引用管理已有交付；PR191补真实SDK/共享Root组合候选。默认关闭，公开主题/授权、链上实际提交/确认与真实关闭无PID仍须验收。
 
@@ -1756,9 +1765,9 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - Claude离线接手：可以；仍须提供SHA与本地验证报告
 - 证据：[member-a-stats-state-machine.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/member-a-stats-state-machine.md)、[2026-12-29-five-stats.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-five-stats.md)
 
-### [ ] STAT-08 · 获准后的真实NKN试验
+### [x] STAT-08 · 获准后的真实NKN试验
 
-- 状态：待做
+- 状态：已完成
 - 动作：在说明公开字段后取得Owner实际开启，测试有限签到、确认和计数。
 - 验收：实际链上确认可核实；不把本地模拟当真实人数，未授权不先签到。
 - 预计有效工时：1–2小时
@@ -1766,18 +1775,21 @@ main同源13程序和未签名6载荷只是交付材料；精确源码、许可�
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
 - 模拟已测：模拟跨日重组后重新打开，仅查询原周期和摘要。
-- 还需验收：单独授权后再验证真实链上确认。
-- 证据：[2026-12-29-sim-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-matrix.md)
+- 本轮实机：4 台 1.237 设备的 12 笔订阅交易均在 NKN 主网核对入块，三窗口有效订阅数为 6、8、8。
+- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)、[2026-12-29-sim-matrix.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-sim-matrix.md)
 
 ### [ ] STAT-09 · 统计页面、关闭验收与文档
 
-- 状态：待做
+- 状态：进行中
 - 动作：展示窗口/更新时间/未知/开关，并验证关闭后不新增签到。
 - 验收：用户清楚统计含义与公开性；原通信功能不受影响。
 - 预计有效工时：1–2小时
 - 前置：STAT-08
 - 配合/条件：用户配合
 - Claude离线接手：可协助代码审查；本动作完整验收含实机/外部条件
+- 本轮实机：逐台读取统计接口。首轮三台成功、一台返回 503；该台两次复查成功。四台最终均与主网计数一致。
+- 还需验收：须验证真实页面、关闭前后续订和原通信功能，未停用现有签到。
+- 证据：[2026-12-29-field-stat.md](https://github.com/Viper-Boss/RustSimHub/blob/main/docs/deliveries/2026-12-29-field-stat.md)
 
 ## BLE0 · BLE · 板级可行性
 
