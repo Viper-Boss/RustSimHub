@@ -45,19 +45,33 @@ fn only_exact_successful_trial_admits_confirmation_and_durable_consumption_survi
     let intent = j
         .admit_commit(&r, &r.trial.binding, r.requested_uptime_ms)
         .unwrap();
-    j.consume_commit(&intent).unwrap();
+    j.consume_commit(&r).unwrap();
     let bytes = dir
         .read_name(&format!("{}.intent", intent.key().unwrap()), 0o600)
         .unwrap()
         .unwrap();
     let text = String::from_utf8(bytes).unwrap();
     assert!(!text.contains("synthetic") && !text.contains("ssid") && !text.contains("passphrase"));
-    assert!(j.consume_commit(&intent).is_err());
+    assert!(j.consume_commit(&r).is_err());
     drop(j);
     let j = Journal::open(dir).unwrap();
     assert!(j.commit_consumed(&intent).unwrap());
+    let pending = j.active_commit(&intent.trial.binding).unwrap().unwrap();
+    assert!(pending.intent == intent);
+    let credentials = r.credentials().unwrap();
+    assert_eq!(
+        pending.profile,
+        Some(crate::station_trial::station_identity(
+            &intent.commit_id,
+            credentials.ssid.as_bytes()
+        ))
+    );
+    let marker = serde_json::to_string(&pending).unwrap();
+    assert!(
+        !marker.contains("synthetic") && !marker.contains("passphrase") && !marker.contains("ssid")
+    );
     assert!(j.commit_result(&intent).unwrap().is_none());
-    assert!(j.consume_commit(&intent).is_err());
+    assert!(j.consume_commit(&r).is_err());
     let mut wrong = intent;
     wrong.trial.owner_generation += 1;
     assert!(j.commit_consumed(&wrong).is_err());
@@ -68,7 +82,7 @@ fn saved_receipt_clears_parent_without_forging_legacy_closed_and_cannot_be_overw
     let j = Journal::open(dir).unwrap();
     let r = request();
     ready(&j, &r);
-    j.consume_commit(&r.intent().unwrap()).unwrap();
+    j.consume_commit(&r).unwrap();
     let done = status(&r, Phase::Saved);
     j.finish_commit(&done).unwrap();
     assert!(j.pending().unwrap().is_none());
@@ -76,7 +90,7 @@ fn saved_receipt_clears_parent_without_forging_legacy_closed_and_cannot_be_overw
     assert!(j.committed(&r.trial.binding).unwrap().is_some());
     assert!(j.closed(&r.trial.binding).unwrap().is_none());
     assert!(j.finish_commit(&status(&r, Phase::Unknown)).is_err());
-    assert!(j.consume_commit(&r.intent().unwrap()).is_err());
+    assert!(j.consume_commit(&r).is_err());
 }
 #[test]
 fn saved_operation_can_be_queried_by_a_fresh_process_without_resubmitting() {
@@ -105,7 +119,7 @@ fn saved_operation_can_be_queried_by_a_fresh_process_without_resubmitting() {
     let r = request();
     ready(&journal, &r);
     let intent = r.intent().unwrap();
-    journal.consume_commit(&intent).unwrap();
+    journal.consume_commit(&r).unwrap();
     journal.finish_commit(&status(&r, Phase::Saved)).unwrap();
     drop(journal);
     // Pass only the synthetic, non-secret intent. The reader must find the result on disk.
@@ -131,16 +145,16 @@ fn restored_confirmation_keeps_parent_and_unknown_blocks_another_confirmation() 
     let j = Journal::open(dir).unwrap();
     let mut r = request();
     ready(&j, &r);
-    j.consume_commit(&r.intent().unwrap()).unwrap();
+    j.consume_commit(&r).unwrap();
     j.finish_commit(&status(&r, Phase::RestoredAp)).unwrap();
     assert!(j.pending().unwrap().is_some());
     assert!(j.commit_pending(&r.trial.binding).unwrap().is_none());
     r.commit_id = "00000000-0000-4000-8000-000000000006".into();
-    j.consume_commit(&r.intent().unwrap()).unwrap();
+    j.consume_commit(&r).unwrap();
     j.finish_commit(&status(&r, Phase::Unknown)).unwrap();
     assert!(j.commit_pending(&r.trial.binding).unwrap().is_some());
     r.commit_id = "00000000-0000-4000-8000-000000000007".into();
-    assert!(j.consume_commit(&r.intent().unwrap()).is_err());
+    assert!(j.consume_commit(&r).is_err());
 }
 #[test]
 fn interrupted_saved_receipt_completion_only_finishes_metadata_never_replays_consumed_work() {
@@ -149,7 +163,7 @@ fn interrupted_saved_receipt_completion_only_finishes_metadata_never_replays_con
     let r = request();
     ready(&j, &r);
     let intent = r.intent().unwrap();
-    j.consume_commit(&intent).unwrap();
+    j.consume_commit(&r).unwrap();
     let done = status(&r, Phase::Saved);
     dir.write_name(
         &format!("{}.result", intent.key().unwrap()),
@@ -165,5 +179,5 @@ fn interrupted_saved_receipt_completion_only_finishes_metadata_never_replays_con
         .unwrap();
     assert!(j.pending().unwrap().is_none());
     assert!(j.committed(&r.trial.binding).unwrap().is_some());
-    assert!(j.consume_commit(&intent).is_err());
+    assert!(j.consume_commit(&r).is_err());
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! One explicit BlueZ epoch. Owns the actual lifecycle, callbacks and Core FD.
 //! Owner replacement/disconnect never follows a new bus owner or reconnects.
+mod activation;
 use crate::{
     bluez_advertisement::ReleaseEvent,
     bluez_backend::{BluezBackend, BluezHost},
@@ -13,6 +14,9 @@ use crate::{
     transport::Transport,
     Error,
 };
+pub use activation::installed_stop;
+#[cfg(test)]
+pub(crate) use activation::monitor;
 use std::{
     future::Future,
     task::Poll,

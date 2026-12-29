@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use super::*;
 use crate::channel::commit::{Intent, Phase, Request, Status};
+
+/// Root-only active marker. Public intents, receipts and the immutable
+/// consumption record keep their original wire formats.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ActiveCommit {
+    pub intent: Intent,
+    pub profile: Option<[u8; 32]>,
+}
 impl Journal {
     fn commit_ready(&self, intent: &Intent) -> Result<()> {
         if !intent.valid() || self.pending()?.as_ref() != Some(&intent.trial.binding) {
@@ -19,17 +28,30 @@ impl Journal {
         Ok(intent)
     }
     pub(crate) fn commit_pending(&self, binding: &Binding) -> Result<Option<Intent>> {
+        Ok(self.active_commit(binding)?.map(|active| active.intent))
+    }
+    pub(crate) fn active_commit(&self, binding: &Binding) -> Result<Option<ActiveCommit>> {
         let Some(bytes) = self
             .dir
             .read_name(&format!("{}.commit-active", binding.journal_key()?), 0o600)?
         else {
             return Ok(None);
         };
-        let i: Intent = serde_json::from_slice(&bytes).map_err(|_| Error::Invalid)?;
-        if !i.valid() || i.trial.binding != *binding || !self.commit_consumed(&i)? {
+        // An older boot might have recorded only the intent. That record can
+        // still close an empty session but cannot prove ownership of a profile.
+        let active = serde_json::from_slice::<ActiveCommit>(&bytes)
+            .or_else(|_| {
+                serde_json::from_slice(&bytes).map(|intent| ActiveCommit {
+                    intent,
+                    profile: None,
+                })
+            })
+            .map_err(|_| Error::Invalid)?;
+        let i = &active.intent;
+        if !i.valid() || i.trial.binding != *binding || !self.commit_consumed(i)? {
             return Err(Error::Changed);
         }
-        Ok(Some(i))
+        Ok(Some(active))
     }
     pub(crate) fn commit_consumed(&self, intent: &Intent) -> Result<bool> {
         let Some(bytes) = self
@@ -44,7 +66,11 @@ impl Journal {
         }
         Ok(true)
     }
-    pub(crate) fn consume_commit(&self, intent: &Intent) -> Result<()> {
+    pub(crate) fn consume_commit(&self, request: &Request) -> Result<()> {
+        let intent = &request.intent()?;
+        let crate::channel::station::Operation::Test { ssid, .. } = &request.trial.operation else {
+            return Err(Error::Denied);
+        };
         self.commit_ready(intent)?;
         if self.commit_pending(&intent.trial.binding)?.is_some() || self.commit_consumed(intent)? {
             return Err(Error::Denied);
@@ -58,11 +84,19 @@ impl Journal {
             return Err(Error::Busy);
         }
         let b = serde_json::to_vec(intent).map_err(|_| Error::Invalid)?;
+        let active = serde_json::to_vec(&ActiveCommit {
+            intent: intent.clone(),
+            profile: Some(crate::station_trial::station_identity(
+                &intent.commit_id,
+                ssid.as_bytes(),
+            )),
+        })
+        .map_err(|_| Error::Invalid)?;
         self.dir
             .write_name(&format!("{}.intent", intent.key()?), &b, 0o600, true)?;
         self.dir.write_name(
             &format!("{}.commit-active", intent.trial.binding.journal_key()?),
-            &b,
+            &active,
             0o600,
             true,
         )

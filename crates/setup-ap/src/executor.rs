@@ -26,6 +26,8 @@ mod material;
 mod provision;
 mod restart;
 use material::Material;
+#[cfg(test)]
+pub(crate) use restart::tests::restart_profile_journal;
 
 struct LeaseGate<'a, R> {
     input: &'a Directory,

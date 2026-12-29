@@ -6,6 +6,18 @@ use std::{future::Future, time::Duration};
 use tokio::{sync::watch, time::timeout};
 use zeroize::Zeroizing;
 
+/// Non-secret profile identity for the protected recovery journal. The UUID
+/// is the unique confirmation ID. No passphrase or raw SSID is persisted here.
+pub(crate) fn station_identity(uuid: &str, ssid: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    Sha256::new()
+        .chain_update(b"RustSimHub/Station/v1")
+        .chain_update(uuid.as_bytes())
+        .chain_update(ssid)
+        .finalize()
+        .into()
+}
+
 // No Debug/Serialize: station credentials are confined to the trusted local worker.
 pub struct StationCredentials {
     pub(crate) ssid: String,

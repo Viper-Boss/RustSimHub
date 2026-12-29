@@ -12,6 +12,7 @@ impl NetworkManager {
         &mut self,
         ap: &Credentials,
         commit: Option<&str>,
+        profile: Option<[u8; 32]>,
     ) -> Result<bool> {
         if self.owner.is_some() {
             return Err(Error::Denied);
@@ -27,32 +28,50 @@ impl NetworkManager {
                 return Err(Error::Changed);
             }
             if Some(uuid) == commit {
-                if text(connection, "type")? != "802-11-wireless"
-                    || text(connection, "interface-name")? != INTERFACE
-                    || boolean(&self.properties(p.as_str(), SETTING).await?, "Unsaved")?
-                    || candidate.is_some()
-                {
+                let identity = profile.ok_or(Error::Changed)?;
+                if candidate.is_some() || !station::matches_profile(&s, uuid, identity, true)? {
                     return Err(Error::Changed);
                 }
                 // Enabling reconnection is the last step of a save.
-                candidate = Some((p, station::autoconnect(connection)?));
+                candidate = Some((p, station::autoconnect(connection)?, identity));
             }
         }
         let saved = match candidate {
-            Some((_, true)) => true,
-            Some((p, false)) => {
-                self.unused(&p).await?;
-                self.fence().await?;
-                let _: () = self
-                    .proxy(p.as_str(), SETTING)
-                    .await?
-                    .call("Delete", &())
-                    .await
-                    .map_err(|_| Error::Io)?;
-                if self.connections().await?.contains(&p) {
+            Some((p, enabled, identity)) => {
+                if !enabled {
+                    self.unused(&p).await?;
+                }
+                // Re-read after enumeration and the active-profile check. Never
+                // claim or delete a profile that was replaced while we waited.
+                let flags = self.properties(p.as_str(), SETTING).await?;
+                let current = self.get_settings(&p).await?;
+                if boolean(&flags, "Unsaved")?
+                    || number(&flags, "Flags")? != 0
+                    || !station::matches_profile(
+                        &current,
+                        commit.ok_or(Error::Changed)?,
+                        identity,
+                        true,
+                    )?
+                    || station::autoconnect(&current["connection"])? != enabled
+                {
                     return Err(Error::Changed);
                 }
-                false
+                if enabled {
+                    true
+                } else {
+                    self.fence().await?;
+                    let _: () = self
+                        .proxy(p.as_str(), SETTING)
+                        .await?
+                        .call("Delete", &())
+                        .await
+                        .map_err(|_| Error::Io)?;
+                    if self.connections().await?.contains(&p) {
+                        return Err(Error::Changed);
+                    }
+                    false
+                }
             }
             None => false,
         };

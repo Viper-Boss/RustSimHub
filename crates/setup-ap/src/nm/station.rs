@@ -154,7 +154,7 @@ fn fingerprint(c: &StationCredentials) -> [u8; 32] {
     h.update(c.passphrase.as_bytes());
     h.finalize().into()
 }
-fn settings(c: &StationCredentials) -> Result<Settings> {
+pub(super) fn settings(c: &StationCredentials) -> Result<Settings> {
     Ok(HashMap::from([
         (
             "connection".into(),
@@ -205,7 +205,7 @@ fn settings(c: &StationCredentials) -> Result<Settings> {
         ),
     ]))
 }
-fn saved_settings(c: &StationCredentials, enabled: bool) -> Result<Settings> {
+pub(super) fn saved_settings(c: &StationCredentials, enabled: bool) -> Result<Settings> {
     let mut s = settings(c)?;
     let connection = s.get_mut("connection").ok_or(Error::Io)?;
     connection.insert("id".into(), string("RustSimHub Wi-Fi"));
@@ -225,6 +225,19 @@ pub(super) fn autoconnect(connection: &Properties) -> Result<bool> {
     })
 }
 fn matches_mode(s: &Settings, c: &StationCredentials, saved: bool) -> Result<bool> {
+    matches_profile(
+        s,
+        &c.uuid,
+        crate::station_trial::station_identity(&c.uuid, c.ssid.as_bytes()),
+        saved,
+    )
+}
+pub(super) fn matches_profile(
+    s: &Settings,
+    uuid: &str,
+    identity: [u8; 32],
+    saved: bool,
+) -> Result<bool> {
     let conn = s.get("connection").ok_or(Error::Io)?;
     let wifi = s.get("802-11-wireless").ok_or(Error::Io)?;
     let security = s.get("802-11-wireless-security").ok_or(Error::Io)?;
@@ -246,7 +259,7 @@ fn matches_mode(s: &Settings, c: &StationCredentials, saved: bool) -> Result<boo
             .try_into()
             .map_err(|_| Error::Io)
     };
-    Ok(text(conn, "uuid")? == c.uuid
+    Ok(text(conn, "uuid")? == uuid
         && text(conn, "type")? == "802-11-wireless"
         && text(conn, "interface-name")? == INTERFACE
         && (!autoconnect(conn)? || saved)
@@ -262,8 +275,13 @@ fn matches_mode(s: &Settings, c: &StationCredentials, saved: bool) -> Result<boo
                 .and_then(|v| i32::try_from(v).ok())
                 == Some(50))
         && text(wifi, "mode")? == "infrastructure"
-        && ssid == c.ssid.as_bytes()
+        && boolean(wifi, "hidden")?
+        && crate::station_trial::station_identity(uuid, &ssid) == identity
         && text(security, "key-mgmt")? == "wpa-psk"
+        && security
+            .get("psk-flags")
+            .map_or(Ok(0), |v| u32::try_from(v).map_err(|_| Error::Io))?
+            == 0
         && vector("proto")? == ["rsn"]
         && vector("pairwise")? == ["ccmp"]
         && vector("group")? == ["ccmp"]
@@ -603,6 +621,32 @@ impl Session<'_> {
     }
 }
 
+impl NetworkManager {
+    /// Both durable writes use the exact same profile and flags. The first is
+    /// deliberately dormant until the two checkpoints have been removed.
+    pub(super) async fn write_station_profile(
+        &self,
+        profile: &OwnedObjectPath,
+        credentials: &StationCredentials,
+        enabled: bool,
+    ) -> Result<()> {
+        self.fence().await?;
+        let _: Properties = self
+            .proxy(profile.as_str(), SETTING)
+            .await?
+            .call(
+                "Update2",
+                &(
+                    saved_settings(credentials, enabled)?,
+                    1u32,
+                    Properties::new(),
+                ),
+            )
+            .await
+            .map_err(|_| Error::Io)?;
+        self.fence().await
+    }
+}
 impl CommitNetwork for Session<'_> {
     async fn persist(&mut self, c: &StationCredentials) -> Result<()> {
         if !self.committing || !self.candidate_usable(c, true).await? {
@@ -615,19 +659,7 @@ impl CommitNetwork for Session<'_> {
         }
         trial.persist_attempted = true;
         let profile = trial.profile.clone().ok_or(Error::Denied)?;
-        let _: Properties = nm
-            .proxy(profile.as_str(), SETTING)
-            .await?
-            .call(
-                "Update2",
-                &(
-                    saved_settings(c, false)?,
-                    1u32,
-                    HashMap::<String, OwnedValue>::new(),
-                ),
-            )
-            .await
-            .map_err(|_| Error::Io)?;
+        nm.write_station_profile(&profile, c, false).await?;
         self.saved(c, false).await?;
         if !self.candidate_usable(c, true).await? {
             return Err(Error::Changed);
@@ -687,19 +719,7 @@ impl CommitNetwork for Session<'_> {
             .as_ref()
             .and_then(|s| s.profile.as_ref())
             .ok_or(Error::Denied)?;
-        let _: Properties = nm
-            .proxy(profile.as_str(), SETTING)
-            .await?
-            .call(
-                "Update2",
-                &(
-                    saved_settings(c, true)?,
-                    1u32,
-                    HashMap::<String, OwnedValue>::new(),
-                ),
-            )
-            .await
-            .map_err(|_| Error::Io)?;
+        nm.write_station_profile(profile, c, true).await?;
         let saved = nm.properties(profile.as_str(), SETTING).await?;
         let saved_profile = nm.get_settings(profile).await?;
         if boolean(&saved, "Unsaved")?

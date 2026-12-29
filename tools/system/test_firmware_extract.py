@@ -183,6 +183,9 @@ class FirmwareExtractTests(unittest.TestCase):
         self.assertNotEqual(self.run_it().returncode, 0)
         self.assertFalse((self.state/'.private-firmware').exists())
         self.assertFalse((self.state/'.private-firmware.pending').exists())
+        self.assert_detached()
+
+    def assert_detached(self):
         self.assertEqual(subprocess.check_output(['losetup', '-j', str(self.modem)]), b'')
 
     def test_extract_publishes_only_allowed_files_and_never_changes_sources(self):
@@ -198,7 +201,7 @@ class FirmwareExtractTests(unittest.TestCase):
         for path in base.rglob('*'):
             self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600)
         subprocess.run(['sha256sum', '--status', '-c', 'SHA256SUMS'], cwd=base, check=True)
-        self.assertEqual(subprocess.check_output(['losetup', '-j', str(self.modem)]), b'')
+        self.assert_detached()
 
     def test_existing_bundle_is_never_replaced(self):
         (self.state/'.private-firmware').mkdir(mode=0o700)
@@ -256,6 +259,53 @@ class FirmwareExtractTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(pending.exists())
         self.assertFalse((self.state/'.private-firmware/stale').exists())
+
+
+class DirectoryFirmwareExtractTests(FirmwareExtractTests):
+    """Exercise the same extractor without a loop device in a user namespace.
+
+    Substitute only the synthetic directory exposed by the FAT mount. The
+    separate loop suite still owns kernel FAT support and mount semantics.
+    """
+    @classmethod
+    def setUpClass(cls):
+        if not shutil.which('mke2fs'):
+            raise unittest.SkipTest('needs mke2fs')
+
+    def setUp(self):
+        super().setUp()
+        self.view = self.root/'view'
+        self.marker = self.root/'mounted'
+        text = self.script.read_text()
+        start = text.index('loop=$(losetup --find --show --read-only "$modem")')
+        end = text.index('test -d "$mount_dir/image"', start)
+        self.assertIn('mount -t vfat -o ro,nodev,nosuid,noexec,', text[start:end])
+        text = text[:start] + f'mount_dir="{self.view}"\ntouch "{self.marker}"\n' + text[end:]
+        # Intercept the normal path and the error trap, never the host mounts.
+        self.assertEqual(text.count('umount "$mount_dir"'), 2)
+        text = text.replace('umount "$mount_dir"', f'rm -f "{self.marker}"')
+        text = text.replace('rmdir "$mount_dir"', 'true')
+        text = text.replace('losetup --detach "$loop"', 'true')
+        self.assertNotIn('losetup ', text)
+        self.script.write_text(text)
+
+    def make_modem(self):
+        super().make_modem()
+        image = self.root/'view/image'
+        if image.exists():
+            shutil.rmtree(image)
+        image.mkdir(parents=True)
+        for name, data in self.files.items():
+            (image/name).write_bytes(data)
+
+    def digests(self):
+        values = super().digests()
+        values.update({p: hashlib.sha256(p.read_bytes()).hexdigest()
+                       for p in (self.view/'image').iterdir()})
+        return values
+
+    def assert_detached(self):
+        self.assertFalse(self.marker.exists())
 
 
 if __name__ == '__main__':

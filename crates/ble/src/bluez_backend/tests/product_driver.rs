@@ -464,3 +464,63 @@ async fn missing_bluez_or_early_shutdown_does_not_publish_an_application() {
         .unwrap();
     assert!(calls.rows().is_empty());
 }
+
+#[tokio::test]
+async fn present_bluez_without_hci0_does_not_use_another_adapter() {
+    let bus = Bus::new().await;
+    let bluez = bus.connect().await;
+    let calls = Arc::new(Calls::default());
+    let objects = bluez.object_server();
+    objects
+        .at("/org/bluez/hci1", Gatt(calls.clone()))
+        .await
+        .unwrap();
+    objects
+        .at("/org/bluez/hci1", Advertising(calls.clone()))
+        .await
+        .unwrap();
+    objects.at("/", zbus::fdo::ObjectManager).await.unwrap();
+    bluez.request_name("org.bluez").await.unwrap();
+    let result = bounded(serve(bus.connect().await, 1001, [84; 16], pending())).await;
+    assert!(result.is_err());
+    assert!(calls.rows().is_empty());
+}
+
+#[tokio::test]
+async fn removing_switch_or_core_endpoint_closes_session_and_withdraws_in_order() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    for remove_marker in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("ble.enabled");
+        let socket = dir.path().join("core.sock");
+        fs::write(&marker, []).unwrap();
+        fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        fs::set_permissions(&socket, fs::Permissions::from_mode(0o660)).unwrap();
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        let stop = crate::product_host::monitor(&marker, uid, &socket, uid, gid).unwrap();
+        let (_bus, bluez, backend, host, calls) = setup().await;
+        objects(&bluez).await;
+        let target = backend.shared.connection.unique_name().unwrap().to_string();
+        let (port, mut core) = channel();
+        let driver = run_epoch(
+            backend,
+            host,
+            port,
+            bluez.unique_name().unwrap().as_str(),
+            [85; 16],
+            stop,
+        );
+        let client = async {
+            bound(&bluez, &target, &calls).await;
+            write(&bluez, &target, DEVICE, 1).await.unwrap();
+            auth(&mut core).await;
+            fs::remove_file(if remove_marker { &marker } else { &socket }).unwrap();
+            eof(&mut core).await;
+        };
+        let (result, ()) = bounded(async { tokio::join!(driver, client) }).await;
+        result.unwrap();
+        assert_eq!(calls.rows(), ORDER);
+    }
+}

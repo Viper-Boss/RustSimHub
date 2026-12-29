@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-29T04:41:13.168028+00:00",
+  "updated_at": "2026-12-29T05:11:19.633805+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -67,41 +67,41 @@
     "method": "每动作最少/最多有效工时相加；台账加权率按冻结的工时中值计算，完成才计入。原固件81.5%按固定P0–P7里程碑，不与新增范围混算。"
   },
   "focus": {
-    "task_id": "BLE3-03",
-    "title": "服务单元与开关预算",
+    "task_id": "BLE3-04",
+    "title": "恶意帧/断连/崩溃测试",
     "state": "下一动作已选定；按前置和验收推进",
-    "description": "本批五项离线验收完成。新增一项离线工作，检查蓝牙服务单元与开关预算。NKN-08 和 STAT-08 需真实网络另验。未签发或安装固件。"
+    "description": "离线继续蓝牙异常帧、断开及崩溃恢复。AP-03 等手机首次配网后冷启动确认。SEC-07 保留通告和发行许可复核。"
   },
   "facts": [
     {
-      "label": "本批离线验收",
-      "value": "5/5 已完成",
-      "detail": "远程权限、NKN 诊断及签名交付、统计异常、蓝牙广播与连接管理。"
+      "label": "本批四项",
+      "value": "3 项销项 · 1 项待实机",
+      "detail": "蓝牙服务、内核匹配和依赖清单完成。配网保存与回执已修复，手机冷启动重连待验。"
     },
     {
-      "label": "下一批离线任务",
-      "value": "新增 1 项",
-      "detail": "BLE3-03 服务单元与开关预算。AP-03、SEC-05、UPD-07 仍待补证。NKN-08 与 STAT-08 需真实网络验收。"
+      "label": "新增离线任务",
+      "value": "BLE3-04",
+      "detail": "异常帧、断连和崩溃恢复。AP-03 离线工作已完成，余下实测单列。"
     },
     {
       "label": "行动台账",
-      "value": "76/169 已完成",
-      "detail": "剩余 93 项，其中 26 项含离线工作，4 项前置已完成。另有 9 项搁置或按需。"
+      "value": "79/169 已完成",
+      "detail": "剩余 90 项，其中 22 项含离线工作，1 项前置已完成。另有 9 项搁置或按需。"
     },
     {
       "label": "主线与候选",
-      "value": "已合并 #372",
-      "detail": "主线 3f1a413c。本批代码 52b492cb 已离线复测，未签发或安装。"
+      "value": "已合并 #373",
+      "detail": "主线 131ea1be。本批源码 9e13f925，未签发或安装。"
     },
     {
       "label": "本轮软件回归",
-      "value": "2283 项 Rust 测试通过",
-      "detail": "默认忽略 44 项。另复核私有 D-Bus、进程隔离、受管 SDK、ARM64 统计和维护包恢复。"
+      "value": "2287 项 Rust 测试通过",
+      "detail": "默认忽略 45 项，另跑真实 NetworkManager 隔离重启。681 个模块、1245 条依赖匹配，供应链清单未作发行签认。"
     },
     {
       "label": "固定验收",
       "value": "81.5%",
-      "detail": "设备、无线和实际升级验收单列，未调整权重。以下为历史记录。"
+      "detail": "未调整权重。未执行设备或真实无线验收。以下为历史记录。"
     },
     {
       "label": "历史 · LAN音频过期帧",
@@ -796,16 +796,20 @@
             2,
             4
           ],
-          "needs": [],
+          "needs": [
+            "user",
+            "second_device"
+          ],
           "dependencies": [
             "AP-01"
           ],
-          "status": "in_progress",
-          "offline_delegable": true,
+          "status": "needs_user",
+          "offline_delegable": false,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/VALIDATION-SETUP-STORAGE-GUARD-20261102.md",
-            "docs/deliveries/2026-12-29-offline-network.md"
+            "docs/deliveries/2026-12-29-offline-network.md",
+            "docs/deliveries/2026-12-29-four-ap.md"
           ],
           "completed_at": null,
           "actual_hours": null
@@ -2119,13 +2123,14 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
-            "docs/deliveries/2026-12-29-offline-release.md"
+            "docs/deliveries/2026-12-29-offline-release.md",
+            "docs/deliveries/2026-12-29-four-kernel.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T05:11:18.226089+00:00",
           "actual_hours": null
         },
         {
@@ -2913,14 +2918,15 @@
           ],
           "needs": [],
           "dependencies": [],
-          "status": "in_progress",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "docs/deliveries/member-a-managed-sdk-engine.md",
-            "docs/deliveries/2026-12-29-offline-security.md"
+            "docs/deliveries/2026-12-29-offline-security.md",
+            "docs/deliveries/2026-12-29-four-security.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T05:11:18.556743+00:00",
           "actual_hours": null
         },
         {
@@ -3998,14 +4004,15 @@
             "BLE3-01",
             "BLE3-02"
           ],
-          "status": "todo",
+          "status": "done",
           "offline_delegable": true,
           "passive_wait_hours": 0,
           "evidence": [
             "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
-            "docs/deliveries/member-d-pr170-main-sync-20261103.md"
+            "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+            "docs/deliveries/2026-12-29-four-ble.md"
           ],
-          "completed_at": null,
+          "completed_at": "2026-12-29T05:11:18.888950+00:00",
           "actual_hours": null
         },
         {
@@ -8232,12 +8239,75 @@
         "BLE3-03"
       ],
       "evidence": []
+    },
+    {
+      "at": "2026-12-29T05:11:17.887739+00:00",
+      "type": "state",
+      "title": "AP-03 · 状态更新：实现最终保存与回执",
+      "detail": "真实 NetworkManager 跨三次进程启动，持久配置和原回执核对通过。还需手机首次保存后冷启动，确认无线自动重连。",
+      "task_ids": [
+        "AP-03"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-four-ap.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T05:11:18.226089+00:00",
+      "type": "completed",
+      "title": "UPD-07 · 已完成：匹配boot/DTB/模块/固件",
+      "detail": "同批公开内核与两板设备树匹配，681 个原装模块和 1245 条依赖一致。核对固件来源约束，未检验私有设备字节或实机启动。",
+      "task_ids": [
+        "UPD-07"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-29-offline-release.md",
+        "docs/deliveries/2026-12-29-four-kernel.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T05:11:18.556743+00:00",
+      "type": "completed",
+      "title": "SEC-05 · 已完成：依赖、许可证与供应链",
+      "detail": "复算 ARM64 清单，核对 11 件程序、上游许可、运行库及离线通告。两份许可仅有声明，通告与发行处置留在 SEC-07。",
+      "task_ids": [
+        "SEC-05"
+      ],
+      "evidence": [
+        "docs/deliveries/member-a-managed-sdk-engine.md",
+        "docs/deliveries/2026-12-29-offline-security.md",
+        "docs/deliveries/2026-12-29-four-security.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T05:11:18.888950+00:00",
+      "type": "completed",
+      "title": "BLE3-03 · 已完成：服务单元与开关预算",
+      "detail": "低权限服务不拉起蓝牙。隔离验证开关撤销、停机和无蓝牙的 Core 可用性。",
+      "task_ids": [
+        "BLE3-03"
+      ],
+      "evidence": [
+        "https://github.com/Viper-Boss/RustSimHub/blob/29ba539f0ea38418970526394372e80e4a5d38b1/docs/deliveries/member-a-product-providers-complete.md",
+        "docs/deliveries/member-d-pr170-main-sync-20261103.md",
+        "docs/deliveries/2026-12-29-four-ble.md"
+      ]
+    },
+    {
+      "at": "2026-12-29T05:11:19.633805+00:00",
+      "type": "state",
+      "title": "BLE3-04 · 下一关卡：恶意帧/断连/崩溃测试",
+      "detail": "离线继续蓝牙异常帧、断开及崩溃恢复。AP-03 等手机首次配网后冷启动确认。SEC-07 保留通告和发行许可复核。",
+      "task_ids": [
+        "BLE3-04"
+      ],
+      "evidence": []
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "3f1a413c442330ccc23aedb90fcace650b8f5988",
-    "generated_at": "2026-12-29T04:26:40.182890+00:00",
+    "source_revision": "131ea1bec57bb5dadef5506a079aa4fec801c379",
+    "generated_at": "2026-12-29T05:05:24.591573+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -8256,15 +8326,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 108374,
-            "tests": 64299,
-            "tooling": 12996,
+            "product": 109260,
+            "tests": 65290,
+            "tooling": 13014,
             "firmware": 1816
           },
-          "commits": 892,
-          "code_commits": 592,
-          "added": 205637,
-          "deleted": 11660
+          "commits": 895,
+          "code_commits": 594,
+          "added": 207654,
+          "deleted": 11868
         },
         "work": {
           "assigned_steps": 0,
@@ -9216,6 +9286,11 @@
               "pr": 372,
               "head": "832f21093f532fdd46aca1f1aa73715f9de20865",
               "state": "MERGED"
+            },
+            {
+              "pr": 373,
+              "head": "0f19b6b1e36fc535ed8f69097d2a9004df419720",
+              "state": "MERGED"
             }
           ]
         }
@@ -9454,9 +9529,9 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 23905,
-            "tests": 13508,
-            "tooling": 5694,
+            "product": 23789,
+            "tests": 13504,
+            "tooling": 5693,
             "firmware": 166
           },
           "commits": 233,
@@ -10054,8 +10129,8 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 4128,
-            "tests": 9713,
+            "product": 4125,
+            "tests": 9711,
             "tooling": 1743,
             "firmware": 0
           },
@@ -10362,8 +10437,8 @@
         ],
         "stats": {
           "current_lines": {
-            "product": 22332,
-            "tests": 23199,
+            "product": 22330,
+            "tests": 23189,
             "tooling": 3113,
             "firmware": 131
           },
@@ -10394,9 +10469,9 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 177439,
-      "tests": 125778,
-      "tooling": 26173,
+      "product": 178204,
+      "tests": 126753,
+      "tooling": 26190,
       "firmware": 2130
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",

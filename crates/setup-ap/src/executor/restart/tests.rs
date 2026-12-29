@@ -13,13 +13,90 @@ const OLD_BOOT: &str = "20000000-0000-4000-8000-000000000009";
 const COMMIT: &str = "20000000-0000-4000-8000-000000000004";
 struct Proof(Result<bool>, Vec<Option<String>>);
 impl Aftermath for Proof {
-    async fn settled(&mut self, commit: Option<&str>) -> Result<bool> {
+    async fn settled(&mut self, commit: Option<&str>, _profile: Option<[u8; 32]>) -> Result<bool> {
         self.1.push(commit.map(Into::into));
         self.0
     }
 }
 fn proof(v: Result<bool>) -> Proof {
     Proof(v, vec![])
+}
+
+/// Called by the opt-in NetworkManager test in three separate processes.
+/// The preflight, earlier boot ID and absent AP guard are test inputs. The
+/// authenticated operation ID, private journal and status writer are real.
+pub(crate) async fn restart_profile_journal(
+    phase: &str,
+    nm: crate::nm::NetworkManager,
+    ap: &Credentials,
+    station: &crate::station_trial::StationCredentials,
+) {
+    struct PrivateManager<'a>(crate::nm::NetworkManager, &'a Credentials);
+    impl Aftermath for PrivateManager<'_> {
+        async fn settled(&mut self, id: Option<&str>, profile: Option<[u8; 32]>) -> Result<bool> {
+            self.0.settled_after_restart(self.1, id, profile).await
+        }
+    }
+    let path = std::path::Path::new("/var/commit-journal");
+    if phase == "write" {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+        let j = Journal::root(path).unwrap();
+        let time = channel::uptime_ms().unwrap();
+        let mut request = commit::tests::request();
+        request.commit_id = station.uuid.clone();
+        request.trial.binding.boot_id = OLD_BOOT.into();
+        request.trial.binding.created_uptime_ms = time;
+        request.trial.binding.deadline_uptime_ms = time + 120_000;
+        request.trial.requested_uptime_ms = time;
+        request.trial.deadline_uptime_ms = time + 40_000;
+        request.trial.operation = station::Operation::Test {
+            ssid: station.ssid.clone(),
+            passphrase: station::Secret::new(station.passphrase.clone()),
+        };
+        request.requested_uptime_ms = time;
+        request.deadline_uptime_ms = time + 40_000;
+        j.consume(&request.trial.binding).unwrap();
+        let trial = request.trial.intent().unwrap();
+        j.consume_trial(&trial).unwrap();
+        j.finish_trial(&station::Status {
+            format: 1,
+            intent: trial,
+            phase: station::Phase::Ready,
+            sample_uptime_ms: time,
+            ap_https_verified: true,
+            failure: None,
+        })
+        .unwrap();
+        let intent = j
+            .admit_commit(&request, &request.trial.binding, time)
+            .unwrap();
+        j.consume_commit(&request).unwrap();
+        fs::write(
+            "/run/original-operation",
+            serde_json::to_vec(&intent).unwrap(),
+        )
+        .unwrap();
+        assert!(j.commit_result(&intent).unwrap().is_none());
+        return;
+    }
+    let mut intent: commit::Intent =
+        serde_json::from_slice(&fs::read("/run/original-operation").unwrap()).unwrap();
+    assert_eq!(intent.commit_id, station.uuid);
+    let mut f = fixture(OLD_BOOT);
+    f.worker.journal = Journal::root(path).unwrap();
+    let mut proof = PrivateManager(nm, ap);
+    if phase == "restart" {
+        assert!(f.worker.journal.commit_result(&intent).unwrap().is_none());
+        assert!(f.worker.settle_restart(&mut proof).await.unwrap());
+        assert!(save(&f) == Some(commit::Phase::Saved));
+    }
+    assert!(!f.worker.settle_restart(&mut proof).await.unwrap());
+    let result = f.worker.journal.commit_result(&intent).unwrap().unwrap();
+    assert!(result.intent == intent && result.phase == commit::Phase::Saved);
+    assert!(f.worker.journal.pending().unwrap().is_none());
+    intent.trial.owner_generation += 1;
+    assert!(f.worker.journal.commit_result(&intent).is_err());
 }
 struct Fixture {
     dirs: Vec<tempfile::TempDir>,

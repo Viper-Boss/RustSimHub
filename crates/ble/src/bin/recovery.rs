@@ -92,14 +92,21 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     runtime.block_on(async move {
-        let connection = zbus::Connection::system().await?;
+        let revoked = rustsimhub_ble::product_host::installed_stop(core)
+            .map_err(|_| "BLE activation unavailable")?;
         let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
         let mut interrupt =
             tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
-        let result = rustsimhub_ble::product_host::serve(connection, core, domain, async {
-            tokio::select! {_=term.recv()=>{},_=interrupt.recv()=>{}}
-        })
-        .await;
+        let stop = async {
+            tokio::select! {_=term.recv()=>{},_=interrupt.recv()=>{},_=revoked=>{}}
+        };
+        tokio::pin!(stop);
+        let connection = tokio::select! {
+            biased;
+            _ = &mut stop => return Ok(()),
+            result = tokio::time::timeout(std::time::Duration::from_secs(5), zbus::Connection::system()) => result??,
+        };
+        let result = rustsimhub_ble::product_host::serve(connection, core, domain, stop).await;
         result.map_err(|_| "BLE recovery epoch ended".into())
     })
 }

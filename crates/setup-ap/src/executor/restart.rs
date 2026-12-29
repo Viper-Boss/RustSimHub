@@ -5,14 +5,14 @@ use super::*;
 
 pub(super) trait Aftermath {
     /// `commit` is the profile UUID of an unfinished save; true only when it was fully saved.
-    async fn settled(&mut self, commit: Option<&str>) -> Result<bool>;
+    async fn settled(&mut self, commit: Option<&str>, profile: Option<[u8; 32]>) -> Result<bool>;
 }
 pub(super) struct System<'a>(pub &'a Credentials);
 impl Aftermath for System<'_> {
-    async fn settled(&mut self, commit: Option<&str>) -> Result<bool> {
+    async fn settled(&mut self, commit: Option<&str>, profile: Option<[u8; 32]>) -> Result<bool> {
         crate::guard::absent().await?;
         let mut network = crate::nm::NetworkManager::system().await?;
-        network.settled_after_restart(self.0, commit).await
+        network.settled_after_restart(self.0, commit, profile).await
     }
 }
 impl Worker {
@@ -27,14 +27,18 @@ impl Worker {
         if self.journal.committed(&binding)?.is_some() || self.journal.closed(&binding)?.is_some() {
             return Ok(false); // recover() republishes the existing proof
         }
-        let commit = self.journal.commit_pending(&binding)?;
+        let commit = self.journal.active_commit(&binding)?;
         let saved = timeout(
             Duration::from_secs(10),
-            aftermath.settled(commit.as_ref().map(|i| i.commit_id.as_str())),
+            aftermath.settled(
+                commit.as_ref().map(|i| i.intent.commit_id.as_str()),
+                commit.as_ref().and_then(|i| i.profile),
+            ),
         )
         .await
         .map_err(|_| Error::Busy)??;
-        if let Some(intent) = commit {
+        if let Some(active) = commit {
+            let intent = active.intent;
             use channel::commit::Phase;
             // An Unknown receipt already handed out is immutable, whatever is found now.
             let done = match self.journal.commit_result(&intent)? {
@@ -58,4 +62,4 @@ impl Worker {
     }
 }
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
