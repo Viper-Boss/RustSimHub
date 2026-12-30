@@ -111,6 +111,86 @@ fn authorize(auth: &Mutex<Auth>, token: &str, b: &Binding) -> rustsimhub_auth::R
     }
     Ok(())
 }
+// If the modem already has the message, delete it through Messaging.Delete.
+// A raw part removal there would leave its in-memory multipart object stale.
+fn overlaps(row: &Value, message: &Value) -> bool {
+    let Some(number) = row["number"].as_str() else {
+        return true;
+    };
+    let Some(text) = row["text"].as_str() else {
+        return true;
+    };
+    let normalize = |s: &str| s.trim_start_matches('+').to_string();
+    let same_sender = message["number"]
+        .as_str()
+        .is_some_and(|s| normalize(s) == normalize(number));
+    let same_body = message["text"].as_str().is_some_and(|s| s.contains(text));
+    same_sender && same_body
+}
+
+async fn mark_indexed(b: &Binding, value: &mut Value) -> Result<()> {
+    let rows = value["rows"].as_array_mut().ok_or("slot list")?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let m = mailbox(b).await?;
+    let rev = b.revision();
+    let paths = m.list().await?;
+    if paths.len() > 4096 {
+        return Err("too many".into());
+    }
+    for path in paths {
+        let p = props(b, &path).await?;
+        if num(&p, "Storage")? != SM {
+            continue;
+        }
+        if num(&p, "State")? == 2 {
+            return Err("receiving".into());
+        }
+        let Some(message) = record(b, &path, &p)? else {
+            continue;
+        };
+        for row in rows.iter_mut() {
+            if !row["unsupported"].as_bool().unwrap_or(false) && overlaps(row, &message) {
+                row["indexed"] = true.into();
+                row.as_object_mut().ok_or("slot")?.remove("revision");
+            }
+        }
+    }
+    if b.revision() != rev {
+        return Err("changed".into());
+    }
+    Ok(())
+}
+async fn inspect_slots(b: &Binding, offset: u16) -> rustsimhub_auth::Result<Value> {
+    let card = b.card_tag();
+    let mut v = tokio::task::spawn_blocking(move || {
+        crate::sim_pin::directory(card, SimRecord::Slots { offset })
+    })
+    .await
+    .map_err(|_| Error::Busy)??;
+    if !matches!(
+        timeout(Duration::from_secs(5), mark_indexed(b, &mut v)).await,
+        Ok(Ok(()))
+    ) {
+        for row in v["rows"].as_array_mut().ok_or(Error::Busy)? {
+            row["protected"] = true.into();
+            row.as_object_mut().ok_or(Error::Busy)?.remove("revision");
+        }
+    }
+    Ok(v)
+}
+
+#[test]
+fn indexed_sms_parts_use_normal_deletion() {
+    let row = json!({"number":"1234","text":"part"});
+    assert!(overlaps(
+        &row,
+        &json!({"number":"+1234","text":"multipart"})
+    ));
+    assert!(!overlaps(&row, &json!({"number":"1234","text":"other"})));
+    assert!(!overlaps(&row, &json!({"number":"5678","text":"part"})));
+}
 impl Reader {
     pub fn new(rx: watch::Receiver<Option<Binding>>) -> Self {
         Self {
@@ -139,12 +219,42 @@ impl Reader {
             return Err(Error::Forbidden);
         }
         authorize(auth, token, &b)?;
-        let refresh = !contacts && !matches!(request, SimRecord::List { .. });
-        let result = if contacts {
+        let refresh =
+            !contacts && !matches!(request, SimRecord::List { .. } | SimRecord::Slots { .. });
+        let result = if let SimRecord::Slots { offset } = request {
+            let v = inspect_slots(&b, offset).await?;
+            if !b.fresh().await {
+                return Err(Error::Forbidden);
+            }
+            v
+        } else if contacts || matches!(request, SimRecord::DeleteSlot { .. }) {
+            if let SimRecord::DeleteSlot {
+                index,
+                ref revision,
+            } = request
+            {
+                let view = inspect_slots(&b, index - 1).await?;
+                if !view["rows"].as_array().is_some_and(|rows| {
+                    rows.iter().any(|r| {
+                        r["index"] == index && r["revision"].as_str() == Some(revision.as_str())
+                    })
+                }) || !b.fresh().await
+                {
+                    return Err(Error::Forbidden);
+                }
+                authorize(auth, token, &b)?;
+            }
             let card = b.card_tag();
-            tokio::task::spawn_blocking(move || crate::sim_pin::directory(card, request))
-                .await
-                .map_err(|_| Error::Busy)??
+            let outcome =
+                tokio::task::spawn_blocking(move || crate::sim_pin::directory(card, request)).await;
+            if refresh {
+                crate::network_diagnostics::sms_changed();
+            }
+            let value = outcome.map_err(|_| Error::Busy)??;
+            if !b.fresh().await {
+                return Err(Error::Forbidden);
+            }
+            value
         } else {
             let outcome =
                 timeout(Duration::from_secs(10), self.sms(&b, auth, token, request)).await;

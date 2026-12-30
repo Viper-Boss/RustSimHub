@@ -15,7 +15,14 @@ struct Request {
 
 pub(crate) fn directory(card: [u8; 32], request: SimRecord) -> rustsimhub_auth::Result<Value> {
     let mut stream = crate::bluetooth_mode::connect(SOCKET, Duration::from_secs(12))?;
-    let mut msg = b"ADN:".to_vec();
+    let mut msg = if matches!(
+        request,
+        SimRecord::Slots { .. } | SimRecord::DeleteSlot { .. }
+    ) {
+        b"SMS:".to_vec()
+    } else {
+        b"ADN:".to_vec()
+    };
     serde_json::to_writer(&mut msg, &Request { card, request }).map_err(|_| Error::InvalidInput)?;
     msg.push(b'\n');
     stream.write_all(&msg).map_err(|_| Error::Busy)?;
@@ -60,7 +67,7 @@ struct Card {
     txn: u8,
 }
 impl Card {
-    async fn open() -> Result<Self> {
+    async fn open(service: u8) -> Result<Self> {
         let addr = SocketAddr::from_abstract_name(b"qmi-proxy")?;
         let io = std::os::unix::net::UnixStream::connect_addr(&addr)?;
         io.set_nonblocking(true)?;
@@ -70,8 +77,8 @@ impl Card {
         }
         let mut q = Self { io, cid: 0, txn: 0 };
         q.call(0, 0xff00, &[(1, b"/dev/wwan0qmi0")], 2).await?;
-        let alloc = q.call(0, 0x22, &[(1, &[UIM])], 1).await?;
-        if alloc.len() != 2 || alloc[0] != UIM || alloc[1] == 0 {
+        let alloc = q.call(0, 0x22, &[(1, &[service])], 1).await?;
+        if alloc.len() != 2 || alloc[0] != service || alloc[1] == 0 {
             return Err("no client".into());
         }
         q.cid = alloc[1];
@@ -245,12 +252,14 @@ fn revision(card: &[u8; 32], i: u16, data: &[u8]) -> String {
             .finalize()
     )
 }
+mod slots;
+pub(super) use slots::execute_slots;
 pub(super) async fn execute(t: Option<Target>, input: &str) -> Result<Value> {
     let req: Request = serde_json::from_str(input)?;
     if !req.request.valid(true) || !t.is_some_and(|t| t.unlocked() && t.iccid == Some(req.card)) {
         return Err("invalid request".into());
     }
-    let mut c = Card::open().await?;
+    let mut c = Card::open(UIM).await?;
     let response = c.records(req).await;
     let _ = c.call(0, 0x23, &[(1, &[UIM, c.cid])], 2).await;
     response

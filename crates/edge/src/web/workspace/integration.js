@@ -3727,16 +3727,21 @@ export class DeviceIntegration {
     $('simRecordsTitle').textContent=contacts?'SIM 卡通讯录':'SIM 卡短信';
     $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'转发成功满 7 天后清理原件。SIM 占用达到 90% 或超过 45 个槽位时，可提前清理已核实转发成功的卡内短信，每批最多 20 条。本机收件箱不受影响。';
     modal.showModal();
-    let offset=0, busy=false;
+    let offset=0, busy=false, slots=false;
     const previous=[];
+    const normalHelp=$('simRecordsHelp').textContent;
     const load=async (message='')=>{
       if (!live() || busy) return;
       busy=true;
       list.replaceChildren(); nav.replaceChildren(); note.textContent='正在读取 SIM 卡…';
       let result;
-      try { result=await rpc({action:'list',offset}); } catch {}
+      $('simRecordsHelp').textContent=slots?'每个槽位只放一段短信。常规列表里能找到的短信，请返回按整条删除。未读、草稿和格式未知的槽位受保护。':normalHelp;
+      try { result=await rpc({action:slots?'slots':'list',offset}); } catch {}
       busy=false;
       if (!live()) return;
+      if (!contacts) nav.append(button(slots?'返回短信列表':'按槽位查看',()=>{
+        slots=!slots; offset=0; previous.length=0; void load();
+      },'primary'));
       nav.append(button('刷新',()=>load()));
       if (previous.length) nav.append(button('上一页',()=>{offset=previous.pop();load();}));
       if (!Array.isArray(result?.rows)) {
@@ -3744,18 +3749,21 @@ export class DeviceIntegration {
       }
       const next=Number.isInteger(result.next) && result.next>offset ? result.next : null;
       if (next!==null) nav.append(button('下一页',()=>{previous.push(offset);offset=next;load();}));
-      const source=contacts?'基础联系人 · '+result.total+' 个槽位':result.storage===2?'新短信优先存入棒子':result.storage===1?'当前新短信存入 SIM 卡':'新短信存储位置待确认';
-      note.textContent=message+source+' · 本页 '+result.rows.length+' 条';
-      if (!result.rows.length) list.append(make('p',next!==null?'本页没有记录，可继续查看下一页。':offset?'本页没有记录。':'SIM 卡内暂无记录。','sim-empty'));
+      const source=slots?'槽位 '+result.first+'–'+result.last+' / '+result.total:contacts?'基础联系人 · '+result.total+' 个槽位':result.storage===2?'新短信优先存入棒子':result.storage===1?'当前新短信存入 SIM 卡':'新短信存储位置待确认';
+      note.textContent=message+source+(slots?' · 本页占用 '+result.rows.length+' 个': ' · 本页 '+result.rows.length+' 条');
+      if (!result.rows.length) list.append(make('p',slots?'本页槽位均空闲。':next!==null?'本页没有记录，可继续查看下一页。':offset?'本页没有记录。':contacts?'SIM 卡内暂无记录。':'系统未列出卡内短信。如首页仍有占用，请按槽位查看旧短信和分段。','sim-empty'));
       for (const row of result.rows) {
         const entry=make('article','','sim-entry');
-        if (row.unsupported) { entry.append(make('strong','槽位 '+row.index+' · 暂不支持此记录格式')); list.append(entry);continue; }
+        if (row.unsupported) { entry.append(make('strong','槽位 '+row.index+(slots?' · 已占用，受保护':' · 暂不支持此记录格式'))); list.append(entry);continue; }
         entry.append(make('strong',contacts?(row.text||'未命名'):(row.number||'未知号码')),
-          make('small',contacts?'槽位 '+row.index:(row.draft?'未发送草稿':row.sent?'已发送':'已接收')+' '+(row.timestamp||'')),
+          make('small',slots?'槽位 '+row.index+' · '+(row.part||'单条')+' · '+row.timestamp:contacts?'槽位 '+row.index:(row.draft?'未发送草稿':row.sent?'已发送':'已接收')+' '+(row.timestamp||'')),
           make('p',contacts?row.number:row.binary?'二进制短信':row.text));
+        if (slots && (row.indexed || row.protected || !row.revision)) {
+          entry.append(make('small',row.indexed?'已在短信列表，请返回按整条删除。':'暂时无法核对，仅供查看。'));list.append(entry);continue;
+        }
         const actions=make('div','','sim-actions');
-        if (!row.binary) actions.append(button(contacts||row.draft?'编辑':'编辑为草稿',()=>review(row,false)));
-        actions.append(button('删除',()=>review(row,true),'secondary sim-remove'));
+        if (!slots && !row.binary) actions.append(button(contacts||row.draft?'编辑':'编辑为草稿',()=>review(row,false)));
+        actions.append(button(slots?'删除此槽位':'删除',()=>review(row,true),'secondary sim-remove'));
         entry.append(actions);list.append(entry);
       }
     };
@@ -3763,7 +3771,7 @@ export class DeviceIntegration {
       if (!live() || busy) return;
       list.replaceChildren(); nav.replaceChildren();
       const copy=!contacts && !row.draft;
-      note.textContent=remove?'删除后无法从 SIM 卡恢复。本机历史不受影响。':contacts?'修改将写入当前 SIM 卡。姓名长度受卡片限制。':copy?'另存为卡内草稿，保留原短信。不会发送。':'先保存新草稿并校验，再移除旧草稿。不会发送。';
+      note.textContent=slots?'只删除槽位 '+row.index+'。'+(row.part?row.part+'，删除后整条短信可能无法拼接。':'')+'操作不可恢复。':remove?'删除后无法从 SIM 卡恢复。本机历史不受影响。':contacts?'修改将写入当前 SIM 卡。姓名长度受卡片限制。':copy?'另存为卡内草稿，保留原短信。不会发送。':'先保存新草稿并校验，再移除旧草稿。不会发送。';
       const number=make('input',''), text=make(contacts?'input':'textarea','');
       number.value=row.number||''; number.type='tel'; number.maxLength=21;
       text.value=row.text||'';text.maxLength=contacts?60:1600;
@@ -3775,7 +3783,7 @@ export class DeviceIntegration {
       }
       const submit=async()=>{
         if (!live() || busy) return;
-        const request={action:remove?'delete':'edit',index:row.index,revision:row.revision};
+        const request={action:slots?'delete_slot':remove?'delete':'edit',index:row.index,revision:row.revision};
         if (!remove) {
           if (!/^\+?\d{1,20}$/.test(number.value.trim()) || (!contacts && !text.value.trim()) || new TextEncoder().encode(text.value).length>(contacts?120:1600)) {
             note.textContent='请检查号码、内容和长度。号码可带 +，最多 20 位数字。';return;
@@ -3796,7 +3804,7 @@ export class DeviceIntegration {
         note.textContent='写入未确认。请先刷新核对，检查空间、记录长度或卡片是否变化。不会自动重试。';
         nav.append(button('刷新核对',()=>load()));
       };
-      nav.append(button('取消',()=>load()),button(remove?'确认删除':contacts?'确认保存':'保存草稿',submit,remove?'secondary sim-remove':'primary'));
+      nav.append(button('取消',()=>load()),button(slots?'确认删除槽位 '+row.index:remove?'确认删除':contacts?'确认保存':'保存草稿',submit,remove?'secondary sim-remove':'primary'));
     };
     void load();
   }

@@ -316,6 +316,9 @@ async fn command_on(
     tickets: &mut Tickets,
 ) -> Result<Value> {
     let t = target(conn).await?;
+    if let Some(payload) = line.strip_prefix("SMS:") {
+        return directory::execute_slots(t, payload).await;
+    }
     if let Some(payload) = line.strip_prefix("ADN:") {
         return directory::execute(t, payload).await;
     }
@@ -443,7 +446,7 @@ async fn connection(
     let text = std::str::from_utf8(&line)?
         .strip_suffix('\n')
         .ok_or("incomplete SIM PIN request")?;
-    if text.len() >= 64 && !text.starts_with("ADN:") {
+    if text.len() >= 64 && !text.starts_with("ADN:") && !text.starts_with("SMS:") {
         return Err("oversize".into());
     }
     let response = command(text, profile, tickets)
