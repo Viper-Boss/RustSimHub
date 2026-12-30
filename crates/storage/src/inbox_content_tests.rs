@@ -241,3 +241,57 @@ fn sim_retention_requires_exact_line_object_body_and_card() {
     ready(&h, 33);
     assert!(rows().is_err());
 }
+
+#[test]
+fn sim_purged_copy_needs_same_card_source_and_success_without_restoring_text() {
+    let d = super::tests::directory();
+    let store = Store::open(d.path()).unwrap();
+    let h = store.handle();
+    let owner = h.bootstrap_owner([37; 32]).unwrap();
+    let line = ready(&h, 37);
+    let context = SendContext {
+        line,
+        backend: "synthetic-content".into(),
+        owner: ":1.2".into(),
+        modem: "/org/freedesktop/ModemManager1/Modem/0".into(),
+        fingerprint: [37; 32],
+    };
+    let path = "/org/freedesktop/ModemManager1/SMS/4";
+    let saved = h
+        .receive_sms(incoming(line, &format!("{path}#1"), "archived"))
+        .unwrap();
+    let proofs = vec![(saved.id.clone(), line.0 as i64, 111)];
+    let rows = || h.sim_copies(context.clone(), vec![path.into()], proofs.clone());
+    let digest = rows().unwrap()[0].hash;
+    h.set_sms_deleted(owner.clone(), saved.id.clone(), true)
+        .unwrap();
+    let folder = h.sms_folder_status(owner.clone()).unwrap();
+    assert_eq!(
+        h.apply_sms_folder(owner.clone(), folder.version, folder.head_seq, true)
+            .unwrap(),
+        1
+    );
+    let after = rows().unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].hash, digest);
+    assert_eq!(after[0].confirmed_at, 111);
+    assert!(h
+        .sim_copies(context.clone(), vec![path.into()], vec![])
+        .unwrap()
+        .is_empty());
+    assert!(h
+        .sim_copies(
+            context.clone(),
+            vec![path.into()],
+            vec![(saved.id.clone(), line.0 as i64 + 1, 111)]
+        )
+        .unwrap()
+        .is_empty());
+    assert!(h.sms_detail(saved.id.clone()).is_err());
+    assert_eq!(h.sms_folder_status(owner).unwrap().trash, 0);
+    h.receive_sms(incoming(line, &format!("{path}#2"), "replacement"))
+        .unwrap();
+    assert!(rows().unwrap().is_empty());
+    ready(&h, 38);
+    assert!(rows().is_err());
+}

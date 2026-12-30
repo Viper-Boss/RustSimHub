@@ -3724,7 +3724,7 @@ export class DeviceIntegration {
     const live=()=>op===this.simOp && this.current(epoch) && this.line?.line===line && modal.open;
     const rpc=request=>this.api.auth({op:'sim_records',line,contacts,request},14000);
     $('simRecordsTitle').textContent=contacts?'SIM 卡通讯录':'SIM 卡短信';
-    $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'卡内原件与本机收件箱分开。转发成功满 7 天清理原件。占用超过 45 个槽位时，可提前清理每批最多 20 条。本机历史保留。';
+    $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'转发成功满 7 天后清理原件。SIM 占用达到 90% 或超过 45 个槽位时，可提前清理已核实转发成功的卡内短信，每批最多 20 条。本机收件箱不受影响。';
     modal.showModal();
     let offset=0, busy=false;
     const previous=[];

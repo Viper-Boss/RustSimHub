@@ -34,10 +34,17 @@ fn match_copies(
     for (id, line, at) in proofs {
         times.insert((id, line), at);
     }
-    let mut current=c.prepare_cached(
-              "SELECT id,content_hash,source,timestamp<>'' AND sender<>'' AND (length(body)>0 OR length(data)>0)
-               FROM inbox WHERE line_epoch=?1 AND sim_fingerprint=?2 AND source>=?3 AND source<?4
-               ORDER BY seq DESC LIMIT 1")?;
+    // Inspect only the newest generation, even when its body has been purged.
+    // Never fall back to an older object that used the same modem path.
+    let mut current = c.prepare_cached(
+        "SELECT id,content_hash,source,
+                timestamp<>'' AND sender<>'' AND (length(body)>0 OR length(data)>0),
+                timestamp='' AND sender='' AND length(body)=0 AND length(data)=0
+                AND EXISTS(SELECT 1 FROM inbox_purged p WHERE p.sms_id=i.id)
+                AND EXISTS(SELECT 1 FROM inbox_tombstones t WHERE t.sms_id=i.id)
+         FROM inbox i WHERE line_epoch=?1 AND sim_fingerprint=?2 AND source>=?3 AND source<?4
+         ORDER BY seq DESC LIMIT 1",
+    )?;
     let mut prior = c.prepare_cached(
         "SELECT id,line_epoch FROM inbox WHERE sim_fingerprint=?1 AND content_hash=?2
                  ORDER BY seq DESC LIMIT 65",
@@ -65,11 +72,12 @@ fn match_copies(
                         r.get::<_, Vec<u8>>(1)?,
                         r.get::<_, String>(2)?,
                         r.get::<_, bool>(3)?,
+                        r.get::<_, bool>(4)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, hash, source, true)) = row else {
+        let Some((id, hash, source, complete, purged)) = row else {
             continue;
         };
         if !source
@@ -80,6 +88,18 @@ fn match_copies(
         }
         let hash: [u8; 32] = hash.try_into().map_err(|_| Error::Corrupt)?;
         let mut at = times.get(&(id, epoch)).copied();
+        // Erased copies need their own receipt on this line. The Core must
+        // still verify the full live message against the retained digest.
+        if !complete {
+            if let (true, Some(confirmed_at)) = (purged, at) {
+                result.push(SimCopy {
+                    path,
+                    hash,
+                    confirmed_at,
+                });
+            }
+            continue;
+        }
         // A restart changes the MM owner and line epoch. Only carry a proof
         // across epochs when the full timestamped content is one-to-one.
         // Two equal objects on any one line require exact source receipts.

@@ -292,14 +292,14 @@ impl Pressure {
             && time > self.seen
             && time <= now + 1000
             && now.saturating_sub(time) <= 300000
-            && used > 45
+            && (1..=254).contains(&total)
             && used <= total
-            && total <= 254)
+            && (used > 45 || used * 10 >= total * 9))
             .then_some(time)
     }
 }
 #[test]
-fn sim_pressure_requires_new_recent_sample_above_45() {
+fn sim_pressure_requires_fresh_sample_and_relative_or_absolute_limit() {
     let mut p = Pressure {
         since: 1000,
         ..Pressure::default()
@@ -313,7 +313,30 @@ fn sim_pressure_requires_new_recent_sample_above_45() {
             &json!({"boot_id":"a","sms_storage":sample(n)["capacity"]}),
         )
     };
-    assert_eq!(check(&p, 1500, 45), None);
+    let capacity = |used: u64, total: u64| {
+        let cap = json!({"used_slots":used,"total_slots":total});
+        p.validate(
+            1500,
+            &json!({"sampled_at_ms":1200,"capacity":cap,"boot":"a"}),
+            &json!({"boot_id":"a","sms_storage":cap}),
+        )
+    };
+    for (used, total) in [(27, 30), (30, 30), (36, 40), (45, 50), (46, 100)] {
+        assert_eq!(capacity(used, total), Some(1200));
+    }
+    for (used, total) in [
+        (0, 0),
+        (26, 30),
+        (35, 40),
+        (44, 50),
+        (45, 100),
+        (31, 30),
+        (255, 255),
+        (u64::MAX, u64::MAX),
+    ] {
+        assert_eq!(capacity(used, total), None);
+    }
+    assert_eq!(check(&p, 1500, 45), Some(1200));
     assert_eq!(check(&p, 1500, 46), Some(1200));
     assert_eq!(check(&p, 1500, 51), None);
     assert_eq!(check(&p, 400000, 50), None);
@@ -405,6 +428,12 @@ async fn purge(
         else {
             continue;
         };
+        if s.sender.trim().is_empty()
+            || s.timestamp.trim().is_empty()
+            || (s.text.is_empty() && s.data.is_empty())
+        {
+            continue;
+        }
         let hash: [u8; 32] = Sha256::digest(serde_json::to_vec(&(
             s.sender,
             s.timestamp,
