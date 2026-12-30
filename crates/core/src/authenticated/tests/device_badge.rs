@@ -13,7 +13,7 @@ fn login(a: &mut Auth, key: &SigningKey) -> String {
         .expose()
         .to_owned()
 }
-fn session(store: &Store, path: &std::path::Path) -> (Arc<Mutex<Auth>>, String, String) {
+pub(super) fn session(store: &Store, path: &std::path::Path) -> (Arc<Mutex<Auth>>, String, String) {
     let mut a = Auth::new(Identity::open(path).unwrap(), store.handle()).unwrap();
     let owner = SigningKey::from_bytes(&[11; 32]);
     let c = a

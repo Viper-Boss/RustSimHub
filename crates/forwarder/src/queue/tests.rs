@@ -2004,3 +2004,20 @@ fn issues_are_grouped_by_line_and_leave_out_tests_and_settled_work() {
     assert_eq!(issues[1].reason, Some(crate::Failure::Connect));
     assert!(issues.iter().all(|i| i.latest_at.is_some()));
 }
+
+#[test]
+fn sim_receipt_time_is_not_derived_from_attempt_or_visibility() {
+    let (_d, mut q) = enabled();
+    let m = message();
+    q.ingest(&binding(), 1, head(6), Some(&m)).unwrap();
+    let claim = q.claim(&binding(), 1, LineEpoch(2)).unwrap().unwrap();
+    assert!(q.sim_delivery_times().unwrap().is_empty());
+    q.finish(&binding(), &claim, State::Confirmed).unwrap();
+    let rows = q.sim_delivery_times().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, m.id);
+    assert_eq!(rows[0].1, 2);
+    assert!(rows[0].2 > 0);
+    q.conn.execute("DELETE FROM receipt_timing", []).unwrap();
+    assert!(q.sim_delivery_times().unwrap().is_empty());
+}

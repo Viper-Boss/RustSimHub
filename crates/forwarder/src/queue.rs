@@ -555,6 +555,37 @@ CREATE INDEX pending ON jobs(state,seq);")?;
         }
         Ok(Some(totals))
     }
+    /// Private maintenance proof, independent of whether a log row is hidden.
+    /// Use the newest successful channel. Never infer success from a read mark.
+    pub fn sim_delivery_times(&self) -> Result<Vec<(String, i64, i64)>> {
+        let mut stmt = self.conn.prepare_cached(&format!(
+            "SELECT j.message_id,j.line,MAX(t.confirmed_at)
+             FROM jobs j LEFT JOIN receipt_timing t ON t.seq=j.seq
+             WHERE j.state='confirmed' AND j.purpose='sms' AND NOT ({IS_NOTICE})
+               AND NOT EXISTS(SELECT 1 FROM receipt_call c WHERE c.seq=j.seq)
+             GROUP BY j.message_id,j.line
+             HAVING count(*)=count(t.confirmed_at) AND min(t.confirmed_at)>0
+               AND max(t.confirmed_at)<=unixepoch()
+             LIMIT ?"
+        ))?;
+        let rows = stmt
+            .query_map([(MAX_RECEIPTS + 1) as i64], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        if rows.len() > MAX_RECEIPTS
+            || rows
+                .iter()
+                .any(|(id, line, _)| !model::uuid(id) || *line < 1)
+        {
+            return Err(Error::Storage);
+        }
+        Ok(rows)
+    }
     pub fn sms_delivery(&self, id: &str) -> Result<(bool, bool)> {
         if Uuid::parse_str(id).is_err() {
             return Err(Error::Invalid);

@@ -210,6 +210,12 @@ impl FakeSim {
         self.0.lock().unwrap().clone()
     }
 }
+pub(crate) async fn remove_messaging(c: &zbus::Connection) {
+    c.object_server()
+        .remove::<FakeMessaging, _>("/org/freedesktop/ModemManager1/Modem/0")
+        .await
+        .unwrap();
+}
 struct FakeMessaging;
 #[zbus::interface(name = "org.freedesktop.ModemManager1.Modem.Messaging")]
 impl FakeMessaging {
@@ -220,6 +226,10 @@ impl FakeMessaging {
 struct FakeSms(usize);
 #[zbus::interface(name = "org.freedesktop.ModemManager1.Sms")]
 impl FakeSms {
+    #[zbus(property)]
+    fn storage(&self) -> u32 {
+        1
+    }
     #[zbus(property)]
     fn state(&self) -> u32 {
         3

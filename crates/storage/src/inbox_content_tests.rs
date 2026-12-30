@@ -210,3 +210,34 @@ fn restored_backup_keeps_duplicate_edges_and_tombstones_but_quarantines_old_owne
         vec![old.id, current.id]
     );
 }
+
+#[test]
+fn sim_retention_requires_exact_line_object_body_and_card() {
+    let d = super::tests::directory();
+    let store = Store::open(d.path()).unwrap();
+    let h = store.handle();
+    let line = ready(&h, 32);
+    let context = SendContext {
+        line,
+        backend: "synthetic-content".into(),
+        owner: ":1.2".into(),
+        modem: "/org/freedesktop/ModemManager1/Modem/0".into(),
+        fingerprint: [32; 32],
+    };
+    let path = "/org/freedesktop/ModemManager1/SMS/12";
+    let saved = h
+        .receive_sms(incoming(line, &format!("{path}#1"), "message"))
+        .unwrap();
+    let proofs = vec![(saved.id.clone(), line.0 as i64, 111)];
+    let rows = || h.sim_copies(context.clone(), vec![path.into()], proofs.clone());
+    assert_eq!(rows().unwrap().len(), 1);
+    assert!(h
+        .sim_copies(context.clone(), vec![path.into()], vec![])
+        .unwrap()
+        .is_empty());
+    h.receive_sms(incoming(line, &format!("{path}#2"), "changed"))
+        .unwrap();
+    assert!(rows().unwrap().is_empty());
+    ready(&h, 33);
+    assert!(rows().is_err());
+}

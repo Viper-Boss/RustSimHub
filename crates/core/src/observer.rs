@@ -305,6 +305,10 @@ pub(crate) struct Binding {
     seen: Instant,
 }
 impl Binding {
+    pub(crate) fn card_tag(&self) -> [u8; 32] {
+        use sha2::Digest;
+        sha2::Sha256::digest(self.iccid.as_bytes()).into()
+    }
     pub fn valid(&self) -> bool {
         self.seen.elapsed() < Duration::from_secs(15) && watch::valid(&self.guard, self.fence)
     }
@@ -447,7 +451,7 @@ async fn read_message(
         .await?;
     decode_message(&p, path.to_string(), line)
 }
-fn decode_message(
+pub(crate) fn decode_message(
     p: &HashMap<String, OwnedValue>,
     source: String,
     line: rustsimhub_domain::LineEpoch,

@@ -79,6 +79,7 @@ pub(crate) fn dispatch(auth: &mut Auth, command: AuthCommand) -> rustsimhub_auth
         | ChangeSimPin { .. }
         | UnblockSimPin { .. }
         | SetSimPinProtection { .. }
+        | SimRecords { .. }
         | SimPinStatus { .. }
         | UnlockSimPin { .. }
         | SetSimPinAuto { .. }
@@ -404,6 +405,7 @@ pub(crate) struct Providers {
     pub update_upload: Option<Arc<crate::update_upload::Inbox>>,
     pub update_preferences: Option<std::path::PathBuf>,
     pub sim_pin: bool,
+    pub sim_records: Option<crate::sim_retention::Reader>,
     pub number_file: Option<std::path::PathBuf>,
     pub device_badge_dir: Option<std::path::PathBuf>,
 }
@@ -479,6 +481,7 @@ pub(crate) async fn handle(
         update_upload,
         update_preferences,
         sim_pin,
+        sim_records,
         number_file,
         device_badge_dir,
     } = providers;
@@ -650,6 +653,17 @@ pub(crate) async fn handle(
         } else {
             Ok(identity_response(key))
         }
+    } else if let AuthCommand::SimRecords {
+        token,
+        line,
+        contacts,
+        request,
+    } = request.command
+    {
+        match sim_records {
+            Some(reader) => reader.handle(&auth, &token, line, contacts, request).await,
+            None => Err(rustsimhub_auth::Error::Forbidden),
+        }
     } else if matches!(
         &request.command,
         AuthCommand::SimPinStatus { .. }
@@ -697,6 +711,10 @@ pub(crate) async fn handle(
             let line = auth.line_status(&token)?;
             let owner = auth.owner_session(&token).is_ok();
             let mut value = line_status_response(&line, owner, metrics.as_ref())?;
+            value["sim_records"] = (owner
+                && sim_records.is_some()
+                && line.status == rustsimhub_storage::LineStatus::Ready)
+                .into();
             if owner
                 && line.status == rustsimhub_storage::LineStatus::Ready
                 && value.get("own_number").is_none()
@@ -1523,7 +1541,7 @@ async fn serve_inner_media(
         )))
     });
     // A passive Core-owned configuration handle, not a forwarding daemon.
-    // No directory, worker, socket or periodic scan is created at startup.
+    // SIM maintenance reads an existing queue only in production device mode.
     let forwarding = (observing && messaging && call_mode == 2).then(|| {
         let c = crate::forwarding::Controller::new(&forwarding_state, store.handle());
         if extras.forwarding_managed {
@@ -1574,6 +1592,13 @@ async fn serve_inner_media(
             std::future::pending::<()>().await
         }
     });
+    let reader = crate::sim_retention::Reader::new(bindings.clone());
+    let mut sim_retention = Box::pin(crate::sim_retention::run(
+        reader.clone(),
+        auth.clone(),
+        store.handle(),
+        forwarding.clone().filter(|_| usb_nas_enabled),
+    ));
     let (controller, worker) = crate::sender::channel(auth.clone(), store.handle(), bindings);
     let sender = messaging.then_some(controller);
     let gateway_calls = calls
@@ -1647,6 +1672,7 @@ async fn serve_inner_media(
         update_upload: None,
         update_preferences: None,
         sim_pin: false,
+        sim_records: None,
         number_file: None,
         device_badge_dir: None,
     };
@@ -1719,6 +1745,7 @@ async fn serve_inner_media(
             _=&mut recovery_worker=>break Err("candidate recovery host stopped".into()),
             _=&mut usb_nas=>unreachable!(),
             _=&mut forwarding_recovery=>unreachable!(),
+            _=&mut sim_retention=>unreachable!(),
             _=&mut stop=>break Ok(()),
             _=&mut indicator=>break Err("indicator publisher stopped".into()),
             _=&mut prepaid_scheduler=>break Err("prepaid scheduler stopped".into()),
@@ -1773,6 +1800,7 @@ async fn serve_inner_media(
             update_upload: update_upload.clone(),
             update_preferences: Some(update_preferences.clone()),
             sim_pin: observing,
+            sim_records: (usb_nas_enabled && messaging && observing).then(|| reader.clone()),
             number_file: observing.then(|| forwarding_state.join("display-numbers.json")),
             device_badge_dir: observing.then(|| forwarding_state.clone()),
         };
@@ -1798,6 +1826,7 @@ async fn serve_inner_media(
     health_alive.store(false, std::sync::atomic::Ordering::Release);
     drop(health);
     drop(listener); // Stop admission before draining outstanding work.
+    drop(sim_retention);
     drop(forwarding_recovery);
     drop(nkn_worker);
     crate::network_trial::provision::shutdown().await;

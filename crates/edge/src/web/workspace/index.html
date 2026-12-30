@@ -310,6 +310,11 @@
         </div>
       </section>
 
+      <section id="simCapacity" class="sim-capacity" aria-label="SIM 卡短信容量">
+        <div><strong>SIM 卡短信</strong><span id="simCapacityCount">—</span></div>
+        <div><progress hidden id="simCapacityBar" aria-label="已用短信槽位"></progress><span id="simCapacityHint" role="status">等待容量采样</span></div>
+        <button type="button" class="button secondary" id="homeSimSms" disabled aria-haspopup="dialog">查看卡内短信</button>
+      </section>
       <div class="home-pulse" id="homePulse">
         <article class="card day-report">
           <div class="card-head"><h3>今日通信</h3><span class="muted-copy" id="dayZone">UTC+8</span></div>
@@ -433,7 +438,8 @@
 
     <!-- MESSAGES -->
     <section class="page" id="page-messages">
-      <div class="page-heading"><div><h1>短信</h1></div><div class="heading-actions"><button type="button" id="smsBook" class="button secondary" aria-haspopup="dialog"><svg class="i"><use href="#i-book"/></svg>通讯录</button><button class="button secondary" id="sms-read-all">全部标为已读</button><button class="button secondary" id="trashButton"><svg class="i"><use href="#i-history"/></svg>回收站</button><button class="button primary" id="composeButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div></div>
+      <p id="simCapacityAlert" hidden role="status"></p>
+      <div class="page-heading"><div><h1>短信</h1></div><div class="heading-actions"><button type="button" id="openSimSms" disabled class="button secondary" aria-haspopup="dialog">SIM 卡短信</button><button type="button" id="smsBook" class="button secondary" aria-haspopup="dialog"><svg class="i"><use href="#i-book"/></svg>通讯录</button><button class="button secondary" id="sms-read-all">全部标为已读</button><button class="button secondary" id="trashButton"><svg class="i"><use href="#i-history"/></svg>回收站</button><button class="button primary" id="composeButton"><svg class="i"><use href="#i-plus"/></svg>写短信</button></div></div>
       <div class="sms-management-status"><p id="sms-read-state" role="status"></p>
         <p id="sms-management-state" role="status"></p>
         <button class="button secondary" type="button" id="smsReviewChange" hidden>核对上次短信操作</button></div>
@@ -503,7 +509,7 @@
 
     <!-- PHONE -->
     <section class="page" id="page-phone">
-      <div class="page-heading"><div><h1>电话</h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" id="phone-refresh">刷新</button></div></div>
+      <div class="page-heading"><div><h1>电话</h1><p id="phone-state" role="status" aria-live="polite">登录后读取通话状态。</p></div><div class="heading-actions"><span class="pill neutral large-pill" id="phoneLineState">正在读取 SIM</span><button class="button secondary" type="button" id="openSimContacts" disabled aria-haspopup="dialog">SIM 卡通讯录</button><button class="button secondary" id="phone-refresh">刷新</button></div></div>
       <div class="phone-layout">
         <div class="phone-dial-stack">
           <article class="card dialer-card">
@@ -1657,5 +1663,10 @@
 <div class="drawer-backdrop" id="notificationDrawer" role="dialog" aria-modal="true" aria-labelledby="notificationTitle"><aside class="drawer"><div class="modal-head"><div><span class="eyebrow">设备动态</span><h2 id="notificationTitle">通知</h2></div><button class="icon-button" data-close="notificationDrawer" aria-label="关闭通知"><svg class="i"><use href="#i-close"/></svg></button></div><div class="notification-scroll"><div class="device-notices" id="deviceNotices"></div><h3 class="notification-heading">本次会话</h3><div class="notification-list"><div class="empty-note">本次会话没有新通知。</div></div></div><button class="button secondary full-width" id="markRead" type="button" hidden>全部标为已看</button></aside></div>
 
 <script type="module" src="/workspace/app.js"></script>
+<dialog id="simRecords" aria-labelledby="simRecordsTitle">
+  <div class="modal-head"><h2 id="simRecordsTitle">SIM 卡</h2><button type="button" class="icon-button" aria-label="关闭" id="closeSimRecords"><svg class="i"><use href="#i-close"/></svg></button></div>
+  <p id="simRecordsHelp"></p><p id="simRecordNote" role="status"></p>
+  <div id="simRecordList"></div><div id="simRecordNav" class="sim-actions"></div>
+</dialog>
 </body>
 </html>

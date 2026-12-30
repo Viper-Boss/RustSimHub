@@ -186,18 +186,20 @@ impl Fence for Check {
     }
 }
 fn claim(url: String) -> Claim {
+    let request = PreparedRequest {
+        url: Secret::new(url),
+        bearer: Some(Secret::new("synthetic-bearer".into())),
+        body: Secret::new(r#"{"synthetic":"合成文本 <img> 123456"}"#.into()),
+        acknowledgement: Acknowledgement::Http2xx,
+    };
+    #[cfg(feature = "smtp-production-candidate")]
+    let request = request.into();
     Claim {
         id: uuid::Uuid::new_v4().to_string(),
         attempt_id: uuid::Uuid::new_v4().to_string(),
         generation: 1,
         line: rustsimhub_domain::LineEpoch(2),
-        request: PreparedRequest {
-            url: Secret::new(url),
-            bearer: Some(Secret::new("synthetic-bearer".into())),
-            body: Secret::new(r#"{"synthetic":"合成文本 <img> 123456"}"#.into()),
-            acknowledgement: Acknowledgement::Http2xx,
-        }
-        .into(),
+        request,
         #[cfg(feature = "smtp-production-candidate")]
         binding: Binding {
             device_key: [1; 32],

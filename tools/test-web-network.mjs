@@ -268,7 +268,7 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  const code=async file=>(await readFile(new URL('../crates/edge/src/web/'+file,import.meta.url),'utf8'))
    .replace(/^import .*;$/gm,'').replace(/^export /gm,'');
  const nodes=new Map(), noop=()=>{};
- const make=()=>Object.assign(new Element(),{dataset:{},classList:{toggle:noop},style:{setProperty:noop},setAttribute:noop,querySelector:get,querySelectorAll:()=>[]});
+ const make=()=>Object.assign(new Element(),{dataset:{},classList:{toggle:noop},style:{setProperty:noop},setAttribute:noop,removeAttribute(k){delete this[k];},querySelector:get,querySelectorAll:()=>[]});
  function get(id){if(!nodes.has(id)) nodes.set(id,make());return nodes.get(id);}
  const document={getElementById:get,querySelector:get,querySelectorAll:()=>[],createElement:make};
  const run=async (file,result,globals={})=>new vm.Script(await code(file)+'\n'+result)
@@ -291,6 +291,17 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
    assert.equal(get('overviewCellState').textContent,overview);
  };
  ui.renderLine({status:'ready',line:1});
+ ui.real=true;
+ render({...reading,sms_storage:{used_slots:50,total_slots:50}});
+ assert.equal(get('simCapacity').dataset.level,'full');
+ assert.equal(get('simCapacityBar').value,50);
+ const stripped=ui.networkForLine.call({line:{status:'ready',radio:{operator_code:'other'}}},
+   {...reading,sms_storage:{used_slots:46,total_slots:50}});
+ assert.equal(stripped.sms_storage,null);
+ render({...reading,sms_storage:{used_slots:51,total_slots:50}});
+ assert.equal(get('simCapacityBar').hidden,true);
+ assert.equal(get('simCapacityBar').value,undefined);
+ ui.real=false;
  for(const apn of ['ims','IMS.mnc001.mcc460.gprs','emergency','carrier-volte','mms']){
    render({...reading,devices:[{...device,apn}]});
    check('off','未连接');

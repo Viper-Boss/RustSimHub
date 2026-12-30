@@ -83,6 +83,8 @@ mod setup_ap_control;
 #[cfg(target_os = "linux")]
 mod sim_pin;
 #[cfg(target_os = "linux")]
+mod sim_retention;
+#[cfg(target_os = "linux")]
 mod socket_runtime;
 #[cfg(target_os = "linux")]
 mod status_led;

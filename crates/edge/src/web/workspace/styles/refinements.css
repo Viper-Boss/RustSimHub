@@ -2531,3 +2531,32 @@ a.performance-tile:hover { border-color:var(--tone) }
 #usageParticipation > label { display:flex; gap:10px; align-items:flex-start; }
 #usageParticipation input { flex:none; width:18px; height:18px; margin:2px 0; accent-color:var(--accent); }
 #usageParticipation button { white-space:normal; height:auto; min-height:42px; }
+
+/* SIM storage is counted in physical slots, including multipart segments. */
+.sim-capacity {
+  display:grid; grid-template-columns:auto minmax(8rem,1fr) auto; align-items:center;
+  gap:1.25rem; padding:1rem 1.25rem; background:var(--surface);
+  border:1px solid var(--border); border-radius:1rem; margin-block:1rem;
+}
+.sim-capacity div {display:grid;gap:.45rem}
+.sim-capacity span,#simRecordsHelp,.sim-entry small,.sim-empty {color:var(--text-2);font-size:.875rem}
+.sim-capacity progress {accent-color:var(--lime);width:100%;height:.65rem}
+.sim-capacity[data-level=warning] progress {accent-color:#e39834}
+.sim-capacity[data-level=full] progress {accent-color:var(--danger)}
+.sim-capacity:is([data-level=warning],[data-level=full]) #simCapacityHint,#simCapacityAlert,.sim-remove {color:var(--danger,#de5566)}
+#simRecords {margin:auto;width:min(36rem,94vw);max-height:88dvh;overflow:auto;background:var(--surface);color:var(--text);
+  border:1px solid var(--border);border-radius:1.25rem;padding:1.25rem;line-height:1.55;overscroll-behavior:contain}
+#simRecords::backdrop {background:rgb(6 10 22 / .65)}
+#simRecordList,#simRecordList label {display:grid;gap:.65rem;overflow-wrap:anywhere;min-width:0}
+#simRecordList input,#simRecordList textarea {display:block;color:inherit;background:var(--surface-2);width:100%;padding:.75rem;border-radius:.75rem;border:1px solid var(--border)}
+#simRecordList textarea {min-height:8rem}
+#simRecordNote {margin-block:.75rem}
+.sim-entry {background:var(--surface-2);padding:1rem;border-radius:.85rem;min-width:0}
+.sim-entry small {display:block}
+.sim-entry p {white-space:pre-wrap}
+.sim-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:.5rem;margin-top:.65rem}
+@media(max-width:640px){
+  .sim-capacity {grid-template-columns:1fr auto;gap:.75rem;padding:1rem}
+  .sim-capacity div+div {grid-area:2/1/3/3}
+  .sim-capacity .button {padding-inline:.6rem}
+}
