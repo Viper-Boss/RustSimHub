@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-30T03:39:16.195933+00:00",
+  "updated_at": "2026-12-30T04:02:51.822112+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "SMS-08",
     "title": "恢复、换卡与委派视图",
     "state": "下一动作已选定；按前置和验收推进",
-    "description": "固件 1.241 已在两种板型共四台确认，默认收信位置均为 ME，容量采样与状态接口一致。实卡收信、按转发回执清理及卡内编辑删除待验收。"
+    "description": "1.241 只读排查确认两项清理限制。小容量卡用满时可能达不到固定阈值，本机永久清空后即使有成功回执也会跳过。未改删除策略，SMS-08 仍待验收。"
   },
   "facts": [
     {
@@ -9178,12 +9178,24 @@
       "evidence": [
         "docs/deliveries/2026-12-30-241-field.md"
       ]
+    },
+    {
+      "at": "2026-12-30T04:02:51.822112+00:00",
+      "type": "state",
+      "title": "SMS-08 · 下一关卡：恢复、换卡与委派视图",
+      "detail": "1.241 只读排查确认两项清理限制。小容量卡用满时可能达不到固定阈值，本机永久清空后即使有成功回执也会跳过。未改删除策略，SMS-08 仍待验收。",
+      "task_ids": [
+        "SMS-08"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-sms-full.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "b9f6687f29e031fb000889ba850cf896dde02e99",
-    "generated_at": "2026-12-30T03:31:14.405561+00:00",
+    "source_revision": "04a823a8fed75772571fa4279c21a1faa6071133",
+    "generated_at": "2026-12-30T04:02:42.318647+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -9203,13 +9215,13 @@
         "stats": {
           "current_lines": {
             "product": 112159,
-            "tests": 68565,
+            "tests": 68590,
             "tooling": 13840,
-            "firmware": 1955
+            "firmware": 1965
           },
-          "commits": 919,
-          "code_commits": 609,
-          "added": 215312,
+          "commits": 920,
+          "code_commits": 610,
+          "added": 215351,
           "deleted": 12379
         },
         "work": {
@@ -10226,6 +10238,11 @@
             {
               "pr": 385,
               "head": "c74f7d71bee0e252a0a02cd8a13e78fdcddc0417",
+              "state": "MERGED"
+            },
+            {
+              "pr": 386,
+              "head": "054a937cfc9fd842942fef52b3f8a3ea14780053",
               "state": "MERGED"
             }
           ]
@@ -11406,9 +11423,9 @@
     },
     "totals": {
       "product": 180945,
-      "tests": 129947,
+      "tests": 129972,
       "tooling": 27014,
-      "firmware": 2266
+      "firmware": 2276
     },
     "historical_note": "团队加入前主线历史保留；分配、CI、合并均不自动构成完整功能验收。",
     "task_plan": {
