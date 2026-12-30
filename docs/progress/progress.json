@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "baseline_version": "remaining-v1.1-2026-10-26-dependency",
-  "updated_at": "2026-12-30T05:33:43.030310+00:00",
+  "updated_at": "2026-12-30T05:57:46.467551+00:00",
   "baseline_at": "2026-10-25T13:30:20.247568+00:00",
   "project": {
     "name": "RustSimHub",
@@ -70,7 +70,7 @@
     "task_id": "SMS-08",
     "title": "恢复、换卡与委派视图",
     "state": "下一动作已选定；按前置和验收推进",
-    "description": "固件 1.243 已在一台 UFI001C 确认运行。授权范围内的旧短信槽位已逐个释放，保留记录逐一核对未变，SIM 读卡、底层短信索引与首页容量数据一致。"
+    "description": "固件 1.243 已覆盖两种板型共四台设备。本轮新增三台，均通过签名、网页资源、服务健康及两份回退版本核对。"
   },
   "facts": [
     {
@@ -9226,12 +9226,24 @@
       "evidence": [
         "docs/deliveries/2026-12-30-sim-slots-field.md"
       ]
+    },
+    {
+      "at": "2026-12-30T05:57:46.467551+00:00",
+      "type": "state",
+      "title": "SMS-08 · 下一关卡：恢复、换卡与委派视图",
+      "detail": "固件 1.243 已覆盖两种板型共四台设备。本轮新增三台，均通过签名、网页资源、服务健康及两份回退版本核对。",
+      "task_ids": [
+        "SMS-08"
+      ],
+      "evidence": [
+        "docs/deliveries/2026-12-30-243-fleet.md"
+      ]
     }
   ],
   "team": {
     "schema": 1,
-    "source_revision": "1c6de3ac1bac169a7d99547f658e0ae4ace4fb2b",
-    "generated_at": "2026-12-30T05:17:02.297304+00:00",
+    "source_revision": "2389086c04a3a22d9251759a771deb804c3ad813",
+    "generated_at": "2026-12-30T05:55:00.987910+00:00",
     "method": "Git blame非空行；主线非merge增删/提交；明确HEAD审核的步骤；工时仅成员自报",
     "members": [
       {
@@ -9250,15 +9262,15 @@
         "estimate_hours": null,
         "stats": {
           "current_lines": {
-            "product": 112279,
-            "tests": 68650,
+            "product": 112778,
+            "tests": 68682,
             "tooling": 13842,
             "firmware": 1965
           },
-          "commits": 924,
-          "code_commits": 612,
-          "added": 215553,
-          "deleted": 12396
+          "commits": 927,
+          "code_commits": 613,
+          "added": 216117,
+          "deleted": 12419
         },
         "work": {
           "assigned_steps": 0,
@@ -10289,6 +10301,11 @@
             {
               "pr": 388,
               "head": "8a857785ba6792ddeec02115c4dbbbdcf8e4befa",
+              "state": "MERGED"
+            },
+            {
+              "pr": 389,
+              "head": "3d98d19c5fe990f8f0584022e17aeecbb75613ec",
               "state": "MERGED"
             }
           ]
@@ -11468,8 +11485,8 @@
       "deleted": 2630
     },
     "totals": {
-      "product": 181065,
-      "tests": 130032,
+      "product": 181564,
+      "tests": 130064,
       "tooling": 27015,
       "firmware": 2276
     },
