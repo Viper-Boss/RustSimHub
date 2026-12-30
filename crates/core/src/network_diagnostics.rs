@@ -18,6 +18,49 @@ mod mobile_data;
 const INPUT: &str = "/run/rustsimhub-network-input";
 const STATUS: &str = "/run/rustsimhub-network/status.json";
 static WRITER: Mutex<()> = Mutex::new(());
+static SMS_CHANGED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const SMS_SAMPLE: &str = "/run/rustsimhub-network/sim-sms-storage.json";
+
+// Signal a fixed, read-only sampler. No paths, identities or message data
+// are supplied to the service. The periodic sampler remains the fallback.
+pub(crate) fn sms_changed() {
+    let Ok(raw) = fs::read_to_string("/proc/uptime") else {
+        return;
+    };
+    let Some(seconds) = raw
+        .split_whitespace()
+        .next()
+        .and_then(|s| s.parse::<f64>().ok())
+    else {
+        return;
+    };
+    let changed = (seconds * 1000.) as u64;
+    SMS_CHANGED.fetch_max(changed, std::sync::atomic::Ordering::SeqCst);
+    let _ = write_input("sms-refresh", &changed.to_string(), &json!(changed));
+}
+
+fn refreshed(changed: u64, sample: &Value, status: &Value) -> bool {
+    sample["sampled_at_ms"]
+        .as_u64()
+        .is_some_and(|t| t >= changed)
+        && sample["boot"].as_str().is_some()
+        && sample["boot"] == status["boot_id"]
+        && sample["capacity"].is_object()
+        && sample["capacity"] == status["sms_storage"]
+}
+
+#[test]
+fn sim_refresh_hides_old_counts_until_sampler_and_agent_agree() {
+    let mut status = json!({"boot_id":"a","sms_storage":{"used_slots":50,"total_slots":50}});
+    let sample =
+        json!({"boot":"a","sampled_at_ms":12,"capacity":{"used_slots":48,"total_slots":50}});
+    assert!(!refreshed(10, &sample, &status));
+    status["sms_storage"] = sample["capacity"].clone();
+    assert!(!refreshed(13, &sample, &status));
+    assert!(refreshed(11, &sample, &status));
+    status["boot_id"] = json!("b");
+    assert!(!refreshed(11, &sample, &status));
+}
 type Result<T> = rustsimhub_auth::Result<T>;
 pub(crate) fn read_status(path: &Path, uid: u32, mode: u32) -> Result<Value> {
     let f = OpenOptions::new()
@@ -59,6 +102,16 @@ pub(crate) fn snapshot() -> Result<Value> {
     // The browser clock may differ from the modem host. Report age using
     // the same clock and boot check that admitted this snapshot.
     v["sample_age_seconds"] = now.saturating_sub(sampled).into();
+    use std::sync::atomic::Ordering;
+    let changed = SMS_CHANGED.load(Ordering::SeqCst);
+    if changed != 0 {
+        if read_status(Path::new(SMS_SAMPLE), 0, 0o640).is_ok_and(|s| refreshed(changed, &s, &v)) {
+            let _ = SMS_CHANGED.compare_exchange(changed, 0, Ordering::SeqCst, Ordering::SeqCst);
+        } else {
+            v["sms_storage"] = Value::Null;
+            v["sms_storage_pending"] = Value::Bool(true);
+        }
+    }
     Ok(v)
 }
 

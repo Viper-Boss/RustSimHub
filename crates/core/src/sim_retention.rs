@@ -139,16 +139,20 @@ impl Reader {
             return Err(Error::Forbidden);
         }
         authorize(auth, token, &b)?;
+        let refresh = !contacts && !matches!(request, SimRecord::List { .. });
         let result = if contacts {
             let card = b.card_tag();
             tokio::task::spawn_blocking(move || crate::sim_pin::directory(card, request))
                 .await
                 .map_err(|_| Error::Busy)??
         } else {
-            timeout(Duration::from_secs(10), self.sms(&b, auth, token, request))
-                .await
-                .map_err(|_| Error::Busy)?
-                .map_err(|_| Error::Busy)?
+            let outcome =
+                timeout(Duration::from_secs(10), self.sms(&b, auth, token, request)).await;
+            // A draft may have been stored before a later verification failed.
+            if refresh {
+                crate::network_diagnostics::sms_changed();
+            }
+            outcome.map_err(|_| Error::Busy)?.map_err(|_| Error::Busy)?
         };
         authorize(auth, token, &b)?;
         Ok(result)
@@ -406,6 +410,16 @@ async fn purge(
     sample: Option<u64>,
     pressure: &mut Pressure,
 ) -> Result<()> {
+    // One resample per batch, including partial failure or cancellation.
+    struct Resample(bool);
+    impl Drop for Resample {
+        fn drop(&mut self) {
+            if self.0 {
+                crate::network_diagnostics::sms_changed();
+            }
+        }
+    }
+    let mut resample = Resample(false);
     let mut count = 0;
     for c in copies {
         if count >= BATCH || !b.valid() {
@@ -419,7 +433,8 @@ async fn purge(
             continue;
         }
         let p = props(b, &path).await?;
-        if !eligible(num(&p, "Storage")?, c.confirmed_at, now, sample.is_some()) {
+        let storage = num(&p, "Storage")?;
+        if !eligible(storage, c.confirmed_at, now, sample.is_some()) {
             continue;
         }
         let Some(s) = crate::observer::decode_message(&p, c.path.clone(), b.context.line)
@@ -447,6 +462,7 @@ async fn purge(
         if let Some(t) = sample {
             pressure.seen = t
         }
+        resample.0 |= storage == SM;
         m.delete(&path).await?;
         count += 1;
     }

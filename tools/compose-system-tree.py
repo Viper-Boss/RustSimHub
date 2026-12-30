@@ -464,7 +464,8 @@ def main():
         if network_build:
             units += ['rustsimhub-network-agent.service',
                       'rustsimhub-carrier-voice.service',
-                      'rustsimhub-sim-sms-storage.timer']
+                      'rustsimhub-sim-sms-storage.timer',
+                      'rustsimhub-sim-sms-storage.path']
         if startup:units+=['rustsimhub-generic-install.service','rustsimhub-app.target']
         if firstboot_layer:units+=['rustsimhub-firstboot-ap.service','rustsimhub-firstboot-ap-activation.service']
         for unit in units:

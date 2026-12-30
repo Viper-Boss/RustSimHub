@@ -3691,7 +3691,8 @@ export class DeviceIntegration {
     $('simCapacityCount').textContent = valid ? used+' / '+total+' 个槽位' : '—';
     meter.hidden = !valid;
     if (valid) { meter.max=total; meter.value=used; } else meter.removeAttribute('value');
-    const hint = !valid ? (ready ? '等待容量采样' : 'SIM 卡未就绪') : used===total ? '卡内短信已满，请及时核对' :
+    const pending = ready && sample?.available === true && sample.sms_storage_pending === true;
+    const hint = pending ? '正在更新容量…' : !valid ? (ready ? '等待容量采样' : 'SIM 卡未就绪') : used===total ? '卡内短信已满，请及时核对' :
       '剩余 '+(total-used)+' 个槽位'+(level==='warning'?' · 容量紧张':'');
     if ($('simCapacityHint').textContent!==hint) $('simCapacityHint').textContent=hint;
     const warn=$('simCapacityAlert');
@@ -3785,6 +3786,10 @@ export class DeviceIntegration {
         let result;
         try { result=await rpc(request); } catch {}
         busy=false;if (!live()) return;
+        if (!contacts) {
+          this.renderSimCapacity({available:true,sms_storage_pending:true});
+          void this.refreshStatus(true);
+        }
         if (result?.ok===true || result?.saved_copy===true) {
           await load((remove?'已删除':result.saved_copy?'已另存为草稿':'已保存')+'。');return;
         }
