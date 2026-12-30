@@ -295,6 +295,13 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
  render({...reading,sms_storage:{used_slots:50,total_slots:50}});
  assert.equal(get('simCapacity').dataset.level,'full');
  assert.equal(get('simCapacityBar').value,50);
+ render({...reading,sms_storage:null,sms_storage_pending:true});
+ assert.equal(get('simCapacityBar').hidden,true);
+ assert.equal(get('simCapacityCount').textContent,'—');
+ assert.equal(get('simCapacityHint').textContent,'正在更新容量…');
+ render({...reading,sms_storage:{used_slots:48,total_slots:50}});
+ assert.equal(get('simCapacityBar').value,48);
+ assert.equal(get('simCapacityCount').textContent,'48 / 50 个槽位');
  const stripped=ui.networkForLine.call({line:{status:'ready',radio:{operator_code:'other'}}},
    {...reading,sms_storage:{used_slots:46,total_slots:50}});
  assert.equal(stripped.sms_storage,null);

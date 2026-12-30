@@ -3691,7 +3691,8 @@ export class DeviceIntegration {
     $('simCapacityCount').textContent = valid ? used+' / '+total+' 个槽位' : '—';
     meter.hidden = !valid;
     if (valid) { meter.max=total; meter.value=used; } else meter.removeAttribute('value');
-    const hint = !valid ? (ready ? '等待容量采样' : 'SIM 卡未就绪') : used===total ? '卡内短信已满，请及时核对' :
+    const pending = ready && sample?.available === true && sample.sms_storage_pending === true;
+    const hint = pending ? '正在更新容量…' : !valid ? (ready ? '等待容量采样' : 'SIM 卡未就绪') : used===total ? '卡内短信已满，请及时核对' :
       '剩余 '+(total-used)+' 个槽位'+(level==='warning'?' · 容量紧张':'');
     if ($('simCapacityHint').textContent!==hint) $('simCapacityHint').textContent=hint;
     const warn=$('simCapacityAlert');
@@ -3724,7 +3725,7 @@ export class DeviceIntegration {
     const live=()=>op===this.simOp && this.current(epoch) && this.line?.line===line && modal.open;
     const rpc=request=>this.api.auth({op:'sim_records',line,contacts,request},14000);
     $('simRecordsTitle').textContent=contacts?'SIM 卡通讯录':'SIM 卡短信';
-    $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'卡内原件与本机收件箱分开。转发成功满 7 天清理原件。占用超过 45 个槽位时，可提前清理每批最多 20 条。本机历史保留。';
+    $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'转发成功满 7 天后清理原件。SIM 占用达到 90% 或超过 45 个槽位时，可提前清理已核实转发成功的卡内短信，每批最多 20 条。本机收件箱不受影响。';
     modal.showModal();
     let offset=0, busy=false;
     const previous=[];
@@ -3785,6 +3786,10 @@ export class DeviceIntegration {
         let result;
         try { result=await rpc(request); } catch {}
         busy=false;if (!live()) return;
+        if (!contacts) {
+          this.renderSimCapacity({available:true,sms_storage_pending:true});
+          void this.refreshStatus(true);
+        }
         if (result?.ok===true || result?.saved_copy===true) {
           await load((remove?'已删除':result.saved_copy?'已另存为草稿':'已保存')+'。');return;
         }

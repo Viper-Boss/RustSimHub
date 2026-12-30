@@ -1,0 +1,10 @@
+[Unit]
+Description=Resample SIM SMS slots after a change by Core
+After=rustsimhub-network-agent.service
+
+[Path]
+PathChanged=/run/rustsimhub-network-input/sms-refresh
+Unit=rustsimhub-sim-sms-storage.service
+
+[Install]
+WantedBy=multi-user.target
