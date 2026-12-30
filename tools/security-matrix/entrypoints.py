@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "docs/security/entrypoints-20261229.md"
 # Groups describe the admission boundary; each operation still checks its own ACL.
 GROUPS = [
+    ("卡内短信与基础通讯录", "SimRecords", "SimRecords", "仅设备网页 Owner，校验当前线路和卡片，修改或删除还须匹配记录版本，无发送接口"),
     ("设备管理页 · 统计参与与收据", "UsageParticipationStatus", "UsageStatsQuery", "Owner 授权与请求绑定，禁用后不以旧代次发起新请求"),
     ("更新管理页", "SubmitUpdateUpload", "UpdatePreferences", "Owner 的预览、提交和回执分离，版本与磁盘检查另行执行"),
     ("远程连接管理页", "NknStatus", "SetNknEnabled", "按能力及 Owner 代次核对，关闭不能从旧请求恢复"),

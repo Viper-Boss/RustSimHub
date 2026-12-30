@@ -46,7 +46,7 @@
     {
       "kind": "unit",
       "path": "firmware/system/overlay/etc/systemd/system/rustsimhub-network-agent.service",
-      "sha256": "286d510d75db7201eab526d3b3f5b580ccde5891d6dae810b2fe9aa26bc7a58c",
+      "sha256": "74b0e7428338bf7bfbb5d61e94e1625bbe076716129dc60482ae3da1ca915bb6",
       "profile": {
         "identity": "root",
         "capabilities": [

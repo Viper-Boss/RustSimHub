@@ -63,7 +63,7 @@ function fixture(hold, Clock=Date, globals={}) {
   const noop = () => {};
   const node = () => ({
     id:'page-overview', value:'', textContent:'', children:[], dataset:{},
-    classList:{add:noop,toggle:noop}, style:{setProperty:noop}, setAttribute:noop, closest:() => table,
+    classList:{add:noop,toggle:noop}, style:{setProperty:noop}, setAttribute:noop, removeAttribute(k){delete this[k];}, closest:() => table,
     querySelector:selector=>get(selector), querySelectorAll:()=>[],
     append(...items) { this.children.push(...items); },
     replaceChildren(...items) { this.children=items; }

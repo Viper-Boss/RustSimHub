@@ -83,6 +83,16 @@ impl Controller {
         }
         Some(Value::Object(counts))
     }
+    pub(crate) fn sim_delivery_times(&self, auth: &Auth) -> Option<Vec<(String, i64, i64)>> {
+        let mut state = self.0.try_lock().ok()?;
+        if state.queue.is_none() {
+            // open_current never creates a queue or starts a worker.
+            state.queue = Some(Queue::open_current(&state.directory, auth).ok()?);
+        }
+        let q = state.queue.as_ref()?;
+        q.current_binding(auth).ok()?;
+        q.sim_delivery_times().ok()
+    }
     pub(crate) fn sms_receipts(&self, ids: &[String]) -> Vec<(String, bool, bool)> {
         let Ok(state) = self.0.try_lock() else {
             return vec![];

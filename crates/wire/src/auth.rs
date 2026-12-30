@@ -327,8 +327,61 @@ pub struct UsbShareExpected {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SimRecord {
+    List {
+        offset: u16,
+    },
+    Edit {
+        index: u32,
+        revision: String,
+        number: String,
+        text: String,
+    },
+    Delete {
+        index: u32,
+        revision: String,
+    },
+}
+impl SimRecord {
+    pub fn valid(&self, contacts: bool) -> bool {
+        let check = |i: u32, r: &str| {
+            (!contacts || (1..=254).contains(&i))
+                && r.len() == 64
+                && r.bytes().all(|b| b.is_ascii_hexdigit())
+        };
+        match self {
+            Self::List { offset } => *offset < if contacts { 254 } else { 4096 },
+            Self::Delete { index, revision } => check(*index, revision),
+            Self::Edit {
+                index,
+                revision,
+                number,
+                text,
+            } => {
+                let digits = number.strip_prefix('+').unwrap_or(number);
+                check(*index, revision)
+                    && (1..=20).contains(&digits.len())
+                    && digits.bytes().all(|b| b.is_ascii_digit())
+                    && if contacts {
+                        text.len() <= 120 && !text.chars().any(char::is_control)
+                    } else {
+                        !text.trim().is_empty() && text.len() <= 1600 && !text.contains('\0')
+                    }
+            }
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum AuthCommand {
+    SimRecords {
+        token: String,
+        line: u64,
+        contacts: bool,
+        request: SimRecord,
+    },
     UsageParticipationStatus {
         token: String,
     },
@@ -2153,6 +2206,16 @@ pub fn parse_auth_request(body: &[u8]) -> std::io::Result<AuthRequest> {
                 return Err(invalid());
             }
         }
+        AuthCommand::SimRecords {
+            token,
+            line,
+            contacts,
+            request,
+        } => {
+            if token.len() != 64 || *line == 0 || !request.valid(*contacts) {
+                return Err(invalid());
+            }
+        }
         AuthCommand::Health { token }
         | AuthCommand::Capabilities { token }
         | AuthCommand::LineStatus { token }
@@ -2887,6 +2950,28 @@ mod tests {
         }
         next["command"]["token"] = json!("Z".repeat(64));
         assert!(!parses(&next));
+    }
+    #[test]
+    fn sim_records_reject_raw_paths_actions_and_weak_revisions() {
+        use serde_json::json;
+        let request = json!({"action":"edit","index":2,"number":"+12345","revision":"e".repeat(64),"text":"Testing"});
+        let valid = |value| {
+            super::parse_auth_request(&serde_json::to_vec(&json!({"protocol":2,"id":"sim","command":{"op":"sim_records","line":7,"token":"b".repeat(64),"contacts":true,"request":value}})).unwrap()).is_ok()
+        };
+        assert!(valid(request.clone()));
+        for (k, v) in [
+            ("index", json!(0)),
+            ("index", json!(255)),
+            ("number", json!("1;2")),
+            ("text", json!("A\nB")),
+            ("revision", json!("old")),
+            ("action", json!("send")),
+            ("path", json!("path")),
+        ] {
+            let mut bad = request.clone();
+            bad[k] = v;
+            assert!(!valid(bad));
+        }
     }
     #[test]
     fn sms_management_is_bounded_and_cannot_override_owner_or_modem_actions() {

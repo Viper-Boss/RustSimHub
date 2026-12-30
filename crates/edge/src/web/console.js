@@ -787,7 +787,7 @@ export class ConsoleDashboard{
   this.$('c-sm-sms-storage').textContent=valid?`${used} / ${total} 个槽位`:'—';
   let warning='';
   if(valid&&used===total)warning='SIM 短信存储已满，新短信可能无法接收。网页回收站只清理本机记录。';
-  else if(valid&&total-used<=3)warning=`SIM 短信存储仅剩 ${total-used} 个槽位，长短信可能需要多个槽位。`;
+  else if(valid&&(total-used<=3||used>45||used/total>=0.8))warning=`SIM 短信存储仅剩 ${total-used} 个槽位，长短信可能需要多个槽位。`;
   for(const id of ['c-mail-sim-full','c-mc-sim-full']){
    const banner=this.$(id);
    if(banner.textContent!==warning)banner.textContent=warning;

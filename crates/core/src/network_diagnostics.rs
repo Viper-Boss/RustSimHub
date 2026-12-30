@@ -19,7 +19,7 @@ const INPUT: &str = "/run/rustsimhub-network-input";
 const STATUS: &str = "/run/rustsimhub-network/status.json";
 static WRITER: Mutex<()> = Mutex::new(());
 type Result<T> = rustsimhub_auth::Result<T>;
-fn read_status(path: &Path, uid: u32, mode: u32) -> Result<Value> {
+pub(crate) fn read_status(path: &Path, uid: u32, mode: u32) -> Result<Value> {
     let f = OpenOptions::new()
         .read(true)
         .custom_flags((rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK).bits() as i32)

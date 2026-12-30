@@ -2158,6 +2158,23 @@ def verify_daily_console(page,ctx,width):
     page.locator('#page-phone').screenshot(path=str(out/f'dial-{width}.png'),animations='disabled')
     chrome.evaluate_all('(els,prev)=>els.forEach((el,k)=>el.hidden=prev[k])',previous)
     verify_phone_layout(page,width)
+    page.wait_for_function("() => document.getElementById('simCapacityBar').value === 46")
+    assert page.locator('#simCapacity').get_attribute('data-level')=='warning'
+    for kind,button in [('phone','openSimContacts'),('messages','openSimSms')]:
+        page.evaluate("kind=>location.hash=kind",kind)
+        page.locator('#'+button).click()
+        dialog=page.locator('#simRecords')
+        dialog.locator('article').wait_for()
+        assert dialog.locator('img').count()==0
+        assert dialog.evaluate("d=>d.scrollWidth<=d.clientWidth+1")
+        dialog.locator('article button').first.click()
+        dialog.locator('#simRecordList label').last.locator('input,textarea').fill('合成修改')
+        dialog.locator('#simRecordNav button').last.click()
+        page.wait_for_function("() => document.querySelector('#simRecordNote').textContent.includes('已保存')")
+        dialog.locator('article .sim-remove').click()
+        dialog.get_by_text('确认删除',exact=True).click()
+        page.wait_for_function("() => document.querySelector('#simRecordNote').textContent.includes('已删除')")
+        dialog.locator('#closeSimRecords').click()
     page.evaluate("location.hash='account'")
     page.locator('#accountLogout').wait_for()
     def revisit(days):

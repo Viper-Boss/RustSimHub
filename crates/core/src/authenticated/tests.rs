@@ -5,6 +5,7 @@ mod a3_sms_views;
 mod device_badge;
 mod legacy_binding;
 mod recovery_grants;
+mod sim_records;
 mod usage_participation;
 mod usb_share;
 

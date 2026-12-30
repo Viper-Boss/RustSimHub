@@ -759,6 +759,11 @@ export class DeviceIntegration {
 
   bind() {
     const click = (id, fn) => $(id).addEventListener('click', () => Promise.resolve().then(fn).catch(error => this.toast(error.message, 'info')));
+    click('openSimSms',()=>this.openSimRecords(false));
+    click('homeSimSms',()=>this.openSimRecords(false));
+    click('openSimContacts',()=>this.openSimRecords(true));
+    click('closeSimRecords',()=>this.closeSimRecords());
+    $('simRecords').addEventListener('cancel',()=>this.closeSimRecords());
     click('safeButton', () => {
       const {rows, advice} = safeSnapshot(this.real ? this.systemPrev : null);
       $('safeMetrics').replaceChildren(...rows.flatMap(([label, value]) => {
@@ -1023,6 +1028,8 @@ export class DeviceIntegration {
       this.renderVoiceStatus(null);
       this.lastRadioAt = null;
       this.network = null;
+      this.closeSimRecords();
+      this.renderSimCapacity();
       this.priorLineSample = null;
       this.traffic = new TrafficSamples();
       this.renderDeviceAddress('');
@@ -3034,6 +3041,8 @@ export class DeviceIntegration {
     if (line.status !== oldLine?.status || line.line !== oldLine?.line ||
         this.currentLineCacheKey(line) !== this.currentLineCacheKey(oldLine)) {
       this.idleCallBadge = null;
+      this.closeSimRecords();
+      this.renderSimCapacity();
       if (oldLine) this.smsSearch?.invalidate('SIM 状态已变化，请重新搜索。');
       this.showRinging(null);
       this.lastCallHealth = null;
@@ -3226,10 +3235,10 @@ export class DeviceIntegration {
       (registration && radio?.registration && registration !== radio.registration);
     const mismatch = changed(sample.cellular) || changed(previousRadio);
     if (this.line?.status === 'ready' && !stale && !mismatch) return sample;
-    if (!sample.cellular && !sample.mobile_data && !sample.usage && !sample.policy &&
+    if (!sample.sms_storage && !sample.cellular && !sample.mobile_data && !sample.usage && !sample.policy &&
         sample.rx_bytes_per_second == null && sample.tx_bytes_per_second == null &&
         Array.isArray(sample.devices) && !sample.devices.some(d=>d?.kind === 'cellular')) return sample;
-    return {...sample,cellular:null,mobile_data:null,usage:null,policy:null,
+    return {...sample,sms_storage:null,cellular:null,mobile_data:null,usage:null,policy:null,
       rx_bytes_per_second:null,tx_bytes_per_second:null,
       devices:Array.isArray(sample.devices) ? sample.devices.filter(d=>d?.kind !== 'cellular') : []};
   }
@@ -3670,7 +3679,125 @@ export class DeviceIntegration {
     return c;
   }
 
+  renderSimCapacity(sample) {
+    const meter = $('simCapacityBar');
+    if (!meter) return;
+    const ready = this.real && this.line?.status === 'ready';
+    const storage = ready && sample?.available === true ? sample.sms_storage : null;
+    const used = storage?.used_slots, total = storage?.total_slots;
+    const valid = Number.isInteger(used) && Number.isInteger(total) && used>=0 && used<=total && total>0 && total<=254;
+    const level = !valid ? 'unknown' : used===total ? 'full' : used>45 || used/total>=.8 || total-used<=3 ? 'warning' : 'ok';
+    $('simCapacity').dataset.level = level;
+    $('simCapacityCount').textContent = valid ? used+' / '+total+' 个槽位' : '—';
+    meter.hidden = !valid;
+    if (valid) { meter.max=total; meter.value=used; } else meter.removeAttribute('value');
+    const hint = !valid ? (ready ? '等待容量采样' : 'SIM 卡未就绪') : used===total ? '卡内短信已满，请及时核对' :
+      '剩余 '+(total-used)+' 个槽位'+(level==='warning'?' · 容量紧张':'');
+    if ($('simCapacityHint').textContent!==hint) $('simCapacityHint').textContent=hint;
+    const warn=$('simCapacityAlert');
+    warn.hidden=!['warning','full'].includes(level);
+    warn.textContent=warn.hidden?'':'SIM 卡短信 · '+hint+'。长短信可能占用多个槽位。';
+    for (const id of ['openSimSms','openSimContacts','homeSimSms']) $(id).disabled=!ready || !this.line?.sim_records;
+  }
+
+  closeSimRecords() {
+    this.simOp=(this.simOp||0)+1;
+    const dialog=$('simRecords');
+    if (dialog?.open) dialog.close();
+    $('simRecordList')?.replaceChildren();
+    $('simRecordNav')?.replaceChildren();
+    if ($('simRecordNote')) $('simRecordNote').textContent='';
+  }
+
+  openSimRecords(contacts) {
+    if (!this.real || this.line?.status!=='ready' || !this.line.sim_records) return;
+    const line=this.line.line, epoch=this.viewEpoch;
+    const modal=$('simRecords'), list=$('simRecordList'), nav=$('simRecordNav'), note=$('simRecordNote');
+    const make=(tag,content,cls='')=>{
+      const e=document.createElement(tag); e.textContent=content; e.className=cls; return e;
+    };
+    const button=(label,fn,kind='secondary')=>{
+      const e=make('button',label,'button '+kind); e.type='button'; e.addEventListener('click',fn); return e;
+    };
+    this.closeSimRecords();
+    const op=this.simOp;
+    const live=()=>op===this.simOp && this.current(epoch) && this.line?.line===line && modal.open;
+    const rpc=request=>this.api.auth({op:'sim_records',line,contacts,request},14000);
+    $('simRecordsTitle').textContent=contacts?'SIM 卡通讯录':'SIM 卡短信';
+    $('simRecordsHelp').textContent=contacts?'直接管理卡内基础联系人。扩展记录受保护。':'卡内原件与本机收件箱分开。转发成功满 7 天清理原件。占用超过 45 个槽位时，可提前清理每批最多 20 条。本机历史保留。';
+    modal.showModal();
+    let offset=0, busy=false;
+    const previous=[];
+    const load=async (message='')=>{
+      if (!live() || busy) return;
+      busy=true;
+      list.replaceChildren(); nav.replaceChildren(); note.textContent='正在读取 SIM 卡…';
+      let result;
+      try { result=await rpc({action:'list',offset}); } catch {}
+      busy=false;
+      if (!live()) return;
+      nav.append(button('刷新',()=>load()));
+      if (previous.length) nav.append(button('上一页',()=>{offset=previous.pop();load();}));
+      if (!Array.isArray(result?.rows)) {
+        note.textContent=message+'暂时无法读取，请检查 SIM 卡状态、管理员权限和固件支持。';return;
+      }
+      const next=Number.isInteger(result.next) && result.next>offset ? result.next : null;
+      if (next!==null) nav.append(button('下一页',()=>{previous.push(offset);offset=next;load();}));
+      const source=contacts?'基础联系人 · '+result.total+' 个槽位':result.storage===2?'新短信优先存入棒子':result.storage===1?'当前新短信存入 SIM 卡':'新短信存储位置待确认';
+      note.textContent=message+source+' · 本页 '+result.rows.length+' 条';
+      if (!result.rows.length) list.append(make('p',next!==null?'本页没有记录，可继续查看下一页。':offset?'本页没有记录。':'SIM 卡内暂无记录。','sim-empty'));
+      for (const row of result.rows) {
+        const entry=make('article','','sim-entry');
+        if (row.unsupported) { entry.append(make('strong','槽位 '+row.index+' · 暂不支持此记录格式')); list.append(entry);continue; }
+        entry.append(make('strong',contacts?(row.text||'未命名'):(row.number||'未知号码')),
+          make('small',contacts?'槽位 '+row.index:(row.draft?'未发送草稿':row.sent?'已发送':'已接收')+' '+(row.timestamp||'')),
+          make('p',contacts?row.number:row.binary?'二进制短信':row.text));
+        const actions=make('div','','sim-actions');
+        if (!row.binary) actions.append(button(contacts||row.draft?'编辑':'编辑为草稿',()=>review(row,false)));
+        actions.append(button('删除',()=>review(row,true),'secondary sim-remove'));
+        entry.append(actions);list.append(entry);
+      }
+    };
+    const review=(row,remove)=>{
+      if (!live() || busy) return;
+      list.replaceChildren(); nav.replaceChildren();
+      const copy=!contacts && !row.draft;
+      note.textContent=remove?'删除后无法从 SIM 卡恢复。本机历史不受影响。':contacts?'修改将写入当前 SIM 卡。姓名长度受卡片限制。':copy?'另存为卡内草稿，保留原短信。不会发送。':'先保存新草稿并校验，再移除旧草稿。不会发送。';
+      const number=make('input',''), text=make(contacts?'input':'textarea','');
+      number.value=row.number||''; number.type='tel'; number.maxLength=21;
+      text.value=row.text||'';text.maxLength=contacts?60:1600;
+      if (remove) list.append(make('strong',row.number),make('p',row.text));
+      else {
+        for (const [name,field] of [['号码',number],[contacts?'姓名':'草稿内容',text]]) {
+          const label=make('label',name,'field-label');field.autocomplete='off';label.append(field);list.append(label);
+        }
+      }
+      const submit=async()=>{
+        if (!live() || busy) return;
+        const request={action:remove?'delete':'edit',index:row.index,revision:row.revision};
+        if (!remove) {
+          if (!/^\+?\d{1,20}$/.test(number.value.trim()) || (!contacts && !text.value.trim()) || new TextEncoder().encode(text.value).length>(contacts?120:1600)) {
+            note.textContent='请检查号码、内容和长度。号码可带 +，最多 20 位数字。';return;
+          }
+          request.number=number.value.trim();request.text=text.value;
+        }
+        busy=true;nav.replaceChildren();list.replaceChildren();note.textContent='正在核对卡片并写入…';
+        let result;
+        try { result=await rpc(request); } catch {}
+        busy=false;if (!live()) return;
+        if (result?.ok===true || result?.saved_copy===true) {
+          await load((remove?'已删除':result.saved_copy?'已另存为草稿':'已保存')+'。');return;
+        }
+        note.textContent='写入未确认。请先刷新核对，检查空间、记录长度或卡片是否变化。不会自动重试。';
+        nav.append(button('刷新核对',()=>load()));
+      };
+      nav.append(button('取消',()=>load()),button(remove?'确认删除':contacts?'确认保存':'保存草稿',submit,remove?'secondary sim-remove':'primary'));
+    };
+    void load();
+  }
+
   renderCellular(sample,basic) {
+    this.renderSimCapacity(sample);
     const state = ordinaryDataStatus(this.line,sample,basic);
     this.cellularDataState = state;
     const time = sample?.sample_unix_seconds, boot = sample?.boot_id ?? '';

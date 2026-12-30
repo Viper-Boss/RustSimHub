@@ -2,10 +2,11 @@
 
 生成命令为 `python tools/security-matrix/entrypoints.py --write`。默认只检查变更。按协议声明顺序列出调用方与权限组，权限细节见[接口矩阵](interface-inventory.md)和[本轮复核](../deliveries/2026-12-29-offline-security.md)。这是源码快照，未启用的候选也在表中。
 
-## Core 命令（175）
+## Core 命令（176）
 
 | 调用方 | 权限边界及失效条件 | 命令 |
 |---|---|---|
+| 卡内短信与基础通讯录 | 仅设备网页 Owner，校验当前线路和卡片，修改或删除还须匹配记录版本，无发送接口 | `SimRecords` |
 | 设备管理页 · 统计参与与收据 | Owner 授权与请求绑定，禁用后不以旧代次发起新请求 | `UsageParticipationStatus`、`UsageParticipationSet`、`UsageParticipationRequest`、`UsageStatsQuery` |
 | 更新管理页 | Owner 的预览、提交和回执分离，版本与磁盘检查另行执行 | `SubmitUpdateUpload`、`UpdateUploadStatus`、`DiscardUpdateUpload`、`DeleteUpdateBackup`、`AuthorizeUpdatePreview`、`UpdatePreferences` |
 | 远程连接管理页 | 按能力及 Owner 代次核对，关闭不能从旧请求恢复 | `NknStatus`、`NknRequest`、`SetNknEnabled` |

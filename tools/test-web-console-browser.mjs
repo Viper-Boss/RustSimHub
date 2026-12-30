@@ -215,6 +215,7 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
       rx_bytes:String(9007199254740993n+BigInt(t*5000)),tx_bytes:String(t*125)};
     if(mode==='network-passive')return {schema:1,available:false,wifi_counters};
   }
+  if(process.env.RSH_DAILY_CONSOLE_ONLY==='1')return {available:true,schema:1,sms_storage:{used_slots:46,total_slots:50},devices:[],sample_unix_seconds:Math.floor(Date.now()/1000)};
   if(!mode.startsWith('network-'))return {available:false};
   const applied=mode==='network-applied'&&policyWrite;
   const report=mode==='network-samples'||mode==='network-dual';
@@ -357,6 +358,16 @@ replace("case 'network_status':case 'sms_management_status':return {available:fa
   return {events,cursor:{db_epoch:fwId(1),seq:events.at(-1)?.seq??seq}};
  }
  case 'data_roaming_status':return {available:true,enabled:roamingEnabled,version:'a'.repeat(64),last_request_id:roamingWrites?fwId(roamingWrites):null,applied:roamingWrites>0};
+ case 'sim_records':{
+  assert.equal(c.line,consoleData.line);
+  if(c.request.action==='list')return {storage:2,total:32,next:null,rows:[
+    {index:1,number:'12345',text:c.contacts?'合成联系人':'<img src=x>合成卡内短信',revision:'a'.repeat(64)}]};
+  assert.equal(c.request.revision,'a'.repeat(64));
+  assert.equal(c.request.index,1);
+  if(c.request.action==='edit')assert.equal(c.request.text,'合成修改');
+  else assert.equal(c.request.action,'delete');
+  return {ok:true};
+ }
  case 'sim_pin_status':{
   if(mode!=='sim-card')return {state:'unlocked',protection:false,auto:'off',retries:3,ticket:'fixture',can_save:false};
   const {pin,puk,unknown,...shown}=consoleData.sim;return {...shown,ticket:'view-'+ ++consoleData.simView,can_save:shown.state==='unlocked'&&shown.protection};
@@ -509,7 +520,7 @@ replace("case 'line_status':return {status:'ready',line:7};",`case 'line_status'
   if(mode==='topbar-denied')return {error:'denied'};
   const observed=mode.startsWith('topbar-');
   const numbers={'topbar-local':'13100001234','topbar-cn-prefix':'8613100001234','topbar-cn-plus':'+8613100001234','topbar-hk':'85250001234','topbar-pt':'351910000123'};
-  return {status:mode==='sim-absent'?'absent':'ready',line:consoleData.line,...(observed?{
+  return {sim_records:true,status:mode==='sim-absent'?'absent':'ready',line:consoleData.line,...(observed?{
     own_number:numbers[mode]||'+12025550123',radio:{registration:['topbar-hk','topbar-pt','topbar-roam-off','topbar-roam-profile'].includes(mode)?'roaming':'home',operator:'CHN-UNICOM',signal_percent:81,access_technologies:['lte']}
   }:{})};
  }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The root broker grants only fixed PIN1 operations to the Core UID.
+//! The root broker grants the Core UID fixed PIN1 and basic ADN record operations.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,6 +18,8 @@ use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zeroize::Zeroizing;
 
 pub(crate) const SOCKET: &[u8] = b"rustsimhub-sim-pin-v1";
+mod directory;
+pub(crate) use directory::directory;
 const MM: &str = "org.freedesktop.ModemManager1";
 const MODEM: &str = "org.freedesktop.ModemManager1.Modem";
 const SIM: &str = "org.freedesktop.ModemManager1.Sim";
@@ -314,6 +316,9 @@ async fn command_on(
     tickets: &mut Tickets,
 ) -> Result<Value> {
     let t = target(conn).await?;
+    if let Some(payload) = line.strip_prefix("ADN:") {
+        return directory::execute(t, payload).await;
+    }
     if line == "S" {
         // A damaged record must not hide the lock state or block unlocking. It is
         // never used, and the page offers to clear it.
@@ -428,7 +433,7 @@ async fn connection(
     }
     let (input, mut output) = stream.into_split();
     let mut line = Zeroizing::new(Vec::with_capacity(64));
-    let mut input = input.take(64);
+    let mut input = input.take(1024);
     while let Ok(byte) = input.read_u8().await {
         line.push(byte);
         if byte == b'\n' {
@@ -438,6 +443,9 @@ async fn connection(
     let text = std::str::from_utf8(&line)?
         .strip_suffix('\n')
         .ok_or("incomplete SIM PIN request")?;
+    if text.len() >= 64 && !text.starts_with("ADN:") {
+        return Err("oversize".into());
+    }
     let response = command(text, profile, tickets)
         .await
         .unwrap_or_else(|_| json!({"error":"sim_pin_unavailable"}));
