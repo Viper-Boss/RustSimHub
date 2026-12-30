@@ -329,6 +329,13 @@ pub struct UsbShareExpected {
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SimRecord {
+    Slots {
+        offset: u16,
+    },
+    DeleteSlot {
+        index: u16,
+        revision: String,
+    },
     List {
         offset: u16,
     },
@@ -351,6 +358,10 @@ impl SimRecord {
                 && r.bytes().all(|b| b.is_ascii_hexdigit())
         };
         match self {
+            Self::Slots { offset } => !contacts && *offset < 254,
+            Self::DeleteSlot { index, revision } => {
+                !contacts && (1..=254).contains(index) && check((*index).into(), revision)
+            }
             Self::List { offset } => *offset < if contacts { 254 } else { 4096 },
             Self::Delete { index, revision } => check(*index, revision),
             Self::Edit {

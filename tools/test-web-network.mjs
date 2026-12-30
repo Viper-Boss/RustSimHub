@@ -279,6 +279,38 @@ console.log('PASS: roaming permission, matching receipts, ten-second confirmatio
    {networkView,displayOwnNumber,isNetworkTestLink,servingFrequencies,renderNetworkLinks,location:{hostname:'example.invalid'},Option:Element});
  const ui=Object.assign(Object.create(DeviceIntegration.prototype),{networkPolicy:{observe:noop},updateNetworkTestControls:noop,
    traffic:new TrafficSamples(),phone:{render:noop},updateTestButtons:noop});
+ {
+   const original=Element.prototype.addEventListener;
+   Element.prototype.addEventListener=function(type,handler){if(type==='click')this.click=handler;};
+   const modal=get('simRecords'),nav=get('simRecordNav'),list=get('simRecordList');
+   modal.showModal=()=>{modal.open=true;};modal.close=()=>{modal.open=false;};
+   const requests=[];
+   const panel=Object.assign(Object.create(DeviceIntegration.prototype),{real:true,line:{status:'ready',sim_records:true,line:7},
+    viewEpoch:1,current:e=>e===1,renderSimCapacity:noop,refreshStatus:noop,api:{auth:async cmd=>{
+     requests.push(cmd.request);
+     if(cmd.request.action==='list')return {rows:[],storage:2};
+     if(cmd.request.action==='delete_slot')return {ok:true};
+     return {first:1,last:8,total:50,next:8,rows:[{index:2,number:'1234',part:'分段 1/2',text:'示例',revision:'a'.repeat(64)},{index:4,unsupported:true},{index:6,indexed:true,text:'示例',number:'1234'}]};
+    }}});
+   const click=async(node,label)=>{const el=node.children.find(e=>e.textContent===label);assert.ok(el,label);await el.click();await turn();};
+   panel.openSimRecords(false);await turn();
+   assert.match(list.children[0].textContent,/按槽位查看/);
+   await click(nav,'按槽位查看');
+   assert.equal(requests.at(-1).action,'slots');
+   assert.match(list.children[0].children[1].textContent,/槽位 2 · 分段 1\/2/);
+   assert.equal(list.children[1].children.length,1);
+   assert.match(list.children[2].children.at(-1).textContent,/按整条删除/);
+   await click(list.children[0].children.at(-1),'删除此槽位');
+   assert.match(get('simRecordNote').textContent,/无法拼接/);
+   assert.equal(requests.length,2);
+   await click(nav,'确认删除槽位 2');
+   assert.deepEqual(JSON.parse(JSON.stringify(requests[2])),{action:'delete_slot',index:2,revision:'a'.repeat(64)});
+   assert.equal(requests[3].action,'slots');
+   await click(nav,'返回短信列表');assert.equal(requests.at(-1).action,'list');
+   panel.closeSimRecords();panel.openSimRecords(true);await turn();
+   assert.ok(!nav.children.some(e=>e.textContent==='按槽位查看'));
+   panel.closeSimRecords();Element.prototype.addEventListener=original;
+ }
  const device={kind:'cellular',interface:'wwan0',state:'100 (connected)',ipv4:['192.0.2.3/24'],dns_ipv4:['192.0.2.53']};
  const reading={available:true,devices:[{...device,apn:'internet'}],rx_bytes_per_second:100,tx_bytes_per_second:25,
    cellular:{available:true,signal_recent:true,signal_percent:81,operator:'CHN-UNICOM',operator_code:'46001',registration:'home',
