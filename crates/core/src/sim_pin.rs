@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! The root broker grants only fixed PIN1 operations to the Core UID.
+//! The root broker grants the Core UID fixed PIN1 and basic ADN record operations.
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
